@@ -1258,6 +1258,23 @@ export default function App() {
     return getCursorCss(cursorStyle, activePalette, cursorColorAdapter);
   }, [cursorStyle, activePalette, cursorColorAdapter]);
 
+  // Inject cursor stylesheet directly in document.head only when cursorCss actually changes
+  useEffect(() => {
+    let styleEl = document.getElementById('aether-custom-cursor') as HTMLStyleElement | null;
+    if (!cursorCss) {
+      if (styleEl) styleEl.remove();
+      return;
+    }
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'aether-custom-cursor';
+      document.head.appendChild(styleEl);
+    }
+    if (styleEl.textContent !== cursorCss) {
+      styleEl.textContent = cursorCss;
+    }
+  }, [cursorCss]);
+
   // Glow Opacity Multiplier (Default 0.95 = 15% reduction from 1.12)
   const [glowMultiplier, setGlowMultiplier] = useState<number>(() => {
     const saved = localStorage.getItem('aether_glow_multiplier_v3');
@@ -1785,7 +1802,11 @@ export default function App() {
         return;
       }
 
-      // 2. High-Performance GPU-Synced Cursor Position Tracking (120 FPS, Zero Layout Thrashing)
+      // 2. High-Performance GPU-Synced Cursor Position Tracking (Quantized, Zero Layout Thrashing)
+      if (activeTabRef.current === 'lander') {
+        return;
+      }
+
       lastPointerPosRef.current = {
         clientX: e.clientX,
         clientY: e.clientY,
@@ -1802,16 +1823,32 @@ export default function App() {
           const targetEl = resolveTargetElement(pos.target);
           if (!targetEl) return;
 
-          // O(1) single-lookup for closest tile, card, or button under cursor
-          const tile = targetEl.closest?.(
+          // Skip expensive spotlight updates inside canvases/lists where glow pseudo-elements are disabled
+          const rawTile = targetEl.closest?.(
             '.liquid-glass-tile, .liquid-glass, .glow-button'
           ) as HTMLElement | null;
+          const tile =
+            rawTile &&
+            (rawTile.classList.contains('gemini-conv-tile') ||
+              rawTile.classList.contains('onenote-editor-canvas') ||
+              rawTile.classList.contains('gemini-chat-canvas') ||
+              (rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas') &&
+                !rawTile.classList.contains('onenote-page-tile') &&
+                !rawTile.classList.contains('onenote-section-tile') &&
+                !rawTile.classList.contains('gemini-chat-tile') &&
+                !rawTile.classList.contains('gemini-button-tile')))
+              ? null
+              : rawTile;
 
           if (activeHoverTileRef.current && activeHoverTileRef.current !== tile) {
-            // Reset only 3D tilt on exit; leave --pointer-x/--pointer-y in place so CSS opacity fades out without streaking to -999px
-            activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
-            activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
+            if (isTileTilted) {
+              activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
+              activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
+              isTileTilted = false;
+            }
             cachedTileRect = null;
+            lastTileX = -9999;
+            lastTileY = -9999;
           }
           activeHoverTileRef.current = tile;
 
@@ -1820,21 +1857,25 @@ export default function App() {
             if (!cachedTileRect || cachedTileEl !== tile) {
               cachedTileEl = tile;
               cachedTileRect = tile.getBoundingClientRect();
+              lastTileX = -9999;
+              lastTileY = -9999;
             }
             const rect = cachedTileRect;
-            const x = pos.clientX - rect.left;
-            const y = pos.clientY - rect.top;
-            const ratio = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0.5;
+            const x = Math.round(pos.clientX - rect.left);
+            const y = Math.round(pos.clientY - rect.top);
 
-            tile.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-            tile.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-            tile.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
+            if (Math.abs(x - lastTileX) >= 2 || Math.abs(y - lastTileY) >= 2) {
+              lastTileX = x;
+              lastTileY = y;
+              const ratio = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0.5;
+              tile.style.setProperty('--pointer-x', `${x}px`);
+              tile.style.setProperty('--pointer-y', `${y}px`);
+              tile.style.setProperty('--pointer-ratio', `${Math.round(ratio * 100) / 100}`);
+            }
 
             // 3D Fluent Tilt Displacement: only takes place when the user is HOLDING left click
             const isLeftClickHeld = Boolean(
-              activeTabRef.current !== 'lander' &&
-                ((pos.buttons ?? 0) & 1) &&
-                tile.classList.contains('card-pressed')
+              ((pos.buttons ?? 0) & 1) && tile.classList.contains('card-pressed')
             );
 
             if (
@@ -1854,38 +1895,52 @@ export default function App() {
 
               tile.style.setProperty('--tilt-x', `${tiltX}deg`);
               tile.style.setProperty('--tilt-y', `${tiltY}deg`);
-            } else {
+              isTileTilted = true;
+            } else if (isTileTilted) {
               tile.style.setProperty('--tilt-x', '0deg');
               tile.style.setProperty('--tilt-y', '0deg');
+              isTileTilted = false;
             }
 
             // Propagate to outer card if hovering inside an inner sub-tile
             const parentCard = tile.parentElement?.closest?.('.liquid-glass') as HTMLElement | null;
-            const nextParent = parentCard && parentCard !== tile ? parentCard : null;
+            const nextParent =
+              parentCard &&
+              parentCard !== tile &&
+              !parentCard.classList.contains('onenote-editor-canvas') &&
+              !parentCard.classList.contains('gemini-chat-canvas')
+                ? parentCard
+                : null;
             if (activeParentCardRef.current && activeParentCardRef.current !== nextParent) {
-              activeParentCardRef.current.style.setProperty('--tilt-x', '0deg');
-              activeParentCardRef.current.style.setProperty('--tilt-y', '0deg');
               cachedParentRect = null;
+              lastParentX = -9999;
+              lastParentY = -9999;
             }
             activeParentCardRef.current = nextParent;
             if (activeParentCardRef.current) {
               if (!cachedParentRect || cachedParentEl !== activeParentCardRef.current) {
                 cachedParentEl = activeParentCardRef.current;
                 cachedParentRect = activeParentCardRef.current.getBoundingClientRect();
+                lastParentX = -9999;
+                lastParentY = -9999;
               }
               const pRect = cachedParentRect;
-              const px = pos.clientX - pRect.left;
-              const py = pos.clientY - pRect.top;
-              const pRatio = pRect.width > 0 ? Math.max(0, Math.min(1, px / pRect.width)) : 0.5;
-              activeParentCardRef.current.style.setProperty('--pointer-x', `${Math.round(px)}px`);
-              activeParentCardRef.current.style.setProperty('--pointer-y', `${Math.round(py)}px`);
-              activeParentCardRef.current.style.setProperty('--pointer-ratio', `${Math.round(pRatio * 1000) / 1000}`);
+              const px = Math.round(pos.clientX - pRect.left);
+              const py = Math.round(pos.clientY - pRect.top);
+              if (Math.abs(px - lastParentX) >= 2 || Math.abs(py - lastParentY) >= 2) {
+                lastParentX = px;
+                lastParentY = py;
+                const pRatio = pRect.width > 0 ? Math.max(0, Math.min(1, px / pRect.width)) : 0.5;
+                activeParentCardRef.current.style.setProperty('--pointer-x', `${px}px`);
+                activeParentCardRef.current.style.setProperty('--pointer-y', `${py}px`);
+                activeParentCardRef.current.style.setProperty('--pointer-ratio', `${Math.round(pRatio * 100) / 100}`);
+              }
             }
           } else if (activeParentCardRef.current) {
-            activeParentCardRef.current.style.setProperty('--tilt-x', '0deg');
-            activeParentCardRef.current.style.setProperty('--tilt-y', '0deg');
             activeParentCardRef.current = null;
             cachedParentRect = null;
+            lastParentX = -9999;
+            lastParentY = -9999;
           }
         });
       }
@@ -1895,6 +1950,11 @@ export default function App() {
     let cachedTileRect: DOMRect | null = null;
     let cachedParentEl: HTMLElement | null = null;
     let cachedParentRect: DOMRect | null = null;
+    let lastTileX = -9999;
+    let lastTileY = -9999;
+    let lastParentX = -9999;
+    let lastParentY = -9999;
+    let isTileTilted = false;
 
     const invalidateCachedRects = () => {
       cachedTileRect = null;
@@ -1904,53 +1964,14 @@ export default function App() {
     let scrollEndTimer: ReturnType<typeof setTimeout> | null = null;
 
     const handleScrollGlow = () => {
-      // Invalidate cached hover rects whenever the viewport scrolls
+      // Invalidate cached hover rects on scroll without forcing per-frame synchronous layout reads
       cachedTileRect = null;
       cachedParentRect = null;
 
-      // 1. High-frequency GPU-bound tile tracking (sub-0.01ms, zero document layout tree recalculation)
-      if (!scrollGlowRafRef.current) {
-        scrollGlowRafRef.current = requestAnimationFrame(() => {
-          scrollGlowRafRef.current = null;
-          const pos = lastPointerPosRef.current;
-          if (!pos) return;
-
-          const tile = activeHoverTileRef.current;
-          if (tile && tile.isConnected) {
-            const rect = tile.getBoundingClientRect();
-            // Validate if cursor is still within the active card footprint
-            if (
-              pos.clientX >= rect.left &&
-              pos.clientX <= rect.right &&
-              pos.clientY >= rect.top &&
-              pos.clientY <= rect.bottom
-            ) {
-              cachedTileEl = tile;
-              cachedTileRect = rect;
-              const y = pos.clientY - rect.top;
-              tile.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-
-              const parentCard = activeParentCardRef.current;
-              if (parentCard && parentCard.isConnected) {
-                const pRect = parentCard.getBoundingClientRect();
-                cachedParentEl = parentCard;
-                cachedParentRect = pRect;
-                parentCard.style.setProperty('--pointer-y', `${Math.round(pos.clientY - pRect.top)}px`);
-              }
-              return;
-            } else {
-              activeHoverTileRef.current = null;
-              activeParentCardRef.current = null;
-              cachedTileRect = null;
-              cachedParentRect = null;
-            }
-          }
-        });
-      }
-
-      // 2. Debounce single settle hit-test when scroll comes to rest
+      // Single settle hit-test once scrolling comes to rest (zero per-frame getBoundingClientRect reflows)
       if (scrollEndTimer) clearTimeout(scrollEndTimer);
       scrollEndTimer = setTimeout(() => {
+        if (activeTabRef.current === 'lander') return;
         const pos = lastPointerPosRef.current;
         if (!pos) return;
         const currentTarget = document.elementFromPoint(pos.clientX, pos.clientY);
@@ -1963,15 +1984,17 @@ export default function App() {
           const rect = tile.getBoundingClientRect();
           cachedTileEl = tile;
           cachedTileRect = rect;
-          const x = pos.clientX - rect.left;
-          const y = pos.clientY - rect.top;
+          const x = Math.round(pos.clientX - rect.left);
+          const y = Math.round(pos.clientY - rect.top);
+          lastTileX = x;
+          lastTileY = y;
           const ratio = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0.5;
 
-          tile.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-          tile.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-          tile.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
+          tile.style.setProperty('--pointer-x', `${x}px`);
+          tile.style.setProperty('--pointer-y', `${y}px`);
+          tile.style.setProperty('--pointer-ratio', `${Math.round(ratio * 100) / 100}`);
         }
-      }, 100);
+      }, 95);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -4738,6 +4761,94 @@ export default function App() {
     firebaseUser?.email || (!authProfile.isGuest ? authProfile.email : undefined);
   const isGuestSession = !firebaseUser && Boolean(authProfile.isGuest || !activeUserEmail);
 
+  // Stabilized props & callbacks for React.memo views (prevents cascading re-renders on background sync/HUD updates)
+  const activeWorkspaceExpiredNotice = useMemo(
+    () =>
+      expiredSourcesNotice.filter(
+        (item) => !activeWorkspace?.id || item.workspaceId === activeWorkspace.id
+      ),
+    [expiredSourcesNotice, activeWorkspace?.id]
+  );
+
+  const handleCloseWorkspaceSelector = useCallback(() => setIsWorkspaceSelectorOpen(false), []);
+  const handleToggleWorkspaceSelector = useCallback(
+    () => setIsWorkspaceSelectorOpen((prev) => !prev),
+    []
+  );
+  const handleOpenCreateModal = useCallback(() => setIsCreateModalOpen(true), []);
+  const handleOpenNotebookLMTab = useCallback(() => setActiveTab('notebooklm'), []);
+  const handleOpenOneNoteModal = useCallback(() => setIsOneNoteOpen(true), []);
+  const handleCloseOneNoteModal = useCallback(() => setIsOneNoteOpen(false), []);
+  const handleOpenGeminiModal = useCallback(() => setIsGeminiWorkspaceOpen(true), []);
+  const handleCloseGeminiModal = useCallback(() => setIsGeminiWorkspaceOpen(false), []);
+  const handleBackToLibraryFromOneNote = useCallback(() => setActiveTab('library'), []);
+  const handleBackFromNotebookLM = useCallback(() => {
+    const prev = previousTabBeforeWorkspaceRef.current;
+    setActiveTab(prev && prev !== 'notebooklm' ? prev : 'dashboard');
+  }, []);
+  const handleChangeModelGlobal = useCallback(
+    (m: string) => {
+      setSelectedModel(m);
+      logAudit('Model Changed', `Switched AI model to ${m}`, 'ai');
+    },
+    [logAudit]
+  );
+  const handleToggleThinkingGlobal = useCallback(
+    (t: boolean) => {
+      setEnableThinking(t);
+      logAudit('Thinking Mode', `High thinking reasoning set to ${t ? 'ON' : 'OFF'}`, 'ai');
+    },
+    [logAudit]
+  );
+  const handleSelectHeaderTab = useCallback((tab: ActiveTab) => {
+    const cur = activeTabRef.current;
+    if (tab === 'settings' && cur !== 'settings') {
+      previousTabBeforeSettingsRef.current = cur === 'lander' ? 'dashboard' : cur;
+    }
+    if (tab === 'notebooklm' && cur !== 'notebooklm') {
+      previousTabBeforeWorkspaceRef.current =
+        cur === 'lander' || cur === 'settings' ? 'dashboard' : cur;
+    }
+    setActiveTab(tab);
+    if (tab !== 'onenote') setIsOneNoteOpen(false);
+    if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
+    setIsWorkspaceSelectorOpen(false);
+  }, []);
+  const handleToggleMobileSettingsTab = useCallback(() => {
+    const cur = activeTabRef.current;
+    if (cur === 'settings') {
+      const prev = previousTabBeforeSettingsRef.current;
+      setActiveTab(prev && prev !== 'settings' ? prev : 'dashboard');
+    } else {
+      previousTabBeforeSettingsRef.current = cur === 'lander' ? 'dashboard' : cur;
+      setActiveTab('settings');
+    }
+    setIsOneNoteOpen(false);
+    setIsGeminiWorkspaceOpen(false);
+    setIsWorkspaceSelectorOpen(false);
+  }, []);
+  const handleDashboardSearchSelect = useCallback(
+    (q: string) => {
+      logAudit('Search Performed', `Queried for "${q}" across knowledge store`, 'system');
+    },
+    [logAudit]
+  );
+  const handleDashboardOpenOneNote = useCallback(() => {
+    if (activeWorkspace?.mode === 'onenote-only') {
+      setActiveTab('notebooklm');
+    } else {
+      setIsOneNoteOpen(true);
+    }
+  }, [activeWorkspace?.mode]);
+  const handleDismissActiveExpiredNotice = useCallback(
+    () => handleDismissExpiredNotice(activeWorkspace?.id),
+    [handleDismissExpiredNotice, activeWorkspace?.id]
+  );
+  const handleCreateAssortedWorkspace = useCallback(
+    (name?: string, desc?: string) => handleCreateNewWorkspace('Assorted Workspaces', name, desc),
+    [handleCreateNewWorkspace]
+  );
+
   return (
     <div
       className={`relative ${
@@ -4754,9 +4865,6 @@ export default function App() {
       {activeTab !== 'lander' && (
         <div className="fixed inset-0 pointer-events-none bg-topo z-0" aria-hidden="true" />
       )}
-
-      {/* Dynamic Hardware Cursor Style Injection */}
-      {cursorCss && <style id="aether-custom-cursor" dangerouslySetInnerHTML={{ __html: cursorCss }} />}
 
       {/* Physics-based SmoothCursor with smooth edges (disabled on touch devices) */}
       <SmoothCursor
@@ -4817,11 +4925,11 @@ export default function App() {
       {/* Dedicated Sliding Workspace Selector Bar */}
       <WorkspaceSelectorBar
         isOpen={isWorkspaceSelectorOpen}
-        onClose={() => setIsWorkspaceSelectorOpen(false)}
+        onClose={handleCloseWorkspaceSelector}
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
         onSelectWorkspace={handleSelectWorkspace}
-        onCreateWorkspace={(name, desc) => handleCreateNewWorkspace('Assorted Workspaces', name, desc)}
+        onCreateWorkspace={handleCreateAssortedWorkspace}
         onUpdateWorkspace={handleUpdateWorkspace}
         onCloseWorkspace={handleCloseWorkspace}
         onDeleteWorkspace={handleDeleteWorkspacePermanently}
@@ -4847,35 +4955,10 @@ export default function App() {
         <Header
           isAuthenticated={isAuthenticated}
           activeTab={activeTab}
-          onSelectTab={(tab) => {
-            if (tab === 'settings' && activeTab !== 'settings') {
-              previousTabBeforeSettingsRef.current = activeTab === 'lander' ? 'dashboard' : activeTab;
-            }
-            if (tab === 'notebooklm' && activeTab !== 'notebooklm') {
-              previousTabBeforeWorkspaceRef.current =
-                activeTab === 'lander' || activeTab === 'settings' ? 'dashboard' : activeTab;
-            }
-            setActiveTab(tab);
-            if (tab !== 'onenote') setIsOneNoteOpen(false);
-            if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
-            setIsWorkspaceSelectorOpen(false);
-          }}
-          onToggleMobileSettings={() => {
-            if (activeTab === 'settings') {
-              const prev = previousTabBeforeSettingsRef.current;
-              setActiveTab(prev && prev !== 'settings' ? prev : 'dashboard');
-            } else {
-              previousTabBeforeSettingsRef.current = activeTab === 'lander' ? 'dashboard' : activeTab;
-              setActiveTab('settings');
-            }
-            setIsOneNoteOpen(false);
-            setIsGeminiWorkspaceOpen(false);
-            setIsWorkspaceSelectorOpen(false);
-          }}
-          onOpenCreate={() => setIsCreateModalOpen(true)}
-          onOpenNotebookLM={() => {
-            setIsWorkspaceSelectorOpen((prev) => !prev);
-          }}
+          onSelectTab={handleSelectHeaderTab}
+          onToggleMobileSettings={handleToggleMobileSettingsTab}
+          onOpenCreate={handleOpenCreateModal}
+          onOpenNotebookLM={handleToggleWorkspaceSelector}
           darkMode={darkMode}
           activePalette={activePalette}
           isWorkspaceSelectorOpen={isWorkspaceSelectorOpen}
@@ -4917,17 +5000,9 @@ export default function App() {
                   onUpdatePlanner={handleUpdatePlanner}
                   onUpdatePlannerProgress={handleUpdatePlannerProgress}
                   onDeletePlanner={handleDeletePlanner}
-                  onOpenNotebookLM={() => setActiveTab('notebooklm')}
-                  onOpenOneNote={() => {
-                    if (activeWorkspace?.mode === 'onenote-only') {
-                      setActiveTab('notebooklm');
-                    } else {
-                      setIsOneNoteOpen(true);
-                    }
-                  }}
-                  onSearchSelect={(q) => {
-                    logAudit('Search Performed', `Queried for "${q}" across knowledge store`, 'system');
-                  }}
+                  onOpenNotebookLM={handleOpenNotebookLMTab}
+                  onOpenOneNote={handleDashboardOpenOneNote}
+                  onSearchSelect={handleDashboardSearchSelect}
                   onMetaverseEditChange={setIsMetaverseEdit}
                   activePalette={activePalette}
                   darkMode={darkMode}
@@ -4952,7 +5027,7 @@ export default function App() {
                     standalone={true}
                     isOpen={true}
                     notebooks={oneNoteNotebooks}
-                    onCloseBack={() => setActiveTab('library')}
+                    onCloseBack={handleBackToLibraryFromOneNote}
                     onUpdateNotebooks={handleUpdateActiveNotebooks}
                     activePalette={activePalette}
                     darkMode={darkMode}
@@ -4965,29 +5040,23 @@ export default function App() {
                     chatMessages={activeWorkspace?.chatMessages}
                     onUpdateChatMessages={handleUpdateActiveChatMessages}
                     sources={sources}
+                    oneNoteNotebooks={oneNoteNotebooks}
                     onToggleSource={handleToggleSource}
                     onAddSource={handleAddSource}
                     onDeleteSource={handleDeleteSource}
                     onReuploadSource={handleReuploadSource}
                     onTouchSources={handleTouchSources}
-                    expiredSourcesNotice={expiredSourcesNotice.filter(
-                      (item) => !activeWorkspace?.id || item.workspaceId === activeWorkspace.id
-                    )}
-                    onDismissExpiredNotice={() => handleDismissExpiredNotice(activeWorkspace?.id)}
-                    onOpenOneNoteNotes={() => setIsOneNoteOpen(true)}
-                    onOpenGeminiWorkspace={() => setIsGeminiWorkspaceOpen(true)}
-                    onBack={() => {
-                      const prev = previousTabBeforeWorkspaceRef.current;
-                      setActiveTab(prev && prev !== 'notebooklm' ? prev : 'dashboard');
-                    }}
+                    expiredSourcesNotice={activeWorkspaceExpiredNotice}
+                    onDismissExpiredNotice={handleDismissActiveExpiredNotice}
+                    onOpenOneNoteNotes={handleOpenOneNoteModal}
+                    onOpenGeminiWorkspace={handleOpenGeminiModal}
+                    onBack={handleBackFromNotebookLM}
                     selectedModel={selectedModel}
-                    onChangeModel={(m) => {
-                      setSelectedModel(m);
-                      logAudit('Model Changed', `Switched AI model to ${m}`, 'ai');
-                    }}
+                    onChangeModel={handleChangeModelGlobal}
                     enableThinking={enableThinking}
                     activePalette={activePalette}
                     darkMode={darkMode}
+                    smoothScroll={smoothScroll}
                     userName={activeUserName}
                   />
                 ))}
@@ -5038,15 +5107,9 @@ export default function App() {
                   customPaletteConfig={customPaletteConfig}
                   onUpdateCustomPalette={handleUpdateCustomPalette}
                   selectedModel={selectedModel}
-                  onChangeModel={(m) => {
-                    setSelectedModel(m);
-                    logAudit('Model Changed', `Switched AI co-pilot model to ${m}`, 'ai');
-                  }}
+                  onChangeModel={handleChangeModelGlobal}
                   enableThinking={enableThinking}
-                  onToggleThinking={(t) => {
-                    setEnableThinking(t);
-                    logAudit('Thinking Mode', `High thinking reasoning set to ${t ? 'ON' : 'OFF'}`, 'ai');
-                  }}
+                  onToggleThinking={handleToggleThinkingGlobal}
                   onResetData={handleResetData}
                   cursorStyle={cursorStyle}
                   onChangeCursorStyle={(s) => {
@@ -5099,9 +5162,7 @@ export default function App() {
         <OneNoteWorkspace
           notebooks={oneNoteNotebooks}
           isOpen={oneNotePresence.isVisible}
-          onCloseBack={() => {
-            setIsOneNoteOpen(false);
-          }}
+          onCloseBack={handleCloseOneNoteModal}
           onUpdateNotebooks={handleUpdateActiveNotebooks}
           activePalette={activePalette}
           darkMode={darkMode}
@@ -5113,18 +5174,13 @@ export default function App() {
       {geminiPresence.shouldRender && (
         <GeminiWorkspace
           isOpen={geminiPresence.isVisible}
-          onCloseBack={() => {
-            setIsGeminiWorkspaceOpen(false);
-          }}
+          onCloseBack={handleCloseGeminiModal}
           activePalette={activePalette}
           darkMode={darkMode}
           conversations={geminiConversations}
           onUpdateConversations={handleUpdateActiveConversations}
           selectedModel={selectedModel}
-          onChangeModel={(m) => {
-            setSelectedModel(m);
-            logAudit('Model Changed', `Switched AI model to ${m}`, 'ai');
-          }}
+          onChangeModel={handleChangeModelGlobal}
           smoothScroll={smoothScroll}
           userName={activeUserName}
         />
@@ -5134,10 +5190,7 @@ export default function App() {
       {isAuthenticated && (
         <FloatingGeminiChat
           selectedModel={selectedModel}
-          onChangeModel={(m) => {
-            setSelectedModel(m);
-            logAudit('Model Changed', `Switched AI model to ${m}`, 'ai');
-          }}
+          onChangeModel={handleChangeModelGlobal}
           enableThinking={enableThinking}
           activePalette={activePalette}
           darkMode={darkMode}

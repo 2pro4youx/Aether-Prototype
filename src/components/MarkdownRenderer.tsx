@@ -268,7 +268,7 @@ function sanitizeRenderedHtml(html: string): string {
   return doc.body.innerHTML;
 }
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   content,
   darkMode = true,
   className = '',
@@ -449,4 +449,4 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       dangerouslySetInnerHTML={{ __html: rawHtml }}
     />
   );
-};
+});

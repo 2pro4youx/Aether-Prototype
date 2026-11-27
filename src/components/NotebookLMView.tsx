@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
@@ -36,14 +36,17 @@ import {
   Save,
   Eye,
   Clock,
+  Flame,
+  NotebookPen,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { NotebookSource, ColorPalette, ChatAttachment } from '../types';
+import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
 import { extractFirstName } from '../utils/personalization';
 import { formatSourceExpiryBadge, RemovedExpiredSourceInfo } from '../utils/sourceRetention';
+import { extractOneNoteGroundingSources } from '../utils/onenoteContext';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 import {
   dataUrlToBlobUrl,
@@ -53,6 +56,7 @@ import {
 
 interface NotebookLMViewProps {
   sources: NotebookSource[];
+  oneNoteNotebooks?: OneNoteNotebook[];
   workspaceId?: string;
   chatMessages?: ChatMessage[];
   onUpdateChatMessages?: (msgs: ChatMessage[]) => void;
@@ -84,8 +88,142 @@ export interface ChatMessage {
   attachments?: ChatAttachment[];
 }
 
-export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
+const NOTEBOOK_INCLUDE_ONENOTE_KEY = 'aether_notebooklm_include_onenote_v1';
+const NOTEBOOK_UNHINGED_MODE_KEY = 'aether_notebooklm_unhinged_v1';
+
+interface NotebookChatMessageRowProps {
+  message: ChatMessage;
+  darkMode: boolean;
+  activePalette: ColorPalette;
+  onViewAttachment: (att: ChatAttachment) => void;
+  onDeleteMessage: (msgId: string) => void;
+}
+
+const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo(
+  ({ message: m, darkMode, activePalette, onViewAttachment, onDeleteMessage }) => (
+    <motion.div
+      data-msg-id={m.id}
+      data-msg-role={m.role}
+      initial={{ opacity: 0, y: 10, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+      className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+    >
+      <div
+        className={`max-w-[90%] p-4 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-sm ${
+          m.role === 'user'
+            ? 'text-white font-medium rounded-tr-none shadow-md'
+            : darkMode
+            ? 'bg-slate-900/40 border border-white/10 text-slate-100 rounded-tl-none'
+            : 'bg-white/95 border border-slate-200/90 text-slate-900 rounded-tl-none shadow'
+        }`}
+        style={
+          m.role === 'user'
+            ? {
+                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                color: '#ffffff',
+              }
+            : undefined
+        }
+      >
+        {m.attachments && m.attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-2.5">
+            {m.attachments.map((att) => (
+              <div
+                key={att.id}
+                onClick={() => onViewAttachment(att)}
+                className="flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border bg-white/20 border-white/30 text-white cursor-pointer hover:scale-[1.02] hover:bg-white/25 transition"
+                title="Click to view file in iframe viewer"
+              >
+                {att.isImage && att.dataUrl ? (
+                  <img
+                    src={att.dataUrl}
+                    alt={att.name}
+                    className="w-10 h-10 rounded-lg object-cover border border-white/30"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-white/10 shrink-0">
+                    {att.name.endsWith('.pdf') ? (
+                      <FileText className="w-4 h-4 text-rose-200" />
+                    ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
+                      <FileCode className="w-4 h-4 text-cyan-200" />
+                    ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
+                    ) : (
+                      <File className="w-4 h-4 text-amber-200" />
+                    )}
+                  </div>
+                )}
+                <div className="text-left overflow-hidden max-w-[170px]">
+                  <p className="text-[11px] font-semibold truncate leading-tight text-white">
+                    {att.name}
+                  </p>
+                  <p className="text-[9px] text-white/80 font-mono">
+                    {att.sizeFormatted} · Click to View
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <MarkdownRenderer
+          content={m.content}
+          darkMode={darkMode}
+          isUser={m.role === 'user'}
+        />
+
+        <div
+          className={`flex items-center justify-between text-[10px] mt-2 pt-1.5 border-t font-mono ${
+            m.role === 'user'
+              ? 'border-white/25 text-white/85'
+              : darkMode
+              ? 'border-white/10 text-slate-400'
+              : 'border-slate-200 text-slate-500'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <span>{m.timestamp}</span>
+            {m.model && (
+              <span
+                className="font-semibold"
+                style={{ color: m.role === 'user' ? '#ffffff' : activePalette.primary }}
+              >
+                {m.model}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(m.content);
+              }}
+              className="opacity-70 hover:opacity-100 transition p-1 rounded hover:bg-white/10"
+              title="Copy text"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDeleteMessage(m.id)}
+              className="opacity-70 hover:opacity-100 transition p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400"
+              title="Delete message"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  )
+);
+
+export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   sources,
+  oneNoteNotebooks,
   workspaceId,
   chatMessages,
   onUpdateChatMessages,
@@ -108,8 +246,39 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
   userName,
 }) => {
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
+  const [includeOneNoteNotes, setIncludeOneNoteNotes] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(NOTEBOOK_INCLUDE_ONENOTE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [unhingedMode, setUnhingedMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(NOTEBOOK_UNHINGED_MODE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTEBOOK_INCLUDE_ONENOTE_KEY, String(includeOneNoteNotes));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [includeOneNoteNotes]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTEBOOK_UNHINGED_MODE_KEY, String(unhingedMode));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [unhingedMode]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -490,7 +659,32 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
     });
   };
 
-  const selectedSources = sources.filter((s) => s.selected && !s.isExpired);
+  const selectedSources = useMemo(
+    () => sources.filter((s) => s.selected && !s.isExpired),
+    [sources]
+  );
+
+  const oneNoteBundle = useMemo(
+    () => extractOneNoteGroundingSources(oneNoteNotebooks),
+    [oneNoteNotebooks]
+  );
+
+  const activeOneNoteSources = useMemo(
+    () => (includeOneNoteNotes ? oneNoteBundle.sources : []),
+    [includeOneNoteNotes, oneNoteBundle.sources]
+  );
+
+  const effectiveGroundingSources = useMemo(() => {
+    const fileSources = selectedSources.map((s) => ({
+      title: s.title,
+      content: s.fullContent,
+    }));
+    const noteSources = activeOneNoteSources.map((n) => ({
+      title: n.title,
+      content: n.content,
+    }));
+    return [...fileSources, ...noteSources];
+  }, [selectedSources, activeOneNoteSources]);
 
   const handleStopResponse = () => {
     if (abortControllerRef.current) {
@@ -512,13 +706,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
     });
   };
 
-  const handleDeleteChatMessage = (msgId: string) => {
-    setMessages((prev) => {
-      const updated = prev.filter((m) => m.id !== msgId);
-      onUpdateChatMessages?.(updated);
-      return updated;
-    });
-  };
+  const handleDeleteChatMessage = useCallback(
+    (msgId: string) => {
+      setMessages((prev) => {
+        const updated = prev.filter((m) => m.id !== msgId);
+        onUpdateChatMessages?.(updated);
+        return updated;
+      });
+    },
+    [onUpdateChatMessages]
+  );
 
   const handleSendMessage = async (customPrompt?: string) => {
     const textToSend = (customPrompt || inputQuery).trim();
@@ -528,8 +725,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
     setAttachments([]);
     if (!customPrompt) setInputQuery('');
 
-    // Check if 0 sources exist & no files attached: provide clear grounded guidance
-    if (selectedSources.length === 0 && currentAttachments.length === 0) {
+    // In standard Grounded mode, require at least one checked source, OneNote page, or attached file.
+    // In Unhinged mode, source restrictions are completely lifted so you can chat freely about anything.
+    if (!unhingedMode && effectiveGroundingSources.length === 0 && currentAttachments.length === 0) {
       const userMessage: ChatMessage = {
         id: `u-${Date.now()}`,
         role: 'user',
@@ -539,7 +737,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
       const guidanceNotice: ChatMessage = {
         id: `notice-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ **No Sources Grounded in NotebookLM**\n\nGoogle NotebookLM synthesizes answers directly from your active grounded documents.\n\nCurrently, you have 0 active sources checked in the Sources deck on the left.\n\n**To get started:**\n1. Add a source on the left (upload PDF, notes, markdown, text, code, or docs).\n2. Ensure the source checkbox is checked.\n3. Ask questions or click **List all topics covered** to generate grounded research outlines.`,
+        content: `⚠️ **No Sources Grounded in NotebookLM**\n\nNotebookLM synthesizes answers directly from your active grounded documents and OneNote Canvas notes.\n\nCurrently, you have 0 active sources or OneNote pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **OneNote Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Or toggle **Unhinged Mode** in the header above to remove source restrictions and chat freely about any topic.`,
         model: selectedModel,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -589,40 +787,33 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
       }
     }
 
-    if (selectedSources.length === 0 && currentAttachments.length === 0) {
-      setIsLoading(false);
-      abortControllerRef.current = null;
-      const noSourcesMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
-        role: 'assistant',
-        content: `⚠️ **No Sources Grounded in NotebookLM**\n\nNotebookLM is designed to synthesize and reason exclusively over your active reference documents.\n\nTo begin:\n1. Check one or more documents in the **Sources Deck** on the left.\n2. Or click **+ Add** in the Sources Deck to upload documents (PDF, TXT, DOCX, Code, Audio, etc.) or write study notes.\n3. Or attach a document directly below using the **+** button.`,
-        model: selectedModel,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => {
-        const updated = [...prev, noSourcesMsg];
-        onUpdateChatMessages?.(updated);
-        return updated;
-      });
-      return;
-    }
-
     try {
       if (selectedSources.length > 0) {
         onTouchSources?.(selectedSources.map((s) => s.id));
       }
 
-      // Grounding instruction: answer queries directly or slightly related to sources, synthesize helpfully; only flag if completely unrelated
-      const groundedPrompt = selectedSources.length > 0
-        ? `[NotebookLM Grounding Protocol: Prioritize and ground your answer in the provided knowledge sources. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources, provide a thorough, helpful answer connecting the source material to their question and synthesizing relevant insights. ONLY if the question is completely unrelated with zero connection to any source topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently uploaded knowledge sources in your notebook." and summarize what topics are covered.]\n\n${queryWithContext}`
+      const hasOneNoteContext = activeOneNoteSources.length > 0;
+      const sourceKindLabel = hasOneNoteContext
+        ? 'uploaded knowledge sources and OneNote Canvas notes (cite specific OneNote Notebook / Section / Page titles when referencing notes)'
+        : 'provided knowledge sources';
+
+      const finalPrompt = unhingedMode
+        ? `[NotebookLM Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
+            effectiveGroundingSources.length > 0
+              ? ` If any of the active ${sourceKindLabel} are relevant to the prompt, feel free to weave them in and cite them.`
+              : ''
+          }]\n\n${queryWithContext}`
+        : effectiveGroundingSources.length > 0
+        ? `[NotebookLM Grounding Protocol: Prioritize and ground your answer in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or OneNote notes, provide a thorough, helpful answer connecting the material to their question and synthesizing relevant insights. ONLY if the question is completely unrelated with zero connection to any source or OneNote note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and OneNote notes in your notebook." and summarize what topics are covered.]\n\n${queryWithContext}`
         : queryWithContext;
 
       const result = await callGeminiChat({
-        message: groundedPrompt,
+        message: finalPrompt,
         rawUserMessage: textToSend || queryWithContext,
         model: selectedModel,
         enableThinking,
-        sources: selectedSources,
+        unhingedMode,
+        sources: effectiveGroundingSources,
         attachments: currentAttachments,
       });
 
@@ -664,21 +855,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
 
   const handleStudioAction = async (type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered') => {
     setSavedStudioToSources(false);
-    if (selectedSources.length === 0) {
+    if (effectiveGroundingSources.length === 0) {
       setStudioOutput({
         title: '⚠️ Grounding Source Required',
-        content: `Please select at least one active source in the **Sources Deck** on the left to generate structured syntheses and topic breakdowns.`,
+        content: `Please select at least one active source or enable **OneNote Canvas Notes** in the **Sources Deck** on the left to generate structured syntheses and topic breakdowns.`,
       });
       return;
     }
 
-    onTouchSources?.(selectedSources.map((s) => s.id));
+    if (selectedSources.length > 0) {
+      onTouchSources?.(selectedSources.map((s) => s.id));
+    }
     setIsSynthesizing(true);
     try {
       const data = await synthesizeStudyDocument({
         type,
-        sources: selectedSources.map((s) => ({ title: s.title, content: s.fullContent })),
-        title: selectedSources[0]?.title || 'Research Synthesis',
+        sources: effectiveGroundingSources,
+        title: effectiveGroundingSources[0]?.title || 'Research Synthesis',
         model: selectedModel,
       });
 
@@ -775,18 +968,32 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
                 Frontier AI & Quantum Systems Research
               </h1>
               <span
-                className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0"
-                style={{
-                  backgroundColor: `${activePalette.primary}20`,
-                  borderColor: `${activePalette.primary}50`,
-                  color: darkMode ? '#ffffff' : activePalette.primary,
-                }}
+                className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 transition-colors"
+                style={
+                  unhingedMode
+                    ? {
+                        backgroundColor: 'rgba(244, 63, 94, 0.18)',
+                        borderColor: 'rgba(244, 63, 94, 0.55)',
+                        color: darkMode ? '#fda4af' : '#be123c',
+                      }
+                    : {
+                        backgroundColor: `${activePalette.primary}20`,
+                        borderColor: `${activePalette.primary}50`,
+                        color: darkMode ? '#ffffff' : activePalette.primary,
+                      }
+                }
               >
-                Grounded
+                {unhingedMode ? 'Unhinged' : 'Grounded'}
               </span>
             </div>
             <p className={`hidden md:block text-[11px] md:text-xs mt-0.5 truncate ${darkMode ? 'text-slate-400' : 'text-slate-600 font-medium'}`}>
-              {sources.length} sources indexed ({selectedSources.length} selected for AI grounding) · 16:9 Studio Canvas
+              {sources.length} sources indexed ({selectedSources.length} checked)
+              {oneNoteBundle.totalPages > 0
+                ? ` · ${oneNoteBundle.totalPages} OneNote ${oneNoteBundle.totalPages === 1 ? 'page' : 'pages'} ${
+                    includeOneNoteNotes ? 'linked' : 'unlinked'
+                  }`
+                : ''}
+              {unhingedMode ? ' · Unrestricted open knowledge active' : ' · 16:9 Studio Canvas'}
             </p>
           </div>
         </div>
@@ -1061,6 +1268,91 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
                 </div>
               )}
 
+              {/* Live OneNote Canvas Notes Grounding Card */}
+              <div
+                onClick={() => setIncludeOneNoteNotes((prev) => !prev)}
+                className={`p-3 rounded-xl border transition-all cursor-pointer liquid-glass-tile ${
+                  includeOneNoteNotes && oneNoteBundle.totalPages > 0
+                    ? darkMode
+                      ? 'bg-slate-900/50 border-white/15'
+                      : 'bg-white/95 border-slate-300 shadow-sm'
+                    : darkMode
+                    ? 'bg-slate-950/25 border-white/5 opacity-75'
+                    : 'bg-slate-50/70 border-slate-200/80 opacity-80'
+                }`}
+                style={{
+                  borderColor:
+                    includeOneNoteNotes && oneNoteBundle.totalPages > 0
+                      ? `${activePalette.accent}60`
+                      : undefined,
+                }}
+                title="Include all pages from your OneNote Canvas window in NotebookLM AI grounding & studio generators"
+              >
+                <div className="flex items-start gap-2.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIncludeOneNoteNotes((prev) => !prev);
+                    }}
+                    className="mt-0.5 shrink-0 cursor-pointer"
+                    aria-label="Toggle OneNote Canvas notes grounding"
+                  >
+                    {includeOneNoteNotes ? (
+                      <CheckSquare
+                        className="w-4 h-4"
+                        style={{ color: activePalette.accent }}
+                      />
+                    ) : (
+                      <Square className="w-4 h-4 text-slate-400" />
+                    )}
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className={`text-xs font-bold flex items-center gap-1.5 truncate ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      >
+                        <NotebookPen
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: activePalette.accent }}
+                        />
+                        <span className="truncate">OneNote Canvas Notes</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenOneNoteNotes();
+                        }}
+                        className={`p-1 rounded transition shrink-0 cursor-pointer ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                        }`}
+                        title="Open OneNote Canvas window"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <p
+                      className={`text-[10px] mt-1 font-mono ${
+                        darkMode ? 'text-slate-400' : 'text-slate-600'
+                      }`}
+                    >
+                      {oneNoteBundle.totalPages > 0
+                        ? `${oneNoteBundle.totalPages} ${
+                            oneNoteBundle.totalPages === 1 ? 'page' : 'pages'
+                          } · ${oneNoteBundle.totalWords.toLocaleString()} words · ${
+                            includeOneNoteNotes ? 'Referenced live' : 'Excluded'
+                          }`
+                        : 'No notes yet · Write in OneNote to reference'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               {sources.map((source, index) => {
                 const expiry = formatSourceExpiryBadge(source);
                 return (
@@ -1295,16 +1587,43 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
             }`}
           >
             <div className="flex items-center gap-2">
-              <Brain className="w-4 h-4" style={{ color: activePalette.primary }} />
+              <Brain className="w-4 h-4" style={{ color: unhingedMode ? '#f43f5e' : activePalette.primary }} />
               <h3
                 className={`text-sm font-bold ${
                   darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
-                Grounded Neural Chat
+                {unhingedMode ? 'Unhinged Neural Chat' : 'Grounded Neural Chat'}
               </h3>
             </div>
             <div className="flex items-center gap-2">
+              {/* Unhinged Mode Toggle (Removes source restrictions to talk outside sources & notes) */}
+              <button
+                type="button"
+                onClick={() => setUnhingedMode((prev) => !prev)}
+                aria-pressed={unhingedMode}
+                className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
+                  unhingedMode
+                    ? darkMode
+                      ? 'bg-rose-500/20 border-rose-500/60 text-rose-200 shadow-sm shadow-rose-500/20'
+                      : 'bg-rose-50 border-rose-400/80 text-rose-700 shadow-xs'
+                    : darkMode
+                    ? 'bg-slate-900/90 border-white/15 text-slate-300 hover:text-white hover:bg-slate-800'
+                    : 'bg-white/95 border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-white shadow-xs'
+                }`}
+                title={
+                  unhingedMode
+                    ? 'Unhinged Mode ON — Source restrictions removed; AI can freely discuss outside ideas & topics'
+                    : 'Toggle Unhinged Mode — Remove source restrictions so AI can talk freely outside your sources & notes'
+                }
+              >
+                <Flame
+                  className={`w-3.5 h-3.5 transition-colors ${
+                    unhingedMode ? 'text-rose-400 fill-rose-500/40' : 'opacity-70'
+                  }`}
+                />
+                <span>Unhinged</span>
+              </button>
               {/* On-the-Go Model Selector Dropdown */}
               <div className="relative z-40" ref={modelDropdownRef}>
                 <button
@@ -1408,125 +1727,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
             <div ref={chatContentRef} className="space-y-3">
               <AnimatePresence initial={false}>
                 {messages.map((m) => (
-                  <motion.div
+                  <NotebookChatMessageRow
                     key={m.id}
-                    data-msg-id={m.id}
-                    data-msg-role={m.role}
-                    initial={{ opacity: 0, y: 10, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
-                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                    className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
-                  >
-                    <div
-                      className={`max-w-[90%] p-4 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-sm ${
-                        m.role === 'user'
-                          ? 'text-white font-medium rounded-tr-none shadow-md'
-                          : darkMode
-                          ? 'bg-slate-900/40 border border-white/10 text-slate-100 rounded-tl-none'
-                          : 'bg-white/95 border border-slate-200/90 text-slate-900 rounded-tl-none shadow'
-                      }`}
-                      style={
-                        m.role === 'user'
-                          ? {
-                              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                              color: '#ffffff',
-                            }
-                          : {}
-                      }
-                    >
-                      {/* Attachments preview if present in message (clickable to open in iframe viewer) */}
-                      {m.attachments && m.attachments.length > 0 && (
-                        <div className="flex flex-wrap gap-2 mb-2.5">
-                          {m.attachments.map((att) => (
-                            <div
-                              key={att.id}
-                              onClick={() => setViewingAttachment(att)}
-                              className="flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border backdrop-blur-md bg-white/20 border-white/30 text-white cursor-pointer hover:scale-[1.02] hover:bg-white/25 transition"
-                              title="Click to view file in iframe viewer"
-                            >
-                              {att.isImage && att.dataUrl ? (
-                                <img
-                                  src={att.dataUrl}
-                                  alt={att.name}
-                                  className="w-10 h-10 rounded-lg object-cover border border-white/30"
-                                />
-                              ) : (
-                                <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-white/10 shrink-0">
-                                  {att.name.endsWith('.pdf') ? (
-                                    <FileText className="w-4 h-4 text-rose-200" />
-                                  ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
-                                    <FileCode className="w-4 h-4 text-cyan-200" />
-                                  ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
-                                    <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
-                                  ) : (
-                                    <File className="w-4 h-4 text-amber-200" />
-                                  )}
-                                </div>
-                              )}
-                              <div className="text-left overflow-hidden max-w-[170px]">
-                                <p className="text-[11px] font-semibold truncate leading-tight text-white">
-                                  {att.name}
-                                </p>
-                                <p className="text-[9px] text-white/80 font-mono">
-                                  {att.sizeFormatted} · Click to View
-                                </p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <MarkdownRenderer
-                        content={m.content}
-                        darkMode={darkMode}
-                        isUser={m.role === 'user'}
-                      />
-
-                      <div
-                        className={`flex items-center justify-between text-[10px] mt-2 pt-1.5 border-t font-mono ${
-                          m.role === 'user'
-                            ? 'border-white/25 text-white/85'
-                            : darkMode
-                            ? 'border-white/10 text-slate-400'
-                            : 'border-slate-200 text-slate-500'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span>{m.timestamp}</span>
-                          {m.model && (
-                            <span
-                              className="font-semibold"
-                              style={{ color: m.role === 'user' ? '#ffffff' : activePalette.primary }}
-                            >
-                              {m.model}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(m.content);
-                            }}
-                            className="opacity-70 hover:opacity-100 transition p-1 rounded hover:bg-white/10"
-                            title="Copy text"
-                          >
-                            <Copy className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteChatMessage(m.id)}
-                            className="opacity-70 hover:opacity-100 transition p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400"
-                            title="Delete message"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </motion.div>
+                    message={m}
+                    darkMode={darkMode}
+                    activePalette={activePalette}
+                    onViewAttachment={setViewingAttachment}
+                    onDeleteMessage={handleDeleteChatMessage}
+                  />
                 ))}
               </AnimatePresence>
 
@@ -1540,9 +1748,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
                 >
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>
-                    {enableThinking
-                      ? 'Gemini 4 Argon running High Thinking deliberation across sources...'
-                      : 'Synthesizing response from checked sources...'}
+                    {unhingedMode
+                      ? 'Unhinged Mode active — thinking freely across open knowledge & workspace context...'
+                      : enableThinking
+                      ? 'Gemini 4 Argon running High Thinking deliberation across sources & notes...'
+                      : 'Synthesizing response from active sources & OneNote notes...'}
                   </span>
                 </div>
               )}
@@ -1693,11 +1903,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
                     }
                   }}
                   placeholder={
-                    attachments.length > 0
+                    unhingedMode
+                      ? 'Unhinged Mode — ask literally anything (sources & OneNote notes optional)...'
+                      : attachments.length > 0
                       ? `Ask about ${attachments.length} attached document${attachments.length > 1 ? 's' : ''} or type math...`
-                      : selectedSources.length > 0
-                      ? `Ask about your ${selectedSources.length} selected sources or upload documents with +...`
-                      : 'Select sources or click + to upload images & documents...'
+                      : effectiveGroundingSources.length > 0
+                      ? `Ask about your ${selectedSources.length} sources${
+                          activeOneNoteSources.length > 0 ? ` & ${activeOneNoteSources.length} OneNote pages` : ''
+                        } or upload with +...`
+                      : 'Select sources, enable OneNote notes, toggle Unhinged, or click + to upload...'
                   }
                   className={`w-full pl-4 pr-12 py-3.5 rounded-xl border text-xs sm:text-sm shadow-inner transition focus:outline-none focus:ring-2 ${
                     darkMode
@@ -2882,7 +3096,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = ({
         )}
     </div>
   );
-};
+});
 
 // Grounded Academic RAG Generator based strictly on active user sources & attached files
 function generateGroundedNotebookLMResponse(

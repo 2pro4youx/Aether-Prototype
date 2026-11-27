@@ -31,7 +31,7 @@ interface WorkspaceSelectorBarProps {
   darkMode: boolean;
 }
 
-export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = ({
+export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.memo(({
   isOpen,
   onClose,
   workspaces,
@@ -839,4 +839,4 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = ({
       )}
     </AnimatePresence>
   );
-};
+});

@@ -45,7 +45,7 @@ interface LibraryViewProps {
 
 type FolderSortMode = 'name-asc' | 'name-desc' | 'count-desc' | 'recent';
 
-export const LibraryView: React.FC<LibraryViewProps> = ({
+export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   items,
   folders,
   workspaces = [],
@@ -953,4 +953,4 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       )}
     </div>
   );
-};
+});

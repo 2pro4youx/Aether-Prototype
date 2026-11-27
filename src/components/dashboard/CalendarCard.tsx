@@ -75,7 +75,7 @@ function toDateKey(d: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export const CalendarCard: React.FC<CalendarCardProps> = ({
+export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
   localEvents,
   onChangeLocalEvents,
   tasks = [],
@@ -1063,4 +1063,4 @@ export const CalendarCard: React.FC<CalendarCardProps> = ({
       </div>
     </div>
   );
-};
+});

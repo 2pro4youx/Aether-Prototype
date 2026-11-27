@@ -18,7 +18,7 @@ interface HeaderProps {
   onToggleMobileSettings?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = React.memo(({
   activeTab,
   onSelectTab,
   onOpenCreate,
@@ -556,4 +556,4 @@ export const Header: React.FC<HeaderProps> = ({
     </motion.header>
     </>
   );
-};
+});

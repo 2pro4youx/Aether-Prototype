@@ -87,7 +87,7 @@ const SUGGESTED_PROMPTS = [
   },
 ];
 
-export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = ({
+export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   isOpen,
   onCloseBack,
   activePalette,
@@ -2158,7 +2158,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = ({
         )}
     </div>
   );
-};
+});
 
 // General Gemini Assistant Synthesis for offline or fallback operation
 function generateGeneralAssistantResponse(

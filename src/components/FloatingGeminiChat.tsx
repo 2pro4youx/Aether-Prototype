@@ -38,7 +38,7 @@ interface FloatingGeminiChatProps {
 
 type Message = FloatingChatMessage;
 
-export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = ({
+export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(({
   selectedModel,
   onChangeModel,
   enableThinking,
@@ -606,4 +606,4 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = ({
 
   if (typeof document === 'undefined') return widget;
   return createPortal(widget, document.body);
-};
+});

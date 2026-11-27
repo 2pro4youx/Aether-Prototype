@@ -9,7 +9,7 @@ interface SmoothCursorProps {
   darkMode?: boolean;
 }
 
-export const SmoothCursor: React.FC<SmoothCursorProps> = ({
+export const SmoothCursor: React.FC<SmoothCursorProps> = React.memo(({
   cursorStyle,
 }) => {
   const norm = normalizeCursorStyle(cursorStyle);
@@ -156,4 +156,4 @@ export const SmoothCursor: React.FC<SmoothCursorProps> = ({
       </svg>
     </div>
   );
-};
+});

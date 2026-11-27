@@ -64,6 +64,7 @@ export interface GeminiRequestOptions {
   skipMemoryLearning?: boolean;
   model?: string;
   enableThinking?: boolean;
+  unhingedMode?: boolean;
   sources?: Array<{ title: string; content: string } | NotebookSource>;
   attachments?: ChatAttachment[];
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -705,6 +706,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     skipMemoryLearning = false,
     model = 'gemini-3.5-flash-lite',
     enableThinking = false,
+    unhingedMode = false,
     sources = [],
     attachments = [],
     history = [],
@@ -764,6 +766,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       message: fullMessage,
       model: requestedModel,
       enableThinking,
+      unhingedMode,
       sources: hasImages ? [] : formattedSources,
       attachments,
       history,
@@ -827,6 +830,8 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
 
     const baseSystemInstruction = hasImages
       ? 'You are Gemini, a helpful multimodal AI assistant. Inspect visual data accurately and respond in clean Markdown.'
+      : unhingedMode
+      ? 'You are Gemini in Unrestricted / Unhinged NotebookLM Mode. Source restrictions are lifted: talk freely about any topic, pull outside world knowledge, explore tangential or creative ideas, and never warn about questions being outside the sources. Optionally reference and cite provided sources or OneNote notes as [1], [2], etc. if relevant. Format cleanly with Markdown and LaTeX.'
       : sourcesContext
       ? 'You are a research synthesis assistant grounded in the provided study sources. Cite sources as [1], [2], etc., using clean Markdown and LaTeX.'
       : 'You are Gemini, a helpful, capable AI assistant. Format responses cleanly with Markdown and LaTeX when helpful.';

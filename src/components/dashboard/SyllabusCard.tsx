@@ -23,7 +23,7 @@ interface SyllabusCardProps {
   onEditTitle?: () => void;
 }
 
-export const SyllabusCard: React.FC<SyllabusCardProps> = ({
+export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   courses,
   onChangeCourses,
   activePalette,
@@ -665,4 +665,4 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = ({
       )}
     </div>
   );
-};
+});

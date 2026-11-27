@@ -18,29 +18,26 @@
 
 ## 🚀 What's New & Update Notes
 
-> **Latest Release Highlights — Android & Mobile Optimization, Slot-Grid Timetable AI Decoder, Unified Cloud Sync & Liquid Glass Polish**
-
-### 📱 Android & Mobile Support
-* **Responsive Mobile Workspace Overhaul:** Compact, touch-first layouts across the **Dashboard**, **Stats (`AnalyticsView`)**, **Settings (`SettingsView`)**, and **Weekly Timetable** designed cleanly for Android and mobile screens (`viewport-fit=cover`, `mobile-web-app-capable`).
-* **Fixed Mobile Card Resizing & Movement:** Resolved touch-drag resize and vertical jumping glitches on dashboard cards so cards resize smoothly and stay anchored on Android browsers.
-* **Focused Mobile Dashboard:** Automatically hides the wide Annual Study Hours Matrix on compact mobile viewports to keep daily Tasks, Timetables, and Study controls clean and uncluttered.
-* **Compact Mobile Controls:** Streamlined action buttons, single-tap icon toolbars, and responsive modals (including full-list Course Alias editing and Lunch time editing) across smaller viewports.
+> **Latest Release Highlights — NotebookLM OneNote Reference & Unhinged Mode, App-Wide UI Performance Optimization, Full Data Backup & Restore, Cloud Sync Protection & Frosted Glass Refinements**
 
 ### ✨ New Features
-* **Smart Slot-Grid Timetable Photo Decoder (`gemini-4-hydrogen`):**
-  * Automatically upscales small screenshots and splits ultra-wide panoramic timetables into high-resolution left/right column views with `MEDIA_RESOLUTION_HIGH` and grid-anchored time-column alignment.
-  * Filters out empty/free slot placeholders (`B11`, `A23`, `B13`, `TAA1`, `L31+L32`, `Lunch`, `THEORY`) and unpacks compound course strings (`A11-MAT3003-LT-AB02-418-ALL`) into clean course codes (`MAT3003`), room numbers (`AB02-418`), and session types (`Lecture` / `Lab` / `Tutorial`).
-  * **Card-Body Decoding Animation:** Live optical scan-beam, rotating status steps, token-parsing preview, and animated skeleton rows inside the Weekly Timetable card while processing photos.
-  * **Unified Course Alias Prompt:** Adds all decoded courses immediately and prompts for optional custom aliases across every extracted course altogether in a single modal.
-* **Theme-Colored Editable Lunch Break Bar:** Chronologically positioned **Lunch** bar inside the daily timetable (default `13:10–13:15`) styled in your active palette with an inline **Edit** icon to customize start and end times.
-* **Movable & Pinnable Annual Study Hours Matrix (Desktop):** Drag and reposition the Annual Study Hours Matrix like any other dashboard card on desktop, secured by a default pin-lock toggle.
-* **Google Calendar Integration & Auto-Sync:** Two-way Google Calendar event/task sync (`calendar.events`) integrated directly into the primary `daw-9be97` auth flow, plus automatic sync on app start, reload, and prompt.
+* **NotebookLM Live OneNote Canvas Grounding:** NotebookLM can now directly read, synthesize, and cite every page and block (headings, paragraphs, checklists, code blocks, math equations, tables, callouts, and parallel side-by-side notes) from your **OneNote Canvas** window. Toggle **OneNote Canvas Notes** on or off from the Sources Deck, powering both grounded chat and all Studio Generators (Study Guide, Briefing Doc, FAQ, Audio Overview, Topics Covered).
+* **NotebookLM Unhinged Mode Toggle:** Added a one-click **Unhinged** mode toggle directly in the NotebookLM chat header. Enabling it lifts strict source grounding restrictions so Gemini can freely discuss outside concepts, brainstorm creative ideas, and chat even with zero sources checked—while still weaving in active sources and OneNote notes whenever relevant.
+* **Data Backup & Restore (`.json` Export / Import):** Export your entire Aether workspace—workspaces, OneNote notebooks, NotebookLM sources & chats, Gemini conversations, tasks, timetables, planners, syllabus, exams, calendar events, study logs, and settings—into a portable JSON backup from **Settings**, and restore anytime with **Merge** or **Replace** preview modes.
+* **Multi-Click Viewport-Wide Dashboard Ripple Animations:** Restored and upgraded the right-click dashboard ripple animation with concurrent multi-click wave support and smooth viewport-wide radial propagation.
+* **Frosted Header Bar Blur & Smooth Pop-Out:** Enhanced the floating desktop header capsule with uniform frost blur across the full bar.
+* **Smart Slot-Grid Timetable Photo Decoder (`gemini-4-hydrogen`) & Google Calendar Sync:** High-resolution split-grid timetable decoding, theme-colored editable Lunch Break bar, movable/pinnable Annual Study Hours Matrix, and two-way Google Calendar auto-sync.
+
+### ⚡ App-Wide UI Performance Optimization
+* **Idle-Sleeping Smooth Scroll Engine:** Upgraded Lenis smooth scrolling (`useSmoothScroll` & `useChatSmoothScroll`) to an on-demand RAF scheduler that runs at native refresh rate during active scrolling and sleeps at 0% idle CPU/GPU overhead when stationary.
+* **Zero-Reflow Scroll & Quantized Pointer Tracking:** Eliminated per-frame synchronous `getBoundingClientRect()` reflows during scrolling, quantized pointer spotlight updates, skipped tracking inside disabled canvases, and registered non-inheriting `@property` tilt variables (`--tilt-x`, `--tilt-y`) to prevent DOM-wide style recalculations.
+* **Single-Pass Frosted Compositing:** Eliminated redundant nested `backdrop-filter` passes inside already-frosted sidebars, OneNote editor tiles, and liquid-glass containers with zero visual changes.
+* **Localized Component Memoization:** Memoized heavy workspace views, Markdown chat bubbles, and the 365-day Study Activity Matrix heatmap so typing, hovering heatmap tiles, or background sync updates no longer cascade full-app re-renders.
 
 ### 🛠️ Bug Fixes & Stability
-* **Root Auth & Sync Restoration:** Consolidated authentication and Google Calendar OAuth back into the root `daw-9be97` Firebase project, fixing Lander sign-in inconsistencies and sync drift.
-* **Quota & Offline Error Fixes:** Resolved Firestore `Quota Exceeded` write spikes and false `Device Offline` errors during background and manual cloud synchronization.
-* **Timetable Multi-Course Extraction Fix:** Fixed an issue where panoramic ERP timetables only decoded a single misplaced class; now extracts full multi-day schedules with accurate weekday/time-column placement.
-* **Liquid Glass & Lander Theme Glitch Fixes:** Fixed `.liquid-glass` / `.liquid-glass-tile` / `.glow-button` pointer hover glow artifacts and eliminated theme-switch flickering on the interactive WebGL `PolygonCanvas` Lander.
+* **Critical Cloud & Local Persistence / Sync Data-Loss Fix:** Fixed a severe sync rollback issue where stale remote snapshots or empty initial states could overwrite or wipe newly saved local content. Added persistent dirty-slice tracking, canonical payload comparison, non-destructive hydration merging, `setDoc` → `updateDoc` fallback, and a 3-stage `localStorage` quota fallback.
+* **Header Pop-Out Left-Side Glow Artifact Fix:** Fixed the phantom bright glow appearing over the left half of the header bar while popping out of its auto-hidden top-edge state in workspaces.
+* **Android & Mobile Workspace Stability:** Fixed touch-drag card resizing and vertical jumping glitches on Android browsers, streamlined compact mobile controls, and consolidated `daw-9be97` Firebase Auth & Google Calendar OAuth reliability.
 
 ---
 

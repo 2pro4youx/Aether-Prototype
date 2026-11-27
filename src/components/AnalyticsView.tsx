@@ -143,7 +143,7 @@ function formatDuration(totalSeconds: number): string {
   return `${remSecs}s`;
 }
 
-export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   workspaces,
   folders,
   activeWorkspaceId,
@@ -1129,4 +1129,4 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       </div>
     </div>
   );
-};
+});

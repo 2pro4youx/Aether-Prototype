@@ -88,6 +88,18 @@ body {
   inherits: false;
 }
 
+@property --tilt-x {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@property --tilt-y {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
 @keyframes rotateShine {
   to {
     --shine-angle: 360deg;
@@ -159,9 +171,11 @@ body {
 }
 
 /* Avoid expensive double-pass nested backdrop-filter inside already-frosted .liquid-glass containers */
-.liquid-glass .liquid-glass-tile {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.liquid-glass .liquid-glass-tile,
+.onenote-editor-canvas .liquid-glass-tile,
+.liquid-glass-frost-sidebar .gemini-conv-tile {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* Elements that must not tilt in 3D */
@@ -1895,16 +1909,19 @@ html:not(.lenis) {
 }
 
 .gemini-workspace-bubble::before {
-  will-change: transform, opacity;
   transform: translateZ(0);
   pointer-events: none;
 }
 
 .gemini-workspace-bubble::after {
   inset: 0 !important;
-  will-change: transform, opacity;
   transform: translateZ(0);
   pointer-events: none;
+}
+
+.gemini-workspace-bubble:hover::before,
+.gemini-workspace-bubble:hover::after {
+  will-change: opacity;
 }
 
 .dark .gemini-workspace-bubble {
@@ -2073,7 +2090,7 @@ html:not(.lenis) {
   box-shadow: 
     0 0 16px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) 25%, transparent),
     inset 0 0 12px color-mix(in srgb, var(--palette-primary, #f59e0b) 8%, transparent) !important;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
 .gemini-prompt-dock:focus-within {

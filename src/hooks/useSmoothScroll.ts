@@ -3,6 +3,7 @@ import Lenis from 'lenis';
 import 'lenis/dist/lenis.css';
 
 let activeLenisInstance: Lenis | null = null;
+let wakeActiveLenis: (() => void) | null = null;
 
 /**
  * Returns the currently active Lenis smooth scroll instance, if enabled.
@@ -19,10 +20,98 @@ export function resizeLenis(): void {
 }
 
 /**
+ * Attaches an idle-sleeping, on-demand requestAnimationFrame scheduler to a Lenis instance.
+ * Runs at native display refresh rate (60–120Hz) while scrolling or decelerating, then
+ * automatically sleeps with 0% idle CPU/GPU wakeups once momentum settles.
+ */
+function attachOnDemandLenisRaf(
+  lenis: Lenis,
+  target: Window | HTMLElement
+): { wake: () => void; cleanup: () => void } {
+  let rafId: number | null = null;
+  let lastWakeTime = 0;
+  let destroyed = false;
+
+  const tick = (time: number) => {
+    if (destroyed) {
+      rafId = null;
+      return;
+    }
+
+    lenis.raf(time);
+
+    const stillMoving =
+      Boolean(lenis.isScrolling) ||
+      Math.abs(lenis.velocity || 0) > 0.008 ||
+      Math.abs((lenis.targetScroll ?? 0) - (lenis.animatedScroll ?? 0)) > 0.25;
+
+    if (stillMoving || performance.now() - lastWakeTime < 240) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = null;
+    }
+  };
+
+  const wake = () => {
+    if (destroyed) return;
+    lastWakeTime = performance.now();
+    if (rafId === null) {
+      rafId = requestAnimationFrame(tick);
+    }
+  };
+
+  // Wrap lenis.scrollTo so programmatic scrolls always wake the RAF loop immediately
+  const originalScrollTo = lenis.scrollTo.bind(lenis);
+  (lenis as any).scrollTo = (...args: Parameters<Lenis['scrollTo']>) => {
+    wake();
+    return originalScrollTo(...args);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (
+      e.key === 'ArrowDown' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'PageDown' ||
+      e.key === 'PageUp' ||
+      e.key === 'Home' ||
+      e.key === 'End' ||
+      e.key === ' '
+    ) {
+      wake();
+    }
+  };
+
+  target.addEventListener('wheel', wake, { passive: true });
+  target.addEventListener('touchstart', wake, { passive: true });
+  target.addEventListener('touchmove', wake, { passive: true });
+  target.addEventListener('scroll', wake, { passive: true });
+  if (target === window) {
+    window.addEventListener('keydown', onKeyDown, { passive: true });
+  }
+
+  return {
+    wake,
+    cleanup: () => {
+      destroyed = true;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      target.removeEventListener('wheel', wake);
+      target.removeEventListener('touchstart', wake);
+      target.removeEventListener('touchmove', wake);
+      target.removeEventListener('scroll', wake);
+      if (target === window) {
+        window.removeEventListener('keydown', onKeyDown);
+      }
+    },
+  };
+}
+
+/**
  * useSmoothScroll
- * Implements Studio Freight / Darkroom Engineering Lenis for ultra-smooth momentum scrolling.
- * Provides the smoothest physics inertia, frictionless easing, and vsync locked frame rate.
- * Enabled by default, fully toggleable via user settings.
+ * Implements Studio Freight / Darkroom Engineering Lenis for ultra-smooth momentum scrolling
+ * with zero-idle-cost on-demand RAF scheduling.
  */
 export function useSmoothScroll(enabled: boolean = true) {
   const lenisRef = useRef<Lenis | null>(null);
@@ -35,20 +124,20 @@ export function useSmoothScroll(enabled: boolean = true) {
         lenisRef.current = null;
       }
       activeLenisInstance = null;
+      wakeActiveLenis = null;
       document.documentElement.classList.remove('lenis', 'lenis-smooth', 'smooth-scroll');
       return;
     }
 
-    // Initialize ultra-smooth Lenis instance with pure frame-rate independent physics.
-    // Omission of duration/easing enables pure damp(lerp) physics, eliminating animation-clock
-    // restarts on successive wheel ticks for completely stutter-free, liquid glide.
+    // Initialize ultra-smooth Lenis instance with pure frame-rate independent physics
+    // driven by an idle-sleeping on-demand RAF loop (identical momentum feel, 0% idle overhead).
     const lenis = new Lenis({
-      autoRaf: true,
+      autoRaf: false,
       smoothWheel: true,
       syncTouch: false,
       wheelMultiplier: 0.95,
       touchMultiplier: 1.0,
-      lerp: 0.085, // Gold standard buttery-smooth momentum inertia
+      lerp: 0.085,
       naiveDimensions: true,
       orientation: 'vertical',
       gestureOrientation: 'vertical',
@@ -70,20 +159,32 @@ export function useSmoothScroll(enabled: boolean = true) {
     lenisRef.current = lenis;
     activeLenisInstance = lenis;
 
+    const rafController = attachOnDemandLenisRaf(lenis, window);
+    wakeActiveLenis = rafController.wake;
+
     document.documentElement.classList.add('lenis', 'lenis-smooth', 'smooth-scroll');
 
     // Force dimension calculation once mounted
     lenis.resize();
 
-    // Re-calculate dimensions when window size or view switches
-    const handleResize = () => lenis.resize();
-    window.addEventListener('resize', handleResize);
+    // Debounced resize handler prevents layout thrashing during window drags
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleResize = () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        lenis.resize();
+      }, 120);
+    };
+    window.addEventListener('resize', handleResize, { passive: true });
 
     return () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
       window.removeEventListener('resize', handleResize);
+      rafController.cleanup();
       lenis.destroy();
       lenisRef.current = null;
       activeLenisInstance = null;
+      wakeActiveLenis = null;
       document.documentElement.classList.remove('lenis', 'lenis-smooth', 'smooth-scroll');
     };
   }, [enabled]);
@@ -93,9 +194,8 @@ export function useSmoothScroll(enabled: boolean = true) {
 
 /**
  * useChatSmoothScroll
- * Implements Lenis smooth momentum scrolling for chat message containers.
- * Synchronizes with user's smooth scroll setting, supports auto-resizing on new
- * messages/tokens, and provides smooth momentum glide down.
+ * Implements Lenis smooth momentum scrolling for chat message containers
+ * with idle-sleeping on-demand RAF scheduling.
  */
 export function useChatSmoothScroll<
   TWrapper extends HTMLElement = HTMLDivElement,
@@ -108,6 +208,7 @@ export function useChatSmoothScroll<
   const wrapperRef = useRef<TWrapper | null>(null);
   const contentRef = useRef<TContent | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!enabled || !wrapperRef.current) {
@@ -115,6 +216,7 @@ export function useChatSmoothScroll<
         lenisRef.current.destroy();
         lenisRef.current = null;
       }
+      wakeRef.current = null;
       return;
     }
 
@@ -124,12 +226,12 @@ export function useChatSmoothScroll<
     const lenis = new Lenis({
       wrapper,
       content,
-      autoRaf: true,
+      autoRaf: false,
       smoothWheel: true,
       syncTouch: false,
       wheelMultiplier: 0.95,
       touchMultiplier: 1.0,
-      lerp: 0.085, // Identical gold-standard physics to the rest of the application
+      lerp: 0.085,
       infinite: false,
       autoResize: true,
       prevent: (node: HTMLElement) => {
@@ -143,11 +245,15 @@ export function useChatSmoothScroll<
     });
 
     lenisRef.current = lenis;
+    const rafController = attachOnDemandLenisRaf(lenis, wrapper);
+    wakeRef.current = rafController.wake;
     lenis.resize();
 
     return () => {
+      rafController.cleanup();
       lenis.destroy();
       lenisRef.current = null;
+      wakeRef.current = null;
     };
   }, [enabled]);
 
@@ -161,6 +267,7 @@ export function useChatSmoothScroll<
   const scrollToBottom = useCallback((immediate: boolean = false) => {
     if (lenisRef.current) {
       lenisRef.current.resize();
+      wakeRef.current?.();
       lenisRef.current.scrollTo(lenisRef.current.limit, { immediate });
     } else if (wrapperRef.current) {
       wrapperRef.current.scrollTo({
@@ -187,6 +294,7 @@ export function useChatSmoothScroll<
 
       if (lenisRef.current) {
         lenisRef.current.resize();
+        wakeRef.current?.();
         lenisRef.current.scrollTo(targetTop, { immediate });
       } else {
         wrapper.scrollTo({
@@ -198,7 +306,8 @@ export function useChatSmoothScroll<
     []
   );
 
+  // Silence unused helper warning while preserving module API
+  void wakeActiveLenis;
+
   return { wrapperRef, contentRef, lenisRef, scrollToBottom, scrollToElementTop };
 }
-
-

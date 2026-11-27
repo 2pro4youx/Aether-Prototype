@@ -79,7 +79,7 @@ function formatTimeRemaining(dueAt: string, nowMs: number, completed: boolean): 
   };
 }
 
-export const TasksCard: React.FC<TasksCardProps> = ({
+export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   tasks,
   onToggleTask,
   onAddTask,
@@ -711,4 +711,4 @@ export const TasksCard: React.FC<TasksCardProps> = ({
       </DashboardModal>
     </div>
   );
-};
+});

@@ -48,7 +48,7 @@ function getDaysUntilExam(dateStr: string): string | null {
   return `${Math.abs(diffDays)}d ago`;
 }
 
-export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = ({
+export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
   exams,
   onChangeExams,
   activePalette,
@@ -612,4 +612,4 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = ({
       </div>
     </div>
   );
-};
+});

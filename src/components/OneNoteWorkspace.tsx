@@ -3796,7 +3796,7 @@ interface OneNoteWorkspaceProps {
   standalone?: boolean;
 }
 
-export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = ({
+export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   notebooks,
   isOpen,
   onCloseBack,
@@ -3919,24 +3919,54 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = ({
     }
   }, [isOpen]);
 
-  // Real-time cursor spotlight & shine tracking for OneNote tiles (Page & Section/Insert buttons)
+  // Real-time cursor spotlight & shine tracking for OneNote tiles (rAF-throttled + cached rect)
   useEffect(() => {
     if (!isOpen) return;
 
-    const handlePointerMove = (e: PointerEvent) => {
-      const tile = (e.target as HTMLElement | null)?.closest?.(
+    let rafId: number | null = null;
+    let lastEvent: { clientX: number; clientY: number; target: EventTarget | null } | null = null;
+    let cachedTile: HTMLElement | null = null;
+    let cachedRect: DOMRect | null = null;
+    let lastX = -9999;
+    let lastY = -9999;
+
+    const flush = () => {
+      rafId = null;
+      const ev = lastEvent;
+      if (!ev) return;
+      const tile = (ev.target as HTMLElement | null)?.closest?.(
         '.onenote-page-tile, .onenote-section-tile'
       ) as HTMLElement | null;
-      if (tile) {
-        const rect = tile.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        tile.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-        tile.style.setProperty('--pointer-y', `${Math.round(y)}px`);
+      if (!tile) {
+        cachedTile = null;
+        cachedRect = null;
+        return;
+      }
+      if (!cachedRect || cachedTile !== tile) {
+        cachedTile = tile;
+        cachedRect = tile.getBoundingClientRect();
+        lastX = -9999;
+        lastY = -9999;
+      }
+      const x = Math.round(ev.clientX - cachedRect.left);
+      const y = Math.round(ev.clientY - cachedRect.top);
+      if (Math.abs(x - lastX) < 2 && Math.abs(y - lastY) < 2) return;
+      lastX = x;
+      lastY = y;
+      tile.style.setProperty('--pointer-x', `${x}px`);
+      tile.style.setProperty('--pointer-y', `${y}px`);
+      if (cachedRect.width > 0) {
         tile.style.setProperty(
           '--pointer-ratio',
-          `${Math.max(0, Math.min(1, x / rect.width))}`
+          `${Math.round(Math.max(0, Math.min(1, x / cachedRect.width)) * 100) / 100}`
         );
+      }
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      lastEvent = { clientX: e.clientX, clientY: e.clientY, target: e.target };
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flush);
       }
     };
 
@@ -3946,16 +3976,29 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = ({
         '.onenote-page-tile, .onenote-section-tile'
       ) as HTMLElement | null;
       if (btn && (!e.relatedTarget || !btn.contains(e.relatedTarget as Node))) {
+        if (cachedTile === btn) {
+          cachedTile = null;
+          cachedRect = null;
+        }
         btn.style.setProperty('--pointer-x', '-999px');
         btn.style.setProperty('--pointer-y', '-999px');
       }
     };
 
+    const invalidateRect = () => {
+      cachedRect = null;
+    };
+
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerout', handlePointerOut, { passive: true });
+    window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
+    window.addEventListener('resize', invalidateRect, { passive: true });
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerout', handlePointerOut);
+      window.removeEventListener('scroll', invalidateRect, true);
+      window.removeEventListener('resize', invalidateRect);
     };
   }, [isOpen]);
 
@@ -6003,4 +6046,4 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = ({
       )}
     </div>
   );
-};
+});

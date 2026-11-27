@@ -112,7 +112,7 @@ interface SyncableCandidate {
   metaLabel: string;
 }
 
-export const TimetableCard: React.FC<TimetableCardProps> = ({
+export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   slots,
   onChangeSlots,
   calendarEvents = [],
@@ -1928,4 +1928,4 @@ export const TimetableCard: React.FC<TimetableCardProps> = ({
       </div>
     </div>
   );
-};
+});

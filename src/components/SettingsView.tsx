@@ -616,7 +616,7 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
   );
 });
 
-export const SettingsView: React.FC<SettingsViewProps> = ({
+export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   darkMode,
   onToggleDarkMode,
   activePaletteId,
@@ -3011,4 +3011,4 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
     </div>
   );
-};
+});

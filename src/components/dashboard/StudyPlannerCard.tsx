@@ -24,7 +24,7 @@ interface StudyPlannerCardProps {
   onEditTitle?: () => void;
 }
 
-export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = ({
+export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
   planners,
   onAddPlanner,
   onUpdateProgress,
@@ -435,4 +435,4 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = ({
       </div>
     </div>
   );
-};
+});

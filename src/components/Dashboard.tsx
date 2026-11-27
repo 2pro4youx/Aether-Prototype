@@ -364,7 +364,134 @@ function computeCornerPackedLayout(
 
 let lastKnownDashboardGridWidth = 0;
 
-export const Dashboard: React.FC<DashboardProps> = ({
+interface StudyMatrixHeatmapProps {
+  studyDays: StudyDay[];
+  darkMode: boolean;
+  activePalette: ColorPalette;
+  isPinned: boolean;
+}
+
+const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
+  ({ studyDays, darkMode, activePalette, isPinned }) => {
+    const [hoveredDay, setHoveredDay] = useState<StudyDay | null>(null);
+
+    return (
+      <div className="overflow-x-auto pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center">
+        <div className="min-w-[640px] md:min-w-[760px]">
+          <div className="grid grid-flow-col grid-rows-7 gap-0.5 md:gap-1">
+            {studyDays.map((day) => {
+              let cellStyle: React.CSSProperties = {
+                backgroundColor: darkMode
+                  ? 'rgba(255, 255, 255, 0.05)'
+                  : 'rgba(0, 0, 0, 0.06)',
+                borderColor: darkMode
+                  ? 'rgba(255, 255, 255, 0.05)'
+                  : 'rgba(0, 0, 0, 0.08)',
+              };
+
+              if (day.count === 1) {
+                cellStyle = {
+                  backgroundColor: `${activePalette.primary}35`,
+                  borderColor: `${activePalette.primary}50`,
+                };
+              } else if (day.count === 2) {
+                cellStyle = {
+                  backgroundColor: `${activePalette.primary}70`,
+                  borderColor: `${activePalette.primary}90`,
+                };
+              } else if (day.count === 3) {
+                cellStyle = {
+                  backgroundColor: activePalette.primary,
+                  borderColor: activePalette.primary,
+                  boxShadow: `0 0 8px ${activePalette.primary}40`,
+                };
+              } else if (day.count === 4) {
+                cellStyle = {
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  borderColor: activePalette.accent,
+                  boxShadow: `0 0 10px ${activePalette.accent}60`,
+                };
+              }
+
+              return (
+                <div
+                  key={day.date}
+                  onMouseEnter={() => setHoveredDay(day)}
+                  onMouseLeave={() => setHoveredDay(null)}
+                  className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 rounded-[2px] md:rounded-[3px] border transition-transform duration-150 hover:scale-125 cursor-pointer"
+                  style={cellStyle}
+                  title={`${day.date}: ${day.hours} study hours`}
+                />
+              );
+            })}
+          </div>
+
+          <div
+            className={`flex items-center justify-between pt-2 md:pt-2.5 text-[10px] md:text-xs ${
+              darkMode ? 'text-slate-400' : 'text-slate-500'
+            }`}
+          >
+            <div className="min-h-[16px] md:min-h-[20px] font-mono">
+              {hoveredDay ? (
+                <span
+                  style={{ color: activePalette.primary }}
+                  className="font-medium tabular-nums"
+                >
+                  {hoveredDay.date} — {hoveredDay.hours} hours logged (
+                  {hoveredDay.hours > 0 ? 'Active Session' : 'No Activity'})
+                </span>
+              ) : (
+                <>
+                  <span className="hidden md:inline">
+                    {isPinned
+                      ? 'Hover over any tile to inspect daily study hours · Unpin to move or resize'
+                      : 'Card unlocked — drag to reposition or resize from corners'}
+                  </span>
+                  <span className="md:hidden">
+                    Swipe horizontally · Tap tile for hours
+                  </span>
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 md:gap-2">
+              <span>Less</span>
+              <span
+                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
+                style={{
+                  backgroundColor: darkMode
+                    ? 'rgba(255, 255, 255, 0.05)'
+                    : 'rgba(0, 0, 0, 0.06)',
+                }}
+              />
+              <span
+                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
+                style={{ backgroundColor: `${activePalette.primary}40` }}
+              />
+              <span
+                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
+                style={{ backgroundColor: `${activePalette.primary}80` }}
+              />
+              <span
+                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
+                style={{ backgroundColor: activePalette.primary }}
+              />
+              <span
+                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                }}
+              />
+              <span>More</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
+
+export const Dashboard: React.FC<DashboardProps> = React.memo(({
   studyDays,
   tasks,
   planners,
@@ -392,7 +519,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onUpdateLocalCalendarEvents,
   userName,
 }) => {
-  const [hoveredDay, setHoveredDay] = useState<StudyDay | null>(null);
   const [showAddCardModal, setShowAddCardModal] = useState(false);
   const [cardPendingDelete, setCardPendingDelete] = useState<DashboardCardInstance | null>(null);
   const [editingTitleCard, setEditingTitleCard] = useState<DashboardCardInstance | null>(null);
@@ -1905,117 +2031,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </button>
                       </div>
 
-                      <div className="overflow-x-auto pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center">
-                        <div className="min-w-[640px] md:min-w-[760px]">
-                          <div className="grid grid-flow-col grid-rows-7 gap-0.5 md:gap-1">
-                            {studyDays.map((day) => {
-                              let cellStyle: React.CSSProperties = {
-                                backgroundColor: darkMode
-                                  ? 'rgba(255, 255, 255, 0.05)'
-                                  : 'rgba(0, 0, 0, 0.06)',
-                                borderColor: darkMode
-                                  ? 'rgba(255, 255, 255, 0.05)'
-                                  : 'rgba(0, 0, 0, 0.08)',
-                              };
-
-                              if (day.count === 1) {
-                                cellStyle = {
-                                  backgroundColor: `${activePalette.primary}35`,
-                                  borderColor: `${activePalette.primary}50`,
-                                };
-                              } else if (day.count === 2) {
-                                cellStyle = {
-                                  backgroundColor: `${activePalette.primary}70`,
-                                  borderColor: `${activePalette.primary}90`,
-                                };
-                              } else if (day.count === 3) {
-                                cellStyle = {
-                                  backgroundColor: activePalette.primary,
-                                  borderColor: activePalette.primary,
-                                  boxShadow: `0 0 8px ${activePalette.primary}40`,
-                                };
-                              } else if (day.count === 4) {
-                                cellStyle = {
-                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                  borderColor: activePalette.accent,
-                                  boxShadow: `0 0 10px ${activePalette.accent}60`,
-                                };
-                              }
-
-                              return (
-                                <div
-                                  key={day.date}
-                                  onMouseEnter={() => setHoveredDay(day)}
-                                  onMouseLeave={() => setHoveredDay(null)}
-                                  className="w-2.5 h-2.5 md:w-3.5 md:h-3.5 rounded-[2px] md:rounded-[3px] border transition-transform duration-150 hover:scale-125 cursor-pointer"
-                                  style={cellStyle}
-                                  title={`${day.date}: ${day.hours} study hours`}
-                                />
-                              );
-                            })}
-                          </div>
-
-                          <div
-                            className={`flex items-center justify-between pt-2 md:pt-2.5 text-[10px] md:text-xs ${
-                              darkMode ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            <div className="min-h-[16px] md:min-h-[20px] font-mono">
-                              {hoveredDay ? (
-                                <span
-                                  style={{ color: activePalette.primary }}
-                                  className="font-medium tabular-nums"
-                                >
-                                  {hoveredDay.date} — {hoveredDay.hours} hours logged (
-                                  {hoveredDay.hours > 0 ? 'Active Session' : 'No Activity'})
-                                </span>
-                              ) : (
-                                <>
-                                  <span className="hidden md:inline">
-                                    {isPinned
-                                      ? 'Hover over any tile to inspect daily study hours · Unpin to move or resize'
-                                      : 'Card unlocked — drag to reposition or resize from corners'}
-                                  </span>
-                                  <span className="md:hidden">
-                                    Swipe horizontally · Tap tile for hours
-                                  </span>
-                                </>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1.5 md:gap-2">
-                              <span>Less</span>
-                              <span
-                                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
-                                style={{
-                                  backgroundColor: darkMode
-                                    ? 'rgba(255, 255, 255, 0.05)'
-                                    : 'rgba(0, 0, 0, 0.06)',
-                                }}
-                              />
-                              <span
-                                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
-                                style={{ backgroundColor: `${activePalette.primary}40` }}
-                              />
-                              <span
-                                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
-                                style={{ backgroundColor: `${activePalette.primary}80` }}
-                              />
-                              <span
-                                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
-                                style={{ backgroundColor: activePalette.primary }}
-                              />
-                              <span
-                                className="w-2.5 h-2.5 md:w-3 md:h-3 rounded-[2px] border"
-                                style={{
-                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                }}
-                              />
-                              <span>More</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                      <StudyMatrixHeatmap
+                        studyDays={studyDays}
+                        darkMode={darkMode}
+                        activePalette={activePalette}
+                        isPinned={isPinned}
+                      />
                     </div>
                   )}
 
@@ -2483,4 +2504,4 @@ export const Dashboard: React.FC<DashboardProps> = ({
       </DashboardModal>
     </div>
   );
-};
+});

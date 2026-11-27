@@ -531,6 +531,7 @@ app.post('/api/gemini/chat', async (req, res) => {
       message,
       model = 'gemini-3.5-flash-lite',
       enableThinking = false,
+      unhingedMode = false,
       sources = [],
       attachments = [],
       history = [],
@@ -587,6 +588,11 @@ app.post('/api/gemini/chat', async (req, res) => {
 
     const baseSystemInstruction = hasImages
       ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect the visual data provided in the attached image parts. Carefully describe what you see, transcribe any visible text, words, and labels with complete accuracy, and format your response in clean Markdown.`
+      : unhingedMode
+      ? `You are Gemini running in Unrestricted / Unhinged NotebookLM Mode. ` +
+        `Source restrictions are completely lifted: you may freely talk about ANY topic, draw on broad world knowledge, brainstorm wild or tangential ideas, challenge assumptions, riff creatively, and answer questions completely outside the uploaded sources or OneNote notes. ` +
+        `If any workspace sources or OneNote notes are provided and happen to be relevant, you may optionally weave them in and cite them as [1], [2], etc., otherwise never refuse or warn about a question being outside the sources. ` +
+        `Format your responses cleanly with Markdown, bullet points, and LaTeX math formulas when applicable.`
       : isExtendedModel
       ? (sourcesContext
           ? `You are an expert research and academic synthesis assistant using Gemini extended reasoning mode. ` +
