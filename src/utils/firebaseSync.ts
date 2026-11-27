@@ -104,6 +104,41 @@ function utf8ByteLength(str: string): number {
   return str.length * 2;
 }
 
+/**
+ * Deterministic key-sorted JSON serializer.
+ * Firestore returns map fields in lexicographical key order whereas JS objects use insertion order.
+ * Canonicalizing keys guarantees write hashes match server snapshot echoes identically, preventing
+ * false-positive remote rollbacks and redundant write loops.
+ */
+export function stableStringify(value: unknown): string {
+  if (value === null || value === undefined) return 'null';
+  const t = typeof value;
+  if (t === 'number') return Number.isFinite(value) ? JSON.stringify(value) : 'null';
+  if (t === 'boolean' || t === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      parts.push(item === undefined ? 'null' : stableStringify(item));
+    }
+    return `[${parts.join(',')}]`;
+  }
+  if (t === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    const parts: string[] = [];
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const v = obj[k];
+      if (v !== undefined) {
+        parts.push(`${JSON.stringify(k)}:${stableStringify(v)}`);
+      }
+    }
+    return `{${parts.join(',')}}`;
+  }
+  return 'null';
+}
+
 const LEGACY_QUOTA_COOLDOWN_STORAGE_KEY = 'aether_firestore_quota_paused_until_v1';
 const DEFAULT_QUOTA_COOLDOWN_MS = 15 * 60 * 1000;
 let memoryQuotaPausedUntil = 0;
@@ -315,7 +350,7 @@ export function serializeWorkspaceForFirestore(uid: string, ws: Workspace) {
       chatMessages,
     };
 
-    if (typeof ws.description === 'string' && ws.description.length > 0) {
+    if (typeof ws.description === 'string') {
       base.description = clampString(ws.description, 1000);
     }
     if (typeof ws.color === 'string' && ws.color.length > 0) {
@@ -552,8 +587,8 @@ export async function loadUserCloudData(
     const ws = deserializeWorkspaceFromFirestore(docSnap.data() as Record<string, unknown>);
     workspaces.push(ws);
     if (writtenHashes) {
-      const { payload } = serializeWorkspaceForFirestore(user.uid, ws);
-      writtenHashes.set(`ws:${ws.id}`, JSON.stringify(payload));
+      const { safeId, payload } = serializeWorkspaceForFirestore(user.uid, ws);
+      writtenHashes.set(`ws:${safeId}`, stableStringify(payload));
     }
   });
 
@@ -570,7 +605,7 @@ export async function loadUserCloudData(
     knownStateKeys.add(key);
 
     if (writtenHashes) {
-      writtenHashes.set(`state:${key}`, JSON.stringify(payload));
+      writtenHashes.set(`state:${key}`, stableStringify(payload));
     }
 
     if (key === 'dashboard') {
@@ -610,16 +645,16 @@ export async function upsertWorkspaceDoc(
   }
 
   const { safeId, payload } = serializeWorkspaceForFirestore(uid, ws);
-  const hash = JSON.stringify(payload);
-  if (writtenHashes && writtenHashes.get(`ws:${safeId}`) === hash) {
+  const hash = stableStringify(payload);
+  if (!options?.force && writtenHashes && writtenHashes.get(`ws:${safeId}`) === hash) {
     return;
   }
 
   const path = `users/${uid}/workspaces/${safeId}`;
   const docRef = doc(db, 'users', uid, 'workspaces', safeId);
+  const { uid: _u, id: _i, ...mutableFields } = payload;
 
   if (knownWorkspaceIds.has(safeId)) {
-    const { uid: _u, id: _i, ...mutableFields } = payload;
     try {
       await updateDoc(docRef, {
         ...mutableFields,
@@ -651,8 +686,29 @@ export async function upsertWorkspaceDoc(
     if (writtenHashes) {
       writtenHashes.set(`ws:${safeId}`, hash);
     }
-  } catch (error) {
-    if (isQuotaExceededError(error)) markSyncQuotaExceeded();
+  } catch (error: unknown) {
+    if (isQuotaExceededError(error)) {
+      markSyncQuotaExceeded();
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    const code = (error as { code?: string })?.code;
+    // If doc already existed on server (stale knownWorkspaceIds), setDoc hits update rule and rejects createdAt change; fallback cleanly to updateDoc
+    if (code === 'permission-denied' || code === 'already-exists') {
+      try {
+        await updateDoc(docRef, {
+          ...mutableFields,
+          updatedAt: serverTimestamp(),
+        });
+        knownWorkspaceIds.add(safeId);
+        if (writtenHashes) {
+          writtenHashes.set(`ws:${safeId}`, hash);
+        }
+        return;
+      } catch (updateErr) {
+        if (isQuotaExceededError(updateErr)) markSyncQuotaExceeded();
+        handleFirestoreError(updateErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -692,7 +748,7 @@ export async function upsertAppStateDoc(
   }
 
   let sanitizedPayload = stripUndefined(rawPayload) as Record<string, unknown>;
-  let hash = JSON.stringify(sanitizedPayload);
+  let hash = stableStringify(sanitizedPayload);
 
   if (utf8ByteLength(hash) > 850_000) {
     if (stateKey === 'analytics' && Array.isArray(sanitizedPayload.auditLogs)) {
@@ -700,17 +756,17 @@ export async function upsertAppStateDoc(
         ...sanitizedPayload,
         auditLogs: (sanitizedPayload.auditLogs as unknown[]).slice(0, 40),
       };
-      hash = JSON.stringify(sanitizedPayload);
+      hash = stableStringify(sanitizedPayload);
     } else if (stateKey === 'floatingChat' && Array.isArray(sanitizedPayload.messages)) {
       sanitizedPayload = {
         ...sanitizedPayload,
         messages: (sanitizedPayload.messages as unknown[]).slice(-60),
       };
-      hash = JSON.stringify(sanitizedPayload);
+      hash = stableStringify(sanitizedPayload);
     }
   }
 
-  if (writtenHashes && writtenHashes.get(`state:${stateKey}`) === hash) {
+  if (!options?.force && writtenHashes && writtenHashes.get(`state:${stateKey}`) === hash) {
     return;
   }
 
@@ -751,8 +807,29 @@ export async function upsertAppStateDoc(
     if (writtenHashes) {
       writtenHashes.set(`state:${stateKey}`, hash);
     }
-  } catch (error) {
-    if (isQuotaExceededError(error)) markSyncQuotaExceeded();
+  } catch (error: unknown) {
+    if (isQuotaExceededError(error)) {
+      markSyncQuotaExceeded();
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+    const code = (error as { code?: string })?.code;
+    // Fallback to updateDoc if doc already existed on server despite stale knownStateKeys
+    if (code === 'permission-denied' || code === 'already-exists') {
+      try {
+        await updateDoc(docRef, {
+          payload: sanitizedPayload,
+          updatedAt: serverTimestamp(),
+        });
+        knownStateKeys.add(stateKey);
+        if (writtenHashes) {
+          writtenHashes.set(`state:${stateKey}`, hash);
+        }
+        return;
+      } catch (updateErr) {
+        if (isQuotaExceededError(updateErr)) markSyncQuotaExceeded();
+        handleFirestoreError(updateErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -768,6 +845,7 @@ export function subscribeToUserCloudData(
     onAnalyticsRemoteChange: (data: AnalyticsStatePayload) => void;
     onPreferencesRemoteChange: (data: PreferencesStatePayload) => void;
     onFloatingChatRemoteChange: (data: FloatingChatStatePayload) => void;
+    shouldAcceptRemoteSlice?: (slice: 'workspaces' | AppStateKey) => boolean;
     onError?: (err: Error) => void;
   }
 ): Unsubscribe {
@@ -782,6 +860,14 @@ export function subscribeToUserCloudData(
     wsQuery,
     (snapshot) => {
       if (snapshot.metadata.hasPendingWrites) return;
+      // Never roll back unsaved local workspace edits/creations while a local write is pending or in-flight
+      if (callbacks.shouldAcceptRemoteSlice && !callbacks.shouldAcceptRemoteSlice('workspaces')) {
+        snapshot.forEach((docSnap) => {
+          knownWorkspaceIds.add(docSnap.id);
+        });
+        return;
+      }
+
       let hasActualRemoteDelta = false;
       const nextWorkspaces: Workspace[] = [];
 
@@ -789,16 +875,16 @@ export function subscribeToUserCloudData(
         knownWorkspaceIds.add(docSnap.id);
         const ws = deserializeWorkspaceFromFirestore(docSnap.data() as Record<string, unknown>);
         nextWorkspaces.push(ws);
-        const { payload } = serializeWorkspaceForFirestore(uid, ws);
-        const nextHash = JSON.stringify(payload);
-        if (writtenHashes.get(`ws:${ws.id}`) !== nextHash) {
-          writtenHashes.set(`ws:${ws.id}`, nextHash);
+        const { safeId, payload } = serializeWorkspaceForFirestore(uid, ws);
+        const nextHash = stableStringify(payload);
+        if (writtenHashes.get(`ws:${safeId}`) !== nextHash) {
+          writtenHashes.set(`ws:${safeId}`, nextHash);
           hasActualRemoteDelta = true;
         }
       });
 
       // Detect deletions performed on another device
-      const liveIds = new Set(nextWorkspaces.map((w) => w.id));
+      const liveIds = new Set(nextWorkspaces.map((w) => sanitizeFirestoreId(w.id, 'ws')));
       for (const prevId of Array.from(knownWorkspaceIds)) {
         if (!liveIds.has(prevId)) {
           knownWorkspaceIds.delete(prevId);
@@ -833,9 +919,15 @@ export function subscribeToUserCloudData(
       snapshot.forEach((docSnap) => {
         const key = docSnap.id as AppStateKey;
         knownStateKeys.add(key);
+
+        // Protect local unsaved edits from being clobbered by stale server snapshots
+        if (callbacks.shouldAcceptRemoteSlice && !callbacks.shouldAcceptRemoteSlice(key)) {
+          return;
+        }
+
         const raw = docSnap.data() as Record<string, unknown>;
         const payload = stripUndefined((raw.payload || {}) as Record<string, unknown>);
-        const nextHash = JSON.stringify(payload);
+        const nextHash = stableStringify(payload);
         if (writtenHashes.get(`state:${key}`) === nextHash) {
           return;
         }

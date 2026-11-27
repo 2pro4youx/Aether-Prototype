@@ -27,6 +27,10 @@ import {
   RotateCcw,
   FileText,
   Save,
+  Download,
+  Upload,
+  HardDrive,
+  ShieldCheck,
 } from 'lucide-react';
 import { PALETTES } from '../data/mockData';
 import { ColorPaletteId, ColorPalette, CustomPaletteConfig, CursorStyleId } from '../types';
@@ -44,6 +48,12 @@ import {
   setGeminiPersonalization,
 } from '../utils/personalization';
 import { getQuotaUpgradeUrl, isQuotaExceededError } from '../utils/firebaseSync';
+import {
+  AetherBackupFileV1,
+  BackupSummary,
+  formatBackupSize,
+  parseAndValidateBackupFile,
+} from '../utils/dataBackup';
 
 interface SettingsViewProps {
   darkMode: boolean;
@@ -83,6 +93,12 @@ interface SettingsViewProps {
   isSigningOut?: boolean;
   workspaceCount?: number;
   folderCount?: number;
+  taskCount?: number;
+  onExportData?: () => { filename: string; sizeBytes: number; summary: BackupSummary };
+  onImportData?: (
+    backup: AetherBackupFileV1,
+    mode: 'merge' | 'replace'
+  ) => Promise<{ ok: boolean; syncedToCloud: boolean; error?: string }>;
 }
 
 interface PrecisionCursorSectionProps {
@@ -634,12 +650,117 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isSigningOut = false,
   workspaceCount = 0,
   folderCount = 1,
+  taskCount = 0,
+  onExportData,
+  onImportData,
 }) => {
   type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization';
   const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>('general');
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [googleConnectError, setGoogleConnectError] = useState<string | null>(null);
   const [confirmGuestSignOut, setConfirmGuestSignOut] = useState(false);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    filename: string;
+    sizeBytes: number;
+    backup: AetherBackupFileV1;
+    summary: BackupSummary;
+  } | null>(null);
+  const [isImportingData, setIsImportingData] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const handleExportClick = () => {
+    if (!onExportData) return;
+    setBackupFeedback(null);
+    try {
+      const res = onExportData();
+      setBackupFeedback({
+        type: 'success',
+        message: `Exported ${res.filename} (${formatBackupSize(res.sizeBytes)}) · ${res.summary.workspaceCount} workspace${
+          res.summary.workspaceCount === 1 ? '' : 's'
+        }, ${res.summary.taskCount} task${res.summary.taskCount === 1 ? '' : 's'}`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to export backup file.',
+      });
+    }
+  };
+
+  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupFeedback(null);
+    setPendingImport(null);
+
+    if (file.size > 50 * 1024 * 1024) {
+      setBackupFeedback({
+        type: 'error',
+        message: 'Backup file exceeds the 50 MB import safety limit.',
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      const parsed = parseAndValidateBackupFile(text);
+      if (!parsed.ok) {
+        setBackupFeedback({ type: 'error', message: parsed.error });
+        return;
+      }
+      setPendingImport({
+        filename: file.name,
+        sizeBytes: file.size,
+        backup: parsed.backup,
+        summary: parsed.summary,
+      });
+    };
+    reader.onerror = () => {
+      setBackupFeedback({
+        type: 'error',
+        message: 'Failed to read the selected backup file.',
+      });
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmImport = async (mode: 'merge' | 'replace') => {
+    if (!pendingImport || !onImportData || isImportingData) return;
+    setIsImportingData(true);
+    setBackupFeedback(null);
+    try {
+      const res = await onImportData(pendingImport.backup, mode);
+      if (!res.ok) {
+        setBackupFeedback({
+          type: 'error',
+          message: res.error || 'Import failed. Your current data was kept intact.',
+        });
+        return;
+      }
+      const syncNote = isGuestSession
+        ? 'Saved locally on this browser.'
+        : res.syncedToCloud
+        ? 'Saved locally & synced to your Google Cloud.'
+        : 'Saved locally (will auto-sync to Google Cloud once connected).';
+      setBackupFeedback({
+        type: 'success',
+        message: `${mode === 'merge' ? 'Merged' : 'Restored'} ${pendingImport.summary.workspaceCount} workspace${
+          pendingImport.summary.workspaceCount === 1 ? '' : 's'
+        } and ${pendingImport.summary.taskCount} task${
+          pendingImport.summary.taskCount === 1 ? '' : 's'
+        }. ${syncNote}`,
+      });
+      setPendingImport(null);
+    } finally {
+      setIsImportingData(false);
+    }
+  };
   const [internalPersonalization, setInternalPersonalization] = useState<GeminiPersonalizationConfig>(() =>
     getGeminiPersonalization()
   );
@@ -2675,6 +2796,185 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Data Backup & Restore (Export / Import) */}
+      {(onExportData || onImportData) && (
+        <div className="p-4 md:p-5 rounded-2xl liquid-glass space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}22)`,
+                  borderColor: `${activePalette.primary}40`,
+                  color: activePalette.primary,
+                }}
+              >
+                <HardDrive className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className={`text-sm font-semibold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                    Data Backup &amp; Restore
+                  </p>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                      darkMode
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3 h-3" />
+                    API keys excluded
+                  </span>
+                </div>
+                <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Export a full portable JSON snapshot of your {workspaceCount}{' '}
+                  {workspaceCount === 1 ? 'workspace' : 'workspaces'}, {folderCount}{' '}
+                  {folderCount === 1 ? 'folder' : 'folders'}, {taskCount}{' '}
+                  {taskCount === 1 ? 'task' : 'tasks'}, notes, chats, planners, and study logs — or restore from a backup file anytime.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <input
+                ref={importFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={handleImportFileChange}
+              />
+              {onExportData && (
+                <button
+                  type="button"
+                  onClick={handleExportClick}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition flex items-center gap-1.5 shadow-sm cursor-pointer hover:brightness-110 active:scale-[0.98]"
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Data (.json)</span>
+                </button>
+              )}
+              {onImportData && (
+                <button
+                  type="button"
+                  disabled={isImportingData}
+                  onClick={() => importFileInputRef.current?.click()}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60 ${
+                    darkMode
+                      ? 'bg-white/5 hover:bg-white/10 text-slate-100 border-white/15'
+                      : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import Backup</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {pendingImport && (
+            <div
+              className={`p-3.5 rounded-xl border space-y-3 ${
+                darkMode
+                  ? 'bg-slate-900/70 border-white/15 text-slate-200'
+                  : 'bg-slate-50/90 border-slate-200 text-slate-800'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold truncate">
+                    Ready to import: {pendingImport.filename} ({formatBackupSize(pendingImport.sizeBytes)})
+                  </p>
+                  <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                    Exported {new Date(pendingImport.summary.exportedAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+                  <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                    {pendingImport.summary.workspaceCount} Workspaces
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                    {pendingImport.summary.notebookCount} Notebooks
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                    {pendingImport.summary.taskCount} Tasks
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                    {pendingImport.summary.plannerCount} Planners
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                    {pendingImport.summary.studyDayCount} Study Days
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isImportingData}
+                  onClick={() => void handleConfirmImport('merge')}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition flex items-center gap-1.5 cursor-pointer disabled:opacity-60 hover:brightness-110"
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                >
+                  {isImportingData ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  <span>Merge with Current Data (Recommended)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isImportingData}
+                  onClick={() => void handleConfirmImport('replace')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                    darkMode
+                      ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/35'
+                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                  }`}
+                >
+                  Replace All Data
+                </button>
+                <button
+                  type="button"
+                  disabled={isImportingData}
+                  onClick={() => setPendingImport(null)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                    darkMode
+                      ? 'bg-white/5 hover:bg-white/10 text-slate-300'
+                      : 'bg-slate-200/70 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {backupFeedback && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                backupFeedback.type === 'success'
+                  ? darkMode
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : darkMode
+                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {backupFeedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>{backupFeedback.message}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Reset & Storage info */}
       <div className="p-3.5 md:p-4 rounded-2xl liquid-glass flex flex-row items-center justify-between gap-2.5 md:gap-3">

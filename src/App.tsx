@@ -42,6 +42,14 @@ import {
   upsertWorkspaceDoc,
 } from './utils/firebaseSync';
 import {
+  AetherBackupFileV1,
+  BackupSummary,
+  buildBackupFile,
+  downloadBackupJson,
+  mergeById,
+  mergeNumberRecordMax,
+} from './utils/dataBackup';
+import {
   ActiveTab,
   TaskItem,
   PlannerEntry,
@@ -227,14 +235,16 @@ export default function App() {
   const isAuthModalOpenRef = useRef(isAuthModalOpen);
   isAuthModalOpenRef.current = isAuthModalOpen;
 
+  type SyncSliceKey = 'workspaces' | AppStateKey;
+  const LOCAL_DIRTY_SLICES_KEY = 'aether_local_dirty_slices_v1';
+  const LAST_SYNCED_UID_KEY = 'aether_last_synced_uid_v1';
+
   const cloudUnsubRef = useRef<(() => void) | null>(null);
   const knownWorkspaceIdsRef = useRef<Set<string>>(new Set());
   const knownStateKeysRef = useRef<Set<AppStateKey>>(new Set());
   const writtenHashesRef = useRef<Map<string, string>>(new Map());
   const hydratingUidRef = useRef<string | null>(null);
   const hydratingPromiseRef = useRef<Promise<{ syncedGeminiKey?: string; error?: string } | void> | null>(null);
-  const isApplyingRemoteRef = useRef(false);
-  const remoteApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAnalyticsCloudSyncAtRef = useRef<number>(0);
   const isSigningOutRef = useRef(false);
   const prevSyncedWorkspaceIdsRef = useRef<Set<string>>(new Set());
@@ -245,25 +255,82 @@ export default function App() {
     preferences?: ReturnType<typeof setTimeout>;
     floatingChat?: ReturnType<typeof setTimeout>;
   }>({});
-
-  const scheduleClearApplyingRemote = useCallback(() => {
-    if (remoteApplyTimerRef.current) {
-      clearTimeout(remoteApplyTimerRef.current);
-    }
-    remoteApplyTimerRef.current = setTimeout(() => {
-      isApplyingRemoteRef.current = false;
-      remoteApplyTimerRef.current = null;
-    }, 80);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (remoteApplyTimerRef.current) {
-        clearTimeout(remoteApplyTimerRef.current);
-        remoteApplyTimerRef.current = null;
+  const inFlightSlicesRef = useRef<Record<SyncSliceKey, number>>({
+    workspaces: 0,
+    dashboard: 0,
+    analytics: 0,
+    preferences: 0,
+    floatingChat: 0,
+  });
+  const suppressNextSyncRef = useRef<Record<SyncSliceKey, boolean>>({
+    workspaces: false,
+    dashboard: false,
+    analytics: false,
+    preferences: false,
+    floatingChat: false,
+  });
+  const localDirtySlicesRef = useRef<Set<SyncSliceKey>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem(LOCAL_DIRTY_SLICES_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const valid = new Set<SyncSliceKey>([
+              'workspaces',
+              'dashboard',
+              'analytics',
+              'preferences',
+              'floatingChat',
+            ]);
+            return new Set(parsed.filter((k): k is SyncSliceKey => valid.has(k as SyncSliceKey)));
+          }
+        }
+      } catch {
+        // ignore storage parse error
       }
-    };
+      return new Set<SyncSliceKey>();
+    })()
+  );
+
+  const persistDirtySlices = useCallback(() => {
+    try {
+      const arr = Array.from(localDirtySlicesRef.current);
+      if (arr.length === 0) {
+        localStorage.removeItem(LOCAL_DIRTY_SLICES_KEY);
+      } else {
+        localStorage.setItem(LOCAL_DIRTY_SLICES_KEY, JSON.stringify(arr));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
   }, []);
+
+  const markSliceDirty = useCallback(
+    (slice: SyncSliceKey) => {
+      if (!localDirtySlicesRef.current.has(slice)) {
+        localDirtySlicesRef.current.add(slice);
+        persistDirtySlices();
+      }
+    },
+    [persistDirtySlices]
+  );
+
+  const clearSliceDirty = useCallback(
+    (slice: SyncSliceKey) => {
+      if (localDirtySlicesRef.current.delete(slice)) {
+        persistDirtySlices();
+      }
+    },
+    [persistDirtySlices]
+  );
+
+  const clearAllDirtySlices = useCallback(() => {
+    if (localDirtySlicesRef.current.size > 0) {
+      localDirtySlicesRef.current.clear();
+      persistDirtySlices();
+    }
+  }, [persistDirtySlices]);
 
   const clearPendingSyncTimers = useCallback(() => {
     const timers = pendingSyncTimersRef.current;
@@ -312,15 +379,24 @@ export default function App() {
       setCloudSyncStatus('syncing');
       setCloudSyncError(null);
 
+      const includeAnalytics = options?.includeAnalytics !== false;
+      const opOpts = options?.force ? { force: true } : undefined;
+      const flushedSlices: SyncSliceKey[] = includeAnalytics
+        ? ['workspaces', 'dashboard', 'analytics', 'preferences', 'floatingChat']
+        : ['workspaces', 'dashboard', 'preferences', 'floatingChat'];
+
+      for (const s of flushedSlices) {
+        inFlightSlicesRef.current[s] += 1;
+      }
+
       try {
         const currentWorkspaces = workspacesRef.current;
         const currentIds = new Set(currentWorkspaces.map((w) => w.id));
-        const ops: Promise<unknown>[] = [];
-        const opOpts = options?.force ? { force: true } : undefined;
 
+        const wsOps: Promise<unknown>[] = [];
         for (const prevId of prevSyncedWorkspaceIdsRef.current) {
           if (!currentIds.has(prevId)) {
-            ops.push(
+            wsOps.push(
               deleteWorkspaceDoc(
                 uid,
                 prevId,
@@ -331,9 +407,8 @@ export default function App() {
             );
           }
         }
-
         for (const ws of currentWorkspaces) {
-          ops.push(
+          wsOps.push(
             upsertWorkspaceDoc(
               uid,
               ws,
@@ -344,36 +419,47 @@ export default function App() {
           );
         }
 
-        ops.push(
-          upsertAppStateDoc(
-            uid,
-            'dashboard',
-            latestSlicesRef.current.dashboard,
-            knownStateKeysRef.current,
-            writtenHashesRef.current,
-            opOpts
-          ),
-          upsertAppStateDoc(
-            uid,
-            'preferences',
-            latestSlicesRef.current.preferences,
-            knownStateKeysRef.current,
-            writtenHashesRef.current,
-            opOpts
-          ),
-          upsertAppStateDoc(
-            uid,
-            'floatingChat',
-            latestSlicesRef.current.floatingChat,
-            knownStateKeysRef.current,
-            writtenHashesRef.current,
-            opOpts
-          )
-        );
+        const sliceTasks: Array<{ slice: SyncSliceKey; promise: Promise<unknown> }> = [
+          { slice: 'workspaces', promise: Promise.all(wsOps) },
+          {
+            slice: 'dashboard',
+            promise: upsertAppStateDoc(
+              uid,
+              'dashboard',
+              latestSlicesRef.current.dashboard,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              opOpts
+            ),
+          },
+          {
+            slice: 'preferences',
+            promise: upsertAppStateDoc(
+              uid,
+              'preferences',
+              latestSlicesRef.current.preferences,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              opOpts
+            ),
+          },
+          {
+            slice: 'floatingChat',
+            promise: upsertAppStateDoc(
+              uid,
+              'floatingChat',
+              latestSlicesRef.current.floatingChat,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              opOpts
+            ),
+          },
+        ];
 
-        if (options?.includeAnalytics !== false) {
-          ops.push(
-            upsertAppStateDoc(
+        if (includeAnalytics) {
+          sliceTasks.push({
+            slice: 'analytics',
+            promise: upsertAppStateDoc(
               uid,
               'analytics',
               latestSlicesRef.current.analytics,
@@ -382,26 +468,44 @@ export default function App() {
               opOpts
             ).then(() => {
               lastAnalyticsCloudSyncAtRef.current = Date.now();
-            })
-          );
+            }),
+          });
         }
 
-        const results = await Promise.allSettled(ops);
-        prevSyncedWorkspaceIdsRef.current = currentIds;
+        const results = await Promise.allSettled(sliceTasks.map((t) => t.promise));
+        let firstError: unknown = null;
 
-        const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-        if (failed) {
-          markCloudSyncError(failed.reason);
+        results.forEach((res, idx) => {
+          const slice = sliceTasks[idx].slice;
+          if (res.status === 'fulfilled') {
+            if (slice === 'workspaces') {
+              prevSyncedWorkspaceIdsRef.current = currentIds;
+            }
+            if (!pendingSyncTimersRef.current[slice]) {
+              clearSliceDirty(slice);
+            }
+          } else if (firstError === null) {
+            firstError = res.reason;
+          }
+        });
+
+        if (firstError !== null) {
+          markCloudSyncError(firstError);
           return false;
         }
+        safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
         markCloudSyncOk();
         return true;
       } catch (err) {
         markCloudSyncError(err);
         return false;
+      } finally {
+        for (const s of flushedSlices) {
+          inFlightSlicesRef.current[s] = Math.max(0, inFlightSlicesRef.current[s] - 1);
+        }
       }
     },
-    [clearPendingSyncTimers, markCloudSyncError, markCloudSyncOk]
+    [clearPendingSyncTimers, clearSliceDirty, markCloudSyncError, markCloudSyncOk]
   );
 
   const handleSignOut = useCallback(async () => {
@@ -426,7 +530,7 @@ export default function App() {
             // Proceed to attempt flush / sign out cleanly
           }
         }
-        await flushAllCloudSync(activeFbUser.uid);
+        await flushAllCloudSync(activeFbUser.uid, { includeAnalytics: true });
       }
 
       if (cloudUnsubRef.current) {
@@ -439,6 +543,14 @@ export default function App() {
       knownStateKeysRef.current.clear();
       writtenHashesRef.current.clear();
       prevSyncedWorkspaceIdsRef.current.clear();
+      clearAllDirtySlices();
+      inFlightSlicesRef.current = {
+        workspaces: 0,
+        dashboard: 0,
+        analytics: 0,
+        preferences: 0,
+        floatingChat: 0,
+      };
       setIsCloudSyncReady(false);
       setCloudSyncStatus('idle');
       setCloudSyncError(null);
@@ -473,6 +585,8 @@ export default function App() {
         'aether_folders_v3',
         'aether_library_v2',
         'aether_floating_chat_v1',
+        LOCAL_DIRTY_SLICES_KEY,
+        LAST_SYNCED_UID_KEY,
         PERSONALIZATION_STORAGE_KEY,
       ].forEach((k) => localStorage.removeItem(k));
 
@@ -510,7 +624,7 @@ export default function App() {
       isSigningOutRef.current = false;
       setIsSigningOut(false);
     }
-  }, [clearPendingSyncTimers, flushAllCloudSync]);
+  }, [clearAllDirtySlices, clearPendingSyncTimers, flushAllCloudSync]);
 
   // Optional nonce for transitions that don't change tab/workspace props (e.g., dark mode toggle)
   const [transitionNonce, setTransitionNonce] = useState(0);
@@ -728,14 +842,17 @@ export default function App() {
     []
   );
 
-  // One-time reset of legacy seeded dummy dashboard tasks
+  // One-time reset of legacy seeded dummy dashboard tasks (never wipes active v2 user data)
   useEffect(() => {
     if (!localStorage.getItem('aether_dashboard_reset_v1')) {
-      localStorage.removeItem('aether_tasks');
-      localStorage.removeItem('aether_planners_v1');
+      const hasExistingUserStore = Boolean(localStorage.getItem('aether_workspaces_v2'));
+      if (!hasExistingUserStore) {
+        localStorage.removeItem('aether_tasks');
+        localStorage.removeItem('aether_planners_v1');
+        setTasks([]);
+        setPlanners([]);
+      }
       localStorage.setItem('aether_dashboard_reset_v1', 'true');
-      setTasks([]);
-      setPlanners([]);
     }
   }, []);
 
@@ -758,24 +875,83 @@ export default function App() {
   });
   const [isWorkspaceSelectorOpen, setIsWorkspaceSelectorOpen] = useState(false);
 
-  useEffect(() => {
+  const persistWorkspacesToLocalStorage = useCallback((wsList: Workspace[]) => {
+    // Remove legacy duplicate keys that previously doubled localStorage usage
     try {
-      localStorage.setItem('aether_workspaces_v2', JSON.stringify(workspaces));
-    } catch (err) {
-      // Fallback: strip large base64 dataUrl payloads from persisted copy if storage quota is exceeded
-      try {
-        const lightweight = workspaces.map((w) => ({
-          ...w,
-          sources: w.sources.map((s) =>
-            s.dataUrl && s.dataUrl.length > 50000 ? { ...s, dataUrl: undefined } : s
-          ),
-        }));
-        localStorage.setItem('aether_workspaces_v2', JSON.stringify(lightweight));
-      } catch {
-        console.warn('Workspace localStorage quota exceeded; keeping full media in memory.', err);
-      }
+      localStorage.removeItem('aether_sources');
+      localStorage.removeItem('aether_onenote');
+      localStorage.removeItem('aether_gemini_conversations');
+    } catch {
+      // ignore
     }
-  }, [workspaces]);
+
+    try {
+      localStorage.setItem('aether_workspaces_v2', JSON.stringify(wsList));
+      return;
+    } catch {
+      // Stage 2 fallback: strip large base64 source dataUrl payloads (>50KB)
+    }
+
+    try {
+      const stage2 = wsList.map((w) => ({
+        ...w,
+        sources: w.sources.map((s) =>
+          s.dataUrl && s.dataUrl.length > 50000 ? { ...s, dataUrl: undefined } : s
+        ),
+      }));
+      localStorage.setItem('aether_workspaces_v2', JSON.stringify(stage2));
+      return;
+    } catch {
+      // Stage 3 fallback: strip all inline data: media URLs so text notes, chats, and workspace structure ALWAYS persist locally
+    }
+
+    try {
+      const stage3 = wsList.map((w) => ({
+        ...w,
+        sources: w.sources.map((s) => ({
+          ...s,
+          dataUrl: undefined,
+        })),
+        notebooks: w.notebooks.map((nb) => ({
+          ...nb,
+          sections: nb.sections.map((sec) => ({
+            ...sec,
+            pages: sec.pages.map((pg) => ({
+              ...pg,
+              blocks: pg.blocks.map((blk) => ({
+                ...blk,
+                imageUrl:
+                  blk.imageUrl && blk.imageUrl.startsWith('data:') && blk.imageUrl.length > 4000
+                    ? undefined
+                    : blk.imageUrl,
+                sideImageUrl:
+                  blk.sideImageUrl && blk.sideImageUrl.startsWith('data:') && blk.sideImageUrl.length > 4000
+                    ? undefined
+                    : blk.sideImageUrl,
+              })),
+            })),
+          })),
+        })),
+        conversations: w.conversations.map((conv) => ({
+          ...conv,
+          messages: conv.messages.map((m) => ({
+            ...m,
+            attachments: m.attachments?.map((a) => ({
+              ...a,
+              dataUrl: a.dataUrl && a.dataUrl.length > 4000 ? '' : a.dataUrl,
+            })),
+          })),
+        })),
+      }));
+      localStorage.setItem('aether_workspaces_v2', JSON.stringify(stage3));
+    } catch (err) {
+      console.warn('Workspace localStorage quota exceeded even after media compaction.', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    persistWorkspacesToLocalStorage(workspaces);
+  }, [workspaces, persistWorkspacesToLocalStorage]);
 
   useEffect(() => {
     if (!activeWorkspaceId && workspaces.length > 0) {
@@ -820,27 +996,39 @@ export default function App() {
     safeSetLocalStorage('aether_folders_v3', JSON.stringify(folders));
   }, [folders]);
 
-  // One-time clean slate migration: purge all dummy workspaces, folders, sources, and cached library items
+  // One-time clean slate migration: remove obsolete v1 duplicate keys without wiping existing v2 user workspaces
   useEffect(() => {
+    localStorage.removeItem('aether_sources');
+    localStorage.removeItem('aether_onenote');
+    localStorage.removeItem('aether_gemini_conversations');
     const isCleaned = localStorage.getItem('aether_clean_slate_v6');
     if (!isCleaned) {
       localStorage.removeItem('aether_workspaces');
-      localStorage.removeItem('aether_workspaces_v2');
       localStorage.removeItem('aether_library');
-      localStorage.removeItem('aether_library_v2');
-      localStorage.removeItem('aether_sources');
-      localStorage.removeItem('aether_onenote');
-      localStorage.removeItem('aether_gemini_conversations');
       localStorage.removeItem('aether_active_workspace');
-      localStorage.removeItem('aether_active_workspace_v2');
       localStorage.removeItem('aether_folders');
       localStorage.removeItem('aether_folders_v2');
-      localStorage.removeItem('aether_folders_v3');
+      const existingV2 = localStorage.getItem('aether_workspaces_v2');
+      let hasSavedWorkspaces = false;
+      if (existingV2) {
+        try {
+          const parsed = JSON.parse(existingV2);
+          hasSavedWorkspaces = Array.isArray(parsed) && parsed.length > 0;
+        } catch {
+          hasSavedWorkspaces = false;
+        }
+      }
+      if (!hasSavedWorkspaces) {
+        localStorage.removeItem('aether_workspaces_v2');
+        localStorage.removeItem('aether_library_v2');
+        localStorage.removeItem('aether_active_workspace_v2');
+        localStorage.removeItem('aether_folders_v3');
+        setWorkspaces([]);
+        setActiveWorkspaceId('');
+        setLibraryItems([]);
+        setFolders(['Assorted Workspaces']);
+      }
       localStorage.setItem('aether_clean_slate_v6', 'true');
-      setWorkspaces([]);
-      setActiveWorkspaceId('');
-      setLibraryItems([]);
-      setFolders(['Assorted Workspaces']);
     }
   }, []);
 
@@ -1947,37 +2135,7 @@ export default function App() {
     };
   }, []);
 
-  // Sync persistence
-  useEffect(() => {
-    try {
-      localStorage.setItem('aether_sources', JSON.stringify(sources));
-    } catch {
-      // Keep runtime sources intact if binary dataUrl exceeds quota
-    }
-  }, [sources]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem('aether_onenote', JSON.stringify(oneNoteNotebooks));
-      } catch (err) {
-        console.error('Failed to save onenote notebooks to localStorage', err);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [oneNoteNotebooks]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem('aether_gemini_conversations', JSON.stringify(geminiConversations));
-      } catch (err) {
-        console.error('Failed to save gemini conversations to localStorage', err);
-      }
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [geminiConversations]);
-
+  // Persist library items (sources, notebooks, and conversations live canonically inside aether_workspaces_v2)
   useEffect(() => {
     try {
       localStorage.setItem('aether_library_v2', JSON.stringify(libraryItems));
@@ -2082,55 +2240,79 @@ export default function App() {
   };
 
   const applyDashboardRemote = useCallback((d: DashboardStatePayload) => {
-    isApplyingRemoteRef.current = true;
+    suppressNextSyncRef.current.dashboard = true;
     if (Array.isArray(d.cards) && d.cards.length > 0) {
       setDashboardCards(normalizeDashboardCards(d.cards));
     }
-    if (Array.isArray(d.tasks)) setTasks(d.tasks);
-    if (Array.isArray(d.planners)) setPlanners(d.planners);
-    if (Array.isArray(d.syllabusCourses)) setSyllabusCourses(d.syllabusCourses);
-    if (Array.isArray(d.examSchedules)) setExamSchedules(d.examSchedules);
-    if (Array.isArray(d.timetableSlots)) setTimetableSlots(d.timetableSlots);
-    if (Array.isArray(d.localCalendarEvents)) setLocalCalendarEvents(d.localCalendarEvents);
-    scheduleClearApplyingRemote();
-  }, [scheduleClearApplyingRemote]);
+    if (Array.isArray(d.tasks)) setTasks([...d.tasks]);
+    if (Array.isArray(d.planners)) setPlanners([...d.planners]);
+    if (Array.isArray(d.syllabusCourses)) setSyllabusCourses([...d.syllabusCourses]);
+    if (Array.isArray(d.examSchedules)) setExamSchedules([...d.examSchedules]);
+    if (Array.isArray(d.timetableSlots)) setTimetableSlots([...d.timetableSlots]);
+    if (Array.isArray(d.localCalendarEvents)) setLocalCalendarEvents([...d.localCalendarEvents]);
+  }, []);
 
   const applyAnalyticsRemote = useCallback((a: AnalyticsStatePayload) => {
-    isApplyingRemoteRef.current = true;
+    suppressNextSyncRef.current.analytics = true;
     if (a.dailyStudySeconds && typeof a.dailyStudySeconds === 'object') {
       const migrated = migrateAnalyticsRecord(a.dailyStudySeconds);
       liveDailyStudySecondsRef.current = migrated;
-      setDailyStudySeconds(migrated);
+      setDailyStudySeconds({ ...migrated });
       safeSetLocalStorage('aether_daily_study_seconds_v1', JSON.stringify(migrated));
     }
     if (a.workspaceSeconds && typeof a.workspaceSeconds === 'object') {
       const migrated = migrateAnalyticsRecord(a.workspaceSeconds);
       liveWorkspaceSecondsRef.current = migrated;
-      setWorkspaceSeconds(migrated);
+      setWorkspaceSeconds({ ...migrated });
       safeSetLocalStorage('aether_workspace_seconds_v1', JSON.stringify(migrated));
     }
     if (a.workspaceInteractions && typeof a.workspaceInteractions === 'object') {
-      setWorkspaceInteractions(migrateAnalyticsRecord(a.workspaceInteractions));
+      setWorkspaceInteractions({ ...migrateAnalyticsRecord(a.workspaceInteractions) });
     }
-    if (Array.isArray(a.auditLogs)) setAuditLogs(a.auditLogs);
-    if (Array.isArray(a.folders) && a.folders.length > 0) setFolders(a.folders);
-    if (Array.isArray(a.libraryItems)) setLibraryItems(a.libraryItems);
+    if (Array.isArray(a.auditLogs)) setAuditLogs([...a.auditLogs]);
+    if (Array.isArray(a.folders) && a.folders.length > 0) setFolders([...a.folders]);
+    if (Array.isArray(a.libraryItems)) setLibraryItems([...a.libraryItems]);
     if (typeof a.activeWorkspaceId === 'string' && a.activeWorkspaceId) {
       setActiveWorkspaceId(a.activeWorkspaceId);
     }
-    scheduleClearApplyingRemote();
-  }, [scheduleClearApplyingRemote]);
+  }, []);
 
   const applyPreferencesRemote = useCallback((p: PreferencesStatePayload) => {
-    isApplyingRemoteRef.current = true;
+    const cur = latestSlicesRef.current.preferences;
     const hasRecentLocalThemeEdit =
       Boolean(pendingSyncTimersRef.current.preferences) ||
       Date.now() - lastLocalPaletteChangeAtRef.current < 6000;
+
+    let willUpdateState = false;
+    if (!hasRecentLocalThemeEdit) {
+      if (typeof p.darkMode === 'boolean' && p.darkMode !== cur.darkMode) willUpdateState = true;
+      if (typeof p.activePaletteId === 'string' && p.activePaletteId !== cur.activePaletteId) willUpdateState = true;
+      if (p.customPaletteConfig && typeof p.customPaletteConfig.primary === 'string') willUpdateState = true;
+    }
+    if (typeof p.selectedModel === 'string' && p.selectedModel && p.selectedModel !== cur.selectedModel) willUpdateState = true;
+    if (typeof p.enableThinking === 'boolean' && p.enableThinking !== cur.enableThinking) willUpdateState = true;
+    if (typeof p.cursorStyle === 'string' && p.cursorStyle !== cur.cursorStyle) willUpdateState = true;
+    if (typeof p.cursorColorAdapter === 'number' && p.cursorColorAdapter !== cur.cursorColorAdapter) willUpdateState = true;
+    if (typeof p.smoothScroll === 'boolean' && p.smoothScroll !== cur.smoothScroll) willUpdateState = true;
+    if (typeof p.glowMultiplier === 'number' && p.glowMultiplier !== cur.glowMultiplier) willUpdateState = true;
+    if (
+      typeof p.customUserName === 'string' ||
+      typeof p.geminiMemoryLevel === 'number' ||
+      Array.isArray(p.geminiLearnedMemories) ||
+      typeof p.geminiCustomInstructions === 'string'
+    ) {
+      willUpdateState = true;
+    }
+
+    if (willUpdateState) {
+      suppressNextSyncRef.current.preferences = true;
+    }
+
     if (!hasRecentLocalThemeEdit) {
       if (typeof p.darkMode === 'boolean') setDarkMode(p.darkMode);
       if (typeof p.activePaletteId === 'string') setActivePaletteId(p.activePaletteId);
       if (p.customPaletteConfig && typeof p.customPaletteConfig.primary === 'string') {
-        setCustomPaletteConfig(p.customPaletteConfig);
+        setCustomPaletteConfig({ ...p.customPaletteConfig });
       }
     }
     if (typeof p.selectedModel === 'string' && p.selectedModel) setSelectedModel(p.selectedModel);
@@ -2167,105 +2349,222 @@ export default function App() {
         return merged;
       });
     }
-    scheduleClearApplyingRemote();
-  }, [scheduleClearApplyingRemote]);
+  }, []);
 
   const applyFloatingChatRemote = useCallback((f: FloatingChatStatePayload) => {
-    isApplyingRemoteRef.current = true;
     if (Array.isArray(f.messages) && f.messages.length > 0) {
-      setFloatingChatMessages(f.messages);
+      suppressNextSyncRef.current.floatingChat = true;
+      setFloatingChatMessages([...f.messages]);
     }
-    scheduleClearApplyingRemote();
-  }, [scheduleClearApplyingRemote]);
+  }, []);
 
   const applyLoadedCloudState = useCallback(
-    (loaded: LoadedCloudState, options?: { mergeLocal?: boolean }) => {
-      isApplyingRemoteRef.current = true;
+    (
+      loaded: LoadedCloudState,
+      options?: { mergeLocal?: boolean; dirtySlices?: Set<SyncSliceKey> }
+    ): {
+      workspaces: Workspace[];
+      dashboard: DashboardStatePayload;
+      analytics: AnalyticsStatePayload;
+      preferences: PreferencesStatePayload;
+      floatingChat: FloatingChatStatePayload;
+    } => {
+      const mergeLocal = Boolean(options?.mergeLocal);
+      const dirty = options?.dirtySlices || new Set<SyncSliceKey>();
 
-      let finalWorkspaces = loaded.workspaces;
-      if (options?.mergeLocal && workspacesRef.current.length > 0) {
-        const cloudIds = new Set(loaded.workspaces.map((w) => w.id));
-        const localOnlyWorkspaces = workspacesRef.current.filter((w) => !cloudIds.has(w.id));
-        if (localOnlyWorkspaces.length > 0) {
-          finalWorkspaces = [...loaded.workspaces, ...localOnlyWorkspaces];
-        }
+      let finalWorkspaces: Workspace[] = loaded.workspaces;
+      if (mergeLocal && workspacesRef.current.length > 0) {
+        // When local workspaces have unsynced edits, local entries take precedence over stale cloud versions
+        finalWorkspaces = dirty.has('workspaces')
+          ? mergeById(loaded.workspaces, workspacesRef.current)
+          : mergeById(workspacesRef.current, loaded.workspaces);
       }
 
-      setWorkspaces(finalWorkspaces);
+      suppressNextSyncRef.current.workspaces = true;
+      setWorkspaces([...finalWorkspaces]);
+      workspacesRef.current = finalWorkspaces;
       prevSyncedWorkspaceIdsRef.current = new Set(loaded.workspaces.map((w) => w.id));
 
       const wsDerivedFolders = finalWorkspaces
         .map((w) => w.folder)
         .filter((f): f is string => typeof f === 'string' && f.trim().length > 0);
 
+      let finalAnalytics: AnalyticsStatePayload = latestSlicesRef.current.analytics;
       if (loaded.analytics) {
         const mergedFolders = Array.from(
           new Set([
             'Assorted Workspaces',
             ...(Array.isArray(loaded.analytics.folders) ? loaded.analytics.folders : []),
-            ...(options?.mergeLocal ? foldersRef.current : []),
+            ...(mergeLocal ? foldersRef.current : []),
             ...wsDerivedFolders,
           ])
         );
 
-        let mergedLibrary = Array.isArray(loaded.analytics.libraryItems)
+        const cloudLibrary = Array.isArray(loaded.analytics.libraryItems)
           ? loaded.analytics.libraryItems
           : [];
-        if (options?.mergeLocal && libraryItemsRef.current.length > 0) {
-          const cloudLibIds = new Set(mergedLibrary.map((it) => it.id));
-          const localLibOnly = libraryItemsRef.current.filter((it) => !cloudLibIds.has(it.id));
-          if (localLibOnly.length > 0) {
-            mergedLibrary = [...mergedLibrary, ...localLibOnly];
-          }
-        }
+        const mergedLibrary = mergeLocal
+          ? dirty.has('analytics')
+            ? mergeById(cloudLibrary, libraryItemsRef.current)
+            : mergeById(libraryItemsRef.current, cloudLibrary)
+          : cloudLibrary;
 
-        applyAnalyticsRemote({
-          ...loaded.analytics,
+        const cloudDaily = migrateAnalyticsRecord(loaded.analytics.dailyStudySeconds || {});
+        const cloudWsSec = migrateAnalyticsRecord(loaded.analytics.workspaceSeconds || {});
+        const cloudInteractions = migrateAnalyticsRecord(loaded.analytics.workspaceInteractions || {});
+        const mergedDaily = mergeLocal
+          ? mergeNumberRecordMax(cloudDaily, liveDailyStudySecondsRef.current)
+          : cloudDaily;
+        const mergedWsSec = mergeLocal
+          ? mergeNumberRecordMax(cloudWsSec, liveWorkspaceSecondsRef.current)
+          : cloudWsSec;
+        const mergedInteractions = mergeLocal
+          ? mergeNumberRecordMax(cloudInteractions, latestSlicesRef.current.analytics.workspaceInteractions)
+          : cloudInteractions;
+
+        const cloudAudit = Array.isArray(loaded.analytics.auditLogs) ? loaded.analytics.auditLogs : [];
+        const mergedAudit = mergeLocal
+          ? mergeById(cloudAudit, latestSlicesRef.current.analytics.auditLogs).slice(0, 150)
+          : cloudAudit;
+
+        const preferredActiveId =
+          mergeLocal &&
+          activeWorkspaceIdRef.current &&
+          finalWorkspaces.some((w) => w.id === activeWorkspaceIdRef.current)
+            ? activeWorkspaceIdRef.current
+            : loaded.analytics.activeWorkspaceId &&
+              finalWorkspaces.some((w) => w.id === loaded.analytics?.activeWorkspaceId)
+            ? loaded.analytics.activeWorkspaceId
+            : finalWorkspaces[0]?.id || loaded.analytics.activeWorkspaceId || '';
+
+        finalAnalytics = {
+          dailyStudySeconds: mergedDaily,
+          workspaceSeconds: mergedWsSec,
+          workspaceInteractions: mergedInteractions,
+          auditLogs: mergedAudit,
           folders: mergedFolders,
           libraryItems: mergedLibrary,
-          activeWorkspaceId:
-            loaded.analytics.activeWorkspaceId &&
-            finalWorkspaces.some((w) => w.id === loaded.analytics?.activeWorkspaceId)
-              ? loaded.analytics.activeWorkspaceId
-              : finalWorkspaces[0]?.id || loaded.analytics.activeWorkspaceId || '',
-        });
+          activeWorkspaceId: preferredActiveId,
+        };
+        applyAnalyticsRemote(finalAnalytics);
       } else {
-        if (wsDerivedFolders.length > 0 || (options?.mergeLocal && foldersRef.current.length > 0)) {
-          setFolders((prev) =>
-            Array.from(
-              new Set([
-                'Assorted Workspaces',
-                ...(options?.mergeLocal ? prev : []),
-                ...wsDerivedFolders,
-              ])
-            )
-          );
+        const mergedFolders = Array.from(
+          new Set([
+            'Assorted Workspaces',
+            ...(mergeLocal ? foldersRef.current : []),
+            ...wsDerivedFolders,
+          ])
+        );
+        if (mergedFolders.length > 0) {
+          suppressNextSyncRef.current.analytics = true;
+          setFolders(mergedFolders);
         }
-        if (finalWorkspaces.length > 0) {
-          setActiveWorkspaceId((prev) =>
-            finalWorkspaces.some((w) => w.id === prev) ? prev : finalWorkspaces[0].id
-          );
+        const preferredActiveId =
+          finalWorkspaces.some((w) => w.id === activeWorkspaceIdRef.current)
+            ? activeWorkspaceIdRef.current
+            : finalWorkspaces[0]?.id || '';
+        if (preferredActiveId) {
+          suppressNextSyncRef.current.analytics = true;
+          setActiveWorkspaceId(preferredActiveId);
+        }
+        finalAnalytics = {
+          ...latestSlicesRef.current.analytics,
+          folders: mergedFolders,
+          activeWorkspaceId: preferredActiveId,
+        };
+      }
+
+      let finalDashboard: DashboardStatePayload = latestSlicesRef.current.dashboard;
+      if (loaded.dashboard) {
+        if (mergeLocal) {
+          const localD = latestSlicesRef.current.dashboard;
+          const cloudD = loaded.dashboard;
+          const localWins = dirty.has('dashboard');
+          finalDashboard = {
+            cards:
+              localWins && localD.cards.length > 0
+                ? localD.cards
+                : Array.isArray(cloudD.cards) && cloudD.cards.length > 0
+                ? normalizeDashboardCards(cloudD.cards)
+                : localD.cards,
+            tasks: localWins
+              ? mergeById(cloudD.tasks || [], localD.tasks || [])
+              : mergeById(localD.tasks || [], cloudD.tasks || []),
+            planners: localWins
+              ? mergeById(cloudD.planners || [], localD.planners || [])
+              : mergeById(localD.planners || [], cloudD.planners || []),
+            syllabusCourses: localWins
+              ? mergeById(cloudD.syllabusCourses || [], localD.syllabusCourses || [])
+              : mergeById(localD.syllabusCourses || [], cloudD.syllabusCourses || []),
+            examSchedules: localWins
+              ? mergeById(cloudD.examSchedules || [], localD.examSchedules || [])
+              : mergeById(localD.examSchedules || [], cloudD.examSchedules || []),
+            timetableSlots: localWins
+              ? mergeById(cloudD.timetableSlots || [], localD.timetableSlots || [])
+              : mergeById(localD.timetableSlots || [], cloudD.timetableSlots || []),
+            localCalendarEvents: localWins
+              ? mergeById(cloudD.localCalendarEvents || [], localD.localCalendarEvents || [])
+              : mergeById(localD.localCalendarEvents || [], cloudD.localCalendarEvents || []),
+          };
+        } else {
+          finalDashboard = loaded.dashboard;
+        }
+        applyDashboardRemote(finalDashboard);
+      }
+
+      let finalPreferences: PreferencesStatePayload = latestSlicesRef.current.preferences;
+      if (loaded.preferences) {
+        if (mergeLocal && dirty.has('preferences')) {
+          // Keep unsaved local preferences (preserve cloud geminiApiKey only if local key is empty)
+          const mergedPrefs: PreferencesStatePayload = {
+            ...loaded.preferences,
+            ...latestSlicesRef.current.preferences,
+            geminiApiKey:
+              latestSlicesRef.current.preferences.geminiApiKey?.trim() ||
+              loaded.preferences.geminiApiKey?.trim() ||
+              '',
+          };
+          finalPreferences = mergedPrefs;
+          if (mergedPrefs.geminiApiKey && !latestSlicesRef.current.preferences.geminiApiKey?.trim()) {
+            setActiveGeminiApiKey(mergedPrefs.geminiApiKey);
+          }
+        } else {
+          finalPreferences = loaded.preferences;
+          applyPreferencesRemote(loaded.preferences);
         }
       }
 
-      if (loaded.dashboard) applyDashboardRemote(loaded.dashboard);
-      if (loaded.preferences) applyPreferencesRemote(loaded.preferences);
-      if (loaded.floatingChat) applyFloatingChatRemote(loaded.floatingChat);
-      scheduleClearApplyingRemote();
+      let finalFloatingChat: FloatingChatStatePayload = latestSlicesRef.current.floatingChat;
+      if (loaded.floatingChat) {
+        if (mergeLocal && dirty.has('floatingChat')) {
+          finalFloatingChat = {
+            messages: mergeById(
+              loaded.floatingChat.messages || [],
+              latestSlicesRef.current.floatingChat.messages || []
+            ),
+          };
+          applyFloatingChatRemote(finalFloatingChat);
+        } else {
+          finalFloatingChat = loaded.floatingChat;
+          applyFloatingChatRemote(loaded.floatingChat);
+        }
+      }
+
+      return {
+        workspaces: finalWorkspaces,
+        dashboard: finalDashboard,
+        analytics: finalAnalytics,
+        preferences: finalPreferences,
+        floatingChat: finalFloatingChat,
+      };
     },
-    [
-      applyAnalyticsRemote,
-      applyDashboardRemote,
-      applyPreferencesRemote,
-      applyFloatingChatRemote,
-      scheduleClearApplyingRemote,
-    ]
+    [applyAnalyticsRemote, applyDashboardRemote, applyPreferencesRemote, applyFloatingChatRemote]
   );
 
   const hydrateAndSubscribeUser = useCallback(
     async (
       user: User,
-      options?: { force?: boolean }
+      options?: { force?: boolean; preserveLocal?: boolean }
     ): Promise<{ syncedGeminiKey?: string; error?: string } | void> => {
       if (options?.force) {
         clearSyncQuotaPause();
@@ -2297,10 +2596,29 @@ export default function App() {
           knownWorkspaceIdsRef.current = loaded.knownWorkspaceIds;
           knownStateKeysRef.current = loaded.knownStateKeys;
 
+          let lastSyncedUid: string | null = null;
+          try {
+            lastSyncedUid = localStorage.getItem(LAST_SYNCED_UID_KEY);
+          } catch {
+            lastSyncedUid = null;
+          }
+          const sameAccount = !lastSyncedUid || lastSyncedUid === user.uid;
+          const dirtySnapshot = new Set<SyncSliceKey>(localDirtySlicesRef.current);
+
           const hasUnsyncedLocalData =
             workspacesRef.current.length > 0 ||
-            foldersRef.current.some((f) => f && f !== 'Assorted Workspaces');
-          const shouldMergeGuestLocal = Boolean(authProfileRef.current.isGuest && hasUnsyncedLocalData);
+            foldersRef.current.some((f) => f && f !== 'Assorted Workspaces') ||
+            latestSlicesRef.current.dashboard.tasks.length > 0 ||
+            latestSlicesRef.current.dashboard.planners.length > 0 ||
+            latestSlicesRef.current.dashboard.syllabusCourses.length > 0 ||
+            latestSlicesRef.current.dashboard.examSchedules.length > 0 ||
+            latestSlicesRef.current.dashboard.timetableSlots.length > 0 ||
+            latestSlicesRef.current.dashboard.localCalendarEvents.length > 0;
+
+          const shouldPreserveLocal =
+            Boolean(options?.preserveLocal) ||
+            Boolean(authProfileRef.current.isGuest && hasUnsyncedLocalData) ||
+            (sameAccount && (dirtySnapshot.size > 0 || (hasUnsyncedLocalData && !loaded.hasCloudData)));
 
           if (loaded.hasCloudData) {
             const cloudPrune = pruneExpiredWorkspaceSources(loaded.workspaces);
@@ -2308,7 +2626,11 @@ export default function App() {
               cloudPrune.workspaces !== loaded.workspaces
                 ? { ...loaded, workspaces: cloudPrune.workspaces }
                 : loaded;
-            applyLoadedCloudState(cleanedLoaded, { mergeLocal: shouldMergeGuestLocal });
+
+            const applied = applyLoadedCloudState(cleanedLoaded, {
+              mergeLocal: shouldPreserveLocal,
+              dirtySlices: dirtySnapshot,
+            });
 
             if (cloudPrune.removed.length > 0) {
               setExpiredSourcesNotice((prev) => {
@@ -2328,7 +2650,7 @@ export default function App() {
             }
 
             if (cloudPrune.changed) {
-              for (const ws of cloudPrune.workspaces) {
+              for (const ws of applied.workspaces) {
                 await upsertWorkspaceDoc(
                   user.uid,
                   ws,
@@ -2338,41 +2660,48 @@ export default function App() {
               }
             }
 
-            // If linking from Guest session with local workspaces/folders, immediately push merged workspaces & folders to cloud
-            if (shouldMergeGuestLocal) {
-              const cloudWsIds = new Set(cleanedLoaded.workspaces.map((w) => w.id));
-              for (const ws of workspacesRef.current) {
-                if (!cloudWsIds.has(ws.id)) {
-                  await upsertWorkspaceDoc(
-                    user.uid,
-                    ws,
-                    knownWorkspaceIdsRef.current,
-                    writtenHashesRef.current
-                  );
-                }
+            // Push any preserved/merged local edits immediately to Firestore so they are never lost
+            if (shouldPreserveLocal) {
+              for (const ws of applied.workspaces) {
+                await upsertWorkspaceDoc(
+                  user.uid,
+                  ws,
+                  knownWorkspaceIdsRef.current,
+                  writtenHashesRef.current
+                );
               }
-              prevSyncedWorkspaceIdsRef.current = new Set([
-                ...cleanedLoaded.workspaces.map((w) => w.id),
-                ...workspacesRef.current.map((w) => w.id),
-              ]);
-              const mergedFolders = Array.from(
-                new Set([
-                  'Assorted Workspaces',
-                  ...(loaded.analytics?.folders || []),
-                  ...foldersRef.current,
-                ])
+              prevSyncedWorkspaceIdsRef.current = new Set(applied.workspaces.map((w) => w.id));
+
+              await upsertAppStateDoc(
+                user.uid,
+                'dashboard',
+                applied.dashboard,
+                knownStateKeysRef.current,
+                writtenHashesRef.current
               );
               await upsertAppStateDoc(
                 user.uid,
                 'analytics',
-                {
-                  ...latestSlicesRef.current.analytics,
-                  folders: mergedFolders,
-                },
+                applied.analytics,
+                knownStateKeysRef.current,
+                writtenHashesRef.current
+              );
+              await upsertAppStateDoc(
+                user.uid,
+                'preferences',
+                applied.preferences,
+                knownStateKeysRef.current,
+                writtenHashesRef.current
+              );
+              await upsertAppStateDoc(
+                user.uid,
+                'floatingChat',
+                applied.floatingChat,
                 knownStateKeysRef.current,
                 writtenHashesRef.current
               );
             }
+            clearAllDirtySlices();
           } else {
             // First-ever cloud login for this Google user: upload local workspaces/notes/settings
             for (const ws of workspacesRef.current) {
@@ -2412,24 +2741,30 @@ export default function App() {
               knownStateKeysRef.current,
               writtenHashesRef.current
             );
+            clearAllDirtySlices();
           }
 
+          safeSetLocalStorage(LAST_SYNCED_UID_KEY, user.uid);
           lastAnalyticsCloudSyncAtRef.current = Date.now();
           setIsCloudSyncReady(true);
           markCloudSyncOk();
 
-          // Real-time cross-device listener
+          // Real-time cross-device listener (strictly guarded against pending, in-flight, or unsaved local edits)
           cloudUnsubRef.current = subscribeToUserCloudData(
             user.uid,
             knownWorkspaceIdsRef.current,
             knownStateKeysRef.current,
             writtenHashesRef.current,
             {
+              shouldAcceptRemoteSlice: (slice) =>
+                !pendingSyncTimersRef.current[slice] &&
+                inFlightSlicesRef.current[slice] === 0 &&
+                !localDirtySlicesRef.current.has(slice),
               onWorkspacesRemoteChange: (remoteWorkspaces) => {
-                isApplyingRemoteRef.current = true;
+                suppressNextSyncRef.current.workspaces = true;
                 const { workspaces: cleanedRemote, removed } =
                   pruneExpiredWorkspaceSources(remoteWorkspaces);
-                setWorkspaces(cleanedRemote);
+                setWorkspaces([...cleanedRemote]);
                 prevSyncedWorkspaceIdsRef.current = new Set(cleanedRemote.map((w) => w.id));
                 if (removed.length > 0) {
                   setExpiredSourcesNotice((prev) => {
@@ -2443,10 +2778,10 @@ export default function App() {
                 const wsFolders = cleanedRemote
                   .map((w) => w.folder)
                   .filter((f): f is string => typeof f === 'string' && f.trim().length > 0);
-                if (wsFolders.length > 0) {
+                if (wsFolders.some((f) => !foldersRef.current.includes(f))) {
+                  suppressNextSyncRef.current.analytics = true;
                   setFolders((prev) => Array.from(new Set([...prev, ...wsFolders])));
                 }
-                scheduleClearApplyingRemote();
               },
               onDashboardRemoteChange: applyDashboardRemote,
               onAnalyticsRemoteChange: applyAnalyticsRemote,
@@ -2508,9 +2843,9 @@ export default function App() {
       applyAnalyticsRemote,
       applyPreferencesRemote,
       applyFloatingChatRemote,
+      clearAllDirtySlices,
       markCloudSyncError,
       markCloudSyncOk,
-      scheduleClearApplyingRemote,
     ]
   );
 
@@ -2669,10 +3004,10 @@ export default function App() {
     if (!activeFbUser) return;
     clearSyncQuotaPause();
     if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current) {
-      await hydrateAndSubscribeUser(activeFbUser, { force: true });
+      await hydrateAndSubscribeUser(activeFbUser, { force: true, preserveLocal: true });
       return;
     }
-    await flushAllCloudSync(activeFbUser.uid, { force: true });
+    await flushAllCloudSync(activeFbUser.uid, { force: true, includeAnalytics: true });
   }, [flushAllCloudSync, hydrateAndSubscribeUser]);
 
   // Flush pending writes when hiding tab & auto-retry sync when returning online/foregrounded
@@ -2680,17 +3015,19 @@ export default function App() {
     const maybeFlushOnHide = () => {
       if (!firebaseUserRef.current || !isCloudSyncReadyRef.current || isSyncQuotaPaused()) return;
       const timers = pendingSyncTimersRef.current;
-      const hasNonTimerPending = Boolean(
-        timers.workspaces ||
-          timers.dashboard ||
-          timers.analytics ||
-          timers.preferences ||
-          timers.floatingChat
-      );
+      const hasPendingOrDirty =
+        localDirtySlicesRef.current.size > 0 ||
+        Boolean(
+          timers.workspaces ||
+            timers.dashboard ||
+            timers.analytics ||
+            timers.preferences ||
+            timers.floatingChat
+        );
       const analyticsDue = Date.now() - lastAnalyticsCloudSyncAtRef.current >= 60_000;
-      if (!hasNonTimerPending && !analyticsDue) return;
+      if (!hasPendingOrDirty && !analyticsDue) return;
       void flushAllCloudSync(firebaseUserRef.current.uid, {
-        includeAnalytics: analyticsDue,
+        includeAnalytics: analyticsDue || localDirtySlicesRef.current.has('analytics') || Boolean(timers.analytics),
       });
     };
 
@@ -2698,12 +3035,16 @@ export default function App() {
       const user = firebaseUserRef.current || auth.currentUser;
       if (!user || isSigningOutRef.current) return;
       if (!forceOnReconnect && isSyncQuotaPaused()) return;
-      if (!isCloudSyncReadyRef.current || cloudSyncStatusRef.current === 'error') {
+      const hasDirty = localDirtySlicesRef.current.size > 0;
+      if (!isCloudSyncReadyRef.current || cloudSyncStatusRef.current === 'error' || hasDirty) {
         if (forceOnReconnect) clearSyncQuotaPause();
         if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current) {
-          void hydrateAndSubscribeUser(user, { force: forceOnReconnect });
+          void hydrateAndSubscribeUser(user, { force: forceOnReconnect, preserveLocal: true });
         } else {
-          void flushAllCloudSync(user.uid, { force: forceOnReconnect });
+          void flushAllCloudSync(user.uid, {
+            force: forceOnReconnect,
+            includeAnalytics: localDirtySlicesRef.current.has('analytics'),
+          });
         }
       }
     };
@@ -2731,20 +3072,72 @@ export default function App() {
     };
   }, [flushAllCloudSync, hydrateAndSubscribeUser]);
 
+  // Track previous state values per slice so auth/readiness toggles alone never trigger false dirty flags
+  const prevWorkspacesSyncRef = useRef(workspaces);
+  const prevDashboardSyncRef = useRef({
+    dashboardCards,
+    tasks,
+    planners,
+    syllabusCourses,
+    examSchedules,
+    timetableSlots,
+    localCalendarEvents,
+  });
+  const prevAnalyticsSyncRef = useRef({
+    folders,
+    libraryItems,
+    auditLogs,
+    activeWorkspaceId,
+  });
+  const prevPreferencesSyncRef = useRef({
+    darkMode,
+    activePaletteId,
+    customPaletteConfig,
+    selectedModel,
+    enableThinking,
+    cursorStyle,
+    cursorColorAdapter,
+    smoothScroll,
+    glowMultiplier,
+    syncedGeminiKey,
+    geminiPersonalization,
+  });
+  const prevFloatingChatSyncRef = useRef(floatingChatMessages);
+
   // Continuous debounced Cloud Sync: Workspaces (notes, sources, NotebookLM chats, Gemini conversations)
   useEffect(() => {
+    const didChange = prevWorkspacesSyncRef.current !== workspaces;
+    prevWorkspacesSyncRef.current = workspaces;
+
+    if (didChange) {
+      if (suppressNextSyncRef.current.workspaces) {
+        suppressNextSyncRef.current.workspaces = false;
+        return;
+      }
+      if (!isSigningOutRef.current) {
+        markSliceDirty('workspaces');
+      }
+    }
+
     if (
       !firebaseUser ||
       !isCloudSyncReady ||
-      isApplyingRemoteRef.current ||
       isSigningOutRef.current ||
-      isSyncQuotaPaused()
-    )
+      isSyncQuotaPaused() ||
+      (!didChange && !localDirtySlicesRef.current.has('workspaces'))
+    ) {
       return;
+    }
+
     const uid = firebaseUser.uid;
     const timer = setTimeout(() => {
-      if (isSyncQuotaPaused()) return;
-      const currentIds = new Set(workspaces.map((w) => w.id));
+      if (pendingSyncTimersRef.current.workspaces === timer) {
+        pendingSyncTimersRef.current.workspaces = undefined;
+      }
+      if (isSyncQuotaPaused() || isSigningOutRef.current) return;
+
+      const latestWorkspaces = workspacesRef.current;
+      const currentIds = new Set(latestWorkspaces.map((w) => w.id));
       const ops: Promise<unknown>[] = [];
       for (const prevId of prevSyncedWorkspaceIdsRef.current) {
         if (!currentIds.has(prevId)) {
@@ -2753,22 +3146,36 @@ export default function App() {
           );
         }
       }
-      prevSyncedWorkspaceIdsRef.current = currentIds;
-
-      for (const ws of workspaces) {
+      for (const ws of latestWorkspaces) {
         ops.push(
           upsertWorkspaceDoc(uid, ws, knownWorkspaceIdsRef.current, writtenHashesRef.current)
         );
       }
-      if (ops.length > 0) {
-        setCloudSyncStatus('syncing');
-        void Promise.all(ops)
-          .then(() => {
-            if (!isSyncQuotaPaused()) markCloudSyncOk();
-          })
-          .catch((err) => markCloudSyncError(err));
+
+      if (ops.length === 0) {
+        prevSyncedWorkspaceIdsRef.current = currentIds;
+        if (!pendingSyncTimersRef.current.workspaces && inFlightSlicesRef.current.workspaces === 0) {
+          clearSliceDirty('workspaces');
+        }
+        return;
       }
-    }, 3000);
+
+      inFlightSlicesRef.current.workspaces += 1;
+      setCloudSyncStatus('syncing');
+      void Promise.all(ops)
+        .then(() => {
+          prevSyncedWorkspaceIdsRef.current = currentIds;
+          safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
+          if (!pendingSyncTimersRef.current.workspaces && inFlightSlicesRef.current.workspaces <= 1) {
+            clearSliceDirty('workspaces');
+          }
+          if (!isSyncQuotaPaused()) markCloudSyncOk();
+        })
+        .catch((err) => markCloudSyncError(err))
+        .finally(() => {
+          inFlightSlicesRef.current.workspaces = Math.max(0, inFlightSlicesRef.current.workspaces - 1);
+        });
+    }, 1200);
     pendingSyncTimersRef.current.workspaces = timer;
     return () => {
       clearTimeout(timer);
@@ -2776,42 +3183,84 @@ export default function App() {
         pendingSyncTimersRef.current.workspaces = undefined;
       }
     };
-  }, [workspaces, firebaseUser, isCloudSyncReady, markCloudSyncError, markCloudSyncOk]);
+  }, [
+    workspaces,
+    firebaseUser,
+    isCloudSyncReady,
+    clearSliceDirty,
+    markSliceDirty,
+    markCloudSyncError,
+    markCloudSyncOk,
+  ]);
 
   // Continuous debounced Cloud Sync: Dashboard cards, tasks, planners, syllabus, exams, timetable, calendar
   useEffect(() => {
+    const prev = prevDashboardSyncRef.current;
+    const didChange =
+      prev.dashboardCards !== dashboardCards ||
+      prev.tasks !== tasks ||
+      prev.planners !== planners ||
+      prev.syllabusCourses !== syllabusCourses ||
+      prev.examSchedules !== examSchedules ||
+      prev.timetableSlots !== timetableSlots ||
+      prev.localCalendarEvents !== localCalendarEvents;
+    prevDashboardSyncRef.current = {
+      dashboardCards,
+      tasks,
+      planners,
+      syllabusCourses,
+      examSchedules,
+      timetableSlots,
+      localCalendarEvents,
+    };
+
+    if (didChange) {
+      if (suppressNextSyncRef.current.dashboard) {
+        suppressNextSyncRef.current.dashboard = false;
+        return;
+      }
+      if (!isSigningOutRef.current) {
+        markSliceDirty('dashboard');
+      }
+    }
+
     if (
       !firebaseUser ||
       !isCloudSyncReady ||
-      isApplyingRemoteRef.current ||
       isSigningOutRef.current ||
-      isSyncQuotaPaused()
-    )
+      isSyncQuotaPaused() ||
+      (!didChange && !localDirtySlicesRef.current.has('dashboard'))
+    ) {
       return;
+    }
+
     const uid = firebaseUser.uid;
     const timer = setTimeout(() => {
-      if (isSyncQuotaPaused()) return;
+      if (pendingSyncTimersRef.current.dashboard === timer) {
+        pendingSyncTimersRef.current.dashboard = undefined;
+      }
+      if (isSyncQuotaPaused() || isSigningOutRef.current) return;
+      inFlightSlicesRef.current.dashboard += 1;
       setCloudSyncStatus('syncing');
       void upsertAppStateDoc(
         uid,
         'dashboard',
-        {
-          cards: dashboardCards,
-          tasks,
-          planners,
-          syllabusCourses,
-          examSchedules,
-          timetableSlots,
-          localCalendarEvents,
-        } satisfies DashboardStatePayload,
+        latestSlicesRef.current.dashboard,
         knownStateKeysRef.current,
         writtenHashesRef.current
       )
         .then(() => {
+          safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
+          if (!pendingSyncTimersRef.current.dashboard && inFlightSlicesRef.current.dashboard <= 1) {
+            clearSliceDirty('dashboard');
+          }
           if (!isSyncQuotaPaused()) markCloudSyncOk();
         })
-        .catch((err) => markCloudSyncError(err));
-    }, 2000);
+        .catch((err) => markCloudSyncError(err))
+        .finally(() => {
+          inFlightSlicesRef.current.dashboard = Math.max(0, inFlightSlicesRef.current.dashboard - 1);
+        });
+    }, 1000);
     pendingSyncTimersRef.current.dashboard = timer;
     return () => {
       clearTimeout(timer);
@@ -2829,45 +3278,75 @@ export default function App() {
     localCalendarEvents,
     firebaseUser,
     isCloudSyncReady,
+    clearSliceDirty,
+    markSliceDirty,
     markCloudSyncError,
     markCloudSyncOk,
   ]);
 
   // Continuous debounced Cloud Sync: Folders, Library, Active Workspace & Study Analytics
   useEffect(() => {
+    const prev = prevAnalyticsSyncRef.current;
+    const didChange =
+      prev.folders !== folders ||
+      prev.libraryItems !== libraryItems ||
+      prev.auditLogs !== auditLogs ||
+      prev.activeWorkspaceId !== activeWorkspaceId;
+    prevAnalyticsSyncRef.current = {
+      folders,
+      libraryItems,
+      auditLogs,
+      activeWorkspaceId,
+    };
+
+    if (didChange) {
+      if (suppressNextSyncRef.current.analytics) {
+        suppressNextSyncRef.current.analytics = false;
+        return;
+      }
+      if (!isSigningOutRef.current) {
+        markSliceDirty('analytics');
+      }
+    }
+
     if (
       !firebaseUser ||
       !isCloudSyncReady ||
-      isApplyingRemoteRef.current ||
       isSigningOutRef.current ||
-      isSyncQuotaPaused()
-    )
+      isSyncQuotaPaused() ||
+      (!didChange && !localDirtySlicesRef.current.has('analytics'))
+    ) {
       return;
+    }
+
     const uid = firebaseUser.uid;
     const timer = setTimeout(() => {
-      if (isSyncQuotaPaused()) return;
+      if (pendingSyncTimersRef.current.analytics === timer) {
+        pendingSyncTimersRef.current.analytics = undefined;
+      }
+      if (isSyncQuotaPaused() || isSigningOutRef.current) return;
+      inFlightSlicesRef.current.analytics += 1;
       setCloudSyncStatus('syncing');
       void upsertAppStateDoc(
         uid,
         'analytics',
-        {
-          dailyStudySeconds: latestSlicesRef.current.analytics.dailyStudySeconds,
-          workspaceSeconds: latestSlicesRef.current.analytics.workspaceSeconds,
-          workspaceInteractions: latestSlicesRef.current.analytics.workspaceInteractions,
-          auditLogs: auditLogs.slice(0, 150),
-          folders,
-          libraryItems,
-          activeWorkspaceId,
-        } satisfies AnalyticsStatePayload,
+        latestSlicesRef.current.analytics,
         knownStateKeysRef.current,
         writtenHashesRef.current
       )
         .then(() => {
           lastAnalyticsCloudSyncAtRef.current = Date.now();
+          safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
+          if (!pendingSyncTimersRef.current.analytics && inFlightSlicesRef.current.analytics <= 1) {
+            clearSliceDirty('analytics');
+          }
           if (!isSyncQuotaPaused()) markCloudSyncOk();
         })
-        .catch((err) => markCloudSyncError(err));
-    }, 5000);
+        .catch((err) => markCloudSyncError(err))
+        .finally(() => {
+          inFlightSlicesRef.current.analytics = Math.max(0, inFlightSlicesRef.current.analytics - 1);
+        });
+    }, 2000);
     pendingSyncTimersRef.current.analytics = timer;
     return () => {
       clearTimeout(timer);
@@ -2882,6 +3361,8 @@ export default function App() {
     activeWorkspaceId,
     firebaseUser,
     isCloudSyncReady,
+    clearSliceDirty,
+    markSliceDirty,
     markCloudSyncError,
     markCloudSyncOk,
   ]);
@@ -2892,7 +3373,8 @@ export default function App() {
     const uid = firebaseUser.uid;
     const interval = setInterval(() => {
       if (
-        isApplyingRemoteRef.current ||
+        inFlightSlicesRef.current.analytics > 0 ||
+        pendingSyncTimersRef.current.analytics ||
         isSigningOutRef.current ||
         isSyncQuotaPaused() ||
         document.visibilityState === 'hidden'
@@ -2900,6 +3382,7 @@ export default function App() {
         return;
       }
       if (Date.now() - lastAnalyticsCloudSyncAtRef.current < 55_000) return;
+      inFlightSlicesRef.current.analytics += 1;
       void upsertAppStateDoc(
         uid,
         'analytics',
@@ -2909,53 +3392,94 @@ export default function App() {
       )
         .then(() => {
           lastAnalyticsCloudSyncAtRef.current = Date.now();
+          if (!pendingSyncTimersRef.current.analytics && inFlightSlicesRef.current.analytics <= 1) {
+            clearSliceDirty('analytics');
+          }
         })
-        .catch((err) => markCloudSyncError(err));
+        .catch((err) => markCloudSyncError(err))
+        .finally(() => {
+          inFlightSlicesRef.current.analytics = Math.max(0, inFlightSlicesRef.current.analytics - 1);
+        });
     }, 60_000);
     return () => clearInterval(interval);
-  }, [firebaseUser, isCloudSyncReady, markCloudSyncError]);
+  }, [firebaseUser, isCloudSyncReady, clearSliceDirty, markCloudSyncError]);
 
   // Continuous debounced Cloud Sync: Theme, Palette, Cursor, Model & API Key Preferences
   useEffect(() => {
+    const prev = prevPreferencesSyncRef.current;
+    const didChange =
+      prev.darkMode !== darkMode ||
+      prev.activePaletteId !== activePaletteId ||
+      prev.customPaletteConfig !== customPaletteConfig ||
+      prev.selectedModel !== selectedModel ||
+      prev.enableThinking !== enableThinking ||
+      prev.cursorStyle !== cursorStyle ||
+      prev.cursorColorAdapter !== cursorColorAdapter ||
+      prev.smoothScroll !== smoothScroll ||
+      prev.glowMultiplier !== glowMultiplier ||
+      prev.syncedGeminiKey !== syncedGeminiKey ||
+      prev.geminiPersonalization !== geminiPersonalization;
+    prevPreferencesSyncRef.current = {
+      darkMode,
+      activePaletteId,
+      customPaletteConfig,
+      selectedModel,
+      enableThinking,
+      cursorStyle,
+      cursorColorAdapter,
+      smoothScroll,
+      glowMultiplier,
+      syncedGeminiKey,
+      geminiPersonalization,
+    };
+
+    if (didChange) {
+      if (suppressNextSyncRef.current.preferences) {
+        suppressNextSyncRef.current.preferences = false;
+        return;
+      }
+      if (!isSigningOutRef.current) {
+        markSliceDirty('preferences');
+      }
+    }
+
     if (
       !firebaseUser ||
       !isCloudSyncReady ||
-      isApplyingRemoteRef.current ||
       isSigningOutRef.current ||
-      isSyncQuotaPaused()
-    )
+      isSyncQuotaPaused() ||
+      (!didChange && !localDirtySlicesRef.current.has('preferences'))
+    ) {
       return;
+    }
+
     const uid = firebaseUser.uid;
     const timer = setTimeout(() => {
-      if (isSyncQuotaPaused()) return;
+      if (pendingSyncTimersRef.current.preferences === timer) {
+        pendingSyncTimersRef.current.preferences = undefined;
+      }
+      if (isSyncQuotaPaused() || isSigningOutRef.current) return;
+      inFlightSlicesRef.current.preferences += 1;
       setCloudSyncStatus('syncing');
       void upsertAppStateDoc(
         uid,
         'preferences',
-        {
-          darkMode,
-          activePaletteId,
-          customPaletteConfig,
-          selectedModel,
-          enableThinking,
-          cursorStyle,
-          cursorColorAdapter,
-          smoothScroll,
-          glowMultiplier,
-          geminiApiKey: syncedGeminiKey,
-          customUserName: geminiPersonalization.customName,
-          geminiMemoryLevel: geminiPersonalization.memoryLevel,
-          geminiLearnedMemories: geminiPersonalization.memories,
-          geminiCustomInstructions: geminiPersonalization.customInstructions,
-        } satisfies PreferencesStatePayload,
+        latestSlicesRef.current.preferences,
         knownStateKeysRef.current,
         writtenHashesRef.current
       )
         .then(() => {
+          safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
+          if (!pendingSyncTimersRef.current.preferences && inFlightSlicesRef.current.preferences <= 1) {
+            clearSliceDirty('preferences');
+          }
           if (!isSyncQuotaPaused()) markCloudSyncOk();
         })
-        .catch((err) => markCloudSyncError(err));
-    }, 2000);
+        .catch((err) => markCloudSyncError(err))
+        .finally(() => {
+          inFlightSlicesRef.current.preferences = Math.max(0, inFlightSlicesRef.current.preferences - 1);
+        });
+    }, 1000);
     pendingSyncTimersRef.current.preferences = timer;
     return () => {
       clearTimeout(timer);
@@ -2977,36 +3501,64 @@ export default function App() {
     geminiPersonalization,
     firebaseUser,
     isCloudSyncReady,
+    clearSliceDirty,
+    markSliceDirty,
     markCloudSyncError,
     markCloudSyncOk,
   ]);
 
   // Continuous debounced Cloud Sync: Floating Gemini Neural Assistant chats
   useEffect(() => {
+    const didChange = prevFloatingChatSyncRef.current !== floatingChatMessages;
+    prevFloatingChatSyncRef.current = floatingChatMessages;
+
+    if (didChange) {
+      if (suppressNextSyncRef.current.floatingChat) {
+        suppressNextSyncRef.current.floatingChat = false;
+        return;
+      }
+      if (!isSigningOutRef.current) {
+        markSliceDirty('floatingChat');
+      }
+    }
+
     if (
       !firebaseUser ||
       !isCloudSyncReady ||
-      isApplyingRemoteRef.current ||
       isSigningOutRef.current ||
-      isSyncQuotaPaused()
-    )
+      isSyncQuotaPaused() ||
+      (!didChange && !localDirtySlicesRef.current.has('floatingChat'))
+    ) {
       return;
+    }
+
     const uid = firebaseUser.uid;
     const timer = setTimeout(() => {
-      if (isSyncQuotaPaused()) return;
+      if (pendingSyncTimersRef.current.floatingChat === timer) {
+        pendingSyncTimersRef.current.floatingChat = undefined;
+      }
+      if (isSyncQuotaPaused() || isSigningOutRef.current) return;
+      inFlightSlicesRef.current.floatingChat += 1;
       setCloudSyncStatus('syncing');
       void upsertAppStateDoc(
         uid,
         'floatingChat',
-        { messages: floatingChatMessages } satisfies FloatingChatStatePayload,
+        latestSlicesRef.current.floatingChat,
         knownStateKeysRef.current,
         writtenHashesRef.current
       )
         .then(() => {
+          safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
+          if (!pendingSyncTimersRef.current.floatingChat && inFlightSlicesRef.current.floatingChat <= 1) {
+            clearSliceDirty('floatingChat');
+          }
           if (!isSyncQuotaPaused()) markCloudSyncOk();
         })
-        .catch((err) => markCloudSyncError(err));
-    }, 2500);
+        .catch((err) => markCloudSyncError(err))
+        .finally(() => {
+          inFlightSlicesRef.current.floatingChat = Math.max(0, inFlightSlicesRef.current.floatingChat - 1);
+        });
+    }, 1200);
     pendingSyncTimersRef.current.floatingChat = timer;
     return () => {
       clearTimeout(timer);
@@ -3014,7 +3566,24 @@ export default function App() {
         pendingSyncTimersRef.current.floatingChat = undefined;
       }
     };
-  }, [floatingChatMessages, firebaseUser, isCloudSyncReady, markCloudSyncError, markCloudSyncOk]);
+  }, [
+    floatingChatMessages,
+    firebaseUser,
+    isCloudSyncReady,
+    clearSliceDirty,
+    markSliceDirty,
+    markCloudSyncError,
+    markCloudSyncOk,
+  ]);
+
+  // Clear any unconsumed remote-suppression flags at the end of each render commit so future local edits are never skipped
+  useEffect(() => {
+    suppressNextSyncRef.current.workspaces = false;
+    suppressNextSyncRef.current.dashboard = false;
+    suppressNextSyncRef.current.analytics = false;
+    suppressNextSyncRef.current.preferences = false;
+    suppressNextSyncRef.current.floatingChat = false;
+  });
 
   // Zero-render study time accumulator: counts every second in refs and only flushes React state/storage
   // when needed (1s UI tick on Analytics, 30s batch on other tabs, plus instant flush on tab switch/hide/unload).
@@ -3835,17 +4404,296 @@ export default function App() {
     }
   };
 
+  // Export complete local + synced study snapshot as a JSON backup (API keys excluded)
+  const handleExportData = useCallback((): {
+    filename: string;
+    sizeBytes: number;
+    summary: BackupSummary;
+  } => {
+    const { backup, summary } = buildBackupFile({
+      workspaces: workspacesRef.current,
+      activeWorkspaceId: activeWorkspaceIdRef.current,
+      folders: foldersRef.current,
+      libraryItems: libraryItemsRef.current,
+      dashboard: latestSlicesRef.current.dashboard,
+      analytics: {
+        dailyStudySeconds: liveDailyStudySecondsRef.current,
+        workspaceSeconds: liveWorkspaceSecondsRef.current,
+        workspaceInteractions: latestSlicesRef.current.analytics.workspaceInteractions,
+        auditLogs: latestSlicesRef.current.analytics.auditLogs,
+      },
+      floatingChat: latestSlicesRef.current.floatingChat,
+      preferences: {
+        darkMode: latestSlicesRef.current.preferences.darkMode,
+        activePaletteId: latestSlicesRef.current.preferences.activePaletteId,
+        customPaletteConfig: latestSlicesRef.current.preferences.customPaletteConfig,
+        selectedModel: latestSlicesRef.current.preferences.selectedModel,
+        enableThinking: latestSlicesRef.current.preferences.enableThinking,
+        cursorStyle: latestSlicesRef.current.preferences.cursorStyle,
+        cursorColorAdapter: latestSlicesRef.current.preferences.cursorColorAdapter,
+        smoothScroll: latestSlicesRef.current.preferences.smoothScroll,
+        glowMultiplier: latestSlicesRef.current.preferences.glowMultiplier,
+        personalization: geminiPersonalization,
+      },
+    });
+    const { filename, sizeBytes } = downloadBackupJson(backup);
+    logAudit(
+      'Data Backup Exported',
+      `Exported ${summary.workspaceCount} workspace(s), ${summary.taskCount} task(s), and study records to ${filename}`,
+      'system'
+    );
+    return { filename, sizeBytes, summary };
+  }, [geminiPersonalization]);
+
+  // Import validated JSON backup in Merge or Replace mode, saving immediately locally and to Firestore
+  const handleImportData = useCallback(
+    async (
+      backup: AetherBackupFileV1,
+      mode: 'merge' | 'replace'
+    ): Promise<{ ok: boolean; syncedToCloud: boolean; error?: string }> => {
+      try {
+        const incoming = backup.data;
+        const isMerge = mode === 'merge';
+
+        const nextWorkspaces = isMerge
+          ? mergeById(workspacesRef.current, incoming.workspaces)
+          : [...incoming.workspaces];
+        const nextFolders = Array.from(
+          new Set([
+            'Assorted Workspaces',
+            ...(isMerge ? foldersRef.current : []),
+            ...incoming.folders,
+            ...nextWorkspaces.map((w) => w.folder).filter(Boolean),
+          ])
+        );
+        const nextLibrary = isMerge
+          ? mergeById(libraryItemsRef.current, incoming.libraryItems)
+          : [...incoming.libraryItems];
+
+        const nextActiveWorkspaceId = nextWorkspaces.some((w) => w.id === incoming.activeWorkspaceId)
+          ? incoming.activeWorkspaceId
+          : nextWorkspaces.some((w) => w.id === activeWorkspaceIdRef.current)
+          ? activeWorkspaceIdRef.current
+          : nextWorkspaces[0]?.id || '';
+
+        const curDash = latestSlicesRef.current.dashboard;
+        const nextDashboard: DashboardStatePayload = {
+          cards:
+            incoming.dashboard.cards.length > 0
+              ? normalizeDashboardCards(incoming.dashboard.cards)
+              : isMerge
+              ? curDash.cards
+              : DEFAULT_DASHBOARD_CARDS,
+          tasks: isMerge ? mergeById(curDash.tasks, incoming.dashboard.tasks) : [...incoming.dashboard.tasks],
+          planners: isMerge
+            ? mergeById(curDash.planners, incoming.dashboard.planners)
+            : [...incoming.dashboard.planners],
+          syllabusCourses: isMerge
+            ? mergeById(curDash.syllabusCourses, incoming.dashboard.syllabusCourses)
+            : [...incoming.dashboard.syllabusCourses],
+          examSchedules: isMerge
+            ? mergeById(curDash.examSchedules, incoming.dashboard.examSchedules)
+            : [...incoming.dashboard.examSchedules],
+          timetableSlots: isMerge
+            ? mergeById(curDash.timetableSlots, incoming.dashboard.timetableSlots)
+            : [...incoming.dashboard.timetableSlots],
+          localCalendarEvents: isMerge
+            ? mergeById(curDash.localCalendarEvents, incoming.dashboard.localCalendarEvents)
+            : [...incoming.dashboard.localCalendarEvents],
+        };
+
+        const nextDailySec = isMerge
+          ? mergeNumberRecordMax(liveDailyStudySecondsRef.current, incoming.analytics.dailyStudySeconds)
+          : { ...incoming.analytics.dailyStudySeconds };
+        const nextWsSec = isMerge
+          ? mergeNumberRecordMax(liveWorkspaceSecondsRef.current, incoming.analytics.workspaceSeconds)
+          : { ...incoming.analytics.workspaceSeconds };
+        const nextInteractions = isMerge
+          ? mergeNumberRecordMax(
+              latestSlicesRef.current.analytics.workspaceInteractions,
+              incoming.analytics.workspaceInteractions
+            )
+          : { ...incoming.analytics.workspaceInteractions };
+        const nextAuditLogs = (
+          isMerge
+            ? mergeById(latestSlicesRef.current.analytics.auditLogs, incoming.analytics.auditLogs)
+            : [...incoming.analytics.auditLogs]
+        ).slice(0, 150);
+
+        const nextFloatingMessages =
+          incoming.floatingChat.messages.length > 0
+            ? isMerge
+              ? mergeById(latestSlicesRef.current.floatingChat.messages, incoming.floatingChat.messages)
+              : [...incoming.floatingChat.messages]
+            : isMerge
+            ? latestSlicesRef.current.floatingChat.messages
+            : DEFAULT_FLOATING_MESSAGES;
+
+        // Apply preferences if provided (never overwrites user's Gemini API key)
+        const p = incoming.preferences || {};
+        const nextPrefs: PreferencesStatePayload = {
+          ...latestSlicesRef.current.preferences,
+          ...(typeof p.darkMode === 'boolean' ? { darkMode: p.darkMode } : {}),
+          ...(typeof p.activePaletteId === 'string' ? { activePaletteId: p.activePaletteId } : {}),
+          ...(p.customPaletteConfig && typeof p.customPaletteConfig.primary === 'string'
+            ? { customPaletteConfig: p.customPaletteConfig }
+            : {}),
+          ...(typeof p.selectedModel === 'string' && p.selectedModel ? { selectedModel: p.selectedModel } : {}),
+          ...(typeof p.enableThinking === 'boolean' ? { enableThinking: p.enableThinking } : {}),
+          ...(typeof p.cursorStyle === 'string' ? { cursorStyle: p.cursorStyle } : {}),
+          ...(typeof p.cursorColorAdapter === 'number' ? { cursorColorAdapter: p.cursorColorAdapter } : {}),
+          ...(typeof p.smoothScroll === 'boolean' ? { smoothScroll: p.smoothScroll } : {}),
+          ...(typeof p.glowMultiplier === 'number' ? { glowMultiplier: p.glowMultiplier } : {}),
+          ...(p.personalization
+            ? {
+                customUserName: p.personalization.customName,
+                geminiMemoryLevel: p.personalization.memoryLevel,
+                geminiLearnedMemories: p.personalization.memories,
+                geminiCustomInstructions: p.personalization.customInstructions,
+              }
+            : {}),
+        };
+
+        // Update live refs first so immediate localStorage & cloud flush read exact imported state
+        workspacesRef.current = nextWorkspaces;
+        foldersRef.current = nextFolders;
+        libraryItemsRef.current = nextLibrary;
+        activeWorkspaceIdRef.current = nextActiveWorkspaceId;
+        liveDailyStudySecondsRef.current = nextDailySec;
+        liveWorkspaceSecondsRef.current = nextWsSec;
+
+        latestSlicesRef.current = {
+          dashboard: nextDashboard,
+          analytics: {
+            dailyStudySeconds: nextDailySec,
+            workspaceSeconds: nextWsSec,
+            workspaceInteractions: nextInteractions,
+            auditLogs: nextAuditLogs,
+            folders: nextFolders,
+            libraryItems: nextLibrary,
+            activeWorkspaceId: nextActiveWorkspaceId,
+          },
+          preferences: nextPrefs,
+          floatingChat: { messages: nextFloatingMessages },
+        };
+
+        // Immediately write all imported slices to localStorage
+        persistWorkspacesToLocalStorage(nextWorkspaces);
+        safeSetLocalStorage('aether_active_workspace_v2', nextActiveWorkspaceId);
+        safeSetLocalStorage('aether_folders_v3', JSON.stringify(nextFolders));
+        safeSetLocalStorage('aether_library_v2', JSON.stringify(nextLibrary));
+        safeSetLocalStorage('aether_dashboard_cards_v1', JSON.stringify(nextDashboard.cards));
+        safeSetLocalStorage('aether_tasks', JSON.stringify(nextDashboard.tasks));
+        safeSetLocalStorage('aether_planners_v1', JSON.stringify(nextDashboard.planners));
+        safeSetLocalStorage('aether_syllabus_v1', JSON.stringify(nextDashboard.syllabusCourses));
+        safeSetLocalStorage('aether_exam_schedule_v1', JSON.stringify(nextDashboard.examSchedules));
+        safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextDashboard.timetableSlots));
+        safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(nextDashboard.localCalendarEvents));
+        safeSetLocalStorage('aether_daily_study_seconds_v1', JSON.stringify(nextDailySec));
+        safeSetLocalStorage('aether_workspace_seconds_v1', JSON.stringify(nextWsSec));
+        safeSetLocalStorage('aether_workspace_interactions_v1', JSON.stringify(nextInteractions));
+        safeSetLocalStorage('aether_audit_logs_v2', JSON.stringify(nextAuditLogs));
+        safeSetLocalStorage('aether_floating_chat_v1', JSON.stringify(nextFloatingMessages));
+
+        // Update React UI states
+        setWorkspaces(nextWorkspaces);
+        setActiveWorkspaceId(nextActiveWorkspaceId);
+        setFolders(nextFolders);
+        setLibraryItems(nextLibrary);
+        setDashboardCards(nextDashboard.cards);
+        setTasks(nextDashboard.tasks);
+        setPlanners(nextDashboard.planners);
+        setSyllabusCourses(nextDashboard.syllabusCourses);
+        setExamSchedules(nextDashboard.examSchedules);
+        setTimetableSlots(nextDashboard.timetableSlots);
+        setLocalCalendarEvents(nextDashboard.localCalendarEvents);
+        setDailyStudySeconds(nextDailySec);
+        setWorkspaceSeconds(nextWsSec);
+        setWorkspaceInteractions(nextInteractions);
+        setAuditLogs(nextAuditLogs);
+        setFloatingChatMessages(nextFloatingMessages);
+
+        if (typeof nextPrefs.darkMode === 'boolean') setDarkMode(nextPrefs.darkMode);
+        if (typeof nextPrefs.activePaletteId === 'string') setActivePaletteId(nextPrefs.activePaletteId);
+        if (nextPrefs.customPaletteConfig && typeof nextPrefs.customPaletteConfig.primary === 'string') {
+          setCustomPaletteConfig(nextPrefs.customPaletteConfig);
+        }
+        if (nextPrefs.selectedModel) setSelectedModel(nextPrefs.selectedModel);
+        if (typeof nextPrefs.enableThinking === 'boolean') setEnableThinking(nextPrefs.enableThinking);
+        if (nextPrefs.cursorStyle) setCursorStyle(nextPrefs.cursorStyle);
+        if (typeof nextPrefs.cursorColorAdapter === 'number') setCursorColorAdapter(nextPrefs.cursorColorAdapter);
+        if (typeof nextPrefs.smoothScroll === 'boolean') setSmoothScroll(nextPrefs.smoothScroll);
+        if (typeof nextPrefs.glowMultiplier === 'number') {
+          setGlowMultiplier(nextPrefs.glowMultiplier);
+          updateGlowMultiplier(nextPrefs.glowMultiplier);
+        }
+        if (p.personalization) {
+          const savedPers = setGeminiPersonalization(p.personalization, { silent: true });
+          setGeminiPersonalizationState(savedPers);
+        }
+
+        // Mark all slices dirty until cloud write succeeds
+        (['workspaces', 'dashboard', 'analytics', 'preferences', 'floatingChat'] as SyncSliceKey[]).forEach(
+          (slice) => markSliceDirty(slice)
+        );
+
+        let syncedToCloud = false;
+        const activeFbUser = firebaseUserRef.current || auth.currentUser;
+        if (activeFbUser) {
+          clearSyncQuotaPause();
+          if (isCloudSyncReadyRef.current) {
+            syncedToCloud = await flushAllCloudSync(activeFbUser.uid, {
+              force: true,
+              includeAnalytics: true,
+            });
+          } else {
+            const res = await hydrateAndSubscribeUser(activeFbUser, {
+              force: true,
+              preserveLocal: true,
+            });
+            syncedToCloud = !res?.error;
+          }
+        }
+
+        logAudit(
+          'Data Backup Imported',
+          `Imported backup (${mode === 'merge' ? 'merged' : 'replaced'} ${incoming.workspaces.length} workspace(s), ${incoming.dashboard.tasks.length} task(s))`,
+          'system'
+        );
+
+        return { ok: true, syncedToCloud };
+      } catch (err) {
+        return {
+          ok: false,
+          syncedToCloud: false,
+          error: err instanceof Error ? err.message : 'Failed to import backup data.',
+        };
+      }
+    },
+    [
+      flushAllCloudSync,
+      hydrateAndSubscribeUser,
+      markSliceDirty,
+      persistWorkspacesToLocalStorage,
+    ]
+  );
+
   // Reset data handler
   const handleResetData = () => {
     const preservedAuth = localStorage.getItem('aether_auth_user');
     const preservedKey = localStorage.getItem('aether_gemini_api_key');
     const preservedGoogleKeys = localStorage.getItem('aether_google_api_keys_v1');
+    const preservedUid = localStorage.getItem(LAST_SYNCED_UID_KEY);
     localStorage.clear();
     if (preservedAuth) localStorage.setItem('aether_auth_user', preservedAuth);
     if (preservedKey) localStorage.setItem('aether_gemini_api_key', preservedKey);
     if (preservedGoogleKeys) localStorage.setItem('aether_google_api_keys_v1', preservedGoogleKeys);
+    if (preservedUid) localStorage.setItem(LAST_SYNCED_UID_KEY, preservedUid);
+    localStorage.setItem('aether_clean_slate_v6', 'true');
     localStorage.setItem('aether_analytics_reset_v1', 'true');
     localStorage.setItem('aether_dashboard_reset_v1', 'true');
+    liveDailyStudySecondsRef.current = {};
+    liveWorkspaceSecondsRef.current = {};
     setTasks([]);
     setPlanners([]);
     setDashboardCards(DEFAULT_DASHBOARD_CARDS);
@@ -4227,6 +5075,9 @@ export default function App() {
                   isSigningOut={isSigningOut}
                   workspaceCount={workspaces.length}
                   folderCount={folders.length}
+                  taskCount={tasks.length}
+                  onExportData={handleExportData}
+                  onImportData={handleImportData}
                 />
               )}
         </main>

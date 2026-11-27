@@ -1,0 +1,356 @@
+import {
+  AuditLog,
+  CalendarEventEntry,
+  ColorPaletteId,
+  CursorStyleId,
+  CustomPaletteConfig,
+  DashboardCardInstance,
+  ExamScheduleEntry,
+  LibraryItem,
+  PlannerEntry,
+  SyllabusCourse,
+  TaskItem,
+  TimetableSlot,
+  Workspace,
+} from '../types';
+import type { FloatingChatMessage } from './firebaseSync';
+import type { GeminiPersonalizationConfig } from './personalization';
+
+export const BACKUP_FORMAT_ID = 'aether-studio-backup' as const;
+export const BACKUP_FORMAT_VERSION = 1 as const;
+
+export interface AetherBackupPreferences {
+  darkMode?: boolean;
+  activePaletteId?: ColorPaletteId;
+  customPaletteConfig?: CustomPaletteConfig;
+  selectedModel?: string;
+  enableThinking?: boolean;
+  cursorStyle?: CursorStyleId;
+  cursorColorAdapter?: number;
+  smoothScroll?: boolean;
+  glowMultiplier?: number;
+  personalization?: GeminiPersonalizationConfig;
+}
+
+export interface AetherBackupData {
+  workspaces: Workspace[];
+  activeWorkspaceId: string;
+  folders: string[];
+  libraryItems: LibraryItem[];
+  dashboard: {
+    cards: DashboardCardInstance[];
+    tasks: TaskItem[];
+    planners: PlannerEntry[];
+    syllabusCourses: SyllabusCourse[];
+    examSchedules: ExamScheduleEntry[];
+    timetableSlots: TimetableSlot[];
+    localCalendarEvents: CalendarEventEntry[];
+  };
+  analytics: {
+    dailyStudySeconds: Record<string, number>;
+    workspaceSeconds: Record<string, number>;
+    workspaceInteractions: Record<string, number>;
+    auditLogs: AuditLog[];
+  };
+  floatingChat: {
+    messages: FloatingChatMessage[];
+  };
+  preferences: AetherBackupPreferences;
+}
+
+export interface AetherBackupFileV1 {
+  format: typeof BACKUP_FORMAT_ID;
+  version: typeof BACKUP_FORMAT_VERSION;
+  appName: string;
+  exportedAt: string;
+  data: AetherBackupData;
+}
+
+export interface BackupSummary {
+  exportedAt: string;
+  workspaceCount: number;
+  notebookCount: number;
+  sourceCount: number;
+  conversationCount: number;
+  folderCount: number;
+  taskCount: number;
+  plannerCount: number;
+  calendarEventCount: number;
+  studyDayCount: number;
+}
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripUnsafeKeys<T>(input: T): T {
+  if (Array.isArray(input)) {
+    return input.map((item) => stripUnsafeKeys(item)) as unknown as T;
+  }
+  if (input !== null && typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(input as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      out[key] = stripUnsafeKeys(val);
+    }
+    return out as T;
+  }
+  return input;
+}
+
+function sanitizeNumberMap(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (FORBIDDEN_KEYS.has(key) || !key) continue;
+    const num = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+    result[key] = num;
+  }
+  return result;
+}
+
+export function summarizeBackupData(
+  data: AetherBackupData,
+  exportedAt: string = new Date().toISOString()
+): BackupSummary {
+  const workspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
+  let notebookCount = 0;
+  let sourceCount = 0;
+  let conversationCount = 0;
+  for (const ws of workspaces) {
+    if (Array.isArray(ws.notebooks)) notebookCount += ws.notebooks.length;
+    if (Array.isArray(ws.sources)) sourceCount += ws.sources.length;
+    if (Array.isArray(ws.conversations)) conversationCount += ws.conversations.length;
+  }
+
+  return {
+    exportedAt,
+    workspaceCount: workspaces.length,
+    notebookCount,
+    sourceCount,
+    conversationCount,
+    folderCount: Array.isArray(data.folders) ? data.folders.length : 0,
+    taskCount: Array.isArray(data.dashboard?.tasks) ? data.dashboard.tasks.length : 0,
+    plannerCount: Array.isArray(data.dashboard?.planners) ? data.dashboard.planners.length : 0,
+    calendarEventCount: Array.isArray(data.dashboard?.localCalendarEvents)
+      ? data.dashboard.localCalendarEvents.length
+      : 0,
+    studyDayCount: Object.keys(data.analytics?.dailyStudySeconds || {}).length,
+  };
+}
+
+export function buildBackupFile(data: AetherBackupData): {
+  backup: AetherBackupFileV1;
+  summary: BackupSummary;
+} {
+  const exportedAt = new Date().toISOString();
+  const safeData = stripUnsafeKeys(data);
+  // Explicitly guarantee no secrets are ever written into exported backups
+  if (safeData.preferences && typeof safeData.preferences === 'object') {
+    delete (safeData.preferences as Record<string, unknown>).geminiApiKey;
+  }
+  const backup: AetherBackupFileV1 = {
+    format: BACKUP_FORMAT_ID,
+    version: BACKUP_FORMAT_VERSION,
+    appName: 'Aether Study OS',
+    exportedAt,
+    data: safeData,
+  };
+  return {
+    backup,
+    summary: summarizeBackupData(safeData, exportedAt),
+  };
+}
+
+export function downloadBackupJson(backup: AetherBackupFileV1): {
+  filename: string;
+  sizeBytes: number;
+} {
+  const json = JSON.stringify(backup, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const filename = `aether-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+    now.getDate()
+  )}-${pad(now.getHours())}${pad(now.getMinutes())}.json`;
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  return { filename, sizeBytes: blob.size };
+}
+
+export function formatBackupSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function parseAndValidateBackupFile(rawText: string):
+  | { ok: true; backup: AetherBackupFileV1; summary: BackupSummary }
+  | { ok: false; error: string } {
+  if (!rawText || typeof rawText !== 'string') {
+    return { ok: false, error: 'Selected file is empty.' };
+  }
+  if (rawText.length > 50 * 1024 * 1024) {
+    return { ok: false, error: 'Backup file exceeds the 50 MB import safety limit.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'Invalid JSON file. Please choose a valid Aether backup (.json).' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Backup file has an unrecognized root structure.' };
+  }
+
+  const root = stripUnsafeKeys(parsed as Record<string, unknown>);
+  if (root.format !== BACKUP_FORMAT_ID) {
+    return {
+      ok: false,
+      error: 'This file is not an Aether Studio backup (missing format signature).',
+    };
+  }
+  if (typeof root.version !== 'number' || root.version > BACKUP_FORMAT_VERSION) {
+    return {
+      ok: false,
+      error: `Unsupported backup version (${String(root.version)}). Please update the app first.`,
+    };
+  }
+
+  const rawData = root.data as Record<string, unknown> | undefined;
+  if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+    return { ok: false, error: 'Backup file is missing its data payload.' };
+  }
+
+  const rawWorkspaces = Array.isArray(rawData.workspaces) ? rawData.workspaces : [];
+  const workspaces: Workspace[] = rawWorkspaces
+    .filter((w): w is Record<string, unknown> => Boolean(w && typeof w === 'object' && !Array.isArray(w)))
+    .map((w, idx) => ({
+      id: typeof w.id === 'string' && w.id.trim() ? w.id.trim() : `ws-imported-${Date.now()}-${idx}`,
+      name: typeof w.name === 'string' && w.name.trim() ? w.name.trim() : `Imported Workspace ${idx + 1}`,
+      description: typeof w.description === 'string' ? w.description : undefined,
+      folder: typeof w.folder === 'string' && w.folder.trim() ? w.folder.trim() : 'Assorted Workspaces',
+      mode: w.mode === 'onenote-only' ? 'onenote-only' : 'full',
+      color: typeof w.color === 'string' ? w.color : undefined,
+      isClosed: Boolean(w.isClosed),
+      lastOpenedAt: typeof w.lastOpenedAt === 'string' ? w.lastOpenedAt : undefined,
+      createdAt: typeof w.createdAt === 'string' ? w.createdAt : 'Imported',
+      updatedAt: typeof w.updatedAt === 'string' ? w.updatedAt : 'Just now',
+      sources: Array.isArray(w.sources) ? (w.sources as Workspace['sources']) : [],
+      notebooks: Array.isArray(w.notebooks) ? (w.notebooks as Workspace['notebooks']) : [],
+      conversations: Array.isArray(w.conversations) ? (w.conversations as Workspace['conversations']) : [],
+      chatMessages: Array.isArray(w.chatMessages) ? (w.chatMessages as Workspace['chatMessages']) : [],
+    }));
+
+  const rawFolders = Array.isArray(rawData.folders)
+    ? rawData.folders.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+    : [];
+  const wsFolders = workspaces.map((w) => w.folder).filter(Boolean);
+  const folders = Array.from(new Set(['Assorted Workspaces', ...rawFolders, ...wsFolders]));
+
+  const rawDash = (rawData.dashboard && typeof rawData.dashboard === 'object'
+    ? rawData.dashboard
+    : {}) as Record<string, unknown>;
+  const rawAnalytics = (rawData.analytics && typeof rawData.analytics === 'object'
+    ? rawData.analytics
+    : {}) as Record<string, unknown>;
+  const rawFloating = (rawData.floatingChat && typeof rawData.floatingChat === 'object'
+    ? rawData.floatingChat
+    : {}) as Record<string, unknown>;
+  const rawPrefs = (rawData.preferences && typeof rawData.preferences === 'object'
+    ? rawData.preferences
+    : {}) as AetherBackupPreferences;
+
+  // Strip any accidental secret fields if someone hand-edited the JSON
+  delete (rawPrefs as Record<string, unknown>).geminiApiKey;
+
+  const normalizedData: AetherBackupData = {
+    workspaces,
+    activeWorkspaceId:
+      typeof rawData.activeWorkspaceId === 'string' ? rawData.activeWorkspaceId : workspaces[0]?.id || '',
+    folders,
+    libraryItems: Array.isArray(rawData.libraryItems) ? (rawData.libraryItems as LibraryItem[]) : [],
+    dashboard: {
+      cards: Array.isArray(rawDash.cards) ? (rawDash.cards as DashboardCardInstance[]) : [],
+      tasks: Array.isArray(rawDash.tasks) ? (rawDash.tasks as TaskItem[]) : [],
+      planners: Array.isArray(rawDash.planners) ? (rawDash.planners as PlannerEntry[]) : [],
+      syllabusCourses: Array.isArray(rawDash.syllabusCourses)
+        ? (rawDash.syllabusCourses as SyllabusCourse[])
+        : [],
+      examSchedules: Array.isArray(rawDash.examSchedules)
+        ? (rawDash.examSchedules as ExamScheduleEntry[])
+        : [],
+      timetableSlots: Array.isArray(rawDash.timetableSlots)
+        ? (rawDash.timetableSlots as TimetableSlot[])
+        : [],
+      localCalendarEvents: Array.isArray(rawDash.localCalendarEvents)
+        ? (rawDash.localCalendarEvents as CalendarEventEntry[])
+        : [],
+    },
+    analytics: {
+      dailyStudySeconds: sanitizeNumberMap(rawAnalytics.dailyStudySeconds),
+      workspaceSeconds: sanitizeNumberMap(rawAnalytics.workspaceSeconds),
+      workspaceInteractions: sanitizeNumberMap(rawAnalytics.workspaceInteractions),
+      auditLogs: Array.isArray(rawAnalytics.auditLogs) ? (rawAnalytics.auditLogs as AuditLog[]).slice(0, 250) : [],
+    },
+    floatingChat: {
+      messages: Array.isArray(rawFloating.messages) ? (rawFloating.messages as FloatingChatMessage[]) : [],
+    },
+    preferences: rawPrefs,
+  };
+
+  const exportedAt =
+    typeof root.exportedAt === 'string' && !Number.isNaN(Date.parse(root.exportedAt))
+      ? root.exportedAt
+      : new Date().toISOString();
+
+  const backup: AetherBackupFileV1 = {
+    format: BACKUP_FORMAT_ID,
+    version: BACKUP_FORMAT_VERSION,
+    appName: typeof root.appName === 'string' ? root.appName : 'Aether Study OS',
+    exportedAt,
+    data: normalizedData,
+  };
+
+  return {
+    ok: true,
+    backup,
+    summary: summarizeBackupData(normalizedData, exportedAt),
+  };
+}
+
+export function mergeById<T extends { id: string }>(existing: T[], incoming: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const item of existing) {
+    if (item && typeof item.id === 'string') {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of incoming) {
+    if (item && typeof item.id === 'string') {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeNumberRecordMax(
+  existing: Record<string, number>,
+  incoming: Record<string, number>
+): Record<string, number> {
+  const out: Record<string, number> = { ...existing };
+  for (const [k, v] of Object.entries(incoming)) {
+    const prev = typeof out[k] === 'number' && Number.isFinite(out[k]) ? out[k] : 0;
+    const next = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+    out[k] = Math.max(prev, next);
+  }
+  return out;
+}
