@@ -858,7 +858,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       </AnimatePresence>
 
       {/* ================= MAIN LIQUID FROST GLASS BUBBLE CONTAINER ================= */}
-      <div className="flex-1 h-full p-2 md:p-6 flex flex-col min-w-0 overflow-hidden relative">
+      <div className="flex-1 h-full p-1.5 md:p-6 flex flex-col min-w-0 overflow-hidden relative">
         {/* Ambient atmospheric liquid frost aura radiating around the workspace bubble (radial gradients already smoothly feathered; no redundant full-screen blur-3xl) */}
         <div
           aria-hidden="true"
@@ -1323,15 +1323,15 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             )}
             {/* Top Workspace Bar — High z-50 stacking context prevents chat bubbles from clipping through dropdown */}
             <header
-              className={`px-4 sm:px-6 py-2.5 border-b flex items-center justify-between gap-3 shrink-0 backdrop-blur-md relative z-50 ${
+              className={`px-2.5 sm:px-6 py-2 sm:py-2.5 border-b flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 backdrop-blur-md relative z-50 ${
                 darkMode ? 'border-white/10 bg-slate-950/40' : 'border-slate-200/80 bg-white/60'
               }`}
             >
-              <div className="flex items-center gap-2 md:gap-2.5 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 md:gap-2.5 min-w-0 flex-1">
                 <button
                   type="button"
                   onClick={() => setIsMobileDrawerOpen(true)}
-                  className={`md:hidden p-2 rounded-xl border shrink-0 ${
+                  className={`md:hidden p-1.5 rounded-lg border shrink-0 ${
                     darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-800'
                   }`}
                   aria-label="Open conversations drawer"
@@ -1343,19 +1343,19 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   className="hidden md:block w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: activePalette.primary }}
                 />
-                <h1 className="text-sm sm:text-base font-bold truncate">
+                <h1 className="text-xs sm:text-base font-bold truncate">
                   {currentConversation?.title || 'Gemini Workspace'}
                 </h1>
               </div>
 
               {/* Top Controls: Bespoke Frosted Dropdown, Thinking Mode & Close Button */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {/* Bespoke Liquid Frosted Glass Model Selector Dropdown */}
                 <div className="relative z-[60]" ref={modelDropdownRef}>
                   <button
                     type="button"
                     onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                    className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                       darkMode
                         ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
                         : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
@@ -1365,10 +1365,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }}
                     title="Select Google Gemini Model"
                   >
-                    <Bot className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                    <span className="font-semibold">{activeModelObj.name}</span>
+                    <Bot className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                    <span className="font-semibold truncate max-w-[96px] sm:max-w-none">{activeModelObj.name}</span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform duration-200 opacity-60 ${
+                      className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 transition-transform duration-200 opacity-60 ${
                         isModelDropdownOpen ? 'rotate-180' : 'rotate-0'
                       }`}
                     />
@@ -1436,7 +1436,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setEnableThinking(!enableThinking)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                     enableThinking
                       ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-xs'
                       : darkMode
@@ -1457,12 +1457,13 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onCloseBack}
-                  className={`p-1.5 rounded-xl border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                  className={`p-1.5 rounded-lg sm:rounded-xl border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                     darkMode
                       ? 'border-white/10 hover:bg-white/10 text-slate-400 hover:text-white'
                       : 'border-slate-300/80 hover:bg-white text-slate-600 hover:text-slate-950 shadow-xs'
                   }`}
                   title="Exit Gemini Workspace (Esc)"
+                  aria-label="Exit Gemini Workspace"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1474,55 +1475,55 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               <div
                 key={currentConversation?.id || 'empty-stage'}
                 ref={chatScrollContainerRef}
-                className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 custom-scrollbar gemini-chat-canvas relative z-10 onenote-page-content-reveal"
+                className="flex-1 overflow-y-auto p-2.5 sm:p-6 space-y-2.5 sm:space-y-4 custom-scrollbar gemini-chat-canvas relative z-10 onenote-page-content-reveal"
               >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
                 /* Empty Chat Welcome Hero */
-                <div className="max-w-2xl mx-auto py-12 text-center space-y-6">
+                <div className="max-w-2xl mx-auto py-4 sm:py-12 text-center space-y-3.5 sm:space-y-6">
                   <div
-                    className="w-16 h-16 mx-auto rounded-3xl flex items-center justify-center border shadow-xl relative group"
+                    className="w-11 h-11 sm:w-16 sm:h-16 mx-auto rounded-2xl sm:rounded-3xl flex items-center justify-center border shadow-xl relative group"
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}35, ${activePalette.accent}35)`,
                       borderColor: `${activePalette.primary}60`,
                     }}
                   >
-                    <Sparkles className="w-8 h-8" style={{ color: activePalette.primary }} />
+                    <Sparkles className="w-5 h-5 sm:w-8 sm:h-8" style={{ color: activePalette.primary }} />
                     <div
-                      className="absolute inset-0 rounded-3xl blur-xl opacity-50 group-hover:opacity-100 transition"
+                      className="absolute inset-0 rounded-2xl sm:rounded-3xl blur-xl opacity-50 group-hover:opacity-100 transition"
                       style={{ backgroundColor: `${activePalette.primary}30` }}
                     />
                   </div>
 
                   <div>
-                    <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+                    <h3 className="text-lg sm:text-2xl font-extrabold tracking-tight">
                       {(() => {
                         const firstName = extractFirstName(userName);
                         return `What can I help you explore today${firstName ? `, ${firstName}` : ''}?`;
                       })()}
                     </h3>
-                    <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto mt-1 leading-relaxed">
+                    <p className="text-[11px] sm:text-sm text-slate-400 max-w-md mx-auto mt-1 leading-relaxed">
                       Gemini Workspace provides fast multimodal intelligence, LaTeX mathematical formatting, and code synthesis.
                     </p>
                   </div>
 
                   {/* Reworked 4 Starter Options */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 text-left pt-1 sm:pt-2">
                     {SUGGESTED_PROMPTS.map((item, idx) => {
                       const Icon = item.icon;
                       return (
                         <div
                           key={idx}
                           onClick={() => handleSendMessage(item.prompt)}
-                          className={`group p-4 rounded-2xl border cursor-pointer transition-all select-none liquid-glass-tile gemini-button-tile ${
+                          className={`group p-3 sm:p-4 rounded-xl sm:rounded-2xl border cursor-pointer transition-all select-none liquid-glass-tile gemini-button-tile ${
                             darkMode
                               ? 'bg-slate-900/50 hover:bg-slate-800/80 border-white/10 hover:border-white/25'
                               : 'bg-white/85 hover:bg-white border-slate-300/80 shadow-xs'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-center justify-between gap-2 mb-1 sm:mb-1.5">
+                            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
                               <div
-                                className="w-7 h-7 rounded-lg flex items-center justify-center border shrink-0 transition-transform duration-200 group-hover:scale-105"
+                                className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center border shrink-0 transition-transform duration-200 group-hover:scale-105"
                                 style={{
                                   backgroundColor: `${activePalette.primary}18`,
                                   borderColor: `${activePalette.primary}40`,
@@ -1545,7 +1546,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                             />
                           </div>
                           <p
-                            className={`text-[11px] leading-relaxed pl-9.5 ${
+                            className={`text-[11px] leading-snug sm:leading-relaxed pl-8 sm:pl-9.5 ${
                               darkMode ? 'text-slate-400' : 'text-slate-600'
                             }`}
                           >
@@ -1577,8 +1578,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                         <div
                           className={`rounded-2xl transition-all duration-200 relative group/msg border ${
                             isUser
-                              ? 'max-w-[85%] sm:max-w-xl md:max-w-2xl w-fit ml-auto min-w-[140px] p-3.5 sm:p-4 text-xs sm:text-sm rounded-tr-md shadow-md'
-                              : 'max-w-[88%] sm:max-w-2xl md:max-w-3xl w-fit mr-auto min-w-[180px] p-4 sm:p-5 text-xs sm:text-sm rounded-tl-md shadow-md'
+                              ? 'max-w-[90%] sm:max-w-xl md:max-w-2xl w-fit ml-auto min-w-[120px] p-3 sm:p-4 text-xs sm:text-sm rounded-tr-md shadow-md'
+                              : 'max-w-[94%] sm:max-w-2xl md:max-w-3xl w-fit mr-auto min-w-[160px] p-3 sm:p-5 text-xs sm:text-sm rounded-tl-md shadow-md'
                           }`}
                           style={
                             isUser
@@ -1740,7 +1741,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           </div>
 
             {/* Bottom Streamlined Prompt Dock */}
-            <div className="px-3 sm:px-6 pb-3 pt-1 shrink-0">
+            <div className="px-2 sm:px-6 pb-2 sm:pb-3 pt-1 shrink-0">
               {/* Hidden File Input for Image & Multi-document Upload */}
               <input
                 ref={fileInputRef}
@@ -1769,7 +1770,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     handleFiles(e.dataTransfer.files);
                   }
                 }}
-                className={`max-w-3xl mx-auto rounded-2xl border px-3.5 py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
+                className={`max-w-3xl mx-auto rounded-2xl border px-2.5 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
@@ -1976,7 +1977,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 </div>
               </div>
 
-              <p className="text-[10px] text-center text-slate-400 mt-1.5 font-mono">
+              <p className="hidden sm:block text-[10px] text-center text-slate-400 mt-1.5 font-mono">
                 Gemini Workspace may display inaccurate info, including about people, so double-check its responses.
               </p>
             </div>

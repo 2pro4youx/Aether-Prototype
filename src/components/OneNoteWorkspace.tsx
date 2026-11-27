@@ -4725,7 +4725,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       aria-hidden={!isOpen}
       className={`${
         standalone
-          ? 'relative flex-1 min-h-0 w-full h-full flex overflow-hidden pt-[env(safe-area-inset-top,0px)] pb-16 md:pt-0 md:pb-0'
+          ? 'relative flex-1 min-h-0 w-full h-full flex overflow-hidden pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] md:pt-0 md:pb-0'
           : `fixed inset-0 z-50 h-[100dvh] md:h-auto pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] md:pt-0 md:pb-0 flex hyprland-slide ${
               isOpen
                 ? 'translate-x-0 opacity-100 pointer-events-auto visible frost-edge'
@@ -4781,86 +4781,86 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           standalone ? '' : 'bg-topo'
         }`}
       >
-        {/* Top OneNote App Bar & Section Tabs (Distinct Floating Liquid Glass Tile) */}
+        {/* Top OneNote App Bar & Section Tabs (2 compact rows on mobile, single row on desktop >= 768px) */}
         <div
-          className={`mx-2 md:mx-3 mt-2 md:mt-3 mb-0 rounded-2xl liquid-glass no-lift border border-white/10 px-2.5 md:px-4 py-2 flex items-center justify-between gap-2 md:gap-3 shrink-0 min-h-[48px] md:min-h-[50px] shadow-xl relative z-[150] ${
-            standalone ? 'mr-16 md:mr-3' : ''
-          }`}
+          className="mx-1.5 md:mx-3 mt-1.5 md:mt-3 mb-0 rounded-xl md:rounded-2xl liquid-glass no-lift border border-white/10 px-2 md:px-4 py-1.5 md:py-2 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-1.5 md:gap-3 shrink-0 md:min-h-[50px] shadow-xl relative z-[150]"
           style={{ isolation: 'auto' }}
         >
-          <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
-            {standalone && (
-              <button
-                type="button"
-                onClick={onCloseBack}
-                className={`md:hidden p-1.5 rounded-xl border shrink-0 flex items-center justify-center transition ${
-                  darkMode
-                    ? 'bg-slate-900/50 border-white/15 text-slate-200 hover:bg-white/10'
-                    : 'bg-white/80 border-slate-300 text-slate-800 shadow-xs'
-                }`}
-                aria-label="Back from workspace"
-                title="Back"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
-            )}
-
-            {/* Mobile Pages Drawer Trigger (< 768px ONLY) */}
-            <button
-              type="button"
-              onClick={() => setMobilePagesOpen(true)}
-              className={`md:hidden flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold shrink-0 ${
-                darkMode
-                  ? 'bg-slate-900/50 border-white/15 text-slate-200'
-                  : 'bg-white/80 border-slate-300 text-slate-800 shadow-xs'
-              }`}
-              aria-label="Open Pages Drawer"
-            >
-              <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              <span>Pages</span>
-            </button>
-
-            {/* Custom Webpage-Fitted Liquid Glass Notebook Dropdown Container */}
-            <div ref={notebookDropdownRef} className="relative shrink-0 z-[200]">
-              <div className="flex items-center gap-1">
+          <div className="flex flex-col md:flex-row md:items-center gap-1.5 md:gap-3 min-w-0 flex-1">
+            {/* Mobile Row 1: Back + Pages + Notebook Dropdown + Quick Back (unwraps into single flex row on desktop via md:contents) */}
+            <div className="flex items-center gap-1.5 md:contents min-w-0">
+              {standalone && (
                 <button
                   type="button"
-                  onClick={handleToggleNotebookDropdown}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition select-none liquid-glass-tile cursor-pointer ${
-                    isNotebookDropdownOpen
-                      ? darkMode
-                        ? 'border-white/30 bg-slate-900/70 text-white shadow-md'
-                        : 'border-slate-300 bg-white/90 text-slate-900 shadow-md'
-                      : darkMode
-                      ? 'bg-slate-900/20 border-white/10 text-slate-200 hover:border-white/25 hover:bg-slate-900/40'
-                      : 'bg-white/40 border-slate-200/80 text-slate-800 hover:border-slate-300 hover:bg-white/70 shadow-sm'
+                  onClick={onCloseBack}
+                  className={`md:hidden p-1.5 rounded-lg border shrink-0 flex items-center justify-center transition ${
+                    darkMode
+                      ? 'bg-slate-900/50 border-white/15 text-slate-200 hover:bg-white/10'
+                      : 'bg-white/80 border-slate-300 text-slate-800 shadow-xs'
                   }`}
-                  style={
-                    isNotebookDropdownOpen
-                      ? {
-                          borderColor: `${activePalette.primary}60`,
-                          boxShadow: `0 0 14px ${activePalette.primary}25`,
-                        }
-                      : undefined
-                  }
+                  aria-label="Back from workspace"
+                  title="Back"
                 >
-                  <Book
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: activePalette.primary }}
-                  />
-                  <span className="truncate max-w-[140px] sm:max-w-[200px] font-bold">
-                    {currentNotebook?.title || 'Select Notebook'}
-                  </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 text-slate-400 shrink-0 ${
-                      isNotebookDropdownOpen ? 'rotate-180' : ''
-                    }`}
-                    style={{
-                      color: isNotebookDropdownOpen ? activePalette.primary : undefined,
-                    }}
-                  />
+                  <ArrowLeft className="w-4 h-4" />
                 </button>
-              </div>
+              )}
+
+              {/* Mobile Pages Drawer Trigger (< 768px ONLY) */}
+              <button
+                type="button"
+                onClick={() => setMobilePagesOpen(true)}
+                className={`md:hidden flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
+                  darkMode
+                    ? 'bg-slate-900/50 border-white/15 text-slate-200'
+                    : 'bg-white/80 border-slate-300 text-slate-800 shadow-xs'
+                }`}
+                aria-label="Open Pages Drawer"
+              >
+                <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                <span>Pages</span>
+              </button>
+
+              {/* Custom Webpage-Fitted Liquid Glass Notebook Dropdown Container */}
+              <div ref={notebookDropdownRef} className="relative flex-1 min-w-0 md:flex-none md:shrink-0 z-[200]">
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={handleToggleNotebookDropdown}
+                    className={`w-full md:w-auto flex items-center justify-between md:justify-start gap-1.5 md:gap-2 px-2.5 md:px-3 py-1.5 rounded-lg md:rounded-xl border text-[11px] md:text-xs font-semibold transition select-none liquid-glass-tile cursor-pointer min-w-0 ${
+                      isNotebookDropdownOpen
+                        ? darkMode
+                          ? 'border-white/30 bg-slate-900/70 text-white shadow-md'
+                          : 'border-slate-300 bg-white/90 text-slate-900 shadow-md'
+                        : darkMode
+                        ? 'bg-slate-900/20 border-white/10 text-slate-200 hover:border-white/25 hover:bg-slate-900/40'
+                        : 'bg-white/40 border-slate-200/80 text-slate-800 hover:border-slate-300 hover:bg-white/70 shadow-sm'
+                    }`}
+                    style={
+                      isNotebookDropdownOpen
+                        ? {
+                            borderColor: `${activePalette.primary}60`,
+                            boxShadow: `0 0 14px ${activePalette.primary}25`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <Book
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: activePalette.primary }}
+                    />
+                    <span className="truncate md:max-w-[200px] font-bold flex-1 md:flex-none text-left">
+                      {currentNotebook?.title || 'Select Notebook'}
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-200 text-slate-400 shrink-0 ${
+                        isNotebookDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                      style={{
+                        color: isNotebookDropdownOpen ? activePalette.primary : undefined,
+                      }}
+                    />
+                  </button>
+                </div>
 
               {/* Floating Dropdown Popover (Positioned absolutely right below trigger with top layering) */}
               {isNotebookDropdownOpen && (
@@ -5018,17 +5018,34 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   </div>
                 </div>
               )}
+              </div>
+
+              {/* Mobile Quick Back Button on Row 1 (overlay mode only) */}
+              {!standalone && (
+                <button
+                  type="button"
+                  onClick={onCloseBack}
+                  className={`md:hidden px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition flex items-center gap-0.5 shrink-0 ${
+                    darkMode
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30 hover:bg-amber-500/30'
+                      : 'bg-amber-500/15 text-amber-900 border-amber-500/40 hover:bg-amber-500/25 shadow-sm'
+                  }`}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
+                </button>
+              )}
             </div>
 
-            <div className="h-4 w-px bg-white/10 shrink-0" />
+            <div className="hidden md:block h-4 w-px bg-white/10 shrink-0" />
 
-            {/* OneNote Color-Coded Section Tabs (Interactable Liquid Glass Tiles with Drag-and-Drop Reordering) */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-1">
+            {/* OneNote Color-Coded Section Tabs (Full-width horizontal strip on mobile, inline on desktop) */}
+            <div className="flex items-center gap-1 md:gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-0.5 md:py-1">
               <Reorder.Group
                 axis="x"
                 values={currentNotebook?.sections || []}
                 onReorder={handleReorderSections}
-                className="flex items-center gap-1.5 min-w-0 shrink-0"
+                className="flex items-center gap-1 md:gap-1.5 min-w-0 shrink-0"
               >
                 {currentNotebook?.sections.map((section) => {
                   const isSelected = selectedSectionId === section.id;
@@ -5053,7 +5070,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           setSelectedSectionId(section.id);
                           if (section.pages[0]) setSelectedPageId(section.pages[0].id);
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors duration-150 flex items-center gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile cursor-grab active:cursor-grabbing ${
+                        className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition-colors duration-150 flex items-center gap-1.5 md:gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile cursor-grab active:cursor-grabbing ${
                             isSelected
                               ? darkMode
                                 ? 'bg-slate-900/90 text-slate-100 shadow-md border'
@@ -5107,7 +5124,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                 handleStartRenameSection(section.id, section.title);
                               }}
                               onPointerDown={(e) => e.stopPropagation()}
-                              className="opacity-80 md:opacity-0 md:group-hover/sectab:opacity-100 p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
+                              className={`${
+                                isSelected ? 'inline-flex opacity-80' : 'hidden'
+                              } md:inline-flex md:opacity-0 md:group-hover/sectab:opacity-100 p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer`}
                               title="Rename section"
                             >
                               <Pencil className="w-2.5 h-2.5" />
@@ -5123,7 +5142,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                 setSectionToDelete(section);
                               }}
                               onPointerDown={(e) => e.stopPropagation()}
-                              className="opacity-80 md:opacity-0 md:group-hover/sectab:opacity-100 p-0.5 ml-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                              className={`${
+                                isSelected ? 'inline-flex opacity-80' : 'hidden'
+                              } md:inline-flex md:opacity-0 md:group-hover/sectab:opacity-100 p-0.5 ml-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition cursor-pointer`}
                               title={`Delete section "${section.title}"`}
                             >
                               <X className="w-3 h-3" />
@@ -5137,31 +5158,29 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
               <button
                 onClick={handleAddSection}
-                className={`px-2.5 py-1.5 rounded-xl text-xs transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border cursor-pointer ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border cursor-pointer ${
                   darkMode ? 'text-slate-200 hover:text-white hover:bg-white/10 border-white/15' : 'text-slate-700 hover:text-slate-950 hover:bg-white/80 border-slate-300'
                 }`}
                 title="Add new section tab"
               >
-                <Plus className="w-3.5 h-3.5" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
+                <Plus className="w-3 h-3 md:w-3.5 md:h-3.5" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
                 <span className="text-[11px] font-bold">Section</span>
               </button>
             </div>
           </div>
 
-          {/* Quick Actions */}
+          {/* Quick Actions (Desktop >= 768px) */}
           {!standalone && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden md:flex items-center gap-2 shrink-0">
               <button
                 onClick={onCloseBack}
-                className={`px-2.5 md:px-3 py-1.5 rounded-xl border text-xs font-semibold transition flex items-center gap-1 ${
+                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition flex items-center gap-1 ${
                   darkMode
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/30 hover:bg-amber-500/30'
                     : 'bg-amber-500/15 text-amber-900 border-amber-500/40 hover:bg-amber-500/25 shadow-sm'
                 }`}
               >
-                <ChevronLeft className="w-3.5 h-3.5 md:hidden" />
-                <span className="hidden md:inline">Back to Workspace</span>
-                <span className="md:hidden">Back</span>
+                <span>Back to Workspace</span>
               </button>
             </div>
           )}
@@ -5439,16 +5458,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               darkMode ? 'bg-transparent' : 'bg-transparent'
             }`}
           >
-            {/* Block Insert Toolbar (Styled with liquid-glass and section-tile button glows) */}
+            {/* Block Insert Toolbar (Compact strip on mobile, spacious liquid glass bar on desktop) */}
             <div
-              className={`mx-2.5 sm:mx-3 mt-0 mb-2 rounded-2xl liquid-glass border px-3 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0 relative z-20 shadow-xl ${
+              className={`mx-1.5 md:mx-3 mt-0 mb-1.5 md:mb-2 rounded-xl md:rounded-2xl liquid-glass border px-2 md:px-4 py-1.5 md:py-2 flex items-center gap-1 md:gap-2 overflow-x-auto no-scrollbar shrink-0 relative z-20 shadow-xl ${
                 darkMode
                   ? 'border-white/10 bg-slate-900/50 shadow-black/30'
                   : 'border-slate-200/80 bg-white/80 shadow-slate-200/40'
               }`}
             >
               <span
-                className={`text-[11px] font-mono uppercase tracking-wider pr-2 font-semibold shrink-0 select-none ${
+                className={`hidden sm:inline text-[11px] font-mono uppercase tracking-wider pr-2 font-semibold shrink-0 select-none ${
                   darkMode ? 'text-slate-400' : 'text-slate-600'
                 }`}
               >
@@ -5457,31 +5476,33 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleAddBlock('h1')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                 }`}
               >
                 <Heading1 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                <span>Heading 1</span>
+                <span className="sm:hidden">H1</span>
+                <span className="hidden sm:inline">Heading 1</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleAddBlock('h2')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                 }`}
               >
                 <Heading2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                <span>Heading 2</span>
+                <span className="sm:hidden">H2</span>
+                <span className="hidden sm:inline">Heading 2</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleAddBlock('paragraph')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5493,7 +5514,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleAddBlock('todo')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5505,19 +5526,20 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleAddBlock('code')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                 }`}
               >
                 <Code2 className="w-3.5 h-3.5 text-purple-500 shrink-0" />
-                <span>Code Block</span>
+                <span className="sm:hidden">Code</span>
+                <span className="hidden sm:inline">Code Block</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleAddBlock('image')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-white hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-800 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5525,12 +5547,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 title="Insert resizable image tile or parallel code diagram"
               >
                 <ImageIcon className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                <span className={darkMode ? 'text-white' : 'text-slate-800'}>Image Tile</span>
+                <span className={`sm:hidden ${darkMode ? 'text-white' : 'text-slate-800'}`}>Image</span>
+                <span className={`hidden sm:inline ${darkMode ? 'text-white' : 'text-slate-800'}`}>Image Tile</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleAddBlock('callout')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5542,7 +5565,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleAddBlock('quote')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5554,7 +5577,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleAddBlock('table')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-white hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-800 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5567,7 +5590,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleAddBlock('math')}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
                     ? 'text-white hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'text-slate-800 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
@@ -5595,11 +5618,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               >
               <div
                 ref={contentInnerRef}
-                className="max-w-5xl xl:max-w-6xl mx-auto p-3.5 md:p-10 space-y-4 pb-24 md:pb-28"
+                className="max-w-5xl xl:max-w-6xl mx-auto p-2.5 md:p-10 space-y-2.5 md:space-y-4 pb-20 md:pb-28"
               >
                 <div
                   key={`${selectedSectionId}-${selectedPageId}`}
-                  className={`space-y-4 ${
+                  className={`space-y-2.5 md:space-y-4 ${
                     lastTransition === 'section'
                       ? 'onenote-section-content-reveal'
                       : lastTransition === 'page'
@@ -5650,7 +5673,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                             handleAddBlock('table', 'PAGE_TITLE');
                           }
                         }}
-                        className={`w-full text-2xl sm:text-4xl font-extrabold bg-transparent border-b border-transparent focus:outline-none pb-2 transition ${
+                        className={`w-full text-xl sm:text-4xl font-extrabold bg-transparent border-b border-transparent focus:outline-none pb-1 md:pb-2 transition ${
                           darkMode
                             ? 'text-slate-100 hover:border-white/20 focus:border-amber-500'
                             : 'text-slate-900 hover:border-slate-300 focus:border-amber-500'
@@ -5659,7 +5682,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       />
 
                       <div
-                        className={`text-xs font-mono pb-4 flex items-center gap-2 ${
+                        className={`text-[11px] md:text-xs font-mono pb-2 md:pb-4 flex items-center gap-2 ${
                           darkMode ? 'text-slate-400' : 'text-slate-600'
                         }`}
                       >

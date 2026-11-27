@@ -111,7 +111,7 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
       className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
     >
       <div
-        className={`max-w-[90%] p-4 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-sm ${
+        className={`max-w-[94%] md:max-w-[90%] p-3 md:p-4 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-sm ${
           m.role === 'user'
             ? 'text-white font-medium rounded-tr-none shadow-md'
             : darkMode
@@ -927,19 +927,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   };
 
   return (
-    <div className="relative h-full flex-1 min-h-0 pt-3.5 pb-3 md:pt-5 md:pb-6 px-3 md:px-6 lg:px-8 max-w-[1720px] w-full mx-auto flex flex-col gap-2.5 md:gap-3.5 select-none">
+    <div className="relative h-full flex-1 min-h-0 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] md:pt-5 md:pb-6 px-2 md:px-6 lg:px-8 max-w-[1720px] w-full mx-auto flex flex-col gap-1.5 md:gap-3.5 select-none">
       {/* Notebook Top Title Bar */}
       <div
-        className={`flex flex-col md:flex-row items-start md:items-center justify-between gap-2.5 md:gap-3 pb-2.5 md:pb-3 border-b shrink-0 ${
+        className={`flex flex-col md:flex-row items-start md:items-center justify-between gap-1.5 md:gap-3 pb-2 md:pb-3 border-b shrink-0 ${
           darkMode ? 'border-white/10' : 'border-slate-200/90'
         }`}
       >
-        <div className="flex items-center gap-2.5 md:gap-3 min-w-0 w-full md:w-auto pr-14 md:pr-0">
+        <div className="flex items-center gap-2 md:gap-3 min-w-0 w-full md:w-auto">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className={`md:hidden p-2 rounded-xl border transition shrink-0 flex items-center justify-center ${
+              className={`md:hidden p-1.5 rounded-lg border transition shrink-0 flex items-center justify-center ${
                 darkMode
                   ? 'bg-slate-900/60 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
                   : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white hover:text-slate-950 shadow-xs'
@@ -951,24 +951,24 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </button>
           )}
           <div
-            className="w-9 h-9 md:w-10 md:h-10 rounded-xl md:rounded-2xl flex items-center justify-center shadow-lg text-slate-950 font-bold shrink-0"
+            className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-2xl flex items-center justify-center shadow-lg text-slate-950 font-bold shrink-0"
             style={{
               background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
           >
-            <BookOpen className="w-4 h-4 md:w-5 md:h-5 font-bold" />
+            <BookOpen className="w-3.5 h-3.5 md:w-5 md:h-5 font-bold" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 md:gap-2 flex-nowrap md:flex-wrap min-w-0">
               <h1
-                className={`text-base md:text-2xl font-extrabold tracking-tight truncate ${
+                className={`text-sm md:text-2xl font-extrabold tracking-tight truncate min-w-0 ${
                   darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
                 Frontier AI & Quantum Systems Research
               </h1>
               <span
-                className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 transition-colors"
+                className="text-[9px] md:text-[10px] font-mono font-bold uppercase tracking-wider px-1.5 md:px-2 py-0.5 rounded-full border shrink-0 transition-colors"
                 style={
                   unhingedMode
                     ? {
@@ -999,9 +999,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         </div>
 
         {/* Android / Mobile Segmented Switcher & Quick Window Launchers (< 768px ONLY) */}
-        <div className="md:hidden w-full flex items-center justify-between gap-2 pt-0.5">
+        <div className="md:hidden w-full flex items-center justify-between gap-1.5">
           <div
-            className={`flex items-center p-1 rounded-xl border flex-1 min-w-0 ${
+            className={`flex items-center p-0.5 rounded-lg border flex-1 min-w-0 ${
               darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-white/80 border-slate-200'
             }`}
           >
@@ -1027,7 +1027,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         }
                       : undefined
                   }
-                  className={`flex-1 min-h-[36px] px-2 py-1 rounded-lg text-[11px] font-bold border border-transparent transition truncate ${
+                  className={`flex-1 min-h-[30px] px-1.5 py-0.5 rounded-md text-[11px] font-bold border border-transparent transition truncate ${
                     active ? 'shadow-xs' : darkMode ? 'text-slate-400' : 'text-slate-600'
                   }`}
                 >
@@ -1037,33 +1037,33 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             })}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {onOpenGeminiWorkspace && (
               <button
                 type="button"
                 onClick={onOpenGeminiWorkspace}
-                className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
+                className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
                   darkMode
                     ? 'bg-slate-900/70 border-white/15 text-slate-200'
                     : 'bg-white/90 border-slate-300 text-slate-800 shadow-xs'
                 }`}
                 title="Open Gemini AI Workspace"
               >
-                <Sparkles className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                <Sparkles className="w-3 h-3" style={{ color: activePalette.primary }} />
                 <span>AI</span>
               </button>
             )}
             <button
               type="button"
               onClick={onOpenOneNoteNotes}
-              className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
+              className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
                 darkMode
                   ? 'bg-slate-900/70 border-white/15 text-slate-200'
                   : 'bg-white/90 border-slate-300 text-slate-800 shadow-xs'
               }`}
               title="Open OneNote Canvas"
             >
-              <FileText className="w-3.5 h-3.5" style={{ color: activePalette.accent }} />
+              <FileText className="w-3 h-3" style={{ color: activePalette.accent }} />
               <span>Notes</span>
             </button>
           </div>
@@ -1183,9 +1183,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               pointerEvents: isSourcesMinimized && !isMobileViewport ? 'none' : 'auto',
             }}
             transition={{ duration: 0.16 }}
-            className="absolute inset-0 w-full md:w-[352px] p-4 md:p-5 flex flex-col min-h-0"
+            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0"
           >
-            <div className="flex items-center justify-between pb-3 shrink-0 border-b border-white/5">
+            <div className="flex items-center justify-between pb-2 md:pb-3 shrink-0 border-b border-white/5">
               <div className="space-y-0.5">
                 <h2
                   className={`text-xs font-bold uppercase tracking-wider ${
@@ -1368,7 +1368,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     setSourceViewMode('iframe');
                     setPreviewSource(source);
                   }}
-                  className={`p-3.5 rounded-xl border transition group liquid-glass-tile cursor-pointer ${
+                  className={`p-2.5 md:p-3.5 rounded-xl border transition group liquid-glass-tile cursor-pointer ${
                     source.isExpired
                       ? darkMode
                         ? 'border-dashed border-amber-500/35 opacity-75 hover:opacity-100'
@@ -1575,34 +1575,35 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
         {/* ================= CENTER PANEL: Grounded Chat & Synthesizer ================= */}
         <div
-          className={`flex-1 min-w-0 w-full liquid-glass rounded-2xl p-3.5 md:p-5 border shadow-xl flex-col h-full overflow-hidden transition-all duration-300 ${
+          className={`flex-1 min-w-0 w-full liquid-glass rounded-2xl p-2.5 md:p-5 border shadow-xl flex-col h-full overflow-hidden transition-all duration-300 ${
             mobileActivePane === 'chat' ? 'flex' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
           <div
-            className={`flex items-center justify-between pb-3 border-b shrink-0 ${
+            className={`flex items-center justify-between gap-1.5 md:gap-2 pb-2 md:pb-3 border-b shrink-0 ${
               darkMode ? 'border-white/10' : 'border-slate-200/80'
             }`}
           >
-            <div className="flex items-center gap-2">
-              <Brain className="w-4 h-4" style={{ color: unhingedMode ? '#f43f5e' : activePalette.primary }} />
+            <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
+              <Brain className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: unhingedMode ? '#f43f5e' : activePalette.primary }} />
               <h3
-                className={`text-sm font-bold ${
+                className={`text-xs md:text-sm font-bold truncate ${
                   darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
-                {unhingedMode ? 'Unhinged Neural Chat' : 'Grounded Neural Chat'}
+                <span className="sm:hidden">{unhingedMode ? 'Unhinged' : 'Chat'}</span>
+                <span className="hidden sm:inline">{unhingedMode ? 'Unhinged Neural Chat' : 'Grounded Neural Chat'}</span>
               </h3>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
               {/* Unhinged Mode Toggle (Removes source restrictions to talk outside sources & notes) */}
               <button
                 type="button"
                 onClick={() => setUnhingedMode((prev) => !prev)}
                 aria-pressed={unhingedMode}
-                className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
+                className={`px-2 md:px-2.5 py-1 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 border transition select-none liquid-glass-tile cursor-pointer shrink-0 ${
                   unhingedMode
                     ? darkMode
                       ? 'bg-rose-500/20 border-rose-500/60 text-rose-200 shadow-sm shadow-rose-500/20'
@@ -1618,7 +1619,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }
               >
                 <Flame
-                  className={`w-3.5 h-3.5 transition-colors ${
+                  className={`w-3 h-3 md:w-3.5 md:h-3.5 transition-colors shrink-0 ${
                     unhingedMode ? 'text-rose-400 fill-rose-500/40' : 'opacity-70'
                   }`}
                 />
@@ -1629,7 +1630,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                  className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
+                  className={`px-2 md:px-2.5 py-1 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
                     darkMode
                       ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
                       : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
@@ -1639,10 +1640,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }}
                   title="Switch Grounded Gemini Model"
                 >
-                  <Bot className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                  <span className="font-semibold">{activeModelObj.name}</span>
+                  <Bot className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                  <span className="font-semibold truncate max-w-[100px] sm:max-w-none">{activeModelObj.name}</span>
                   <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 opacity-60 ${
+                    className={`w-3 h-3 md:w-3.5 md:h-3.5 shrink-0 transition-transform duration-200 opacity-60 ${
                       isModelDropdownOpen ? 'rotate-180' : 'rotate-0'
                     }`}
                   />
@@ -1707,7 +1708,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
               {enableThinking && (
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  className={`hidden sm:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold ${
                     darkMode
                       ? 'bg-red-950 border border-red-500/40 text-red-300'
                       : 'bg-red-100 border border-red-300 text-red-700'
@@ -1722,9 +1723,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           {/* Messages Stream */}
           <div
             ref={chatScrollRef}
-            className="flex-1 overflow-y-auto py-3 pr-1 no-scrollbar overscroll-contain"
+            className="flex-1 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
           >
-            <div ref={chatContentRef} className="space-y-3">
+            <div ref={chatContentRef} className="space-y-2 md:space-y-3">
               <AnimatePresence initial={false}>
                 {messages.map((m) => (
                   <NotebookChatMessageRow
@@ -1760,10 +1761,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           </div>
 
           {/* Quick Prompt Starters */}
-          <div className="flex items-center gap-2 py-2 overflow-x-auto shrink-0 text-xs">
+          <div className="flex items-center gap-1.5 md:gap-2 py-1.5 md:py-2 overflow-x-auto no-scrollbar shrink-0 text-[11px] md:text-xs">
             <button
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
-              className={`px-3 py-1.5 rounded-full border transition shrink-0 font-medium ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -1773,7 +1774,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </button>
             <button
               onClick={() => handleSendMessage('Create a structured, bulleted list of all the key topics and subtopics covered across all active sources.')}
-              className={`px-3 py-1.5 rounded-full border transition shrink-0 font-medium ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -1783,7 +1784,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </button>
             <button
               onClick={() => handleSendMessage('Generate a 3-question conceptual quiz on these documents.')}
-              className={`px-3 py-1.5 rounded-full border transition shrink-0 font-medium ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -1864,13 +1865,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className="flex items-center gap-2"
+              className="flex items-center gap-1.5 md:gap-2"
             >
               {/* + Option on left side of chat input */}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm ${
+                className={`w-9 h-9 md:w-11 md:h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm ${
                   attachments.length > 0
                     ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-xs'
                     : darkMode
@@ -1913,7 +1914,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         } or upload with +...`
                       : 'Select sources, enable OneNote notes, toggle Unhinged, or click + to upload...'
                   }
-                  className={`w-full pl-4 pr-12 py-3.5 rounded-xl border text-xs sm:text-sm shadow-inner transition focus:outline-none focus:ring-2 ${
+                  className={`w-full pl-3 pr-10 py-2.5 md:pl-4 md:pr-12 md:py-3.5 rounded-xl border text-xs sm:text-sm shadow-inner transition focus:outline-none focus:ring-2 ${
                     darkMode
                       ? 'bg-slate-950/25 border-white/10 text-slate-100 placeholder-slate-500'
                       : 'bg-white/95 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
@@ -1924,11 +1925,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   <button
                     type="button"
                     onClick={handleStopResponse}
-                    className="absolute right-2 p-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
+                    className="absolute right-1.5 md:right-2 p-1.5 md:p-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
                     title="Stop response"
                     aria-label="Stop response"
                   >
-                    <Square className="w-4 h-4 fill-current" />
+                    <Square className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current" />
                   </button>
                 ) : (
                   <button
@@ -1937,11 +1938,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                     }}
-                    className="absolute right-2 p-2 rounded-lg text-slate-950 disabled:opacity-40 transition shadow hover:opacity-95 cursor-pointer"
+                    className="absolute right-1.5 md:right-2 p-1.5 md:p-2 rounded-lg text-slate-950 disabled:opacity-40 transition shadow hover:opacity-95 cursor-pointer"
                     title="Send message"
                     aria-label="Send message"
                   >
-                    <Send className="w-4 h-4 stroke-[2.5]" />
+                    <Send className="w-3.5 h-3.5 md:w-4 md:h-4 stroke-[2.5]" />
                   </button>
                 )}
               </div>
@@ -2023,9 +2024,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               pointerEvents: isStudioMinimized && !isMobileViewport ? 'none' : 'auto',
             }}
             transition={{ duration: 0.16 }}
-            className="absolute inset-0 w-full md:w-[352px] p-4 md:p-5 flex flex-col min-h-0"
+            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0"
           >
-            <div className="flex items-center justify-between pb-3 shrink-0 border-b border-white/5">
+            <div className="flex items-center justify-between pb-2 md:pb-3 shrink-0 border-b border-white/5">
               <div className="space-y-0.5">
                 <h3
                   className={`text-xs font-bold uppercase tracking-wide ${
@@ -2056,7 +2057,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* 5 Studio Generators - Negative horizontal margin buffer eliminates edge/glow/scale clipping */}
-            <div className="space-y-3 pt-3 pb-4 -mx-3.5 px-3.5 flex-1 overflow-y-auto no-scrollbar">
+            <div className="space-y-2 md:space-y-3 pt-2.5 md:pt-3 pb-3 md:pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 overflow-y-auto no-scrollbar">
               <button
                 disabled={isSynthesizing}
                 onClick={() => handleStudioAction('audio_overview')}
