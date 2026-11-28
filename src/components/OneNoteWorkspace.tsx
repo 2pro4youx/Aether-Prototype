@@ -153,6 +153,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   const [isOpen, setIsOpen] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const hitAreaRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -172,17 +173,55 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     return () => window.removeEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
   }, [inserterId]);
 
+  // Guarantee hover state always clears when pointer moves outside the inserter, leaves the main canvas/window, or scrolls
+  useEffect(() => {
+    if (!isHovered) return;
+    const clearHoverNow = () => {
+      if (leaveTimerRef.current) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+      setIsHovered(false);
+    };
+    const handlePointerMove = (e: PointerEvent) => {
+      const el = hitAreaRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const pad = 4;
+      const inside =
+        e.clientX >= rect.left - pad &&
+        e.clientX <= rect.right + pad &&
+        e.clientY >= rect.top - pad &&
+        e.clientY <= rect.bottom + pad;
+      if (!inside) {
+        clearHoverNow();
+      }
+    };
+    document.addEventListener('pointermove', handlePointerMove, { passive: true });
+    document.documentElement.addEventListener('mouseleave', clearHoverNow);
+    window.addEventListener('blur', clearHoverNow);
+    window.addEventListener('wheel', clearHoverNow, { passive: true });
+    return () => {
+      document.removeEventListener('pointermove', handlePointerMove);
+      document.documentElement.removeEventListener('mouseleave', clearHoverNow);
+      window.removeEventListener('blur', clearHoverNow);
+      window.removeEventListener('wheel', clearHoverNow);
+    };
+  }, [isHovered]);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleOutside = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setIsOpen(false);
+        setIsHovered(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         setIsOpen(false);
+        setIsHovered(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -206,7 +245,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     leaveTimerRef.current = window.setTimeout(() => {
       setIsHovered(false);
       leaveTimerRef.current = null;
-    }, 90);
+    }, 65);
   };
 
   const handleToggle = (e: React.MouseEvent) => {
@@ -224,33 +263,29 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   return (
     <div
       ref={rootRef}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
       className={`group/inserter relative w-full pl-[52px] pr-2 select-none ${
         isOpen ? 'z-40' : isHovered ? 'z-20' : 'z-10'
       }`}
     >
-      {/* Slim seam hover-sensor right between adjacent blocks (never overlaps block text) */}
-      {!isExpanded && (
-        <div
+      <div
+        ref={hitAreaRef}
+        onPointerEnter={handleMouseEnter}
+        onPointerLeave={handleMouseLeave}
+        onMouseLeave={handleMouseLeave}
+        className="relative w-full"
+      >
+        {/* Flowy Collapsible Divider Row: comfortable 9px breathing room at rest -> 26px smoothly on hover/open */}
+        <motion.div
+          initial={false}
+          animate={{
+            height: isExpanded ? 26 : 9,
+            marginTop: isOpen ? 4 : isHovered ? 2 : 0,
+            marginBottom: isOpen ? 2 : isHovered ? 2 : 0,
+          }}
+          transition={{ duration: 0.34, ease: FLOW_EASE }}
           onClick={handleToggle}
-          className="absolute left-[52px] right-2 -top-[3px] -bottom-[3px] cursor-pointer z-20"
-          aria-hidden="true"
-        />
-      )}
-
-      {/* Flowy Collapsible Divider Row: 2px at rest (zero wasted gap) -> 26px smoothly on hover/open */}
-      <motion.div
-        initial={false}
-        animate={{
-          height: isExpanded ? 26 : 2,
-          marginTop: isOpen ? 4 : isHovered ? 2 : 0,
-          marginBottom: isOpen ? 2 : isHovered ? 2 : 0,
-        }}
-        transition={{ duration: 0.34, ease: FLOW_EASE }}
-        onClick={handleToggle}
-        role="button"
-        tabIndex={0}
+          role="button"
+          tabIndex={0}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -365,6 +400,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
                     onClick={() => {
                       onInsert(opt.type);
                       setIsOpen(false);
+                      setIsHovered(false);
                     }}
                     className={`px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap select-none cursor-pointer liquid-glass-tile onenote-section-tile border transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[1px] active:scale-[0.97] ${
                       darkMode
@@ -383,6 +419,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
     </div>
   );
 });

@@ -18,7 +18,24 @@
 
 ## 🚀 What's New & Update Notes
 
-> **Latest Release Highlights — NotebookLM OneNote Reference & Unhinged Mode, App-Wide UI Performance Optimization, Full Data Backup & Restore, Cloud Sync Protection & Frosted Glass Refinements**
+> **Latest Update — Interactive OneNote Diagram Block, Auto-Detect & Runnable Code Blocks, Hover-Reactive `+` Block Inserter, Per-Workspace Interaction Memory, Multi-Session Sync & Compact Mobile Workspaces**
+
+### ✨ New Features
+* **Interactive OneNote Diagram Block:** Added a native diagrams.net-inspired **Diagram** block right inside the OneNote canvas (accessible from both the top **Insert Block** bar and the in-between `+` bar). Includes 5 core shapes (**Box**, **Card**, **Decision Diamond**, **Circle**, **Pill**), magnetic drag-from-port and click-to-connect curved arrows with inline labels, solid/dashed and single/bidirectional/plain arrow styles, double-click inline text editing, shape & canvas resizing, 7 theme-matched color accents, grid snapping, Undo/Redo, standalone `.svg` export, and automatic text serialization for NotebookLM context.
+* **Code Block Auto Language Detection & Program Runner:** Code blocks in OneNote and rendered Markdown responses now automatically identify the programming language as you type or paste (with `✦ AUTO-DETECT` and manual lock) and feature a built-in **Run / Stop** button (`Ctrl+Enter` / `Cmd+Enter`), collapsible `stdin` input drawer with interactive empty-stdin prompts, live sandboxed HTML/CSS preview, JSON validation, isolated Web Worker execution for JavaScript/TypeScript, in-browser Python 3 via Pyodide WebAssembly, and sandboxed compilation for C, C++, Rust, Go, Bash, and SQL.
+* **Flowy Hover-Reactive `+` In-Between Block Inserter:** Hovering the gap between any two OneNote blocks (or below the page title) smoothly parts the spacing to reveal a dead-centered liquid-glass `+` divider that expands into a single-line liquid-glass block picker bar and glides cleanly shut whenever your cursor leaves, scrolls, or moves outside the workspace.
+* **Per-Workspace Interaction Memory:** Switching workspaces or reloading now preserves your exact state per workspace—remembering your active surface (NotebookLM, OneNote, or Gemini), exact Lenis-safe scroll offsets, active OneNote notebook/section/page, active Gemini conversation, collapsed sidebar/panel states, toggles, and unsent drafts.
+
+### 🛠️ Bug Fixes & Refinements
+* **Code Runner & Compiler Accuracy Fixes:** Fixed bogus red error states caused by non-fatal compiler warnings (such as GCC `-Wformat` on `scanf`), separated non-fatal warnings into a clean collapsible disclosure, fixed TypeScript transpilation so string and object literals are never altered, isolated Python runs in fresh namespaces with cleaned tracebacks, and added automatic `stdin` detection hints.
+* **OneNote Text Block `Tab` & Undo Fix:** Pressing `Tab` inside OneNote text blocks now inserts a normal inline tab that can be cleanly undone with `Ctrl+Z` or deleted with `Backspace`, instead of permanently shifting the entire block right with un-undoable padding.
+* **Code Block Editor & Light Mode Fixes:** Fixed sticky line-number gutter and caret/text pixel alignment in `CodeEditor`, prevented `$` symbols inside fenced code from being parsed as KaTeX math, fixed Light Mode code readability, and fixed empty companion code editors.
+* **Multi-Session Cloud Sync Stability:** Hardened Firestore sync when the same account is open across multiple concurrent sessions/tabs so navigation or stale remote snapshots never clobber active edits in another session.
+* **Compact Mobile UI Across All 3 Workspaces:** Tightened spacing, headers, toolbars, and touch targets across NotebookLM, OneNote, and Gemini on mobile viewports.
+
+---
+
+> **Previous Release Highlights — NotebookLM OneNote Reference & Unhinged Mode, App-Wide UI Performance Optimization, Full Data Backup & Restore, Cloud Sync Protection & Frosted Glass Refinements**
 
 ### ✨ New Features
 * **NotebookLM Live OneNote Canvas Grounding:** NotebookLM can now directly read, synthesize, and cite every page and block (headings, paragraphs, checklists, code blocks, math equations, tables, callouts, and parallel side-by-side notes) from your **OneNote Canvas** window. Toggle **OneNote Canvas Notes** on or off from the Sources Deck, powering both grounded chat and all Studio Generators (Study Guide, Briefing Doc, FAQ, Audio Overview, Topics Covered).
@@ -54,7 +71,7 @@
 * 🔺 **Interactive WebGL Lander (`PolygonCanvas`):** Real-time GPU-accelerated reactive polygon mesh simulation with customizable color palettes and cursor physics.
 * 🧭 **Topographic Study Dashboard:** Unified study tracking heatmap, daily **Tasks** & **Weekly Timetable** side-by-side workspace, exam schedule photo decoder, planners, and syllabus progress cards.
 * 📚 **Grounded NotebookLM Workspace:** Multi-source grounding for PDFs, images, text files, and generated study guides, briefings, FAQs, and audio overview scripts.
-* 📓 **OneNote Rich Block Canvas:** Structured notebooks, color-coded sections, nested pages, KaTeX mathematical equation rendering, and VS Code-themed multi-language syntax highlighting.
+* 📓 **OneNote Rich Block Canvas:** Structured notebooks, color-coded sections, nested pages, hover-reactive `+` block inserter, interactive shapes & arrows **Diagram** blocks, KaTeX mathematical equation rendering, and VS Code-themed multi-language code blocks with auto language detection and built-in program execution.
 * 🤖 **Standalone Gemini Workspace:** Extended reasoning mode (`ThinkingLevel.HIGH`), file/image attachments, streaming SSE responses, and bring-your-own Gemini API key support.
 * 🎨 **Liquid Glass Customization Engine:** Light/Dark themes, custom primary/accent palette morphing, dynamic pointer glow, smooth momentum scrolling, and custom SVG/physics cursors.
 * ☁️ **Flexible Persistence:** Works locally in Guest Mode (`localStorage`) or syncs across devices with Google Sign-In via Firebase Authentication and Cloud Firestore.
