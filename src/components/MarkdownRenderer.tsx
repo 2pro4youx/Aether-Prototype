@@ -281,11 +281,26 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
       // Step 0: Pre-process and intercept any raw JSON action or image generation responses
       const sanitizedContent = cleanGeminiReply(content);
 
-      // Step 1: Protect math blocks ($$...$$ and $...$) with placeholders so marked parses markdown cleanly
+      // Step 1: Protect fenced code blocks & inline code BEFORE extracting math so $ inside code never turns into KaTeX
+      const protectedCodeChunks: string[] = [];
       const mathBlocks: string[] = [];
       const mathInlines: string[] = [];
 
       let textToParse = sanitizedContent;
+
+      // Protect fenced code blocks (```...``` or ~~~...~~~)
+      textToParse = textToParse.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2\3[ \t]*(?=\n|$)/g, (match) => {
+        const idx = protectedCodeChunks.length;
+        protectedCodeChunks.push(match);
+        return `AETHERCODECHUNKPLACEHOLDER${idx}TOKEN`;
+      });
+
+      // Protect inline code spans (`...`)
+      textToParse = textToParse.replace(/(`+)([^\n`]+?)\1/g, (match) => {
+        const idx = protectedCodeChunks.length;
+        protectedCodeChunks.push(match);
+        return `AETHERCODECHUNKPLACEHOLDER${idx}TOKEN`;
+      });
 
       // Extract block math: $$...$$
       textToParse = textToParse.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
@@ -302,6 +317,13 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         mathInlines.push(`<span class="katex-inline-wrapper mx-0.5 select-text">${rendered}</span>`);
         return `KATEXINLINEPLACEHOLDER${mathInlines.length - 1}TOKEN`;
       });
+
+      // Restore protected code blocks & inline code before marked parses markdown
+      if (protectedCodeChunks.length > 0) {
+        textToParse = textToParse.replace(/AETHERCODECHUNKPLACEHOLDER(\d+)TOKEN/g, (_, idx) => {
+          return protectedCodeChunks[parseInt(idx, 10)] || '';
+        });
+      }
 
       const renderer = new marked.Renderer();
 
@@ -347,7 +369,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
           darkMode ? 'border-white/5 bg-[#181d2a] text-slate-300' : 'border-slate-200 bg-slate-100/90 text-slate-700'
         }"><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full inline-block" style="background-color: ${langTheme.dotColor}; box-shadow: 0 0 6px ${langTheme.dotColor};"></span><span class="font-bold tracking-wider text-[10px]" style="color: ${langTheme.dotColor};">${languageLabel}</span></div><button type="button" data-copy-code="${escapedCode}" class="copy-code-btn px-2 py-0.5 rounded text-[10px] ${
           darkMode ? 'bg-white/5 hover:bg-white/15 text-slate-300' : 'bg-black/5 hover:bg-black/10 text-slate-700'
-        } transition cursor-pointer flex items-center gap-1 font-mono"><span>Copy</span></button></div><pre class="p-3.5 text-xs font-mono overflow-x-auto leading-relaxed m-0" style="tab-size: 4;"><code>${highlightedHtml}</code></pre></div>`;
+        } transition cursor-pointer flex items-center gap-1 font-mono"><span>Copy</span></button></div><pre class="code-block-pre p-3.5 text-xs font-mono overflow-x-auto leading-relaxed m-0" style="tab-size: 4;"><code>${highlightedHtml}</code></pre></div>`;
       };
 
       const parsedRaw = marked.parse(textToParse, {
@@ -415,14 +437,17 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
       const encoded = target.getAttribute('data-copy-code');
       if (encoded) {
         const text = decodeURIComponent(encoded);
-        navigator.clipboard.writeText(text);
-        const originalText = target.innerText;
-        target.innerText = 'Copied!';
+        void navigator.clipboard.writeText(text).catch(() => {});
+        target.textContent = 'Copied!';
         target.classList.add('text-emerald-400');
-        setTimeout(() => {
-          target.innerText = originalText;
+        const prevTimer = Number(target.dataset.copyTimer || '0');
+        if (prevTimer) window.clearTimeout(prevTimer);
+        const timerId = window.setTimeout(() => {
+          target.textContent = 'Copy';
           target.classList.remove('text-emerald-400');
+          delete target.dataset.copyTimer;
         }, 2000);
+        target.dataset.copyTimer = String(timerId);
       }
     }
   };

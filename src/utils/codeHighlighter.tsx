@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo, useEffect } from 'react';
+import React, { useRef, useState, useMemo } from 'react';
 import { Copy, Check, Code2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getLanguageTheme } from './languageThemes';
 
@@ -153,7 +153,30 @@ const SQL_KEYWORDS = new Set([
 // ============================================================================
 export function tokenizeCode(code: string, language: string = 'python'): Token[] {
   if (!code) return [];
-  const lang = language.toLowerCase();
+  const rawLang = (language || 'python').toLowerCase().trim();
+  const lang =
+    rawLang === 'py'
+      ? 'python'
+      : rawLang === 'js' || rawLang === 'jsx'
+      ? 'javascript'
+      : rawLang === 'ts' || rawLang === 'tsx'
+      ? 'typescript'
+      : rawLang === 'c++' || rawLang === 'cc' || rawLang === 'cxx'
+      ? 'cpp'
+      : rawLang === 'sh' || rawLang === 'shell' || rawLang === 'zsh'
+      ? 'bash'
+      : rawLang === 'md'
+      ? 'markdown'
+      : rawLang;
+
+  const supportsSlashComments =
+    lang !== 'python' &&
+    lang !== 'bash' &&
+    lang !== 'sql' &&
+    lang !== 'html' &&
+    lang !== 'markdown' &&
+    lang !== 'json';
+
   const tokens: Token[] = [];
   const len = code.length;
   let pos = 0;
@@ -177,7 +200,7 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
 
     // 2. Comments
     // Python / Bash / Shell line comment (#)
-    if ((lang === 'python' || lang === 'bash' || lang === 'sh' || lang === 'shell') && ch === '#') {
+    if ((lang === 'python' || lang === 'bash') && ch === '#') {
       let end = pos;
       while (end < len && code[end] !== '\n') end++;
       tokens.push({ type: 'comment', text: code.slice(pos, end) });
@@ -194,8 +217,8 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
       continue;
     }
 
-    // C-style line comment (//)
-    if (ch === '/' && next === '/') {
+    // C-style line comment (//) — excluded for Python (where // is floor division), Bash, SQL, HTML, JSON, Markdown
+    if (supportsSlashComments && ch === '/' && next === '/') {
       let end = pos;
       while (end < len && code[end] !== '\n') end++;
       tokens.push({ type: 'comment', text: code.slice(pos, end) });
@@ -204,7 +227,7 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
     }
 
     // C-style block comment (/* ... */)
-    if (ch === '/' && next === '*') {
+    if (supportsSlashComments && ch === '/' && next === '*') {
       const end = code.indexOf('*/', pos + 2);
       if (end !== -1) {
         tokens.push({ type: 'comment', text: code.slice(pos, end + 2) });
@@ -229,6 +252,19 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
       continue;
     }
 
+    // HTML tag names (<div, </div)
+    if (lang === 'html' && ch === '<' && (isAlpha(next) || (next === '/' && pos + 2 < len && isAlpha(code[pos + 2])))) {
+      let end = pos + 1;
+      if (code[end] === '/') end++;
+      tokens.push({ type: 'punctuation', text: code.slice(pos, end) });
+      pos = end;
+      let tagEnd = pos;
+      while (tagEnd < len && /[a-zA-Z0-9_-]/.test(code[tagEnd])) tagEnd++;
+      tokens.push({ type: 'tag', text: code.slice(pos, tagEnd) });
+      pos = tagEnd;
+      continue;
+    }
+
     // 3. Strings
     // Python triple quote strings (docstrings)
     if (lang === 'python' && (code.slice(pos, pos + 3) === '"""' || code.slice(pos, pos + 3) === "'''")) {
@@ -244,8 +280,8 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
       continue;
     }
 
-    // Template string (`...`)
-    if (ch === '`') {
+    // Template string (`...`) for JS/TS/Go/Bash/Markdown
+    if (ch === '`' && (lang === 'javascript' || lang === 'typescript' || lang === 'go' || lang === 'bash' || lang === 'markdown')) {
       let end = pos + 1;
       while (end < len) {
         if (code[end] === '\\') {
@@ -260,6 +296,17 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
       tokens.push({ type: 'string', text: code.slice(pos, end) });
       pos = end;
       continue;
+    }
+
+    // Rust lifetime annotations ('a, 'static) — avoid treating as unterminated single-quoted string
+    if (lang === 'rust' && ch === "'" && isAlpha(next)) {
+      let end = pos + 1;
+      while (end < len && isAlphaNum(code[end])) end++;
+      if (end >= len || code[end] !== "'") {
+        tokens.push({ type: 'type', text: code.slice(pos, end) });
+        pos = end;
+        continue;
+      }
     }
 
     // Single / Double quoted strings
@@ -340,9 +387,14 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
       // Check if followed by colon ':' in JSON / Object literal
       const isObjectKey = lookahead < len && code[lookahead] === ':' && code[lookahead + 1] !== ':';
 
+      // Check if HTML attribute (followed by '=')
+      const isHtmlAttr = lang === 'html' && lookahead < len && code[lookahead] === '=';
+
       let type: TokenType = 'plain';
 
-      if (lang === 'sql') {
+      if (isHtmlAttr) {
+        type = 'attribute';
+      } else if (lang === 'sql') {
         const upper = word.toUpperCase();
         if (SQL_KEYWORDS.has(upper)) {
           type = 'keywordControl';
@@ -422,20 +474,27 @@ export function handleCodeIndentKeyDown(
   onChange: (newValue: string) => void,
   language: string = 'python'
 ): boolean {
+  if (e.nativeEvent.isComposing) return false;
   const textarea = e.currentTarget;
   const { selectionStart, selectionEnd } = textarea;
-  const isPython = language.toLowerCase() === 'python';
+  const isPython = language.toLowerCase() === 'python' || language.toLowerCase() === 'py';
   const indentSize = isPython ? 4 : 2;
   const indent = ' '.repeat(indentSize);
+  const outdentRegex = new RegExp(`^ {1,${indentSize}}`);
 
   // 1. TAB or SHIFT+TAB (Natural Indentation)
   if (e.key === 'Tab') {
     e.preventDefault();
+    e.stopPropagation();
 
     // Multi-line selection indent/outdent
     if (selectionStart !== selectionEnd) {
+      const effectiveEnd =
+        selectionEnd > selectionStart && value[selectionEnd - 1] === '\n'
+          ? selectionEnd - 1
+          : selectionEnd;
       const firstLineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
-      const lastLineEndIndex = value.indexOf('\n', selectionEnd);
+      const lastLineEndIndex = value.indexOf('\n', effectiveEnd);
       const lastLineEnd = lastLineEndIndex === -1 ? value.length : lastLineEndIndex;
 
       const selectedBlock = value.substring(firstLineStart, lastLineEnd);
@@ -446,7 +505,7 @@ export function handleCodeIndentKeyDown(
         let removedFirstLine = 0;
         let totalRemoved = 0;
         const outdentedLines = lines.map((line, idx) => {
-          let match = line.match(/^ {1,4}/);
+          let match = line.match(outdentRegex);
           if (!match && line.startsWith('\t')) {
             match = ['\t'];
           }
@@ -489,10 +548,14 @@ export function handleCodeIndentKeyDown(
     } else {
       // Single cursor
       if (e.shiftKey) {
-        // Shift+Tab: Outdent current line
+        // Shift+Tab: Outdent current line even when cursor is at column 0
         const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
-        const line = value.substring(lineStart, selectionEnd);
-        const match = line.match(/^ {1,4}/);
+        const lineEndIndex = value.indexOf('\n', lineStart);
+        const fullLine = value.substring(lineStart, lineEndIndex === -1 ? value.length : lineEndIndex);
+        let match = fullLine.match(outdentRegex);
+        if (!match && fullLine.startsWith('\t')) {
+          match = ['\t'];
+        }
         if (match) {
           const count = match[0].length;
           const newValue =
@@ -518,8 +581,9 @@ export function handleCodeIndentKeyDown(
   }
 
   // 2. ENTER: Smart Auto-Indent (copies leading spaces, adds indent after ':' or '{')
-  if (e.key === 'Enter') {
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
+    e.stopPropagation();
     const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
     const currentLine = value.substring(lineStart, selectionStart);
     const indentMatch = currentLine.match(/^[ \t]*/);
@@ -556,6 +620,7 @@ export function handleCodeIndentKeyDown(
       const spacesToDelete =
         textBefore.length % indentSize === 0 ? indentSize : textBefore.length % indentSize;
       e.preventDefault();
+      e.stopPropagation();
       const newValue =
         value.substring(0, selectionStart - spacesToDelete) + value.substring(selectionStart);
       onChange(newValue);
@@ -576,10 +641,12 @@ export function handleCodeIndentKeyDown(
 export function renderHighlightedTokens(
   code: string,
   language: string,
-  darkMode: boolean
+  darkMode: boolean,
+  options?: { disableItalic?: boolean }
 ): React.ReactNode {
   const tokens = tokenizeCode(code, language);
   const palette = darkMode ? VS_CODE_DARK_COLORS : VS_CODE_LIGHT_COLORS;
+  const allowItalic = !options?.disableItalic;
 
   return tokens.map((token, index) => {
     let color = palette.plain;
@@ -609,7 +676,7 @@ export function renderHighlightedTokens(
         break;
       case 'comment':
         color = palette.comment;
-        isItalic = true;
+        isItalic = allowItalic;
         break;
       case 'operator':
         color = palette.operator;
@@ -746,45 +813,35 @@ export interface CodeEditorProps {
   isCompanion?: boolean;
 }
 
+const CODE_FONT_FAMILY =
+  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
   onChange,
   language,
   onLanguageChange,
   darkMode,
-  themeColor,
   headerActions,
   placeholder,
   minHeight = 160,
   isCompanion = false,
 }) => {
   const [copied, setCopied] = useState(false);
-  const preRef = useRef<HTMLPreElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const gutterRef = useRef<HTMLDivElement>(null);
 
+  const safeValue = value ?? '';
   const langTheme = getLanguageTheme(language);
-  const lineCount = Math.max(1, (value || '').split('\n').length);
+  const tabSize = language.toLowerCase() === 'python' || language.toLowerCase() === 'py' ? 4 : 2;
+  const lineCount = Math.max(1, safeValue.split('\n').length);
   const lineNumbers = useMemo(
     () => Array.from({ length: lineCount }, (_, i) => i + 1),
     [lineCount]
   );
 
-  // Synchronize scroll between textarea, pre highlighter, and line numbers
-  const handleScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
-    const { scrollTop, scrollLeft } = e.currentTarget;
-    if (preRef.current) {
-      preRef.current.scrollTop = scrollTop;
-      preRef.current.scrollLeft = scrollLeft;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = scrollTop;
-    }
-  };
-
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(value);
+      await navigator.clipboard.writeText(safeValue);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -792,11 +849,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   };
 
-  // Pre-rendered highlighted code tokens
+  // Pre-rendered highlighted code tokens (disable italic in interactive overlay for 1:1 monospace caret width)
   const highlightedTokens = useMemo(
-    () => renderHighlightedTokens(value, language, darkMode),
-    [value, language, darkMode]
+    () => renderHighlightedTokens(safeValue, language, darkMode, { disableItalic: true }),
+    [safeValue, language, darkMode]
   );
+
+  const sharedCodeStyle: React.CSSProperties = {
+    gridArea: '1 / 1',
+    fontFamily: CODE_FONT_FAMILY,
+    fontSize: '12.5px',
+    lineHeight: '21px',
+    letterSpacing: '0px',
+    fontVariantLigatures: 'none',
+    tabSize,
+    MozTabSize: tabSize,
+    padding: '12px 14px',
+  };
 
   return (
     <div
@@ -812,13 +881,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     >
       {/* Code Block Header (OneNote Palette with Language Indicator) */}
       <div
-        className={`px-3 py-2 border-b flex items-center justify-between text-xs font-mono select-none transition-colors ${
+        className={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-mono select-none transition-colors shrink-0 ${
           darkMode
             ? 'bg-[#181d2a] border-white/5 text-slate-300'
             : 'bg-slate-100/90 border-slate-200 text-slate-700'
         }`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           {/* Language Dot Indicator */}
           <span
             className="w-2.5 h-2.5 rounded-full shrink-0 transition-all"
@@ -833,7 +902,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           {/* Language Selector */}
           {onLanguageChange ? (
             <select
-              value={language || 'python'}
+              value={langTheme.id}
               onChange={(e) => onLanguageChange(e.target.value)}
               style={{ color: langTheme.dotColor }}
               className="bg-transparent uppercase font-bold text-xs focus:outline-none cursor-pointer tracking-wider font-mono hover:opacity-80 transition-opacity"
@@ -859,7 +928,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           {/* Line Count Badge */}
           <span
-            className={`text-[10px] px-1.5 py-0.5 rounded ${
+            className={`text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap ${
               darkMode ? 'bg-white/5 text-slate-400' : 'bg-black/5 text-slate-500'
             }`}
           >
@@ -898,68 +967,74 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
       </div>
 
-      {/* Editor Body: Line Number Gutter + Synchronized Syntax Highlighter & Textarea */}
+      {/* Unified Scroll Container: Sticky Line Number Gutter + Pixel-Locked CSS Grid Overlay */}
       <div
-        className="relative flex-1 flex overflow-hidden"
+        className={`relative flex items-stretch overflow-auto ${
+          isCompanion ? 'flex-1 min-h-0' : ''
+        }`}
         style={{ minHeight: `${minHeight}px` }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && textareaRef.current) {
+            textareaRef.current.focus();
+          }
+        }}
       >
-        {/* Left Gutter: Non-selectable Line Numbers */}
+        {/* Left Gutter: Sticky Non-selectable Line Numbers */}
         <div
-          ref={gutterRef}
-          className={`select-none py-3 px-2.5 text-right font-mono text-xs leading-relaxed overflow-hidden shrink-0 border-r ${
+          className={`sticky left-0 z-20 select-none py-3 px-2.5 text-right font-mono shrink-0 border-r ${
             darkMode
-              ? 'bg-[#10121a]/80 text-slate-500/70 border-white/5'
+              ? 'bg-[#10121a] text-slate-500/70 border-white/5'
               : 'bg-slate-50 text-slate-400 border-slate-200'
           }`}
-          style={{ minWidth: lineCount > 99 ? '46px' : '36px' }}
+          style={{
+            minWidth: lineCount > 99 ? '46px' : '36px',
+            fontFamily: CODE_FONT_FAMILY,
+            fontSize: '12.5px',
+            lineHeight: '21px',
+          }}
           aria-hidden="true"
         >
           {lineNumbers.map((num) => (
-            <div key={num} className="leading-relaxed">
+            <div key={num} className="h-[21px] leading-[21px]">
               {num}
             </div>
           ))}
         </div>
 
-        {/* Code Canvas */}
-        <div className="relative flex-1 h-full min-h-[140px] overflow-hidden">
-          {/* Layer 1: Background Syntax-Highlighted Code */}
+        {/* Code Canvas: Both <pre> and <textarea> share grid-area 1/1 for exact 1:1 dimensions */}
+        <div
+          className="grid flex-1 min-w-0"
+          style={{ gridTemplateColumns: 'minmax(100%, max-content)' }}
+        >
+          {/* Layer 1: Background Syntax-Highlighted Code (drives exact content width & height) */}
           <pre
-            ref={preRef}
-            className="absolute inset-0 m-0 py-3 px-3.5 font-mono text-xs leading-relaxed whitespace-pre overflow-hidden pointer-events-none select-none z-0"
-            style={{
-              fontFamily:
-                'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-              tabSize: language.toLowerCase() === 'python' ? 4 : 2,
-            }}
+            className="m-0 font-mono whitespace-pre pointer-events-none select-none z-0 min-w-full w-max box-border"
+            style={sharedCodeStyle}
             aria-hidden="true"
           >
             <code>{highlightedTokens}</code>
-            {value.endsWith('\n') && <span className="invisible">{'\n'} </span>}
+            {(safeValue === '' || safeValue.endsWith('\n')) && ' '}
           </pre>
 
-          {/* Layer 2: Foreground Transparent Textarea (Captures Tab, Backspace, Input) */}
+          {/* Layer 2: Foreground Transparent Textarea (exact 1:1 overlay, zero internal scroll desync) */}
           <textarea
             ref={textareaRef}
-            value={value}
+            value={safeValue}
+            rows={lineCount}
+            wrap="off"
             onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => handleCodeIndentKeyDown(e, value, onChange, language)}
-            onScroll={handleScroll}
+            onKeyDown={(e) => handleCodeIndentKeyDown(e, safeValue, onChange, language)}
             placeholder={placeholder || `# Enter ${langTheme.name} implementation...`}
             spellCheck={false}
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
-            className={`relative w-full h-full min-h-[140px] py-3 px-3.5 font-mono text-xs leading-relaxed whitespace-pre bg-transparent text-transparent focus:outline-none resize-none z-10 ${
+            className={`m-0 w-full h-full min-w-full font-mono whitespace-pre overflow-hidden bg-transparent text-transparent focus:outline-none resize-none z-10 box-border ${
               darkMode
                 ? 'caret-cyan-400 selection:bg-cyan-500/35 selection:text-transparent placeholder:text-slate-500/40'
                 : 'caret-blue-600 selection:bg-blue-500/25 selection:text-transparent placeholder:text-slate-400'
             }`}
-            style={{
-              fontFamily:
-                'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-              tabSize: language.toLowerCase() === 'python' ? 4 : 2,
-            }}
+            style={sharedCodeStyle}
           />
         </div>
       </div>

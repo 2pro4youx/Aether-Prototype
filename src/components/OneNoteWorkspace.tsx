@@ -1463,7 +1463,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'code' && (
           <div className="flex-1 flex flex-col h-full overflow-hidden">
             <CodeEditor
-              value={block.sideCodeContent || block.sideContent || ''}
+              value={block.sideCodeContent ?? block.sideContent ?? ''}
               onChange={(val) => onUpdateBlock(block.id, { sideCodeContent: val })}
               language={block.sideCodeLanguage || 'python'}
               onLanguageChange={(lang) => onUpdateBlock(block.id, { sideCodeLanguage: lang })}

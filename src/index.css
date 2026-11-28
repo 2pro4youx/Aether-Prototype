@@ -1074,6 +1074,23 @@ body.glow-tuning-active .liquid-glass-tile::after {
   color: #fde68a;
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
+.markdown-body .code-block-container pre,
+.markdown-dark .code-block-container pre,
+.markdown-light .code-block-container pre {
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 0.875rem !important;
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+.markdown-dark .code-block-container pre {
+  color: #d4d4d4;
+}
+.markdown-light .code-block-container pre {
+  color: #1f2328;
+}
 .markdown-dark th,
 .markdown-dark td {
   border-color: rgba(255, 255, 255, 0.1);
@@ -1101,9 +1118,9 @@ body.glow-tuning-active .liquid-glass-tile::after {
   border: 1px solid rgba(0, 0, 0, 0.08);
 }
 .markdown-light pre {
-  background: #0f172a;
-  color: #fde68a;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  background: #f8fafc;
+  color: #1f2328;
+  border: 1px solid rgba(0, 0, 0, 0.12);
 }
 .markdown-light th,
 .markdown-light td {
