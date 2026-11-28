@@ -46,11 +46,13 @@ import {
   Sigma,
   AlertTriangle,
   Pencil,
+  Workflow,
 } from 'lucide-react';
 import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
 import { CodeEditor } from '../utils/codeHighlighter';
 import { parseAndRenderMath, renderKatex, normalizeMathExpression, MATH_PRESETS } from '../utils/mathRenderer';
+import { DiagramBlock, createDefaultDiagramData } from './DiagramBlock';
 import {
   getWorkspaceViewMemory,
   patchOneNoteViewMemory,
@@ -123,6 +125,7 @@ const INLINE_BLOCK_OPTIONS: Array<{
     renderIcon: () => <span className="font-mono font-black text-sm leading-none">•</span>,
   },
   { type: 'code', label: 'Code', accentClass: 'text-purple-400', renderIcon: () => <Code2 className="w-3.5 h-3.5" /> },
+  { type: 'diagram', label: 'Diagram', accentClass: 'text-sky-400', renderIcon: () => <Workflow className="w-3.5 h-3.5" /> },
   { type: 'math', label: 'Math', accentClass: 'text-violet-400', renderIcon: () => <Sigma className="w-3.5 h-3.5" /> },
   { type: 'table', label: 'Table', accentClass: 'text-emerald-400', renderIcon: () => <TableIcon className="w-3.5 h-3.5" /> },
   { type: 'image', label: 'Image', accentClass: 'text-cyan-400', renderIcon: () => <ImageIcon className="w-3.5 h-3.5" /> },
@@ -138,6 +141,8 @@ interface BlockInserterLineProps {
   subtleAlways?: boolean;
 }
 
+const FLOW_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+
 const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   inserterId,
   darkMode,
@@ -146,7 +151,15 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   subtleAlways = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const leaveTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const onOtherOpen = (ev: Event) => {
@@ -180,6 +193,22 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     };
   }, [isOpen]);
 
+  const handleMouseEnter = () => {
+    if (leaveTimerRef.current) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    setIsHovered(true);
+  };
+
+  const handleMouseLeave = () => {
+    if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+    leaveTimerRef.current = window.setTimeout(() => {
+      setIsHovered(false);
+      leaveTimerRef.current = null;
+    }, 90);
+  };
+
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
     const next = !isOpen;
@@ -189,15 +218,36 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     setIsOpen(next);
   };
 
+  const isExpanded = isOpen || isHovered || subtleAlways;
+  const isActive = isOpen || isHovered;
+
   return (
     <div
       ref={rootRef}
-      className={`group/inserter relative w-full select-none transition-all duration-200 ${
-        isOpen ? 'z-40 py-1.5' : 'z-10 py-0.5'
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className={`group/inserter relative w-full pl-[52px] pr-2 select-none ${
+        isOpen ? 'z-40' : isHovered ? 'z-20' : 'z-10'
       }`}
     >
-      {/* Interactive Hover / Tap Divider Row */}
-      <div
+      {/* Slim seam hover-sensor right between adjacent blocks (never overlaps block text) */}
+      {!isExpanded && (
+        <div
+          onClick={handleToggle}
+          className="absolute left-[52px] right-2 -top-[3px] -bottom-[3px] cursor-pointer z-20"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Flowy Collapsible Divider Row: 2px at rest (zero wasted gap) -> 26px smoothly on hover/open */}
+      <motion.div
+        initial={false}
+        animate={{
+          height: isExpanded ? 26 : 2,
+          marginTop: isOpen ? 4 : isHovered ? 2 : 0,
+          marginBottom: isOpen ? 2 : isHovered ? 2 : 0,
+        }}
+        transition={{ duration: 0.34, ease: FLOW_EASE }}
         onClick={handleToggle}
         role="button"
         tabIndex={0}
@@ -209,115 +259,126 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
         }}
         aria-label="Insert block here"
         title="Insert block here"
-        className="relative flex items-center justify-center h-4 md:h-4.5 w-full cursor-pointer outline-none"
+        className="relative flex items-center justify-center w-full cursor-pointer outline-none overflow-hidden"
       >
-        {/* Left glowing gradient hairline */}
-        <div
-          className={`flex-1 h-[1.5px] rounded-full origin-right transition-all duration-300 ease-out ${
-            isOpen
-              ? 'opacity-95 scale-x-100'
-              : subtleAlways
-              ? 'opacity-30 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
-              : 'opacity-20 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
-          }`}
+        {/* Left flowing gradient hairline */}
+        <motion.div
+          initial={false}
+          animate={{
+            opacity: isOpen ? 0.95 : isHovered ? 0.88 : subtleAlways ? 0.3 : 0,
+            scaleX: isActive ? 1 : subtleAlways ? 0.85 : 0.25,
+          }}
+          transition={{ duration: 0.36, ease: FLOW_EASE }}
+          className="flex-1 h-[1.5px] rounded-full origin-right will-change-transform"
           style={{
-            background: `linear-gradient(90deg, transparent 0%, ${accentColor}55 55%, ${accentColor}cc 100%)`,
-            boxShadow: isOpen ? `0 0 10px ${accentColor}66` : undefined,
+            background: `linear-gradient(90deg, transparent 0%, ${accentColor}50 55%, ${accentColor}cc 100%)`,
+            boxShadow: isOpen ? `0 0 10px ${accentColor}55` : undefined,
           }}
         />
 
-        {/* Center Liquid-Glass + Button */}
+        {/* Center Liquid-Glass + Orb */}
         <motion.span
+          initial={false}
           animate={{
             rotate: isOpen ? 45 : 0,
-            scale: isOpen ? 1.08 : 1,
+            scale: isOpen ? 1.04 : isHovered ? 1 : subtleAlways ? 0.9 : 0.5,
+            opacity: isOpen ? 1 : isHovered ? 1 : subtleAlways ? 0.65 : 0,
           }}
-          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-          className={`mx-1.5 w-5 h-5 md:w-5.5 md:h-5.5 rounded-full border flex items-center justify-center shrink-0 backdrop-blur-xl transition-all duration-200 ${
-            isOpen
-              ? 'opacity-100 shadow-lg'
-              : subtleAlways
-              ? 'opacity-55 md:opacity-0 md:scale-75 group-hover/inserter:opacity-100 group-hover/inserter:scale-100 group-focus-within/inserter:opacity-100 group-focus-within/inserter:scale-100'
-              : 'opacity-40 md:opacity-0 md:scale-75 group-hover/inserter:opacity-100 group-hover/inserter:scale-100 group-focus-within/inserter:opacity-100 group-focus-within/inserter:scale-100'
-          }`}
+          transition={{ duration: 0.32, ease: FLOW_EASE }}
+          className="mx-2 w-[22px] h-[22px] rounded-full border flex items-center justify-center shrink-0 will-change-transform"
           style={{
-            backgroundColor: isOpen
+            background: isOpen
+              ? `linear-gradient(135deg, ${accentColor}ee 0%, ${accentColor}cc 100%)`
+              : darkMode
+              ? 'linear-gradient(135deg, rgba(255,255,255,0.10) 0%, rgba(13,20,36,0.72) 55%, rgba(10,16,28,0.88) 100%)'
+              : 'linear-gradient(135deg, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0.62) 100%)',
+            backdropFilter: 'blur(14px) saturate(1.3)',
+            WebkitBackdropFilter: 'blur(14px) saturate(1.3)',
+            borderColor: isOpen
               ? accentColor
               : darkMode
-              ? 'rgba(15, 23, 42, 0.85)'
-              : 'rgba(255, 255, 255, 0.92)',
-            borderColor: isOpen ? accentColor : `${accentColor}75`,
+              ? `${accentColor}70`
+              : `${accentColor}65`,
             color: isOpen ? '#ffffff' : accentColor,
             boxShadow: isOpen
-              ? `0 0 16px ${accentColor}80, inset 0 1px 0 rgba(255,255,255,0.35)`
-              : `0 2px 10px ${accentColor}30`,
+              ? `0 0 16px ${accentColor}75, inset 0 1px 1px rgba(255,255,255,0.42)`
+              : darkMode
+              ? `inset 0 0 2px 1px rgba(255,255,255,0.20), 0 4px 12px -2px rgba(0,0,0,0.45), 0 0 10px ${accentColor}28`
+              : `inset 0 0 2px 1px rgba(255,255,255,0.6), 0 4px 12px -2px rgba(15,23,42,0.12)`,
           }}
         >
-          <Plus className="w-3 h-3 stroke-[2.6]" />
+          <Plus className="w-3 h-3 stroke-[2.5]" />
         </motion.span>
 
-        {/* Right glowing gradient hairline */}
-        <div
-          className={`flex-1 h-[1.5px] rounded-full origin-left transition-all duration-300 ease-out ${
-            isOpen
-              ? 'opacity-95 scale-x-100'
-              : subtleAlways
-              ? 'opacity-30 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
-              : 'opacity-20 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
-          }`}
+        {/* Right flowing gradient hairline */}
+        <motion.div
+          initial={false}
+          animate={{
+            opacity: isOpen ? 0.95 : isHovered ? 0.88 : subtleAlways ? 0.3 : 0,
+            scaleX: isActive ? 1 : subtleAlways ? 0.85 : 0.25,
+          }}
+          transition={{ duration: 0.36, ease: FLOW_EASE }}
+          className="flex-1 h-[1.5px] rounded-full origin-left will-change-transform"
           style={{
-            background: `linear-gradient(270deg, transparent 0%, ${accentColor}55 55%, ${accentColor}cc 100%)`,
-            boxShadow: isOpen ? `0 0 10px ${accentColor}66` : undefined,
+            background: `linear-gradient(270deg, transparent 0%, ${accentColor}50 55%, ${accentColor}cc 100%)`,
+            boxShadow: isOpen ? `0 0 10px ${accentColor}55` : undefined,
           }}
         />
-      </div>
+      </motion.div>
 
-      {/* Animated Liquid-Glass Inline Block Picker Tray */}
-      <AnimatePresence>
+      {/* Flowy Animated Single-Line Liquid-Glass Block Picker Bar */}
+      <AnimatePresence initial={false}>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.96 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 30, mass: 0.7 }}
+            initial={{ height: 0, opacity: 0, y: -4, filter: 'blur(4px)' }}
+            animate={{ height: 'auto', opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{ height: 0, opacity: 0, y: -4, filter: 'blur(3px)' }}
+            transition={{ duration: 0.36, ease: FLOW_EASE }}
             onClick={(e) => e.stopPropagation()}
-            className={`mt-1.5 mx-auto max-w-2xl rounded-2xl border p-1.5 sm:p-2 backdrop-blur-2xl shadow-2xl ${
-              darkMode
-                ? 'bg-slate-950/90 border-white/15 shadow-black/70'
-                : 'bg-white/95 border-slate-200/90 shadow-slate-300/60'
-            }`}
-            style={{
-              boxShadow: darkMode
-                ? `0 16px 40px -10px rgba(0,0,0,0.75), 0 0 0 1px ${accentColor}30`
-                : `0 14px 36px -10px rgba(15,23,42,0.18), 0 0 0 1px ${accentColor}25`,
-            }}
+            className="overflow-hidden flex justify-center w-full"
           >
-            <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5">
-              {INLINE_BLOCK_OPTIONS.map((opt, idx) => (
-                <motion.button
-                  key={opt.type}
-                  type="button"
-                  initial={{ opacity: 0, y: 4, scale: 0.94 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ delay: idx * 0.015, duration: 0.16, ease: 'easeOut' }}
-                  whileHover={{ scale: 1.05, y: -1 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => {
-                    onInsert(opt.type);
-                    setIsOpen(false);
-                  }}
-                  className={`px-2 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    darkMode
-                      ? 'bg-white/[0.04] hover:bg-white/[0.12] border-white/10 hover:border-white/25 text-slate-200 hover:text-white'
-                      : 'bg-slate-50/90 hover:bg-white border-slate-200/90 hover:border-slate-300 text-slate-700 hover:text-slate-950 shadow-2xs'
-                  }`}
-                >
-                  <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
-                    {opt.renderIcon()}
-                  </span>
-                  <span>{opt.label}</span>
-                </motion.button>
-              ))}
+            <div className="pt-1 pb-2 max-w-full">
+              <div
+                data-lenis-prevent
+                className={`liquid-glass no-lift rounded-2xl border px-2 py-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar max-w-full shadow-xl ${
+                  darkMode
+                    ? 'border-white/12 bg-slate-900/50 shadow-black/40'
+                    : 'border-slate-200/80 bg-white/80 shadow-slate-200/50'
+                }`}
+                style={{
+                  boxShadow: darkMode
+                    ? `inset 0 0 2px 1px rgba(255,255,255,0.22), inset 0 1px 10px rgba(0,0,0,0.32), 0 12px 28px -8px rgba(0,0,0,0.55), 0 0 0 1px ${accentColor}24`
+                    : `inset 0 0 2px 1px rgba(255,255,255,0.55), 0 10px 26px -8px rgba(15,23,42,0.14), 0 0 0 1px ${accentColor}22`,
+                }}
+              >
+                {INLINE_BLOCK_OPTIONS.map((opt, idx) => (
+                  <motion.button
+                    key={opt.type}
+                    type="button"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{
+                      delay: idx * 0.012,
+                      duration: 0.28,
+                      ease: FLOW_EASE,
+                    }}
+                    onClick={() => {
+                      onInsert(opt.type);
+                      setIsOpen(false);
+                    }}
+                    className={`px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap select-none cursor-pointer liquid-glass-tile onenote-section-tile border transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[1px] active:scale-[0.97] ${
+                      darkMode
+                        ? 'text-slate-200 hover:text-white hover:bg-slate-900/40 border-white/8 hover:border-white/22'
+                        : 'text-slate-700 hover:text-slate-950 hover:bg-white/75 border-slate-200/90 shadow-xs'
+                    }`}
+                  >
+                    <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
+                      {opt.renderIcon()}
+                    </span>
+                    <span>{opt.label}</span>
+                  </motion.button>
+                ))}
+              </div>
             </div>
           </motion.div>
         )}
@@ -2294,27 +2355,69 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       }
     }
 
-    // 2. Tab key: Indent / sub-bullet hierarchy (replaces auto table insertion!)
+    // 2. Tab key: List blocks use hierarchy indent; text blocks insert/remove a real inline tab (fully undoable via Ctrl+Z & Backspace)
     if (e.key === 'Tab') {
       e.preventDefault();
-      if (e.shiftKey) {
-        const newIndent = Math.max(0, (block.indent || 0) - 1);
-        onUpdateBlock(block.id, { indent: newIndent });
-      } else {
-        const newIndent = Math.min(4, (block.indent || 0) + 1);
-        onUpdateBlock(block.id, { indent: newIndent });
+      if (block.type === 'bullet' || block.type === 'numbered' || block.type === 'todo') {
+        if (e.shiftKey) {
+          const newIndent = Math.max(0, (block.indent || 0) - 1);
+          onUpdateBlock(block.id, { indent: newIndent });
+        } else {
+          const newIndent = Math.min(4, (block.indent || 0) + 1);
+          onUpdateBlock(block.id, { indent: newIndent });
+        }
+        return;
+      }
+
+      const target = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
+      if (typeof target.selectionStart === 'number' && typeof target.selectionEnd === 'number') {
+        const start = target.selectionStart;
+        const end = target.selectionEnd;
+        const val = target.value;
+
+        if (e.shiftKey) {
+          // Outdent current line (remove 1 leading tab or up to 4 spaces) — natively undoable
+          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+          const lineRest = val.slice(lineStart);
+          const removeLen = lineRest.startsWith('\t')
+            ? 1
+            : (lineRest.match(/^ {1,4}/)?.[0].length ?? 0);
+          if (removeLen > 0) {
+            target.setSelectionRange(lineStart, lineStart + removeLen);
+            const ok =
+              typeof document.execCommand === 'function' &&
+              document.execCommand('delete', false);
+            if (!ok) {
+              const nextVal = val.slice(0, lineStart) + val.slice(lineStart + removeLen);
+              onUpdateContent(block.id, nextVal);
+            }
+            const nextStart = Math.max(lineStart, start - removeLen);
+            const nextEnd = Math.max(lineStart, end - removeLen);
+            requestAnimationFrame(() => target.setSelectionRange(nextStart, nextEnd));
+          }
+        } else {
+          // Insert a single inline tab at the cursor — natively undoable via Ctrl+Z & removable with Backspace
+          const ok =
+            typeof document.execCommand === 'function' &&
+            document.execCommand('insertText', false, '\t');
+          if (!ok) {
+            const nextVal = val.slice(0, start) + '\t' + val.slice(end);
+            onUpdateContent(block.id, nextVal);
+            requestAnimationFrame(() => target.setSelectionRange(start + 1, start + 1));
+          }
+        }
       }
       return;
     }
 
-    // 3. Backspace key when empty: un-indents or cancels bullet mode back to paragraph
+    // 3. Backspace key when empty: un-indents or cancels list mode back to paragraph
     if (e.key === 'Backspace' && (!block.content || block.content.trim() === '')) {
-      if (block.indent && block.indent > 0) {
-        e.preventDefault();
-        onUpdateBlock(block.id, { indent: block.indent - 1 });
-        return;
-      }
       if (block.type === 'bullet' || block.type === 'numbered' || block.type === 'todo') {
+        if (block.indent && block.indent > 0) {
+          e.preventDefault();
+          onUpdateBlock(block.id, { indent: block.indent - 1 });
+          return;
+        }
         e.preventDefault();
         onUpdateBlock(block.id, { type: 'paragraph', indent: 0 });
         return;
@@ -2728,13 +2831,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         )}
 
         {block.type === 'paragraph' && (
-          <div className="relative group/para w-full" style={{ paddingLeft: `${(block.indent || 0) * 20}px` }}>
+          <div className="relative group/para w-full">
             {mathInfo.hasMath && !isEditingParagraphMath ? (
               <div
-                className={`cursor-text text-sm leading-relaxed select-text py-0.5 ${blockFontClass} ${
+                className={`cursor-text text-sm leading-relaxed select-text py-0.5 whitespace-pre-wrap ${blockFontClass} ${
                   darkMode ? 'text-slate-300' : 'text-slate-800'
                 }`}
-                style={blockTextStyle}
+                style={{ ...blockTextStyle, tabSize: 4 }}
                 onClick={() => setIsEditingParagraphMath(true)}
                 dangerouslySetInnerHTML={{ __html: mathInfo.html }}
                 title="Click to edit formula or text"
@@ -2758,7 +2861,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder="Type notes, formulas, or '- ' for bullet list..."
-                style={blockTextStyle}
+                style={{ ...blockTextStyle, tabSize: 4 }}
                 className={`text-sm leading-relaxed placeholder:opacity-40 ${blockFontClass} ${
                   darkMode ? 'text-slate-300 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                 }`}
@@ -3212,6 +3315,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               </button>
             )}
           </div>
+        )}
+
+        {/* 8b. INTERACTIVE DIAGRAM BLOCK (Shapes & Arrows Canvas) */}
+        {block.type === 'diagram' && (
+          <DiagramBlock
+            blockId={block.id}
+            data={block.diagramData}
+            darkMode={darkMode}
+            accentColor={effectiveThemeColor}
+            onChange={(nextDiagram) => onUpdateBlock(block.id, { diagramData: nextDiagram })}
+          />
         )}
 
         {/* 9. MATHEMATICAL FORMULATION / FORMULA BLOCK */}
@@ -4398,6 +4512,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             : '',
         sideBlockName: type === 'math' ? 'Mathematical Formulation' : undefined,
         mathDescription: type === 'math' ? 'Scaled Dot-Product Attention' : undefined,
+        diagramData: type === 'diagram' ? createDefaultDiagramData() : undefined,
         checked: false,
         language: type === 'code' ? 'python' : undefined,
         imageUrl: type === 'image' ? '' : undefined,
@@ -5985,6 +6100,19 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <Sigma className="w-3.5 h-3.5 text-violet-400 shrink-0" />
                 <span className={darkMode ? 'text-white' : 'text-slate-800'}>Math</span>
               </button>
+              <button
+                type="button"
+                onClick={() => handleAddBlock('diagram')}
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                  darkMode
+                    ? 'text-white hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
+                    : 'text-slate-800 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
+                }`}
+                title="Insert interactive flowchart & shapes diagram"
+              >
+                <Workflow className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className={darkMode ? 'text-white' : 'text-slate-800'}>Diagram</span>
+              </button>
             </div>
 
             {/* Editable Content Stream (Spacious 16:9 widescreen canvas) */}
@@ -6085,12 +6213,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     subtleAlways={currentPage.blocks.length === 0}
                   />
 
-                  {/* Blocks List — Smooth drag-and-drop reordering with zero entrance bounce */}
+                  {/* Blocks List — Smooth drag-and-drop reordering with tight natural spacing */}
                   <Reorder.Group
                     axis="y"
                     values={currentPage.blocks}
                     onReorder={handleReorderBlocks}
-                    className="space-y-0.5"
+                    className="space-y-0"
                     initial={false}
                   >
                     <AnimatePresence initial={false}>

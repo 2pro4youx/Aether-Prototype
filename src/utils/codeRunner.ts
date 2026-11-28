@@ -77,16 +77,33 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
   if (/\b(go\s+func|defer\s+|chan\s+|make\((map|chan|\[\]))/.test(trimmed)) add('go', 5);
 
   // --- C++ ---
-  if (/#include\s*<(iostream|vector|string|map|unordered_map|algorithm|memory|bits\/stdc\+\+\.h)>/.test(trimmed)) add('cpp', 9);
-  if (/\bstd::(cout|cin|endl|vector|string|map|set|pair|shared_ptr|unique_ptr|move)\b/.test(trimmed)) add('cpp', 7);
-  if (/\busing\s+namespace\s+std\s*;/.test(trimmed)) add('cpp', 9);
-  if (/\b(cout\s*<<|cin\s*>>|template\s*<|nullptr\b|constexpr\b)/.test(trimmed)) add('cpp', 6);
+  if (
+    /#include\s*<(iostream|vector|string|map|unordered_map|set|unordered_set|queue|stack|deque|algorithm|memory|numeric|iomanip|climits|cstdio|cstring|cmath|cstdlib|fstream|sstream|bits\/stdc\+\+\.h)>/.test(
+      trimmed
+    )
+  ) {
+    add('cpp', 11);
+  }
+  if (/\bstd::(cout|cin|cerr|endl|vector|string|map|set|pair|shared_ptr|unique_ptr|move|sort|getline)\b/.test(trimmed)) {
+    add('cpp', 9);
+  }
+  if (/\busing\s+namespace\s+std\s*;/.test(trimmed)) add('cpp', 11);
+  if (/\b(cout\s*<<|cin\s*>>|template\s*<|nullptr\b|constexpr\b)/.test(trimmed)) add('cpp', 8);
+
+  const hasExclusiveCpp =
+    /\bstd::|\busing\s+namespace\s+std\b|\bcout\s*<<|\bcin\s*>>|#include\s*<(iostream|vector|algorithm|bits\/stdc\+\+\.h)>/.test(
+      trimmed
+    );
 
   // --- C ---
-  if (/#include\s*<(stdio\.h|stdlib\.h|string\.h|math\.h|stdint\.h|stdbool\.h)>/.test(trimmed)) add('c', 9);
-  if (/\b(printf|scanf|fprintf|sprintf|malloc|calloc|realloc|free|sizeof)\s*\(/.test(trimmed)) add('c', 5);
+  if (/#include\s*<(stdio\.h|stdlib\.h|string\.h|math\.h|stdint\.h|stdbool\.h|ctype\.h|limits\.h)>/.test(trimmed)) {
+    add('c', hasExclusiveCpp ? 2 : 10);
+  }
+  if (/\b(printf|scanf|fprintf|sprintf|fgets|malloc|calloc|realloc|free|sizeof)\s*\(/.test(trimmed)) {
+    add('c', hasExclusiveCpp ? 1 : 5);
+  }
   if (/\bint\s+main\s*\(\s*(void|int\s+argc)?/.test(trimmed)) {
-    add('c', 4);
+    add('c', hasExclusiveCpp ? 1 : 4);
     add('cpp', 3);
   }
   if (/#define\s+[A-Z_]\w*/.test(trimmed)) {
@@ -206,6 +223,8 @@ export interface CodeRunResult {
   status: 'success' | 'error';
   stdout: string;
   stderr: string;
+  warnings?: string;
+  stdinEmptyHint?: boolean;
   returnValue?: string;
   htmlPreview?: string;
   durationMs: number;
@@ -219,30 +238,105 @@ export interface RunCodeOptions {
 }
 
 /**
- * Lightweight, zero-dependency TypeScript-to-JavaScript transpiler for study/algorithm snippets.
+ * Detects whether a code snippet reads interactive input from stdin
+ * (scanf, fgets, cin >>, getline, input(), fmt.Scan, read_line, prompt, etc.)
+ */
+export function codeNeedsStdin(code: string, language: string): boolean {
+  const src = code || '';
+  if (!src.trim()) return false;
+  // Strip single-line and block comments so commented-out scanf/input doesn't trigger
+  const stripped = src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '')
+    .replace(/#[^\n]*/g, (m) => (m.startsWith('#include') || m.startsWith('#define') ? m : ''));
+  const lang = (language || '').toLowerCase().trim();
+
+  if (lang === 'c' || lang === 'cpp' || lang === 'c++') {
+    return /\b(scanf|vscanf|fgets|gets|getchar|getc|cin\s*>>|getline\s*\(\s*(std::)?cin)\b/.test(stripped);
+  }
+  if (lang === 'python' || lang === 'py') {
+    return /\b(input\s*\(|sys\.stdin)\b/.test(stripped);
+  }
+  if (lang === 'javascript' || lang === 'js' || lang === 'typescript' || lang === 'ts') {
+    return /\bprompt\s*\(/.test(stripped);
+  }
+  if (lang === 'rust') {
+    return /\b(io::stdin|stdin\(\)\.read_line)\b/.test(stripped);
+  }
+  if (lang === 'go') {
+    return /\b(fmt\.Scan|fmt\.Scanf|fmt\.Scanln|os\.Stdin|bufio\.NewScanner\s*\(\s*os\.Stdin)\b/.test(stripped);
+  }
+  if (lang === 'bash' || lang === 'sh') {
+    return /(^|\s)read(\s+-[a-zA-Z]+)*\s+[a-zA-Z_]/m.test(stripped);
+  }
+  return false;
+}
+
+/**
+ * Lightweight, string/comment-safe TypeScript-to-JavaScript transpiler for study/algorithm snippets.
+ * Protects string literals and comments before stripping type syntax so code content is never corrupted.
  */
 function transpileTypeScriptLite(tsCode: string): string {
-  let js = tsCode;
-  // Remove `import type ...` lines
+  const savedLiterals: string[] = [];
+  const stash = (match: string) => {
+    const idx = savedLiterals.length;
+    savedLiterals.push(match);
+    return `__AETHER_LIT_${idx}__`;
+  };
+
+  // 1. Protect comments, template strings, double-quoted strings, and single-quoted strings
+  let js = tsCode.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g,
+    stash
+  );
+
+  // 2. Remove `import type ...` and `declare ...` lines
   js = js.replace(/^\s*import\s+type\s+.*?;?\s*$/gm, '');
-  // Remove multi-line `interface Foo { ... }` blocks
-  js = js.replace(/^\s*(export\s+)?interface\s+\w+(?:\s*<[^>]*>)?(?:\s+extends\s+[^{]+)?\s*\{[\s\S]*?\n\}/gm, '');
-  // Remove single-line `interface Foo { ... }`
-  js = js.replace(/^\s*(export\s+)?interface\s+\w+[^{]*\{[^}]*\}\s*;?/gm, '');
-  // Remove `type Foo = ...;` aliases
-  js = js.replace(/^\s*(export\s+)?type\s+\w+(?:\s*<[^>]*>)?\s*=\s*[^;]+;?/gm, '');
-  // Remove `declare ...` statements
   js = js.replace(/^\s*declare\s+.*?;?\s*$/gm, '');
-  // Strip `as Type` assertions (e.g., `x as number`, `arr as string[]`, `obj as const`)
+
+  // 3. Remove `interface Foo { ... }` blocks (multi-line & single-line)
+  js = js.replace(
+    /^\s*(?:export\s+)?interface\s+\w+(?:\s*<[^>]*>)?(?:\s+extends\s+[^{]+)?\s*\{[\s\S]*?\n\s*\}\s*;?/gm,
+    ''
+  );
+  js = js.replace(/^\s*(?:export\s+)?interface\s+\w+[^{]*\{[^}]*\}\s*;?/gm, '');
+
+  // 4. Remove `type Foo = ...;` aliases
+  js = js.replace(/^\s*(?:export\s+)?type\s+\w+(?:\s*<[^>]*>)?\s*=\s*[^;\n]+;?/gm, '');
+
+  // 5. Strip variable type annotations: `const x: number = 1`
+  js = js.replace(
+    /\b(const|let|var)\s+([A-Za-z_$][\w$]*)\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*?(?=\s*[=;,\n])/g,
+    '$1 $2'
+  );
+
+  // 6. Strip parameter type annotations ONLY inside actual function/arrow parameter lists (never inside object literals)
+  const stripParams = (params: string) =>
+    params.replace(
+      /(^|,)\s*(\.\.\.)?([A-Za-z_$][\w$]*)\??\s*:\s*[^,=)]+/g,
+      (_, sep, rest, name) => `${sep} ${rest || ''}${name}`
+    );
+
+  // `function name<T>(a: number, b: string): Ret {`
+  js = js.replace(
+    /\b(function(?:\s+[A-Za-z_$][\w$]*)?)(?:\s*<[^>]*>)?\s*\(([^()]*)\)(\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*)?(\s*\{)/g,
+    (_, fnHead, params, _ret, brace) => `${fnHead}(${stripParams(params)})${brace}`
+  );
+
+  // Arrow functions: `(a: number, b: string): Ret =>`
+  js = js.replace(
+    /\(([^()]*)\)(\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*)?(\s*=>)/g,
+    (_, params, _ret, arrow) => `(${stripParams(params)})${arrow}`
+  );
+
+  // 7. Strip `as Type` assertions (safe now because all string literals are protected)
   js = js.replace(/\s+as\s+(?:const|[A-Za-z_$][\w$.<>[\]|&\s]*?)(?=[;,)\]\}\n]|$)/g, '');
-  // Strip return type annotations on functions & arrows: `): ReturnType {` or `): ReturnType =>`
-  js = js.replace(/\)\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*?(?=\s*(\{|=>))/g, ')');
-  // Strip variable type annotations: `const x: number = 1`
-  js = js.replace(/\b(const|let|var)\s+([A-Za-z_$][\w$]*)\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*?(?=\s*[=;,\n])/g, '$1 $2');
-  // Strip function parameter type annotations inside parentheses: `(a: number, b?: string = 'x')`
-  js = js.replace(/([,(]\s*(?:\.\.\.)?[A-Za-z_$][\w$]*)\??\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}]*?(?=\s*([,)=]))/g, '$1');
-  // Strip `public|private|protected|readonly` modifiers in classes
+
+  // 8. Strip `public|private|protected|readonly` modifiers in classes
   js = js.replace(/\b(public|private|protected|readonly)\s+(?=[A-Za-z_$])/g, '');
+
+  // 9. Restore string literals and comments untouched
+  js = js.replace(/__AETHER_LIT_(\d+)__/g, (_, i) => savedLiterals[Number(i)] ?? '');
   return js;
 }
 
@@ -260,6 +354,7 @@ function runJavaScriptInWorker(
   return new Promise((resolve) => {
     const workerSource = `
       const logs = [];
+      const warns = [];
       const errs = [];
       const formatVal = (v) => {
         if (v === undefined) return 'undefined';
@@ -274,7 +369,7 @@ function runJavaScriptInWorker(
         log: (...args) => logs.push(args.map(formatVal).join(' ')),
         info: (...args) => logs.push(args.map(formatVal).join(' ')),
         debug: (...args) => logs.push(args.map(formatVal).join(' ')),
-        warn: (...args) => errs.push('[warn] ' + args.map(formatVal).join(' ')),
+        warn: (...args) => warns.push(args.map(formatVal).join(' ')),
         error: (...args) => errs.push(args.map(formatVal).join(' ')),
         table: (data) => logs.push(formatVal(data)),
         dir: (data) => logs.push(formatVal(data)),
@@ -293,6 +388,7 @@ function runJavaScriptInWorker(
           self.postMessage({
             ok: true,
             stdout: logs.join('\\n'),
+            warnings: warns.join('\\n'),
             stderr: errs.join('\\n'),
             returnValue: result !== undefined ? formatVal(result) : undefined,
           });
@@ -302,6 +398,7 @@ function runJavaScriptInWorker(
           self.postMessage({
             ok: false,
             stdout: logs.join('\\n'),
+            warnings: warns.join('\\n'),
             stderr: errs.join('\\n'),
           });
         }
@@ -356,10 +453,11 @@ function runJavaScriptInWorker(
     }, TIMEOUT_MS);
 
     worker.onmessage = (ev) => {
-      const { ok, stdout, stderr, returnValue } = ev.data;
+      const { ok, stdout, warnings, stderr, returnValue } = ev.data;
       finish({
         status: ok ? 'success' : 'error',
         stdout: stdout || '',
+        warnings: warnings || undefined,
         stderr: stderr || '',
         returnValue,
         durationMs: Math.round(performance.now() - startTime),
@@ -422,13 +520,23 @@ function getOrCreatePyodideWorker(): Worker {
       return initPromise;
     }
 
+    function cleanPyTraceback(raw) {
+      const text = String(raw || '');
+      const lines = text.split('\\n');
+      const userIdx = lines.findIndex((l) => l.includes('File "<exec>"') || l.includes('File "<string>"'));
+      if (userIdx > 0) {
+        return ['Traceback (most recent call last):', ...lines.slice(userIdx)].join('\\n').trim();
+      }
+      return text.trim();
+    }
+
     self.onmessage = async (e) => {
       const { id, code, stdin } = e.data;
+      let out = [];
+      let err = [];
       try {
         const py = await ensurePyodide();
-        let out = [];
-        let err = [];
-        const stdinLines = (stdin || '').split('\\n');
+        const stdinLines = stdin ? String(stdin).split('\\n') : [];
         let stdinIdx = 0;
 
         py.setStdout({ batched: (msg) => out.push(msg) });
@@ -437,8 +545,9 @@ function getOrCreatePyodideWorker(): Worker {
           stdin: () => (stdinIdx < stdinLines.length ? stdinLines[stdinIdx++] + '\\n' : ''),
         });
 
-        // Provide clean builtins.input wrapper so prompts print cleanly to stdout
+        // Provide clean builtins.input wrapper & execute user code inside a fresh isolated namespace
         py.globals.set('__aether_stdin_lines', stdinLines);
+        py.globals.set('__aether_user_code', code);
         await py.runPythonAsync(\`
 import builtins
 _aether_idx = 0
@@ -455,12 +564,23 @@ def _aether_input(prompt=''):
 builtins.input = _aether_input
 \`);
 
-        const result = await py.runPythonAsync(code);
+        const ns = py.globals.get('dict')();
+        ns.set('__name__', '__main__');
+        let result;
+        try {
+          result = await py.runPythonAsync(code, { globals: ns });
+        } finally {
+          if (ns && typeof ns.destroy === 'function') ns.destroy();
+        }
+
         let returnValue = undefined;
         if (result !== undefined && result !== null) {
           try {
             returnValue = String(result);
           } catch {}
+          if (typeof result.destroy === 'function') {
+            try { result.destroy(); } catch {}
+          }
         }
         self.postMessage({
           type: 'result',
@@ -471,12 +591,13 @@ builtins.input = _aether_input
           returnValue,
         });
       } catch (ex) {
+        const cleanedErr = cleanPyTraceback(ex && ex.message ? ex.message : ex);
         self.postMessage({
           type: 'result',
           id,
           ok: false,
-          stdout: '',
-          stderr: ex && ex.message ? String(ex.message) : String(ex),
+          stdout: out.join('\\n'),
+          stderr: [err.join('\\n'), cleanedErr].filter(Boolean).join('\\n'),
         });
       }
     };
@@ -595,9 +716,11 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
 }
 
 // Sandboxed remote compiler via Wandbox (CORS-enabled) for compiled/system languages (C, C++, Rust, Go, Bash, SQL)
+// Note: Do NOT pass 'warning' (-Wall -Wextra) by default so harmless student snippets (e.g. scanf("%s", &str))
+// do not trigger noisy compiler warning walls or false error states.
 const WANDBOX_COMPILERS: Record<string, { compiler: string; label: string; options?: string }> = {
-  cpp: { compiler: 'gcc-head', label: 'C++ (GCC)', options: 'warning,gnu++2b' },
-  c: { compiler: 'gcc-head-c', label: 'C (GCC)', options: 'warning,c11' },
+  cpp: { compiler: 'gcc-head', label: 'C++ (GCC)', options: 'gnu++2b' },
+  c: { compiler: 'gcc-head-c', label: 'C (GCC)', options: 'c11' },
   rust: { compiler: 'rust-head', label: 'Rust (rustc)' },
   go: { compiler: 'go-head', label: 'Go' },
   bash: { compiler: 'bash', label: 'Bash' },
@@ -649,15 +772,37 @@ async function runViaWandbox(
 
     const data = await res.json();
     const stdout = String(data.program_output || '');
-    const compilerErr = String(data.compiler_error || '');
-    const programErr = String(data.program_error || '');
-    const stderr = [compilerErr, programErr].filter(Boolean).join('\n').trim();
-    const exitCode = Number(data.status ?? 0);
+    const compilerErr = String(data.compiler_error || '').trim();
+    const programErr = String(data.program_error || '').trim();
+    const signalName = data.signal ? String(data.signal).trim() : '';
+    const hasExplicitStatus = data.status !== undefined && data.status !== null && String(data.status) !== '';
+    const exitCode = hasExplicitStatus ? Number(data.status) : signalName ? 1 : 0;
+    const isSuccess = exitCode === 0 && !signalName;
+
+    // When exitCode === 0, the program compiled & ran cleanly: any compiler_error text is strictly non-fatal warnings!
+    const warnings = isSuccess && compilerErr ? compilerErr : undefined;
+    const realStderr = isSuccess
+      ? programErr
+      : [
+          compilerErr,
+          programErr,
+          signalName ? `Terminated by signal: ${signalName}` : '',
+          !compilerErr && !programErr && !signalName && exitCode !== 0
+            ? `Process exited with code ${exitCode}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+          .trim();
+
+    const stdinEmptyHint = !(options?.stdin || '').trim() && codeNeedsStdin(code, lang);
 
     return {
-      status: exitCode === 0 && !compilerErr ? 'success' : 'error',
+      status: isSuccess ? 'success' : 'error',
       stdout,
-      stderr: stderr || (exitCode !== 0 ? `Process exited with code ${exitCode}` : ''),
+      stderr: realStderr,
+      warnings,
+      stdinEmptyHint,
       durationMs: Math.round(performance.now() - startTime),
       runtimeLabel,
     };
@@ -715,19 +860,24 @@ export async function runCodeSnippet(
     };
   }
 
+  const needsEmptyStdin = !(options?.stdin || '').trim() && codeNeedsStdin(code, lang);
+
   if (lang === 'javascript') {
     options?.onStatus?.('Running JavaScript...');
-    return runJavaScriptInWorker(code, 'JavaScript (V8 Worker)', options);
+    const res = await runJavaScriptInWorker(code, 'JavaScript (V8 Worker)', options);
+    return needsEmptyStdin ? { ...res, stdinEmptyHint: true } : res;
   }
 
   if (lang === 'typescript') {
     options?.onStatus?.('Transpiling & running TypeScript...');
     const transpiled = transpileTypeScriptLite(code);
-    return runJavaScriptInWorker(transpiled, 'TypeScript (Worker)', options);
+    const res = await runJavaScriptInWorker(transpiled, 'TypeScript (Worker)', options);
+    return needsEmptyStdin ? { ...res, stdinEmptyHint: true } : res;
   }
 
   if (lang === 'python') {
-    return runPythonInWorker(code, options);
+    const res = await runPythonInWorker(code, options);
+    return needsEmptyStdin ? { ...res, stdinEmptyHint: true } : res;
   }
 
   if (lang === 'json') {

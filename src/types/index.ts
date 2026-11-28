@@ -151,7 +151,40 @@ export interface NotebookSource {
   isGenerated?: boolean;
 }
 
-export type BlockType = 'h1' | 'h2' | 'h3' | 'paragraph' | 'todo' | 'bullet' | 'numbered' | 'code' | 'callout' | 'quote' | 'image' | 'table' | 'math';
+export type BlockType = 'h1' | 'h2' | 'h3' | 'paragraph' | 'todo' | 'bullet' | 'numbered' | 'code' | 'callout' | 'quote' | 'image' | 'table' | 'math' | 'diagram';
+
+export type DiagramShapeType = 'rect' | 'rounded' | 'diamond' | 'ellipse' | 'pill';
+export type DiagramPortSide = 'top' | 'right' | 'bottom' | 'left';
+
+export interface DiagramNode {
+  id: string;
+  shape: DiagramShapeType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  label: string;
+  color: string;
+}
+
+export interface DiagramEdge {
+  id: string;
+  from: string;
+  to: string;
+  fromPort?: DiagramPortSide;
+  toPort?: DiagramPortSide;
+  label?: string;
+  dashed?: boolean;
+  arrowEnd?: boolean;
+  arrowStart?: boolean;
+}
+
+export interface DiagramData {
+  title?: string;
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+  height?: number;
+}
 
 export interface NoteBlock {
   id: string;
@@ -164,6 +197,8 @@ export interface NoteBlock {
   // Math equation block properties
   mathDescription?: string;
   mathDisplayMode?: boolean;
+  // Diagram block properties
+  diagramData?: DiagramData;
   // Table block properties
   tableHeaders?: string[];
   tableRows?: string[][];

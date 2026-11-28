@@ -88,6 +88,27 @@ function serializeBlock(block: NoteBlock): string {
       }
       break;
     }
+    case 'diagram': {
+      const diag = block.diagramData;
+      if (diag && Array.isArray(diag.nodes) && diag.nodes.length > 0) {
+        const title = (diag.title || 'Diagram').trim();
+        const nodeMap = new Map(diag.nodes.map((n) => [n.id, n.label || n.shape]));
+        const edgeLines = (diag.edges || [])
+          .map((e) => {
+            const fromLbl = nodeMap.get(e.from);
+            const toLbl = nodeMap.get(e.to);
+            if (!fromLbl || !toLbl) return '';
+            const arrow = e.arrowStart && e.arrowEnd !== false ? '<->' : e.arrowEnd === false ? '---' : '->';
+            return e.label ? `${fromLbl} -(${e.label})-> ${toLbl}` : `${fromLbl} ${arrow} ${toLbl}`;
+          })
+          .filter(Boolean);
+        const nodeLabels = diag.nodes.map((n) => n.label || n.shape).join(', ');
+        parts.push(
+          `[Diagram: ${title}] Nodes: ${nodeLabels}${edgeLines.length ? ` | Flow: ${edgeLines.join('; ')}` : ''}`
+        );
+      }
+      break;
+    }
     case 'table': {
       const headers = Array.isArray(block.tableHeaders) ? block.tableHeaders : [];
       const rows = Array.isArray(block.tableRows) ? block.tableRows : [];

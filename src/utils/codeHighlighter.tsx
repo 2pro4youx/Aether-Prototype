@@ -2,7 +2,7 @@ import React, { useRef, useState, useMemo, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'motion/react';
 import { Copy, Check, Code2, Play, Square, Terminal, Sparkles, X, Loader2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getLanguageTheme } from './languageThemes';
-import { detectCodeLanguage, runCodeSnippet, CodeRunResult } from './codeRunner';
+import { detectCodeLanguage, runCodeSnippet, codeNeedsStdin, CodeRunResult } from './codeRunner';
 
 // ============================================================================
 // Official VS Code Theme Palettes (Dark+ and Light+)
@@ -838,14 +838,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [showStdin, setShowStdin] = useState(false);
   const [stdinText, setStdinText] = useState('');
   const [copiedOutput, setCopiedOutput] = useState(false);
+  const [showWarnings, setShowWarnings] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const stdinRef = useRef<HTMLTextAreaElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const safeValue = value ?? '';
   const langTheme = getLanguageTheme(language);
   const tabSize = language.toLowerCase() === 'python' || language.toLowerCase() === 'py' ? 4 : 2;
   const lineCount = Math.max(1, safeValue.split('\n').length);
+  const expectsStdin = useMemo(
+    () => codeNeedsStdin(safeValue, langTheme.id),
+    [safeValue, langTheme.id]
+  );
   const lineNumbers = useMemo(
     () => Array.from({ length: lineCount }, (_, i) => i + 1),
     [lineCount]
@@ -916,9 +922,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       }
     }
 
+    // If code reads from stdin (scanf / cin / input()) and no stdin has been entered yet,
+    // smoothly reveal the stdin bar so the user can enter input immediately.
+    if (codeNeedsStdin(safeValue, effectiveLang) && !stdinText.trim()) {
+      setShowStdin(true);
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
     setIsRunning(true);
+    setShowWarnings(false);
     setRunStatusText(`Running ${getLanguageTheme(effectiveLang).name}...`);
 
     try {
@@ -1107,11 +1120,19 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 ? darkMode
                   ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/30'
                   : 'bg-sky-100 text-sky-700 ring-1 ring-sky-300'
+                : expectsStdin
+                ? darkMode
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/30'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-700 ring-1 ring-amber-300'
                 : darkMode
                 ? 'bg-white/5 hover:bg-white/15 text-slate-400 hover:text-slate-200'
                 : 'bg-black/5 hover:bg-black/10 text-slate-500 hover:text-slate-800'
             }`}
-            title="Provide standard input (stdin) for input() / scanf / cin"
+            title={
+              expectsStdin
+                ? 'This code reads from stdin (scanf / cin / input) — click to enter test input'
+                : 'Provide standard input (stdin) for input() / scanf / cin'
+            }
           >
             <Terminal className="w-3 h-3" />
             <span className="hidden sm:inline">Input</span>
@@ -1153,7 +1174,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.18, ease: 'easeOut' }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             className={`overflow-hidden border-b ${
               darkMode ? 'bg-[#10131e] border-white/5' : 'bg-slate-50 border-slate-200'
             }`}
@@ -1167,10 +1188,18 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                 stdin:
               </span>
               <textarea
+                ref={stdinRef}
                 value={stdinText}
                 onChange={(e) => setStdinText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void handleRunCode();
+                  }
+                }}
                 rows={2}
-                placeholder="Optional program input lines (one per prompt/input call)..."
+                placeholder="Enter program input lines here (e.g., aaabbcc) — press Ctrl+Enter to run..."
                 className={`flex-1 bg-transparent font-mono text-xs focus:outline-none resize-none ${
                   darkMode
                     ? 'text-slate-200 placeholder:text-slate-500'
@@ -1337,7 +1366,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     className="w-full h-52 bg-white border-0 block"
                   />
                 ) : (
-                  <div className="p-3 font-mono text-xs leading-relaxed space-y-1.5 select-text">
+                  <div className="p-3 font-mono text-xs leading-relaxed space-y-2 select-text">
+                    {runResult.stdinEmptyHint && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-200/90 text-[11px] font-sans flex items-center justify-between gap-2">
+                        <span>
+                          This program reads from standard input (<code className="font-mono text-amber-300">stdin</code>), which was empty. Type input in the <strong>stdin</strong> bar above and run again.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowStdin(true);
+                            requestAnimationFrame(() => stdinRef.current?.focus());
+                          }}
+                          className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[10px] font-semibold shrink-0 cursor-pointer transition"
+                        >
+                          Enter Input
+                        </button>
+                      </div>
+                    )}
                     {runResult.stdout && (
                       <pre className="m-0 whitespace-pre-wrap break-words text-emerald-200/95">
                         {runResult.stdout}
@@ -1354,7 +1400,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                         {runResult.stderr}
                       </pre>
                     )}
-                    {!runResult.stdout && !runResult.returnValue && !runResult.stderr && (
+                    {runResult.warnings && (
+                      <div className="pt-1 border-t border-white/5">
+                        <button
+                          type="button"
+                          onClick={() => setShowWarnings((w) => !w)}
+                          className="text-[10px] font-sans text-amber-300/80 hover:text-amber-200 transition cursor-pointer flex items-center gap-1"
+                        >
+                          <span>{showWarnings ? '▾' : '▸'} Compiler / runtime warnings (non-fatal)</span>
+                        </button>
+                        {showWarnings && (
+                          <pre className="mt-1.5 m-0 whitespace-pre-wrap break-words text-amber-200/75 text-[11px]">
+                            {runResult.warnings}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                    {!runResult.stdout && !runResult.returnValue && !runResult.stderr && !runResult.stdinEmptyHint && (
                       <div className="text-slate-500 italic">
                         Program finished with no output.
                       </div>

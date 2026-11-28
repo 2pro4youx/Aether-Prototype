@@ -282,8 +282,11 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   const [runState, setRunState] = useState<{
     running: boolean;
     lang: string;
+    code: string;
+    stdin: string;
     statusText: string;
     result: CodeRunResult | null;
+    showWarnings?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -453,37 +456,47 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
     };
   }, [rawHtml]);
 
+  const executeMarkdownSnippet = (codeText: string, lang: string, stdinValue = '') => {
+    runAbortRef.current?.abort();
+    const controller = new AbortController();
+    runAbortRef.current = controller;
+    setRunState({
+      running: true,
+      lang,
+      code: codeText,
+      stdin: stdinValue,
+      statusText: `Running ${getLanguageTheme(lang).name}...`,
+      result: null,
+      showWarnings: false,
+    });
+    void runCodeSnippet(codeText, lang, {
+      stdin: stdinValue,
+      signal: controller.signal,
+      onStatus: (msg) =>
+        setRunState((prev) => (prev ? { ...prev, statusText: msg } : prev)),
+    }).then((result) => {
+      if (runAbortRef.current === controller) {
+        runAbortRef.current = null;
+      }
+      setRunState((prev) => ({
+        running: false,
+        lang,
+        code: codeText,
+        stdin: prev?.stdin ?? stdinValue,
+        statusText: '',
+        result,
+        showWarnings: false,
+      }));
+    });
+  };
+
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const runTarget = (e.target as HTMLElement).closest('[data-run-code]') as HTMLElement | null;
     if (runTarget) {
       const encoded = runTarget.getAttribute('data-run-code');
       const lang = runTarget.getAttribute('data-run-lang') || 'python';
       if (encoded) {
-        const codeText = decodeURIComponent(encoded);
-        runAbortRef.current?.abort();
-        const controller = new AbortController();
-        runAbortRef.current = controller;
-        setRunState({
-          running: true,
-          lang,
-          statusText: `Running ${getLanguageTheme(lang).name}...`,
-          result: null,
-        });
-        void runCodeSnippet(codeText, lang, {
-          signal: controller.signal,
-          onStatus: (msg) =>
-            setRunState((prev) => (prev ? { ...prev, statusText: msg } : prev)),
-        }).then((result) => {
-          if (runAbortRef.current === controller) {
-            runAbortRef.current = null;
-          }
-          setRunState({
-            running: false,
-            lang,
-            statusText: '',
-            result,
-          });
-        });
+        executeMarkdownSnippet(decodeURIComponent(encoded), lang, '');
       }
       return;
     }
@@ -562,7 +575,40 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
                 className="w-full h-48 bg-white border-0 block"
               />
             ) : (
-              <div className="p-3 font-mono text-xs leading-relaxed space-y-1.5 select-text">
+              <div className="p-3 font-mono text-xs leading-relaxed space-y-2 select-text">
+                {(runState.result.stdinEmptyHint || runState.stdin) && (
+                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-400/25 text-amber-200/90 text-[11px] font-sans space-y-1.5">
+                    {runState.result.stdinEmptyHint && (
+                      <div>
+                        This program reads from <code className="font-mono text-amber-300">stdin</code>. Enter test input below and re-run:
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={runState.stdin}
+                        onChange={(ev) =>
+                          setRunState((prev) => (prev ? { ...prev, stdin: ev.target.value } : prev))
+                        }
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter') {
+                            ev.preventDefault();
+                            executeMarkdownSnippet(runState.code, runState.lang, runState.stdin);
+                          }
+                        }}
+                        placeholder="Type stdin input (e.g. aaabbcc)..."
+                        className="flex-1 bg-black/30 border border-white/15 rounded px-2 py-1 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => executeMarkdownSnippet(runState.code, runState.lang, runState.stdin)}
+                        className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-[10px] font-semibold cursor-pointer transition shrink-0"
+                      >
+                        ▶ Re-run
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {runState.result.stdout && (
                   <pre className="!m-0 !p-0 !border-0 !bg-transparent whitespace-pre-wrap break-words text-emerald-200/95">
                     {runState.result.stdout}
@@ -579,7 +625,27 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
                     {runState.result.stderr}
                   </pre>
                 )}
-                {!runState.result.stdout && !runState.result.returnValue && !runState.result.stderr && (
+                {runState.result.warnings && (
+                  <div className="pt-1 border-t border-white/5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRunState((prev) =>
+                          prev ? { ...prev, showWarnings: !prev.showWarnings } : prev
+                        )
+                      }
+                      className="text-[10px] font-sans text-amber-300/80 hover:text-amber-200 transition cursor-pointer"
+                    >
+                      {runState.showWarnings ? '▾' : '▸'} Compiler / runtime warnings (non-fatal)
+                    </button>
+                    {runState.showWarnings && (
+                      <pre className="mt-1 !m-0 !p-0 !border-0 !bg-transparent whitespace-pre-wrap break-words text-amber-200/75 text-[11px]">
+                        {runState.result.warnings}
+                      </pre>
+                    )}
+                  </div>
+                )}
+                {!runState.result.stdout && !runState.result.returnValue && !runState.result.stderr && !runState.result.stdinEmptyHint && (
                   <div className="text-slate-500 italic">Program finished with no output.</div>
                 )}
               </div>
