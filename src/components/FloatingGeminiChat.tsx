@@ -255,7 +255,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       aria-label="Floating Eclipse Assistant"
       className={`fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
         isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
-      } z-[60] flex flex-col items-end pointer-events-none transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      } z-[60] ${
+        settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
+      } flex-col items-end pointer-events-none transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         hidden ? '-translate-y-24 md:translate-y-28 opacity-0 pointer-events-none select-none invisible' : 'opacity-100'
       }`}
     >

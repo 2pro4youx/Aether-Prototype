@@ -140,11 +140,24 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   );
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
+  const [isMobileModelSheetOpen, setIsMobileModelSheetOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   const isRestoringScrollRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Attached files state (images, pdfs, txt, md, csv, code)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -170,7 +183,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
 
-  // Smooth Lenis / RAF Momentum Scrolling for Chat Stage
+  // Smooth Lenis / RAF Momentum Scrolling for Chat Stage (desktop only — native touch momentum on mobile)
   const {
     wrapperRef: chatScrollContainerRef,
     lenisRef: chatLenisRef,
@@ -178,7 +191,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     scrollToElementTop,
     scrollToPosition,
   } = useChatSmoothScroll<HTMLDivElement>({
-    enabled: smoothScroll && isOpen,
+    enabled: smoothScroll && isOpen && !isMobileViewport,
     deps: [selectedConvId, isLoading],
   });
 
@@ -879,7 +892,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   return (
     <div
       aria-hidden={!isOpen}
-      className={`fixed inset-0 z-50 h-[100dvh] md:h-auto pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] md:pt-0 md:pb-0 flex hyprland-slide ${
+      className={`fixed inset-0 z-50 h-[100dvh] md:h-auto flex hyprland-slide overflow-hidden ${
         isOpen
           ? 'translate-x-0 opacity-100 pointer-events-auto visible frost-edge'
           : '-translate-x-[100%] opacity-0 pointer-events-none invisible'
@@ -889,10 +902,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
 
-      {/* ================= ANDROID / MOBILE CHATS SLIDE-OVER DRAWER (< 768px ONLY) ================= */}
+      {/* ================= MOBILE CHATS SLIDE-OVER DRAWER (< 768px ONLY) ================= */}
       <AnimatePresence>
         {isMobileDrawerOpen && (
-          <div className="fixed inset-0 z-[90] md:hidden flex">
+          <div className="fixed inset-0 z-[120] md:hidden flex">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -904,22 +917,35 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-              className={`relative z-10 w-[85vw] max-w-[320px] h-full flex flex-col p-3.5 pt-[calc(0.875rem+env(safe-area-inset-top,0px))] pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] border-r shadow-2xl ${
+              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              className={`relative z-10 w-[86vw] max-w-[330px] h-full flex flex-col px-3.5 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] border-r shadow-2xl ${
                 darkMode
-                  ? 'bg-slate-950/95 border-white/15 text-slate-100'
-                  : 'bg-white/95 border-slate-200 text-slate-900'
+                  ? 'bg-slate-950/98 border-white/15 text-slate-100'
+                  : 'bg-white border-slate-200 text-slate-900'
               }`}
             >
-              <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4" style={{ color: activePalette.primary }} />
-                  <h2 className="text-sm font-bold">Gemini Chats ({conversations.length})</h2>
+                  <div
+                    className="w-8 h-8 rounded-xl flex items-center justify-center border"
+                    style={{
+                      backgroundColor: `${activePalette.primary}20`,
+                      borderColor: `${activePalette.primary}50`,
+                    }}
+                  >
+                    <Sparkles className="w-4 h-4" style={{ color: activePalette.primary }} />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold leading-tight">Gemini Chats</h2>
+                    <p className="text-[11px] text-slate-400 font-mono">{conversations.length} saved</p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsMobileDrawerOpen(false)}
-                  className="p-2 rounded-xl border border-white/10 text-slate-400 hover:text-white"
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center active:scale-95 ${
+                    darkMode ? 'border-white/12 bg-white/5 text-slate-300' : 'border-slate-200 bg-slate-100 text-slate-600'
+                  }`}
                   aria-label="Close chats drawer"
                 >
                   <X className="w-4 h-4" />
@@ -932,31 +958,44 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   handleCreateNewChat();
                   setIsMobileDrawerOpen(false);
                 }}
-                style={{ borderColor: `${activePalette.primary}60` }}
-                className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border mb-3 ${
-                  darkMode ? 'bg-white/10 text-white' : 'bg-slate-100 text-slate-900'
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}28, ${activePalette.accent}22)`,
+                  borderColor: `${activePalette.primary}65`,
+                }}
+                className={`w-full min-h-[44px] px-3.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 border mb-3 active:scale-[0.98] transition shrink-0 ${
+                  darkMode ? 'text-white' : 'text-slate-900'
                 }`}
               >
-                <Plus className="w-4 h-4" style={{ color: activePalette.primary }} />
+                <Plus className="w-4 h-4 stroke-[2.5]" style={{ color: activePalette.primary }} />
                 <span>New Conversation</span>
               </button>
 
               <div className="relative mb-3 shrink-0">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search chats..."
-                  className={`w-full pl-8 pr-7 py-2 text-xs rounded-xl border focus:outline-none ${
+                  className={`w-full pl-9 pr-8 py-2.5 text-[15px] rounded-xl border focus:outline-none ${
                     darkMode
-                      ? 'bg-slate-900 border-white/10 text-slate-100'
-                      : 'bg-slate-50 border-slate-300 text-slate-900'
+                      ? 'bg-slate-900/90 border-white/12 text-slate-100 placeholder-slate-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
                   }`}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              <div ref={sidebarScrollRef} className="flex-1 overflow-y-auto space-y-2 custom-scrollbar pr-0.5">
+              <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar pr-0.5">
                 {filteredConversations.map((conv) => {
                   const isSelected = selectedConvId === conv.id;
                   return (
@@ -966,7 +1005,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                         setSelectedConvId(conv.id);
                         setIsMobileDrawerOpen(false);
                       }}
-                      className={`p-3 rounded-2xl border flex items-center justify-between gap-2 transition ${
+                      className={`min-h-[56px] px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2 transition active:scale-[0.99] ${
                         isSelected
                           ? darkMode
                             ? 'bg-white/12 text-white font-semibold'
@@ -978,22 +1017,42 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       style={isSelected ? { borderColor: activePalette.primary } : undefined}
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-semibold truncate">{conv.title}</p>
-                        <p className="text-[10px] font-mono opacity-70 mt-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {conv.pinned && (
+                            <Pin className="w-3 h-3 shrink-0 rotate-45" style={{ color: activePalette.primary }} />
+                          )}
+                          <p className="text-[13px] font-semibold truncate">{conv.title}</p>
+                        </div>
+                        <p className="text-[11px] font-mono opacity-65 mt-0.5">
                           {conv.updatedAt || 'Just now'} · {conv.messages.length} msgs
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => handleRequestDelete(e, conv)}
-                        className="p-2 rounded-lg text-slate-400 hover:text-rose-400 shrink-0"
-                        aria-label={`Delete ${conv.title}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => handleTogglePin(e, conv.id)}
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                            conv.pinned ? 'text-amber-400' : 'text-slate-400'
+                          }`}
+                          aria-label={conv.pinned ? 'Unpin chat' : 'Pin chat'}
+                        >
+                          <Pin className={`w-3.5 h-3.5 ${conv.pinned ? 'fill-current' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleRequestDelete(e, conv)}
+                          className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 active:text-rose-400"
+                          aria-label={`Delete ${conv.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
+                {filteredConversations.length === 0 && (
+                  <p className="text-center text-xs text-slate-500 py-8">No matching conversations</p>
+                )}
               </div>
             </motion.aside>
           </div>
@@ -1001,8 +1060,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       </AnimatePresence>
 
       {/* ================= MAIN LIQUID FROST GLASS BUBBLE CONTAINER ================= */}
-      <div className="flex-1 h-full p-1.5 md:p-6 flex flex-col min-w-0 overflow-hidden relative">
-        {/* Ambient atmospheric liquid frost aura radiating around the workspace bubble (radial gradients already smoothly feathered; no redundant full-screen blur-3xl) */}
+      <div className="flex-1 h-full p-0 md:p-6 flex flex-col min-w-0 overflow-hidden relative">
+        {/* Ambient atmospheric liquid frost aura radiating around the workspace bubble */}
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none -z-10 opacity-75 transition-opacity duration-700"
@@ -1012,10 +1071,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         />
 
         <div
-          className={`relative flex-1 h-full rounded-2xl md:rounded-3xl border shadow-2xl overflow-hidden flex flex-col md:flex-row transition-[box-shadow,border-color] duration-300 gemini-workspace-bubble ${
+          className={`relative flex-1 h-full rounded-none md:rounded-3xl border-0 md:border shadow-none md:shadow-2xl overflow-hidden flex flex-col md:flex-row transition-[box-shadow,border-color] duration-300 gemini-workspace-bubble ${
             darkMode
-              ? 'acrylic-glass-panel bg-slate-900/60 border-white/20 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]'
-              : 'acrylic-glass-panel bg-white/70 border-slate-300/80 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.12)]'
+              ? 'md:acrylic-glass-panel bg-transparent md:bg-slate-900/60 md:border-white/20 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]'
+              : 'md:acrylic-glass-panel bg-transparent md:bg-white/70 md:border-slate-300/80 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.12)]'
           }`}
           style={{
             borderColor: `${activePalette.primary}50`,
@@ -1464,41 +1523,96 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 aria-hidden="true"
               />
             )}
-            {/* Top Workspace Bar — High z-50 stacking context prevents chat bubbles from clipping through dropdown */}
+            {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
             <header
-              className={`px-2.5 sm:px-6 py-2 sm:py-2.5 border-b flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 backdrop-blur-md relative z-50 ${
+              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 backdrop-blur-2xl relative z-50 ${
+                darkMode
+                  ? 'border-white/10 bg-slate-950/85 text-slate-100'
+                  : 'border-slate-200/90 bg-white/92 text-slate-900 shadow-xs'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setIsMobileDrawerOpen(true)}
+                className={`w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center active:scale-95 transition ${
+                  darkMode ? 'border-white/12 bg-white/[0.06] text-slate-100' : 'border-slate-200 bg-slate-100/90 text-slate-800'
+                }`}
+                aria-label="Open conversations drawer"
+              >
+                <PanelLeftOpen className="w-4 h-4" style={{ color: activePalette.primary }} />
+              </button>
+
+              {/* Center Tappable Title + Model/Reasoning Trigger */}
+              <button
+                type="button"
+                onClick={() => setIsMobileModelSheetOpen(true)}
+                className="flex-1 min-w-0 flex flex-col items-center justify-center px-2 py-1 rounded-xl active:bg-white/10 transition text-center"
+                aria-label="Switch Gemini model and reasoning settings"
+              >
+                <span className="text-[13.5px] font-extrabold tracking-tight truncate max-w-full leading-tight">
+                  {currentConversation?.title || 'Gemini Workspace'}
+                </span>
+                <span className={`inline-flex items-center gap-1 text-[11px] font-mono leading-tight mt-0.5 max-w-full ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: activePalette.primary }}
+                  />
+                  <span className="truncate">{activeModelObj.name}</span>
+                  {enableThinking && <Brain className="w-3 h-3 text-purple-400 shrink-0" />}
+                  {enableWebSearch && <Globe className="w-3 h-3 text-sky-400 shrink-0" />}
+                  <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
+                </span>
+              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCreateNewChat}
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center active:scale-95 transition ${
+                    darkMode ? 'border-white/12 bg-white/[0.06] text-slate-100' : 'border-slate-200 bg-white text-slate-800 shadow-xs'
+                  }`}
+                  aria-label="New conversation"
+                  title="New chat"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" style={{ color: activePalette.primary }} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onCloseBack}
+                  className={`w-10 h-10 rounded-xl border flex items-center justify-center active:scale-95 transition ${
+                    darkMode ? 'border-white/12 bg-white/[0.06] text-slate-300' : 'border-slate-200 bg-slate-100/90 text-slate-700'
+                  }`}
+                  aria-label="Exit Gemini Workspace"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            {/* ================= DESKTOP TOP WORKSPACE BAR (>= 768px ONLY) ================= */}
+            <header
+              className={`hidden md:flex px-6 py-2.5 border-b items-center justify-between gap-3 shrink-0 backdrop-blur-md relative z-50 ${
                 darkMode ? 'border-white/10 bg-slate-950/40' : 'border-slate-200/80 bg-white/60'
               }`}
             >
-              <div className="flex items-center gap-1.5 md:gap-2.5 min-w-0 flex-1">
-                <button
-                  type="button"
-                  onClick={() => setIsMobileDrawerOpen(true)}
-                  className={`md:hidden p-1.5 rounded-lg border shrink-0 ${
-                    darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-800'
-                  }`}
-                  aria-label="Open conversations drawer"
-                  title="Conversations"
-                >
-                  <PanelLeftOpen className="w-4 h-4" style={{ color: activePalette.primary }} />
-                </button>
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div
-                  className="hidden md:block w-2.5 h-2.5 rounded-full shrink-0"
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: activePalette.primary }}
                 />
-                <h1 className="text-xs sm:text-base font-bold truncate">
+                <h1 className="text-base font-bold truncate">
                   {currentConversation?.title || 'Gemini Workspace'}
                 </h1>
               </div>
 
               {/* Top Controls: Bespoke Frosted Dropdown, Thinking Mode & Close Button */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 {/* Bespoke Liquid Frosted Glass Model Selector Dropdown */}
                 <div className="relative z-[60]" ref={modelDropdownRef}>
                   <button
                     type="button"
                     onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                    className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                       darkMode
                         ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
                         : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
@@ -1508,10 +1622,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }}
                     title="Select Google Gemini Model"
                   >
-                    <Bot className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                    <span className="font-semibold truncate max-w-[96px] sm:max-w-none">{activeModelObj.name}</span>
+                    <Bot className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                    <span className="font-semibold truncate">{activeModelObj.name}</span>
                     <ChevronDown
-                      className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 transition-transform duration-200 opacity-60 ${
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 opacity-60 ${
                         isModelDropdownOpen ? 'rotate-180' : 'rotate-0'
                       }`}
                     />
@@ -1579,7 +1693,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setEnableThinking(!enableThinking)}
-                  className={`px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg sm:rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                     enableThinking
                       ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-xs'
                       : darkMode
@@ -1593,14 +1707,14 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       enableThinking ? 'text-purple-400 animate-pulse' : 'text-slate-400'
                     }`}
                   />
-                  <span className="hidden sm:inline">Thinking</span>
+                  <span>Thinking</span>
                 </button>
 
                 {/* Exit to Workspace Button */}
                 <button
                   type="button"
                   onClick={onCloseBack}
-                  className={`p-1.5 rounded-lg sm:rounded-xl border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                  className={`p-1.5 rounded-xl border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                     darkMode
                       ? 'border-white/10 hover:bg-white/10 text-slate-400 hover:text-white'
                       : 'border-slate-300/80 hover:bg-white text-slate-600 hover:text-slate-950 shadow-xs'
@@ -1719,10 +1833,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       >
                         {/* Message card with natural ergonomic width matching prompt length */}
                         <div
-                          className={`rounded-2xl transition-all duration-200 relative group/msg border ${
+                          className={`rounded-2xl transition-all duration-200 relative group/msg border min-w-0 overflow-hidden ${
                             isUser
-                              ? 'max-w-[90%] sm:max-w-xl md:max-w-2xl w-fit ml-auto min-w-[120px] p-3 sm:p-4 text-xs sm:text-sm rounded-tr-md shadow-md'
-                              : 'max-w-[94%] sm:max-w-2xl md:max-w-3xl w-fit mr-auto min-w-[160px] p-3 sm:p-5 text-xs sm:text-sm rounded-tl-md shadow-md'
+                              ? 'max-w-[90%] sm:max-w-xl md:max-w-2xl w-fit ml-auto min-w-[110px] p-3 sm:p-4 text-[13.5px] sm:text-sm rounded-tr-md shadow-md'
+                              : 'max-w-[94%] sm:max-w-2xl md:max-w-3xl w-fit mr-auto min-w-[140px] p-3.5 sm:p-5 text-[13.5px] sm:text-sm rounded-tl-md shadow-md'
                           }`}
                           style={
                             isUser
@@ -1884,7 +1998,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           </div>
 
             {/* Bottom Streamlined Prompt Dock */}
-            <div className="px-2 sm:px-6 pb-2 sm:pb-3 pt-1 shrink-0">
+            <div className="px-3 sm:px-6 pb-[calc(0.6rem+env(safe-area-inset-bottom,0px))] md:pb-3 pt-1.5 shrink-0">
               {/* Hidden File Input for Image & Multi-document Upload */}
               <input
                 ref={fileInputRef}
@@ -1913,12 +2027,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     handleFiles(e.dataTransfer.files);
                   }
                 }}
-                className={`max-w-3xl mx-auto rounded-2xl border px-2.5 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
+                className={`max-w-3xl mx-auto rounded-2xl border px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
-                    ? 'bg-slate-950/75 backdrop-blur-2xl'
-                    : 'bg-white/90 backdrop-blur-2xl shadow-slate-300/50'
+                    ? 'bg-slate-950/85 md:bg-slate-950/75 backdrop-blur-2xl'
+                    : 'bg-white/95 md:bg-white/90 backdrop-blur-2xl shadow-slate-300/50'
                 }`}
                 style={{
                   borderColor: isDraggingOver
@@ -1974,7 +2088,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   </div>
                 )}
 
-                {/* Clean, low-profile autosizing textarea with clipboard paste support */}
+                {/* Clean, low-profile autosizing textarea with clipboard paste support (15px on mobile prevents iOS Safari zoom) */}
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -1982,7 +2096,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   onChange={(e) => {
                     setInputMessage(e.target.value);
                     e.target.style.height = 'auto';
-                    e.target.style.height = `${Math.min(140, Math.max(32, e.target.scrollHeight))}px`;
+                    e.target.style.height = `${Math.min(140, Math.max(36, e.target.scrollHeight))}px`;
                   }}
                   onPaste={(e) => {
                     const items = e.clipboardData?.items;
@@ -2007,23 +2121,23 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   }}
                   placeholder={
                     attachments.length > 0
-                      ? `Ask Gemini about ${attachments.length} attached file${attachments.length > 1 ? 's' : ''} or type math... (Enter to send)`
-                      : 'Ask Gemini anything or type equations... (Enter to send, Shift+Enter for newline)'
+                      ? `Ask about ${attachments.length} file${attachments.length > 1 ? 's' : ''}...`
+                      : 'Ask Gemini anything...'
                   }
-                  className="w-full bg-transparent text-xs sm:text-sm focus:outline-none resize-none px-1 py-1 leading-relaxed min-h-[32px]"
+                  className="w-full bg-transparent text-[15px] md:text-sm focus:outline-none resize-none px-1 py-1 leading-relaxed min-h-[36px]"
                 />
 
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2 pt-1.5">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     {/* + Option on left side of chat input */}
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                      className={`h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
                         attachments.length > 0
                           ? 'border-transparent shadow-xs'
                           : darkMode
-                          ? 'bg-white/5 text-slate-300 border-white/10 hover:text-white hover:bg-white/10'
+                          ? 'bg-white/5 text-slate-200 border-white/12 hover:text-white hover:bg-white/10'
                           : 'bg-slate-100 text-slate-700 border-slate-300 hover:text-slate-900 shadow-xs'
                       }`}
                       style={{
@@ -2033,11 +2147,11 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       }}
                       title="Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)"
                     >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.5] text-slate-200" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
                       <span>Upload</span>
                       {attachments.length > 0 && (
                         <span
-                          className="w-3.5 h-3.5 rounded-full text-slate-950 font-bold text-[8px] flex items-center justify-center"
+                          className="w-4 h-4 rounded-full text-slate-950 font-bold text-[9px] flex items-center justify-center"
                           style={{ backgroundColor: activePalette.primary }}
                         >
                           {attachments.length}
@@ -2048,10 +2162,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setEnableWebSearch(!enableWebSearch)}
-                      className={`px-2 py-1 rounded-lg text-[10px] font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                      className={`h-9 md:h-auto px-2.5 md:px-2 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
                         enableWebSearch
                           ? 'border-transparent shadow-xs'
-                          : 'text-slate-300 border-transparent hover:bg-white/5 hover:text-white'
+                          : darkMode
+                          ? 'text-slate-300 border-white/10 md:border-transparent hover:bg-white/5 hover:text-white'
+                          : 'text-slate-600 border-slate-200 md:border-transparent hover:bg-slate-100'
                       }`}
                       style={{
                         backgroundColor: enableWebSearch ? `${activePalette.primary}25` : undefined,
@@ -2060,17 +2176,19 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       }}
                       title="Toggle Web search"
                     >
-                      <Globe className="w-3 h-3 text-slate-200" style={{ color: enableWebSearch ? activePalette.primary : undefined }} />
+                      <Globe className="w-3.5 h-3.5 md:w-3 md:h-3" style={{ color: enableWebSearch ? activePalette.primary : undefined }} />
                       <span>Web</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setEnableThinking(!enableThinking)}
-                      className={`px-2 py-1 rounded-lg text-[10px] font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                      className={`h-9 md:h-auto px-2.5 md:px-2 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
                         enableThinking
                           ? 'border-transparent'
-                          : 'text-slate-300 border-transparent hover:bg-white/5 hover:text-white'
+                          : darkMode
+                          ? 'text-slate-300 border-white/10 md:border-transparent hover:bg-white/5 hover:text-white'
+                          : 'text-slate-600 border-slate-200 md:border-transparent hover:bg-slate-100'
                       }`}
                       style={{
                         backgroundColor: enableThinking ? `${activePalette.accent}25` : undefined,
@@ -2079,8 +2197,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       }}
                       title="Toggle Thinking reasoning mode"
                     >
-                      <Brain className="w-3 h-3 text-slate-200" style={{ color: enableThinking ? activePalette.accent : undefined }} />
-                      <span>Thinking</span>
+                      <Brain className="w-3.5 h-3.5 md:w-3 md:h-3" style={{ color: enableThinking ? activePalette.accent : undefined }} />
+                      <span>Think</span>
                     </button>
                   </div>
 
@@ -2088,7 +2206,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     <button
                       type="button"
                       onClick={handleStopResponse}
-                      className="w-8 h-8 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white flex items-center justify-center transition shadow-md shrink-0 cursor-pointer animate-pulse"
+                      className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white flex items-center justify-center transition shadow-md shrink-0 cursor-pointer animate-pulse"
                       title="Stop response"
                       aria-label="Stop response"
                     >
@@ -2099,7 +2217,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       type="button"
                       onClick={() => handleSendMessage()}
                       disabled={!inputMessage.trim() && attachments.length === 0}
-                      className={`w-8 h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
+                      className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
                         inputMessage.trim() || attachments.length > 0
                           ? 'opacity-100 cursor-pointer scale-100 hover:scale-105 active:scale-95'
                           : 'opacity-40 cursor-not-allowed'
@@ -2127,6 +2245,121 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           </main>
         </div>
       </div>
+
+      {/* ================= MOBILE MODEL & REASONING BOTTOM SHEET (Portaled, Zero Clipping) ================= */}
+      {isMobileModelSheetOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[180] md:hidden flex flex-col justify-end">
+            <div
+              onClick={() => setIsMobileModelSheetOpen(false)}
+              className="fixed inset-0 bg-black/65 backdrop-blur-sm animate-in fade-in duration-150"
+            />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`relative z-10 w-full rounded-t-3xl border-t px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] shadow-2xl max-h-[82dvh] flex flex-col animate-in slide-in-from-bottom duration-200 ${
+                darkMode
+                  ? 'bg-slate-950/98 border-white/15 text-slate-100'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <div className="w-10 h-1 rounded-full bg-slate-500/40 mx-auto mb-3 shrink-0" />
+              <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
+                <div>
+                  <h3 className="text-sm font-bold">Model &amp; Reasoning</h3>
+                  <p className="text-[11px] text-slate-400">Configure Gemini Workspace engine</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileModelSheetOpen(false)}
+                  className="w-9 h-9 rounded-xl border border-white/10 flex items-center justify-center text-slate-400"
+                  aria-label="Close model sheet"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Quick Reasoning Toggles */}
+              <div className="grid grid-cols-2 gap-2 py-3 border-b border-white/10 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setEnableThinking((v) => !v)}
+                  className={`min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-left transition active:scale-[0.98] ${
+                    enableThinking
+                      ? 'bg-purple-500/20 border-purple-400/60 text-purple-200'
+                      : darkMode
+                      ? 'bg-white/[0.04] border-white/10 text-slate-300'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Brain className={`w-4 h-4 shrink-0 ${enableThinking ? 'text-purple-400' : 'text-slate-400'}`} />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold leading-tight">Deep Thinking</p>
+                    <p className="text-[10px] opacity-70">{enableThinking ? 'Enabled' : 'Off'}</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEnableWebSearch((v) => !v)}
+                  className={`min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-left transition active:scale-[0.98] ${
+                    enableWebSearch
+                      ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                      : darkMode
+                      ? 'bg-white/[0.04] border-white/10 text-slate-300'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Globe className={`w-4 h-4 shrink-0 ${enableWebSearch ? 'text-sky-400' : 'text-slate-400'}`} />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold leading-tight">Web Search</p>
+                    <p className="text-[10px] opacity-70">{enableWebSearch ? 'Enabled' : 'Off'}</p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto py-3 space-y-1.5 custom-scrollbar">
+                {SUPPORTED_MODELS.map((m) => {
+                  const isSelected = selectedModel === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedModel(m.id);
+                        onChangeModel?.(m.id);
+                        setIsMobileModelSheetOpen(false);
+                      }}
+                      className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl text-left flex items-center justify-between gap-3 border transition active:scale-[0.99] ${
+                        isSelected
+                          ? darkMode
+                            ? 'bg-white/10 border-white/25 text-white'
+                            : 'bg-slate-100 border-slate-300 text-slate-950'
+                          : darkMode
+                          ? 'bg-white/[0.03] border-white/8 text-slate-300'
+                          : 'bg-slate-50/70 border-slate-200/80 text-slate-700'
+                      }`}
+                      style={isSelected ? { borderColor: `${activePalette.primary}80` } : undefined}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: isSelected ? activePalette.primary : 'rgba(148,163,184,0.4)',
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold truncate">{m.name}</p>
+                          <p className="text-[11px] text-slate-400 font-mono truncate">{m.tag}</p>
+                        </div>
+                      </div>
+                      {isSelected && <Check className="w-4 h-4 shrink-0 text-emerald-400" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ================= FAINTED ARROW ON THE RIGHT (HYPRLAND BACK TRIGGER - Desktop >= 768px) ================= */}
       <div className="hidden md:block relative group shrink-0 z-50">
@@ -2169,7 +2402,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
       {/* ================= PERMANENT DELETE CONFIRMATION MODAL ================= */}
       {deleteConfirmation.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in">
+        <div className="fixed inset-0 z-[190] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in">
           <div
             className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4 ${
               darkMode ? 'bg-slate-900 border-white/20 text-slate-100' : 'bg-white border-slate-300 text-slate-900'

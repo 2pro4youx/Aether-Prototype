@@ -1075,7 +1075,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           {/* Line Count Badge */}
           <span
-            className={`text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap ${
+            className={`hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap ${
               darkMode ? 'bg-white/5 text-slate-400' : 'bg-black/5 text-slate-500'
             }`}
           >
@@ -1084,12 +1084,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         </div>
 
         {/* Right Header Actions: Run Button + Stdin Toggle + Copy Button + Custom Actions */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Interactive Run / Stop Button */}
           <button
             type="button"
             onClick={handleRunCode}
-            className={`px-2.5 py-0.5 rounded-md text-[10px] font-sans font-bold transition-all flex items-center gap-1 active:scale-95 cursor-pointer border ${
+            className={`px-2 sm:px-2.5 py-1 sm:py-0.5 rounded-md text-[10px] font-sans font-bold transition-all flex items-center gap-1 active:scale-95 cursor-pointer border ${
               isRunning
                 ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border-rose-500/40 shadow-sm shadow-rose-500/20'
                 : darkMode
@@ -1115,7 +1115,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <button
             type="button"
             onClick={() => setShowStdin((s) => !s)}
-            className={`px-1.5 py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
+            className={`px-1.5 py-1 sm:py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
               showStdin || stdinText
                 ? darkMode
                   ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/30'
@@ -1141,7 +1141,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <button
             type="button"
             onClick={handleCopy}
-            className={`px-2 py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
+            className={`px-1.5 sm:px-2 py-1 sm:py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
               copied
                 ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/30'
                 : darkMode
@@ -1153,12 +1153,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             {copied ? (
               <>
                 <Check className="w-3 h-3 text-emerald-400" />
-                <span>Copied</span>
+                <span className="hidden sm:inline">Copied</span>
               </>
             ) : (
               <>
                 <Copy className="w-3 h-3 opacity-70" />
-                <span>Copy</span>
+                <span className="hidden sm:inline">Copy</span>
               </>
             )}
           </button>
