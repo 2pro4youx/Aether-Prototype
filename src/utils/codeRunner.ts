@@ -1,0 +1,805 @@
+// ============================================================================
+// Automatic Language Identification & Sandboxed Multi-Language Code Runner
+// ============================================================================
+
+export interface LanguageDetectionResult {
+  language: string;
+  confidence: number;
+}
+
+/**
+ * Automatically identifies the programming language of a code snippet
+ * across all supported Aether languages using weighted syntactic signals.
+ */
+export function detectCodeLanguage(code: string): LanguageDetectionResult | null {
+  const trimmed = (code || '').trim();
+  if (trimmed.length < 4) return null;
+
+  // Fast exact JSON detection
+  if (
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'))
+  ) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        return { language: 'json', confidence: 10 };
+      }
+    } catch {
+      // Not valid JSON yet, fall through to heuristics
+    }
+  }
+
+  const scores: Record<string, number> = {
+    python: 0,
+    typescript: 0,
+    javascript: 0,
+    rust: 0,
+    cpp: 0,
+    c: 0,
+    cuda: 0,
+    go: 0,
+    sql: 0,
+    json: 0,
+    html: 0,
+    css: 0,
+    bash: 0,
+    markdown: 0,
+  };
+
+  const add = (lang: string, pts: number) => {
+    scores[lang] = (scores[lang] || 0) + pts;
+  };
+
+  // --- Shebangs ---
+  if (/^#!.*\b(bash|sh|zsh)\b/.test(trimmed)) add('bash', 10);
+  if (/^#!.*\bpython/.test(trimmed)) add('python', 10);
+  if (/^#!.*\bnode\b/.test(trimmed)) add('javascript', 10);
+
+  // --- CUDA ---
+  if (/\b(__global__|__device__|__host__|__shared__|__constant__)\b/.test(trimmed)) add('cuda', 9);
+  if (/<<<\s*[^<>]+,\s*[^<>]+>>>/.test(trimmed)) add('cuda', 9);
+  if (/\b(cudaMalloc|cudaMemcpy|cudaFree|threadIdx|blockIdx|blockDim|gridDim)\b/.test(trimmed)) add('cuda', 7);
+
+  // --- Rust ---
+  if (/\bfn\s+[a-zA-Z_]\w*\s*(<[^>]*>)?\s*\(/.test(trimmed)) add('rust', 6);
+  if (/\blet\s+mut\s+/.test(trimmed)) add('rust', 7);
+  if (/\b(println!|eprintln!|format!|vec!|macro_rules!)\b/.test(trimmed)) add('rust', 8);
+  if (/\b(impl\s+|pub\s+fn\b|pub\s+struct\b|trait\s+|match\s+[\w()]+\s*\{)/.test(trimmed)) add('rust', 5);
+  if (/\b(Option<|Result<|Vec<|Box<|Rc<|Arc<|String::from|&str\b|usize\b|i32\b|u32\b|f64\b)/.test(trimmed)) add('rust', 4);
+  if (/->\s*(Result|Option|Vec|String|Self|bool|i32|u32|usize|f64)\b/.test(trimmed)) add('rust', 4);
+
+  // --- Go ---
+  if (/^\s*package\s+[a-zA-Z_]\w*/m.test(trimmed)) add('go', 8);
+  if (/\bfunc\s+(\([^)]+\)\s*)?[a-zA-Z_]\w*\s*\(/.test(trimmed)) add('go', 6);
+  if (/\bfmt\.(Print|Println|Printf|Sprintf|Errorf)\b/.test(trimmed)) add('go', 8);
+  if (/:=/.test(trimmed) && !/\bSELECT\b/i.test(trimmed)) add('go', 3);
+  if (/\b(go\s+func|defer\s+|chan\s+|make\((map|chan|\[\]))/.test(trimmed)) add('go', 5);
+
+  // --- C++ ---
+  if (/#include\s*<(iostream|vector|string|map|unordered_map|algorithm|memory|bits\/stdc\+\+\.h)>/.test(trimmed)) add('cpp', 9);
+  if (/\bstd::(cout|cin|endl|vector|string|map|set|pair|shared_ptr|unique_ptr|move)\b/.test(trimmed)) add('cpp', 7);
+  if (/\busing\s+namespace\s+std\s*;/.test(trimmed)) add('cpp', 9);
+  if (/\b(cout\s*<<|cin\s*>>|template\s*<|nullptr\b|constexpr\b)/.test(trimmed)) add('cpp', 6);
+
+  // --- C ---
+  if (/#include\s*<(stdio\.h|stdlib\.h|string\.h|math\.h|stdint\.h|stdbool\.h)>/.test(trimmed)) add('c', 9);
+  if (/\b(printf|scanf|fprintf|sprintf|malloc|calloc|realloc|free|sizeof)\s*\(/.test(trimmed)) add('c', 5);
+  if (/\bint\s+main\s*\(\s*(void|int\s+argc)?/.test(trimmed)) {
+    add('c', 4);
+    add('cpp', 3);
+  }
+  if (/#define\s+[A-Z_]\w*/.test(trimmed)) {
+    add('c', 2);
+    add('cpp', 2);
+  }
+
+  // --- Python ---
+  if (/^\s*(async\s+)?def\s+[a-zA-Z_]\w*\s*\([^)]*\)\s*(->\s*[^:]+)?:/m.test(trimmed)) add('python', 8);
+  if (/^\s*class\s+[a-zA-Z_]\w*(\([^)]*\))?:/m.test(trimmed)) add('python', 6);
+  if (/^\s*from\s+[\w.]+\s+import\s+/m.test(trimmed)) add('python', 8);
+  if (/^\s*import\s+[\w.]+(\s+as\s+\w+)?\s*$/m.test(trimmed)) add('python', 5);
+  if (/\belif\b/.test(trimmed)) add('python', 7);
+  if (/\bif\s+__name__\s*==\s*['"]__main__['"]\s*:/.test(trimmed)) add('python', 10);
+  if (/\bprint\s*\(/.test(trimmed) && !/\bconsole\.log\b/.test(trimmed) && !/\bfmt\.Print/.test(trimmed)) add('python', 4);
+  if (/\b(True|False|None)\b/.test(trimmed)) add('python', 3);
+  if (/\b(range|enumerate|len|isinstance|zip)\s*\(/.test(trimmed)) add('python', 3);
+  if (/\bself\.\w+/.test(trimmed)) add('python', 4);
+  if (/(^|\W)f["'][^"']*\{[^}]+\}[^"']*["']/.test(trimmed)) add('python', 4);
+  if (/^\s*#\s+\S/m.test(trimmed) && !/^\s*#include\b/m.test(trimmed) && !/^\s*#{1,6}\s+/.test(trimmed)) {
+    add('python', 1);
+  }
+
+  // --- TypeScript ---
+  if (/\b(interface|type)\s+[A-Z]\w*(\s*<[^>]+>)?\s*(=|\{)/.test(trimmed)) add('typescript', 7);
+  if (/\b(const|let|var)\s+\w+\s*:\s*(string|number|boolean|any|unknown|never|void|Record|Array|Promise|[A-Z]\w*)\b/.test(trimmed)) add('typescript', 7);
+  if (/\(\s*\w+\s*:\s*(string|number|boolean|any|unknown|[A-Z]\w*(\[\])?)/.test(trimmed)) add('typescript', 6);
+  if (/\):\s*(string|number|boolean|void|never|Promise<|Array<|[A-Z]\w*)\b/.test(trimmed)) add('typescript', 6);
+  if (/\b(React\.FC|readonly\s+|as\s+const\b|implements\s+|enum\s+\w+\s*\{)/.test(trimmed)) add('typescript', 5);
+
+  // --- JavaScript ---
+  if (/\bconsole\.(log|warn|error|info|table|dir)\s*\(/.test(trimmed)) {
+    add('javascript', 6);
+    add('typescript', 2);
+  }
+  if (/\b(const|let|var)\s+[a-zA-Z_$]\w*\s*=/.test(trimmed)) {
+    add('javascript', 4);
+    add('typescript', 2);
+  }
+  if (/\bfunction\s+[a-zA-Z_$]\w*\s*\(/.test(trimmed)) {
+    add('javascript', 5);
+    add('typescript', 2);
+  }
+  if (/=>\s*(\{|[\w(\['"`])/.test(trimmed)) {
+    add('javascript', 4);
+    add('typescript', 2);
+  }
+  if (/\b(document\.|window\.|addEventListener|querySelector|JSON\.stringify|JSON\.parse|Math\.|Promise\.|setTimeout|fetch\()/.test(trimmed)) {
+    add('javascript', 4);
+    add('typescript', 2);
+  }
+  if (/\b(export\s+(default|const|function|class)|import\s+.*from\s+['"])/.test(trimmed)) {
+    add('javascript', 4);
+    add('typescript', 3);
+  }
+
+  // --- SQL ---
+  if (/\bSELECT\b[\s\S]+\bFROM\b/i.test(trimmed)) add('sql', 9);
+  if (/\b(CREATE\s+TABLE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|ALTER\s+TABLE|DROP\s+TABLE)\b/i.test(trimmed)) add('sql', 9);
+  if (/\b(INNER\s+JOIN|LEFT\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|PRIMARY\s+KEY|FOREIGN\s+KEY)\b/i.test(trimmed)) add('sql', 5);
+
+  // --- HTML ---
+  if (/<!DOCTYPE\s+html>/i.test(trimmed)) add('html', 10);
+  if (/<(html|head|body|div|section|main|header|footer|nav|ul|li|table|form|button|input|script|style|h[1-6]|p|span|a)\b[^>]*>/i.test(trimmed)) {
+    add('html', 5);
+  }
+  if (/<\/(html|head|body|div|section|main|ul|li|table|form|button|script|style|h[1-6]|p|span|a)>/i.test(trimmed)) {
+    add('html', 5);
+  }
+
+  // --- CSS ---
+  if (/^\s*(@media|@keyframes|@import|:root\s*\{)/m.test(trimmed)) add('css', 8);
+  if (/[.#]?[a-zA-Z][\w-]*\s*\{[^}]*\b(display|background|background-color|color|margin|padding|border-radius|flex-direction|grid-template|font-size|position|justify-content|align-items)\s*:/s.test(trimmed)) {
+    add('css', 8);
+  }
+
+  // --- Bash / Shell ---
+  if (/^\s*(echo|export|sudo|apt|brew|npm|yarn|pnpm|pip|pip3|git|docker|kubectl|curl|wget|chmod|chown|mkdir|rm\s+-rf|grep|awk|sed|cat|ls|cd)\s+/m.test(trimmed)) {
+    add('bash', 5);
+  }
+  if (/\b(fi|esac|done)\b/.test(trimmed) && /\b(if\s+\[|for\s+\w+\s+in|while\s+\[|case\s+)/.test(trimmed)) {
+    add('bash', 8);
+  }
+
+  // --- JSON (partial / in-progress) ---
+  if (/^\s*\{\s*"[^"]+"\s*:/.test(trimmed) && !/\b(const|let|var|function|return)\b/.test(trimmed)) {
+    add('json', 5);
+  }
+
+  // --- Markdown ---
+  if (/^#{1,6}\s+\S+/m.test(trimmed) && (/\*\*[^*]+\*\*/.test(trimmed) || /\[[^\]]+\]\(https?:\/\//.test(trimmed) || /^[-*]\s+\[[ xX]\]/m.test(trimmed))) {
+    add('markdown', 7);
+  }
+
+  // Pick highest scoring language above confidence threshold
+  let bestLang = '';
+  let bestScore = 0;
+  for (const [lang, score] of Object.entries(scores)) {
+    if (score > bestScore) {
+      bestScore = score;
+      bestLang = lang;
+    }
+  }
+
+  if (bestScore >= 4 && bestLang) {
+    return { language: bestLang, confidence: bestScore };
+  }
+
+  return null;
+}
+
+// ============================================================================
+// Sandboxed Multi-Language Code Execution Engine
+// ============================================================================
+
+export interface CodeRunResult {
+  status: 'success' | 'error';
+  stdout: string;
+  stderr: string;
+  returnValue?: string;
+  htmlPreview?: string;
+  durationMs: number;
+  runtimeLabel: string;
+}
+
+export interface RunCodeOptions {
+  stdin?: string;
+  signal?: AbortSignal;
+  onStatus?: (message: string) => void;
+}
+
+/**
+ * Lightweight, zero-dependency TypeScript-to-JavaScript transpiler for study/algorithm snippets.
+ */
+function transpileTypeScriptLite(tsCode: string): string {
+  let js = tsCode;
+  // Remove `import type ...` lines
+  js = js.replace(/^\s*import\s+type\s+.*?;?\s*$/gm, '');
+  // Remove multi-line `interface Foo { ... }` blocks
+  js = js.replace(/^\s*(export\s+)?interface\s+\w+(?:\s*<[^>]*>)?(?:\s+extends\s+[^{]+)?\s*\{[\s\S]*?\n\}/gm, '');
+  // Remove single-line `interface Foo { ... }`
+  js = js.replace(/^\s*(export\s+)?interface\s+\w+[^{]*\{[^}]*\}\s*;?/gm, '');
+  // Remove `type Foo = ...;` aliases
+  js = js.replace(/^\s*(export\s+)?type\s+\w+(?:\s*<[^>]*>)?\s*=\s*[^;]+;?/gm, '');
+  // Remove `declare ...` statements
+  js = js.replace(/^\s*declare\s+.*?;?\s*$/gm, '');
+  // Strip `as Type` assertions (e.g., `x as number`, `arr as string[]`, `obj as const`)
+  js = js.replace(/\s+as\s+(?:const|[A-Za-z_$][\w$.<>[\]|&\s]*?)(?=[;,)\]\}\n]|$)/g, '');
+  // Strip return type annotations on functions & arrows: `): ReturnType {` or `): ReturnType =>`
+  js = js.replace(/\)\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*?(?=\s*(\{|=>))/g, ')');
+  // Strip variable type annotations: `const x: number = 1`
+  js = js.replace(/\b(const|let|var)\s+([A-Za-z_$][\w$]*)\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}?]*?(?=\s*[=;,\n])/g, '$1 $2');
+  // Strip function parameter type annotations inside parentheses: `(a: number, b?: string = 'x')`
+  js = js.replace(/([,(]\s*(?:\.\.\.)?[A-Za-z_$][\w$]*)\??\s*:\s*[A-Za-z_$][\w$.<>[\]|&\s{}]*?(?=\s*([,)=]))/g, '$1');
+  // Strip `public|private|protected|readonly` modifiers in classes
+  js = js.replace(/\b(public|private|protected|readonly)\s+(?=[A-Za-z_$])/g, '');
+  return js;
+}
+
+/**
+ * Executes JavaScript inside an isolated Blob Web Worker with timeout & abort support.
+ */
+function runJavaScriptInWorker(
+  jsCode: string,
+  runtimeLabel: string,
+  options?: RunCodeOptions
+): Promise<CodeRunResult> {
+  const startTime = performance.now();
+  const TIMEOUT_MS = 6000;
+
+  return new Promise((resolve) => {
+    const workerSource = `
+      const logs = [];
+      const errs = [];
+      const formatVal = (v) => {
+        if (v === undefined) return 'undefined';
+        if (v === null) return 'null';
+        if (typeof v === 'string') return v;
+        if (typeof v === 'symbol') return v.toString();
+        if (typeof v === 'function') return v.toString();
+        if (v instanceof Error) return v.stack || (v.name + ': ' + v.message);
+        try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+      };
+      const consoleProxy = {
+        log: (...args) => logs.push(args.map(formatVal).join(' ')),
+        info: (...args) => logs.push(args.map(formatVal).join(' ')),
+        debug: (...args) => logs.push(args.map(formatVal).join(' ')),
+        warn: (...args) => errs.push('[warn] ' + args.map(formatVal).join(' ')),
+        error: (...args) => errs.push(args.map(formatVal).join(' ')),
+        table: (data) => logs.push(formatVal(data)),
+        dir: (data) => logs.push(formatVal(data)),
+        clear: () => { logs.length = 0; },
+        assert: (cond, ...args) => { if (!cond) errs.push('Assertion failed: ' + args.map(formatVal).join(' ')); },
+      };
+      self.onmessage = async (e) => {
+        const { code, stdin } = e.data;
+        const stdinLines = (stdin || '').split('\\n');
+        let stdinIdx = 0;
+        const prompt = () => (stdinIdx < stdinLines.length ? stdinLines[stdinIdx++] : '');
+        try {
+          const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+          const fn = new AsyncFunction('console', 'prompt', code);
+          const result = await fn(consoleProxy, prompt);
+          self.postMessage({
+            ok: true,
+            stdout: logs.join('\\n'),
+            stderr: errs.join('\\n'),
+            returnValue: result !== undefined ? formatVal(result) : undefined,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? (err.name + ': ' + err.message) : String(err);
+          errs.push(msg);
+          self.postMessage({
+            ok: false,
+            stdout: logs.join('\\n'),
+            stderr: errs.join('\\n'),
+          });
+        }
+      };
+    `;
+
+    const blob = new Blob([workerSource], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    const worker = new Worker(url);
+    let settled = false;
+
+    const cleanup = () => {
+      URL.revokeObjectURL(url);
+      worker.terminate();
+    };
+
+    const finish = (res: CodeRunResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options?.signal?.removeEventListener('abort', onAbort);
+      cleanup();
+      resolve(res);
+    };
+
+    const onAbort = () => {
+      finish({
+        status: 'error',
+        stdout: '',
+        stderr: 'Execution stopped by user.',
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel,
+      });
+    };
+
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const timer = setTimeout(() => {
+      finish({
+        status: 'error',
+        stdout: '',
+        stderr: `Execution timed out after ${TIMEOUT_MS / 1000}s (check for infinite loops).`,
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel,
+      });
+    }, TIMEOUT_MS);
+
+    worker.onmessage = (ev) => {
+      const { ok, stdout, stderr, returnValue } = ev.data;
+      finish({
+        status: ok ? 'success' : 'error',
+        stdout: stdout || '',
+        stderr: stderr || '',
+        returnValue,
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel,
+      });
+    };
+
+    worker.onerror = (ev) => {
+      finish({
+        status: 'error',
+        stdout: '',
+        stderr: ev.message || 'Runtime error in worker.',
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel,
+      });
+    };
+
+    worker.postMessage({ code: jsCode, stdin: options?.stdin || '' });
+  });
+}
+
+// Persistent Pyodide Web Worker so Python boots once and runs instantaneously afterward
+let pyodideWorker: Worker | null = null;
+let pyodideWorkerUrl: string | null = null;
+let pyodideReady = false;
+let pyodideReqCounter = 0;
+
+function resetPyodideWorker() {
+  if (pyodideWorker) {
+    pyodideWorker.terminate();
+    pyodideWorker = null;
+  }
+  if (pyodideWorkerUrl) {
+    URL.revokeObjectURL(pyodideWorkerUrl);
+    pyodideWorkerUrl = null;
+  }
+  pyodideReady = false;
+}
+
+function getOrCreatePyodideWorker(): Worker {
+  if (pyodideWorker) return pyodideWorker;
+
+  const workerCode = `
+    let pyodide = null;
+    let initPromise = null;
+
+    async function ensurePyodide() {
+      if (pyodide) return pyodide;
+      if (!initPromise) {
+        initPromise = (async () => {
+          self.postMessage({ type: 'status', message: 'Loading Python 3 (WebAssembly) runtime...' });
+          importScripts('https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.js');
+          pyodide = await loadPyodide({
+            indexURL: 'https://cdn.jsdelivr.net/pyodide/v0.27.4/full/',
+          });
+          self.postMessage({ type: 'ready' });
+          return pyodide;
+        })();
+      }
+      return initPromise;
+    }
+
+    self.onmessage = async (e) => {
+      const { id, code, stdin } = e.data;
+      try {
+        const py = await ensurePyodide();
+        let out = [];
+        let err = [];
+        const stdinLines = (stdin || '').split('\\n');
+        let stdinIdx = 0;
+
+        py.setStdout({ batched: (msg) => out.push(msg) });
+        py.setStderr({ batched: (msg) => err.push(msg) });
+        py.setStdin({
+          stdin: () => (stdinIdx < stdinLines.length ? stdinLines[stdinIdx++] + '\\n' : ''),
+        });
+
+        // Provide clean builtins.input wrapper so prompts print cleanly to stdout
+        py.globals.set('__aether_stdin_lines', stdinLines);
+        await py.runPythonAsync(\`
+import builtins
+_aether_idx = 0
+def _aether_input(prompt=''):
+    global _aether_idx
+    if prompt:
+        print(prompt, end='')
+    lines = list(__aether_stdin_lines)
+    if _aether_idx < len(lines):
+        val = lines[_aether_idx]
+        _aether_idx += 1
+        return val
+    return ''
+builtins.input = _aether_input
+\`);
+
+        const result = await py.runPythonAsync(code);
+        let returnValue = undefined;
+        if (result !== undefined && result !== null) {
+          try {
+            returnValue = String(result);
+          } catch {}
+        }
+        self.postMessage({
+          type: 'result',
+          id,
+          ok: true,
+          stdout: out.join('\\n'),
+          stderr: err.join('\\n'),
+          returnValue,
+        });
+      } catch (ex) {
+        self.postMessage({
+          type: 'result',
+          id,
+          ok: false,
+          stdout: '',
+          stderr: ex && ex.message ? String(ex.message) : String(ex),
+        });
+      }
+    };
+  `;
+
+  const blob = new Blob([workerCode], { type: 'application/javascript' });
+  pyodideWorkerUrl = URL.createObjectURL(blob);
+  pyodideWorker = new Worker(pyodideWorkerUrl);
+  return pyodideWorker;
+}
+
+function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<CodeRunResult> {
+  const startTime = performance.now();
+  const runtimeLabel = 'Python 3 (Pyodide)';
+  const reqId = ++pyodideReqCounter;
+  const timeoutMs = pyodideReady ? 10000 : 35000;
+
+  return new Promise((resolve) => {
+    const worker = getOrCreatePyodideWorker();
+    let settled = false;
+
+    const finish = (res: CodeRunResult, shouldResetWorker = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+      options?.signal?.removeEventListener('abort', onAbort);
+      if (shouldResetWorker) {
+        resetPyodideWorker();
+      }
+      resolve(res);
+    };
+
+    const onAbort = () => {
+      finish(
+        {
+          status: 'error',
+          stdout: '',
+          stderr: 'Python execution stopped by user.',
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        },
+        true
+      );
+    };
+
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const timer = setTimeout(() => {
+      finish(
+        {
+          status: 'error',
+          stdout: '',
+          stderr: `Python execution timed out after ${timeoutMs / 1000}s.`,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        },
+        true
+      );
+    }, timeoutMs);
+
+    const onMessage = (ev: MessageEvent) => {
+      const msg = ev.data;
+      if (msg?.type === 'status' && msg.message) {
+        options?.onStatus?.(msg.message);
+        return;
+      }
+      if (msg?.type === 'ready') {
+        pyodideReady = true;
+        options?.onStatus?.('Running Python...');
+        return;
+      }
+      if (msg?.type === 'result' && msg.id === reqId) {
+        finish({
+          status: msg.ok ? 'success' : 'error',
+          stdout: msg.stdout || '',
+          stderr: msg.stderr || '',
+          returnValue: msg.returnValue,
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        });
+      }
+    };
+
+    const onError = (ev: ErrorEvent) => {
+      finish(
+        {
+          status: 'error',
+          stdout: '',
+          stderr:
+            ev.message ||
+            'Unable to load Python WebAssembly runtime. Check network connection and try again.',
+          durationMs: Math.round(performance.now() - startTime),
+          runtimeLabel,
+        },
+        true
+      );
+    };
+
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+    if (!pyodideReady) {
+      options?.onStatus?.('Initializing Python 3 runtime (first run)...');
+    } else {
+      options?.onStatus?.('Running Python...');
+    }
+    worker.postMessage({ id: reqId, code, stdin: options?.stdin || '' });
+  });
+}
+
+// Sandboxed remote compiler via Wandbox (CORS-enabled) for compiled/system languages (C, C++, Rust, Go, Bash, SQL)
+const WANDBOX_COMPILERS: Record<string, { compiler: string; label: string; options?: string }> = {
+  cpp: { compiler: 'gcc-head', label: 'C++ (GCC)', options: 'warning,gnu++2b' },
+  c: { compiler: 'gcc-head-c', label: 'C (GCC)', options: 'warning,c11' },
+  rust: { compiler: 'rust-head', label: 'Rust (rustc)' },
+  go: { compiler: 'go-head', label: 'Go' },
+  bash: { compiler: 'bash', label: 'Bash' },
+  sql: { compiler: 'sqlite-head', label: 'SQLite' },
+};
+
+async function runViaWandbox(
+  lang: string,
+  code: string,
+  options?: RunCodeOptions
+): Promise<CodeRunResult> {
+  const startTime = performance.now();
+  const cfg = WANDBOX_COMPILERS[lang];
+  const runtimeLabel = cfg?.label || lang.toUpperCase();
+
+  if (!cfg) {
+    return {
+      status: 'error',
+      stdout: '',
+      stderr: `Direct execution is not supported for ${lang.toUpperCase()} in the browser sandbox.`,
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel,
+    };
+  }
+
+  options?.onStatus?.(`Compiling & running with ${runtimeLabel}...`);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  const onExternalAbort = () => controller.abort();
+  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  try {
+    const res = await fetch('https://wandbox.org/api/compile.json', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        compiler: cfg.compiler,
+        code,
+        stdin: options?.stdin || '',
+        options: cfg.options || '',
+      }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Sandbox compiler returned HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const stdout = String(data.program_output || '');
+    const compilerErr = String(data.compiler_error || '');
+    const programErr = String(data.program_error || '');
+    const stderr = [compilerErr, programErr].filter(Boolean).join('\n').trim();
+    const exitCode = Number(data.status ?? 0);
+
+    return {
+      status: exitCode === 0 && !compilerErr ? 'success' : 'error',
+      stdout,
+      stderr: stderr || (exitCode !== 0 ? `Process exited with code ${exitCode}` : ''),
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel,
+    };
+  } catch (err) {
+    const aborted = options?.signal?.aborted;
+    return {
+      status: 'error',
+      stdout: '',
+      stderr: aborted
+        ? 'Execution stopped by user.'
+        : err instanceof Error
+        ? `Could not reach ${runtimeLabel} sandbox: ${err.message}`
+        : `Could not run ${runtimeLabel} program.`,
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel,
+    };
+  } finally {
+    clearTimeout(timeout);
+    options?.signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+/**
+ * Main entry point: runs a code snippet in the appropriate sandboxed runtime.
+ */
+export async function runCodeSnippet(
+  code: string,
+  language: string,
+  options?: RunCodeOptions
+): Promise<CodeRunResult> {
+  const startTime = performance.now();
+  const raw = (language || 'python').toLowerCase().trim();
+  const lang =
+    raw === 'py'
+      ? 'python'
+      : raw === 'js' || raw === 'jsx'
+      ? 'javascript'
+      : raw === 'ts' || raw === 'tsx'
+      ? 'typescript'
+      : raw === 'c++'
+      ? 'cpp'
+      : raw === 'sh' || raw === 'shell'
+      ? 'bash'
+      : raw === 'md'
+      ? 'markdown'
+      : raw;
+
+  if (!code.trim()) {
+    return {
+      status: 'error',
+      stdout: '',
+      stderr: 'Nothing to run — enter some code first.',
+      durationMs: 0,
+      runtimeLabel: lang.toUpperCase(),
+    };
+  }
+
+  if (lang === 'javascript') {
+    options?.onStatus?.('Running JavaScript...');
+    return runJavaScriptInWorker(code, 'JavaScript (V8 Worker)', options);
+  }
+
+  if (lang === 'typescript') {
+    options?.onStatus?.('Transpiling & running TypeScript...');
+    const transpiled = transpileTypeScriptLite(code);
+    return runJavaScriptInWorker(transpiled, 'TypeScript (Worker)', options);
+  }
+
+  if (lang === 'python') {
+    return runPythonInWorker(code, options);
+  }
+
+  if (lang === 'json') {
+    try {
+      const parsed = JSON.parse(code);
+      const formatted = JSON.stringify(parsed, null, 2);
+      const summary = Array.isArray(parsed)
+        ? `Valid JSON Array (${parsed.length} items)`
+        : parsed && typeof parsed === 'object'
+        ? `Valid JSON Object (${Object.keys(parsed).length} keys)`
+        : `Valid JSON (${typeof parsed})`;
+      return {
+        status: 'success',
+        stdout: formatted,
+        stderr: '',
+        returnValue: summary,
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel: 'JSON Validator',
+      };
+    } catch (err) {
+      return {
+        status: 'error',
+        stdout: '',
+        stderr: err instanceof Error ? err.message : 'Invalid JSON syntax.',
+        durationMs: Math.round(performance.now() - startTime),
+        runtimeLabel: 'JSON Validator',
+      };
+    }
+  }
+
+  if (lang === 'html') {
+    return {
+      status: 'success',
+      stdout: '',
+      stderr: '',
+      htmlPreview: code,
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel: 'HTML Live Preview',
+    };
+  }
+
+  if (lang === 'css') {
+    const previewDoc = `<!doctype html><html><head><style>body{margin:16px;font-family:system-ui,-apple-system,sans-serif;color:#0f172a;background:#f8fafc;}${code}</style></head><body><div class="container card box preview"><h1>CSS Preview Heading</h1><p>Sample paragraph styled with your CSS rules.</p><button>Sample Button</button></div></body></html>`;
+    return {
+      status: 'success',
+      stdout: '',
+      stderr: '',
+      htmlPreview: previewDoc,
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel: 'CSS Live Preview',
+    };
+  }
+
+  if (lang === 'markdown') {
+    return {
+      status: 'success',
+      stdout: code,
+      stderr: '',
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel: 'Markdown',
+    };
+  }
+
+  if (lang === 'cuda') {
+    return {
+      status: 'error',
+      stdout: '',
+      stderr: 'CUDA kernels require an NVIDIA GPU runtime and cannot execute in a browser sandbox.',
+      durationMs: Math.round(performance.now() - startTime),
+      runtimeLabel: 'CUDA',
+    };
+  }
+
+  return runViaWandbox(lang, code, options);
+}

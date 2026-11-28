@@ -1,0 +1,272 @@
+// ============================================================================
+// Per-Workspace UI & Interaction Memory (Scroll Positions, Active Pages/Chats, Toggles)
+// In-memory cache for zero-latency reads + debounced localStorage persistence.
+// ============================================================================
+
+export interface OneNoteViewMemory {
+  selectedNotebookId?: string;
+  selectedSectionId?: string;
+  selectedPageId?: string;
+  pageScrollById?: Record<string, number>;
+  pagesSidebarScrollTop?: number;
+  isPagesSidebarCollapsed?: boolean;
+}
+
+export interface NotebookLMViewMemory {
+  chatScrollTop?: number;
+  sourcesScrollTop?: number;
+  studioScrollTop?: number;
+  isSourcesMinimized?: boolean;
+  isStudioMinimized?: boolean;
+  mobileActivePane?: 'chat' | 'sources' | 'studio';
+  inputDraft?: string;
+  includeOneNoteNotes?: boolean;
+  unhingedMode?: boolean;
+}
+
+export interface GeminiViewMemory {
+  selectedConvId?: string;
+  convScrollById?: Record<string, number>;
+  sidebarScrollTop?: number;
+  isSidebarCollapsed?: boolean;
+  inputDraft?: string;
+  searchQuery?: string;
+  enableThinking?: boolean;
+  enableWebSearch?: boolean;
+}
+
+export interface WorkspaceViewMemory {
+  activeSurface?: 'notebooklm' | 'onenote' | 'gemini';
+  oneNote?: OneNoteViewMemory;
+  notebookLM?: NotebookLMViewMemory;
+  gemini?: GeminiViewMemory;
+  updatedAt?: number;
+}
+
+const STORAGE_KEY = 'aether_workspace_view_memory_v1';
+const MAX_STORED_WORKSPACES = 40;
+const MAX_SCROLL_ENTRIES_PER_MAP = 80;
+
+let memoryCache: Record<string, WorkspaceViewMemory> | null = null;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let listenersBound = false;
+
+function loadCache(): Record<string, WorkspaceViewMemory> {
+  if (memoryCache !== null) return memoryCache;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        memoryCache = parsed as Record<string, WorkspaceViewMemory>;
+        return memoryCache;
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  memoryCache = {};
+  return memoryCache;
+}
+
+function pruneRecord(record: Record<string, number> | undefined): Record<string, number> | undefined {
+  if (!record) return undefined;
+  const keys = Object.keys(record);
+  if (keys.length <= MAX_SCROLL_ENTRIES_PER_MAP) return record;
+  const trimmed: Record<string, number> = {};
+  for (const k of keys.slice(keys.length - MAX_SCROLL_ENTRIES_PER_MAP)) {
+    trimmed[k] = record[k];
+  }
+  return trimmed;
+}
+
+export function flushWorkspaceViewMemoryNow(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (!memoryCache) return;
+  try {
+    // Cap stored workspaces by recency to keep localStorage lean
+    const entries = Object.entries(memoryCache);
+    if (entries.length > MAX_STORED_WORKSPACES) {
+      entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
+      memoryCache = Object.fromEntries(entries.slice(0, MAX_STORED_WORKSPACES));
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryCache));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function scheduleFlush(): void {
+  if (!listenersBound && typeof window !== 'undefined') {
+    listenersBound = true;
+    window.addEventListener('pagehide', flushWorkspaceViewMemoryNow);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushWorkspaceViewMemoryNow();
+      }
+    });
+  }
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => {
+    flushWorkspaceViewMemoryNow();
+  }, 250);
+}
+
+export function getWorkspaceViewMemory(workspaceId?: string | null): WorkspaceViewMemory {
+  if (!workspaceId) return {};
+  const cache = loadCache();
+  return cache[workspaceId] || {};
+}
+
+export function patchWorkspaceViewMemory(
+  workspaceId: string | null | undefined,
+  patch: Partial<WorkspaceViewMemory>
+): void {
+  if (!workspaceId) return;
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  cache[workspaceId] = {
+    ...prev,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function patchOneNoteViewMemory(
+  workspaceId: string | null | undefined,
+  patch: Partial<OneNoteViewMemory>
+): void {
+  if (!workspaceId) return;
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  const prevOneNote = prev.oneNote || {};
+  const nextPageScroll = patch.pageScrollById
+    ? pruneRecord({ ...(prevOneNote.pageScrollById || {}), ...patch.pageScrollById })
+    : prevOneNote.pageScrollById;
+
+  cache[workspaceId] = {
+    ...prev,
+    oneNote: {
+      ...prevOneNote,
+      ...patch,
+      pageScrollById: nextPageScroll,
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function setOneNotePageScroll(
+  workspaceId: string | null | undefined,
+  pageId: string | null | undefined,
+  scrollTop: number
+): void {
+  if (!workspaceId || !pageId) return;
+  const clamped = Math.max(0, Math.round(scrollTop));
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  const prevOneNote = prev.oneNote || {};
+  const prevMap = prevOneNote.pageScrollById || {};
+  if (prevMap[pageId] === clamped) return;
+
+  cache[workspaceId] = {
+    ...prev,
+    oneNote: {
+      ...prevOneNote,
+      pageScrollById: pruneRecord({ ...prevMap, [pageId]: clamped }),
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function patchNotebookLMViewMemory(
+  workspaceId: string | null | undefined,
+  patch: Partial<NotebookLMViewMemory>
+): void {
+  if (!workspaceId) return;
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  cache[workspaceId] = {
+    ...prev,
+    notebookLM: {
+      ...(prev.notebookLM || {}),
+      ...patch,
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function patchGeminiViewMemory(
+  workspaceId: string | null | undefined,
+  patch: Partial<GeminiViewMemory>
+): void {
+  if (!workspaceId) return;
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  const prevGemini = prev.gemini || {};
+  const nextConvScroll = patch.convScrollById
+    ? pruneRecord({ ...(prevGemini.convScrollById || {}), ...patch.convScrollById })
+    : prevGemini.convScrollById;
+
+  cache[workspaceId] = {
+    ...prev,
+    gemini: {
+      ...prevGemini,
+      ...patch,
+      convScrollById: nextConvScroll,
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function setGeminiConvScroll(
+  workspaceId: string | null | undefined,
+  convId: string | null | undefined,
+  scrollTop: number
+): void {
+  if (!workspaceId || !convId) return;
+  const clamped = Math.max(0, Math.round(scrollTop));
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  const prevGemini = prev.gemini || {};
+  const prevMap = prevGemini.convScrollById || {};
+  if (prevMap[convId] === clamped) return;
+
+  cache[workspaceId] = {
+    ...prev,
+    gemini: {
+      ...prevGemini,
+      convScrollById: pruneRecord({ ...prevMap, [convId]: clamped }),
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function removeWorkspaceViewMemory(workspaceId: string): void {
+  const cache = loadCache();
+  if (cache[workspaceId]) {
+    delete cache[workspaceId];
+    scheduleFlush();
+  }
+}
+
+export function clearAllWorkspaceViewMemory(): void {
+  memoryCache = {};
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}

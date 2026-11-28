@@ -306,8 +306,28 @@ export function useChatSmoothScroll<
     []
   );
 
+  const scrollToPosition = useCallback((top: number, immediate: boolean = true) => {
+    const safeTop = Math.max(0, Math.round(top));
+    if (lenisRef.current) {
+      lenisRef.current.resize();
+      const clamped = Math.min(safeTop, Math.max(0, lenisRef.current.limit));
+      wakeRef.current?.();
+      lenisRef.current.scrollTo(clamped, { immediate, force: true });
+      if (wrapperRef.current && immediate) {
+        wrapperRef.current.scrollTop = clamped;
+      }
+    } else if (wrapperRef.current) {
+      const maxScroll = Math.max(0, wrapperRef.current.scrollHeight - wrapperRef.current.clientHeight);
+      const clamped = Math.min(safeTop, maxScroll);
+      wrapperRef.current.scrollTo({
+        top: clamped,
+        behavior: immediate ? 'instant' : 'smooth',
+      });
+    }
+  }, []);
+
   // Silence unused helper warning while preserving module API
   void wakeActiveLenis;
 
-  return { wrapperRef, contentRef, lenisRef, scrollToBottom, scrollToElementTop };
+  return { wrapperRef, contentRef, lenisRef, scrollToBottom, scrollToElementTop, scrollToPosition };
 }

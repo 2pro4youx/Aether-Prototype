@@ -53,6 +53,10 @@ import {
   buildImageIframeDoc,
   buildGeneratedMarkdownIframeDoc,
 } from '../utils/iframePreview';
+import {
+  getWorkspaceViewMemory,
+  patchNotebookLMViewMemory,
+} from '../utils/workspaceViewMemory';
 
 interface NotebookLMViewProps {
   sources: NotebookSource[];
@@ -245,8 +249,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   smoothScroll = true,
   userName,
 }) => {
+  const initialWsMem = getWorkspaceViewMemory(workspaceId).notebookLM;
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [includeOneNoteNotes, setIncludeOneNoteNotes] = useState<boolean>(() => {
+    if (typeof initialWsMem?.includeOneNoteNotes === 'boolean') return initialWsMem.includeOneNoteNotes;
     try {
       const saved = localStorage.getItem(NOTEBOOK_INCLUDE_ONENOTE_KEY);
       return saved === null ? true : saved === 'true';
@@ -255,6 +261,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
   });
   const [unhingedMode, setUnhingedMode] = useState<boolean>(() => {
+    if (typeof initialWsMem?.unhingedMode === 'boolean') return initialWsMem.unhingedMode;
     try {
       return localStorage.getItem(NOTEBOOK_UNHINGED_MODE_KEY) === 'true';
     } catch {
@@ -263,22 +270,27 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   });
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const sourcesScrollRef = useRef<HTMLDivElement>(null);
+  const studioScrollRef = useRef<HTMLDivElement>(null);
+  const isRestoringScrollRef = useRef(false);
 
   useEffect(() => {
+    patchNotebookLMViewMemory(workspaceId, { includeOneNoteNotes });
     try {
       localStorage.setItem(NOTEBOOK_INCLUDE_ONENOTE_KEY, String(includeOneNoteNotes));
     } catch {
       // ignore storage quota errors
     }
-  }, [includeOneNoteNotes]);
+  }, [workspaceId, includeOneNoteNotes]);
 
   useEffect(() => {
+    patchNotebookLMViewMemory(workspaceId, { unhingedMode });
     try {
       localStorage.setItem(NOTEBOOK_UNHINGED_MODE_KEY, String(unhingedMode));
     } catch {
       // ignore storage quota errors
     }
-  }, [unhingedMode]);
+  }, [workspaceId, unhingedMode]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -325,7 +337,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
   }, [workspaceId, firstName]);
 
-  const [inputQuery, setInputQuery] = useState('');
+  const [inputQuery, setInputQuery] = useState<string>(() => initialWsMem?.inputDraft || '');
   const [isLoading, setIsLoading] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
 
@@ -336,8 +348,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const {
     wrapperRef: chatScrollRef,
     contentRef: chatContentRef,
+    lenisRef: chatLenisRef,
     scrollToBottom,
     scrollToElementTop,
+    scrollToPosition,
   } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
     enabled: smoothScroll,
     deps: [messages.length, isLoading],
@@ -378,13 +392,101 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [studioOutput, setStudioOutput] = useState<{ title: string; content: string } | null>(null);
   const [savedStudioToSources, setSavedStudioToSources] = useState(false);
 
-  // Deck minimization states to prevent clipping and give full widescreen focus
-  const [isSourcesMinimized, setIsSourcesMinimized] = useState(false);
-  const [isStudioMinimized, setIsStudioMinimized] = useState(false);
-  const [mobileActivePane, setMobileActivePane] = useState<'chat' | 'sources' | 'studio'>('chat');
+  // Deck minimization states to prevent clipping and give full widescreen focus (remembered per workspace)
+  const [isSourcesMinimized, setIsSourcesMinimized] = useState<boolean>(
+    () => Boolean(initialWsMem?.isSourcesMinimized)
+  );
+  const [isStudioMinimized, setIsStudioMinimized] = useState<boolean>(
+    () => Boolean(initialWsMem?.isStudioMinimized)
+  );
+  const [mobileActivePane, setMobileActivePane] = useState<'chat' | 'sources' | 'studio'>(
+    () => initialWsMem?.mobileActivePane || 'chat'
+  );
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+
+  // Persist NotebookLM UI toggles & prompt draft per workspace
+  useEffect(() => {
+    patchNotebookLMViewMemory(workspaceId, {
+      isSourcesMinimized,
+      isStudioMinimized,
+      mobileActivePane,
+      inputDraft: inputQuery,
+    });
+  }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery]);
+
+  // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces
+  useEffect(() => {
+    const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
+    if (!saved) return;
+    isRestoringScrollRef.current = true;
+    const apply = () => {
+      if (typeof saved.chatScrollTop === 'number' && saved.chatScrollTop > 0) {
+        scrollToPosition(saved.chatScrollTop, true);
+      }
+      if (sourcesScrollRef.current && typeof saved.sourcesScrollTop === 'number') {
+        sourcesScrollRef.current.scrollTop = saved.sourcesScrollTop;
+      }
+      if (studioScrollRef.current && typeof saved.studioScrollTop === 'number') {
+        studioScrollRef.current.scrollTop = saved.studioScrollTop;
+      }
+    };
+    apply();
+    const raf1 = requestAnimationFrame(() => {
+      apply();
+      requestAnimationFrame(() => {
+        apply();
+        isRestoringScrollRef.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      isRestoringScrollRef.current = false;
+    };
+  }, [workspaceId, scrollToPosition, smoothScroll]);
+
+  // Passively record scroll positions for chat, sources, and studio panes
+  useEffect(() => {
+    if (!workspaceId) return;
+    const chatEl = chatScrollRef.current;
+    const srcEl = sourcesScrollRef.current;
+    const stuEl = studioScrollRef.current;
+
+    const onChatScroll = () => {
+      if (isRestoringScrollRef.current || !chatEl) return;
+      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      patchNotebookLMViewMemory(workspaceId, { chatScrollTop: Math.max(0, Math.round(top)) });
+    };
+    const onSourcesScroll = () => {
+      if (isRestoringScrollRef.current || !srcEl) return;
+      patchNotebookLMViewMemory(workspaceId, { sourcesScrollTop: Math.max(0, Math.round(srcEl.scrollTop)) });
+    };
+    const onStudioScroll = () => {
+      if (isRestoringScrollRef.current || !stuEl) return;
+      patchNotebookLMViewMemory(workspaceId, { studioScrollTop: Math.max(0, Math.round(stuEl.scrollTop)) });
+    };
+
+    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    srcEl?.addEventListener('scroll', onSourcesScroll, { passive: true });
+    stuEl?.addEventListener('scroll', onStudioScroll, { passive: true });
+
+    const lenis = chatLenisRef.current;
+    const unsubLenis = lenis
+      ? lenis.on('scroll', (e: { scroll: number }) => {
+          if (!isRestoringScrollRef.current) {
+            patchNotebookLMViewMemory(workspaceId, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
+          }
+        })
+      : undefined;
+
+    return () => {
+      chatEl?.removeEventListener('scroll', onChatScroll);
+      srcEl?.removeEventListener('scroll', onSourcesScroll);
+      stuEl?.removeEventListener('scroll', onStudioScroll);
+      if (typeof unsubLenis === 'function') unsubLenis();
+    };
+  }, [workspaceId, chatScrollRef, chatLenisRef, smoothScroll, isSourcesMinimized, isStudioMinimized, mobileActivePane]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1232,7 +1334,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* Sources List (Horizontal clearance so card hover glow/borders never clip) */}
-            <div className="flex-1 overflow-y-auto space-y-2.5 -mx-3 px-3 pt-3 pb-4 no-scrollbar">
+            <div ref={sourcesScrollRef} className="flex-1 overflow-y-auto space-y-2.5 -mx-3 px-3 pt-3 pb-4 no-scrollbar">
               {expiredSourcesNotice.length > 0 && (
                 <div
                   className={`p-2.5 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
@@ -2057,7 +2159,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* 5 Studio Generators - Negative horizontal margin buffer eliminates edge/glow/scale clipping */}
-            <div className="space-y-2 md:space-y-3 pt-2.5 md:pt-3 pb-3 md:pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 overflow-y-auto no-scrollbar">
+            <div ref={studioScrollRef} className="space-y-2 md:space-y-3 pt-2.5 md:pt-3 pb-3 md:pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 overflow-y-auto no-scrollbar">
               <button
                 disabled={isSynthesizing}
                 onClick={() => handleStudioAction('audio_overview')}

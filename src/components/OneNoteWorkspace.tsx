@@ -51,6 +51,11 @@ import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, Col
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
 import { CodeEditor } from '../utils/codeHighlighter';
 import { parseAndRenderMath, renderKatex, normalizeMathExpression, MATH_PRESETS } from '../utils/mathRenderer';
+import {
+  getWorkspaceViewMemory,
+  patchOneNoteViewMemory,
+  setOneNotePageScroll,
+} from '../utils/workspaceViewMemory';
 
 // Auto-expanding textarea that dynamically resizes to content scrollHeight without tall blank containers
 const AutoExpandingTextarea: React.FC<{
@@ -95,6 +100,232 @@ const AutoExpandingTextarea: React.FC<{
     />
   );
 };
+
+// ============================================================================
+// Animated Liquid-Glass In-Between Block Inserter Line (+ Divider & Picker)
+// ============================================================================
+const INSERTER_OPEN_EVENT = 'aether-onenote-inserter-open';
+
+const INLINE_BLOCK_OPTIONS: Array<{
+  type: BlockType;
+  label: string;
+  accentClass: string;
+  renderIcon: () => React.ReactNode;
+}> = [
+  { type: 'paragraph', label: 'Text', accentClass: 'text-blue-400', renderIcon: () => <Type className="w-3.5 h-3.5" /> },
+  { type: 'h1', label: 'H1', accentClass: 'text-amber-400', renderIcon: () => <Heading1 className="w-3.5 h-3.5" /> },
+  { type: 'h2', label: 'H2', accentClass: 'text-amber-300', renderIcon: () => <Heading2 className="w-3.5 h-3.5" /> },
+  { type: 'todo', label: 'To-Do', accentClass: 'text-emerald-400', renderIcon: () => <CheckSquare className="w-3.5 h-3.5" /> },
+  {
+    type: 'bullet',
+    label: 'Bullet',
+    accentClass: 'text-orange-400',
+    renderIcon: () => <span className="font-mono font-black text-sm leading-none">•</span>,
+  },
+  { type: 'code', label: 'Code', accentClass: 'text-purple-400', renderIcon: () => <Code2 className="w-3.5 h-3.5" /> },
+  { type: 'math', label: 'Math', accentClass: 'text-violet-400', renderIcon: () => <Sigma className="w-3.5 h-3.5" /> },
+  { type: 'table', label: 'Table', accentClass: 'text-emerald-400', renderIcon: () => <TableIcon className="w-3.5 h-3.5" /> },
+  { type: 'image', label: 'Image', accentClass: 'text-cyan-400', renderIcon: () => <ImageIcon className="w-3.5 h-3.5" /> },
+  { type: 'callout', label: 'Callout', accentClass: 'text-amber-400', renderIcon: () => <AlertCircle className="w-3.5 h-3.5" /> },
+  { type: 'quote', label: 'Quote', accentClass: 'text-rose-400', renderIcon: () => <Quote className="w-3.5 h-3.5" /> },
+];
+
+interface BlockInserterLineProps {
+  inserterId: string;
+  darkMode: boolean;
+  accentColor: string;
+  onInsert: (type: BlockType) => void;
+  subtleAlways?: boolean;
+}
+
+const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
+  inserterId,
+  darkMode,
+  accentColor,
+  onInsert,
+  subtleAlways = false,
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onOtherOpen = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (detail !== inserterId) {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
+    return () => window.removeEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
+  }, [inserterId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc, true);
+    };
+  }, [isOpen]);
+
+  const handleToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = !isOpen;
+    if (next) {
+      window.dispatchEvent(new CustomEvent(INSERTER_OPEN_EVENT, { detail: inserterId }));
+    }
+    setIsOpen(next);
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      className={`group/inserter relative w-full select-none transition-all duration-200 ${
+        isOpen ? 'z-40 py-1.5' : 'z-10 py-0.5'
+      }`}
+    >
+      {/* Interactive Hover / Tap Divider Row */}
+      <div
+        onClick={handleToggle}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleToggle(e as unknown as React.MouseEvent);
+          }
+        }}
+        aria-label="Insert block here"
+        title="Insert block here"
+        className="relative flex items-center justify-center h-4 md:h-4.5 w-full cursor-pointer outline-none"
+      >
+        {/* Left glowing gradient hairline */}
+        <div
+          className={`flex-1 h-[1.5px] rounded-full origin-right transition-all duration-300 ease-out ${
+            isOpen
+              ? 'opacity-95 scale-x-100'
+              : subtleAlways
+              ? 'opacity-30 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
+              : 'opacity-20 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
+          }`}
+          style={{
+            background: `linear-gradient(90deg, transparent 0%, ${accentColor}55 55%, ${accentColor}cc 100%)`,
+            boxShadow: isOpen ? `0 0 10px ${accentColor}66` : undefined,
+          }}
+        />
+
+        {/* Center Liquid-Glass + Button */}
+        <motion.span
+          animate={{
+            rotate: isOpen ? 45 : 0,
+            scale: isOpen ? 1.08 : 1,
+          }}
+          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+          className={`mx-1.5 w-5 h-5 md:w-5.5 md:h-5.5 rounded-full border flex items-center justify-center shrink-0 backdrop-blur-xl transition-all duration-200 ${
+            isOpen
+              ? 'opacity-100 shadow-lg'
+              : subtleAlways
+              ? 'opacity-55 md:opacity-0 md:scale-75 group-hover/inserter:opacity-100 group-hover/inserter:scale-100 group-focus-within/inserter:opacity-100 group-focus-within/inserter:scale-100'
+              : 'opacity-40 md:opacity-0 md:scale-75 group-hover/inserter:opacity-100 group-hover/inserter:scale-100 group-focus-within/inserter:opacity-100 group-focus-within/inserter:scale-100'
+          }`}
+          style={{
+            backgroundColor: isOpen
+              ? accentColor
+              : darkMode
+              ? 'rgba(15, 23, 42, 0.85)'
+              : 'rgba(255, 255, 255, 0.92)',
+            borderColor: isOpen ? accentColor : `${accentColor}75`,
+            color: isOpen ? '#ffffff' : accentColor,
+            boxShadow: isOpen
+              ? `0 0 16px ${accentColor}80, inset 0 1px 0 rgba(255,255,255,0.35)`
+              : `0 2px 10px ${accentColor}30`,
+          }}
+        >
+          <Plus className="w-3 h-3 stroke-[2.6]" />
+        </motion.span>
+
+        {/* Right glowing gradient hairline */}
+        <div
+          className={`flex-1 h-[1.5px] rounded-full origin-left transition-all duration-300 ease-out ${
+            isOpen
+              ? 'opacity-95 scale-x-100'
+              : subtleAlways
+              ? 'opacity-30 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
+              : 'opacity-20 md:opacity-0 md:scale-x-50 group-hover/inserter:opacity-90 group-hover/inserter:scale-x-100 group-focus-within/inserter:opacity-90 group-focus-within/inserter:scale-x-100'
+          }`}
+          style={{
+            background: `linear-gradient(270deg, transparent 0%, ${accentColor}55 55%, ${accentColor}cc 100%)`,
+            boxShadow: isOpen ? `0 0 10px ${accentColor}66` : undefined,
+          }}
+        />
+      </div>
+
+      {/* Animated Liquid-Glass Inline Block Picker Tray */}
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 30, mass: 0.7 }}
+            onClick={(e) => e.stopPropagation()}
+            className={`mt-1.5 mx-auto max-w-2xl rounded-2xl border p-1.5 sm:p-2 backdrop-blur-2xl shadow-2xl ${
+              darkMode
+                ? 'bg-slate-950/90 border-white/15 shadow-black/70'
+                : 'bg-white/95 border-slate-200/90 shadow-slate-300/60'
+            }`}
+            style={{
+              boxShadow: darkMode
+                ? `0 16px 40px -10px rgba(0,0,0,0.75), 0 0 0 1px ${accentColor}30`
+                : `0 14px 36px -10px rgba(15,23,42,0.18), 0 0 0 1px ${accentColor}25`,
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5">
+              {INLINE_BLOCK_OPTIONS.map((opt, idx) => (
+                <motion.button
+                  key={opt.type}
+                  type="button"
+                  initial={{ opacity: 0, y: 4, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ delay: idx * 0.015, duration: 0.16, ease: 'easeOut' }}
+                  whileHover={{ scale: 1.05, y: -1 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => {
+                    onInsert(opt.type);
+                    setIsOpen(false);
+                  }}
+                  className={`px-2 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    darkMode
+                      ? 'bg-white/[0.04] hover:bg-white/[0.12] border-white/10 hover:border-white/25 text-slate-200 hover:text-white'
+                      : 'bg-slate-50/90 hover:bg-white border-slate-200/90 hover:border-slate-300 text-slate-700 hover:text-slate-950 shadow-2xs'
+                  }`}
+                >
+                  <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
+                    {opt.renderIcon()}
+                  </span>
+                  <span>{opt.label}</span>
+                </motion.button>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+});
+BlockInserterLine.displayName = 'BlockInserterLine';
 
 interface NoteBlockItemProps {
   block: NoteBlock;
@@ -2123,9 +2354,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         overflow: 'hidden',
         transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
       }}
-      className={`group relative flex items-start gap-1.5 py-0.5 px-2 rounded-lg transition-colors ${
-        darkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-100/70'
-      }`}
+      className="relative flex flex-col"
       style={{ position: 'relative' }}
       whileDrag={{
         scale: 1.015,
@@ -2137,6 +2366,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           : { type: 'spring', damping: 36, stiffness: 320, bounce: 0 }
       }
     >
+      <div
+        className={`group relative flex items-start gap-1.5 py-0.5 px-2 rounded-lg transition-colors ${
+          darkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-100/70'
+        }`}
+      >
       {/* Outer Skirt Controls: Drag Handle, Delete, and Companion Controls */}
       <div className="opacity-70 md:opacity-0 md:group-hover:opacity-100 transition flex flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30">
         <div className="flex items-center gap-0.5 h-5">
@@ -3582,6 +3816,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           </div>
         )}
       </div>
+      </div>
+
+      {/* Sleek Animated In-Between + Block Inserter Line */}
+      {onInsertBlockAfter && (
+        <BlockInserterLine
+          inserterId={`after-${block.id}`}
+          darkMode={darkMode}
+          accentColor={effectiveThemeColor}
+          onInsert={(type) => onInsertBlockAfter(block.id, type)}
+        />
+      )}
     </Reorder.Item>
   );
 });
@@ -3786,6 +4031,7 @@ const PageListItem = React.memo<PageListItemProps>(({
 PageListItem.displayName = 'PageListItem';
 
 interface OneNoteWorkspaceProps {
+  workspaceId?: string;
   notebooks: OneNoteNotebook[];
   isOpen: boolean;
   onCloseBack: () => void;
@@ -3796,7 +4042,29 @@ interface OneNoteWorkspaceProps {
   standalone?: boolean;
 }
 
+function resolveInitialOneNoteSelection(
+  workspaceId: string | undefined,
+  notebooks: OneNoteNotebook[]
+): { notebookId: string; sectionId: string; pageId: string } {
+  const saved = getWorkspaceViewMemory(workspaceId).oneNote;
+  const nb =
+    (saved?.selectedNotebookId && notebooks.find((n) => n.id === saved.selectedNotebookId)) ||
+    notebooks[0];
+  const sec =
+    (saved?.selectedSectionId && nb?.sections?.find((s) => s.id === saved.selectedSectionId)) ||
+    nb?.sections?.[0];
+  const page =
+    (saved?.selectedPageId && sec?.pages?.find((p) => p.id === saved.selectedPageId)) ||
+    sec?.pages?.[0];
+  return {
+    notebookId: nb?.id || 'nb-1',
+    sectionId: sec?.id || 'sec-1',
+    pageId: page?.id || 'page-1',
+  };
+}
+
 export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
+  workspaceId,
   notebooks,
   isOpen,
   onCloseBack,
@@ -3806,13 +4074,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   smoothScroll = true,
   standalone = false,
 }) => {
-  const [selectedNotebookId, setSelectedNotebookId] = useState<string>(notebooks[0]?.id || 'nb-1');
-  const [selectedSectionId, setSelectedSectionId] = useState<string>(
-    notebooks[0]?.sections[0]?.id || 'sec-1'
-  );
-  const [selectedPageId, setSelectedPageId] = useState<string>(
-    notebooks[0]?.sections[0]?.pages[0]?.id || 'page-1'
-  );
+  const initialSelection = resolveInitialOneNoteSelection(workspaceId, notebooks);
+  const [selectedNotebookId, setSelectedNotebookId] = useState<string>(initialSelection.notebookId);
+  const [selectedSectionId, setSelectedSectionId] = useState<string>(initialSelection.sectionId);
+  const [selectedPageId, setSelectedPageId] = useState<string>(initialSelection.pageId);
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const contentInnerRef = useRef<HTMLDivElement>(null);
@@ -3823,8 +4088,15 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const notebookDropdownRef = useRef<HTMLDivElement>(null);
   const [isNotebookDropdownOpen, setIsNotebookDropdownOpen] = useState(false);
   const [copiedNotification, setCopiedNotification] = useState(false);
-  const [isPagesSidebarCollapsed, setIsPagesSidebarCollapsed] = useState(false);
+  const [isPagesSidebarCollapsed, setIsPagesSidebarCollapsed] = useState<boolean>(
+    () => Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isPagesSidebarCollapsed)
+  );
   const [mobilePagesOpen, setMobilePagesOpen] = useState(false);
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  const isRestoringScrollRef = useRef(false);
+  const activePageIdRef = useRef<string>(selectedPageId);
+  const activeWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  activeWorkspaceIdRef.current = workspaceId;
 
   // Renaming state for notebooks and sections
   const [editingNotebookId, setEditingNotebookId] = useState<string | null>(null);
@@ -4038,22 +4310,53 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const currentPage =
     currentSection?.pages?.find((p) => p.id === selectedPageId) || currentSection?.pages?.[0] || null;
 
+  activePageIdRef.current = currentPage?.id || selectedPageId;
+
+  // Restore saved notebook/section/page & sidebar state whenever switching to another workspace
+  useEffect(() => {
+    if (prevWorkspaceIdRef.current === workspaceId) return;
+    prevWorkspaceIdRef.current = workspaceId;
+    const restored = resolveInitialOneNoteSelection(workspaceId, notebooks);
+    setSelectedNotebookId(restored.notebookId);
+    setSelectedSectionId(restored.sectionId);
+    setSelectedPageId(restored.pageId);
+    setIsPagesSidebarCollapsed(
+      Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isPagesSidebarCollapsed)
+    );
+  }, [workspaceId, notebooks]);
+
+  // Persist active notebook / section / page / sidebar collapse state per workspace
+  useEffect(() => {
+    if (!workspaceId) return;
+    patchOneNoteViewMemory(workspaceId, {
+      selectedNotebookId: currentNotebook?.id || selectedNotebookId,
+      selectedSectionId: currentSection?.id || selectedSectionId,
+      selectedPageId: currentPage?.id || selectedPageId,
+      isPagesSidebarCollapsed,
+    });
+  }, [
+    workspaceId,
+    currentNotebook?.id,
+    currentSection?.id,
+    currentPage?.id,
+    selectedNotebookId,
+    selectedSectionId,
+    selectedPageId,
+    isPagesSidebarCollapsed,
+  ]);
+
   // Sync selected IDs if current selections don't exist in notebooks
   useEffect(() => {
     if (notebooks.length > 0) {
       const nbExists = notebooks.some((nb) => nb.id === selectedNotebookId);
       if (!nbExists) {
-        const firstNb = notebooks[0];
-        setSelectedNotebookId(firstNb.id);
-        if (firstNb.sections?.[0]) {
-          setSelectedSectionId(firstNb.sections[0].id);
-          if (firstNb.sections[0].pages?.[0]) {
-            setSelectedPageId(firstNb.sections[0].pages[0].id);
-          }
-        }
+        const restored = resolveInitialOneNoteSelection(workspaceId, notebooks);
+        setSelectedNotebookId(restored.notebookId);
+        setSelectedSectionId(restored.sectionId);
+        setSelectedPageId(restored.pageId);
       }
     }
-  }, [notebooks, selectedNotebookId]);
+  }, [notebooks, selectedNotebookId, workspaceId]);
 
   // High-performance structural sharing updater for the currently active page (avoids deep JSON cloning)
   const updateCurrentPage = React.useCallback(
@@ -4646,6 +4949,77 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onCloseBack, isNotebookDropdownOpen, standalone]);
 
+  // Helper to apply saved scroll positions cleanly to both Lenis and native containers
+  const restoreOneNoteScrollPositions = useCallback(() => {
+    const wsId = activeWorkspaceIdRef.current;
+    const pageId = activePageIdRef.current;
+    if (!wsId) return;
+    const saved = getWorkspaceViewMemory(wsId).oneNote;
+    const targetContentTop = (pageId && saved?.pageScrollById?.[pageId]) || 0;
+    const targetPagesTop = saved?.pagesSidebarScrollTop || 0;
+
+    isRestoringScrollRef.current = true;
+    const applyOnce = () => {
+      if (contentLenisRef.current) {
+        contentLenisRef.current.resize();
+        const clamped = Math.min(targetContentTop, Math.max(0, contentLenisRef.current.limit));
+        contentLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
+        if (contentScrollRef.current) contentScrollRef.current.scrollTop = clamped;
+      } else if (contentScrollRef.current) {
+        const max = Math.max(0, contentScrollRef.current.scrollHeight - contentScrollRef.current.clientHeight);
+        contentScrollRef.current.scrollTop = Math.min(targetContentTop, max);
+      }
+
+      if (pagesLenisRef.current) {
+        pagesLenisRef.current.resize();
+        const clamped = Math.min(targetPagesTop, Math.max(0, pagesLenisRef.current.limit));
+        pagesLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
+        if (pagesScrollRef.current) pagesScrollRef.current.scrollTop = clamped;
+      } else if (pagesScrollRef.current) {
+        const max = Math.max(0, pagesScrollRef.current.scrollHeight - pagesScrollRef.current.clientHeight);
+        pagesScrollRef.current.scrollTop = Math.min(targetPagesTop, max);
+      }
+    };
+
+    applyOnce();
+    const raf1 = requestAnimationFrame(() => {
+      applyOnce();
+      requestAnimationFrame(() => {
+        applyOnce();
+        isRestoringScrollRef.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      isRestoringScrollRef.current = false;
+    };
+  }, []);
+
+  // Passively remember user scroll position on both the page canvas and pages sidebar
+  useEffect(() => {
+    if (!isOpen || !workspaceId) return;
+    const contentEl = contentScrollRef.current;
+    const pagesEl = pagesScrollRef.current;
+
+    const onContentScroll = () => {
+      if (isRestoringScrollRef.current || !contentEl) return;
+      const top = contentLenisRef.current ? contentLenisRef.current.scroll : contentEl.scrollTop;
+      setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, top);
+    };
+    const onPagesScroll = () => {
+      if (isRestoringScrollRef.current || !pagesEl) return;
+      const top = pagesLenisRef.current ? pagesLenisRef.current.scroll : pagesEl.scrollTop;
+      patchOneNoteViewMemory(activeWorkspaceIdRef.current, { pagesSidebarScrollTop: Math.max(0, Math.round(top)) });
+    };
+
+    contentEl?.addEventListener('scroll', onContentScroll, { passive: true });
+    pagesEl?.addEventListener('scroll', onPagesScroll, { passive: true });
+    return () => {
+      contentEl?.removeEventListener('scroll', onContentScroll);
+      pagesEl?.removeEventListener('scroll', onPagesScroll);
+    };
+  }, [isOpen, workspaceId]);
+
   // Smooth Momentum Scrolling for OneNote Workspace via Lenis
   useEffect(() => {
     if (!isOpen || !smoothScroll) return;
@@ -4672,6 +5046,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           );
         },
       });
+      lenis.on('scroll', (e: { scroll: number }) => {
+        if (!isRestoringScrollRef.current) {
+          setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, e.scroll);
+        }
+      });
       contentLenisRef.current = lenis;
       lenis.resize();
     }
@@ -4691,27 +5070,33 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         overscroll: true,
         respectReducedMotion: false,
       });
+      pLenis.on('scroll', (e: { scroll: number }) => {
+        if (!isRestoringScrollRef.current) {
+          patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
+            pagesSidebarScrollTop: Math.max(0, Math.round(e.scroll)),
+          });
+        }
+      });
       pagesLenisRef.current = pLenis;
       pLenis.resize();
     }
 
+    const cancelRestore = restoreOneNoteScrollPositions();
+
     return () => {
+      cancelRestore?.();
       contentLenisRef.current?.destroy();
       contentLenisRef.current = null;
       pagesLenisRef.current?.destroy();
       pagesLenisRef.current = null;
     };
-  }, [isOpen, smoothScroll]);
+  }, [isOpen, smoothScroll, restoreOneNoteScrollPositions]);
 
-  // Reset scroll position to top and re-sync Lenis when page changes
+  // Restore each page's remembered scroll position when opening or switching pages/sections/workspaces
   useEffect(() => {
-    if (contentLenisRef.current) {
-      contentLenisRef.current.scrollTo(0, { immediate: true });
-      contentLenisRef.current.resize();
-    } else if (contentScrollRef.current) {
-      contentScrollRef.current.scrollTop = 0;
-    }
-  }, [selectedPageId, selectedSectionId]);
+    if (!isOpen) return;
+    return restoreOneNoteScrollPositions();
+  }, [isOpen, workspaceId, selectedPageId, selectedSectionId, restoreOneNoteScrollPositions]);
 
   // Keep Lenis scroll limits synchronized with dynamic block content growth
   useEffect(() => {
@@ -5691,12 +6076,21 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         <span>{currentPage.blocks.length} blocks</span>
                       </div>
 
+                  {/* Top In-Between + Block Inserter Line (inserts directly below Page Title) */}
+                  <BlockInserterLine
+                    inserterId={`top-${currentPage.id}`}
+                    darkMode={darkMode}
+                    accentColor={currentSection?.color || activePalette.primary}
+                    onInsert={(type) => handleAddBlock(type, 'PAGE_TITLE')}
+                    subtleAlways={currentPage.blocks.length === 0}
+                  />
+
                   {/* Blocks List — Smooth drag-and-drop reordering with zero entrance bounce */}
                   <Reorder.Group
                     axis="y"
                     values={currentPage.blocks}
                     onReorder={handleReorderBlocks}
-                    className="space-y-1.5"
+                    className="space-y-0.5"
                     initial={false}
                   >
                     <AnimatePresence initial={false}>

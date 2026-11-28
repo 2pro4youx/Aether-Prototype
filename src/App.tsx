@@ -114,6 +114,12 @@ import {
   setGeminiPersonalization,
 } from './utils/personalization';
 import {
+  getWorkspaceViewMemory,
+  patchWorkspaceViewMemory,
+  removeWorkspaceViewMemory,
+  clearAllWorkspaceViewMemory,
+} from './utils/workspaceViewMemory';
+import {
   MANUAL_DELETED_SOURCE_EXCERPT,
   pruneExpiredWorkspaceSources,
   RemovedExpiredSourceInfo,
@@ -800,6 +806,7 @@ export default function App() {
         LAST_SYNCED_UID_KEY,
         PERSONALIZATION_STORAGE_KEY,
       ].forEach((k) => localStorage.removeItem(k));
+      clearAllWorkspaceViewMemory();
 
       setActiveGeminiApiKey('');
       setSyncedGeminiKey('');
@@ -2394,6 +2401,8 @@ export default function App() {
   activeWorkspaceIdRef.current = activeWorkspaceId;
   const isGeminiOpenRef = useRef(isGeminiWorkspaceOpen);
   isGeminiOpenRef.current = isGeminiWorkspaceOpen;
+  const isOneNoteOpenRef = useRef(isOneNoteOpen);
+  isOneNoteOpenRef.current = isOneNoteOpen;
 
   // Refs holding latest state slices for initial seeding upon first-ever Google sign-in
   const latestSlicesRef = useRef({
@@ -4773,6 +4782,7 @@ export default function App() {
   // Permanently delete workspace from Library
   const handleDeleteWorkspacePermanently = useCallback((workspaceId: string) => {
     markWorkspaceDeleted(workspaceId);
+    removeWorkspaceViewMemory(workspaceId);
     setWorkspaces((prev) => {
       const next = prev.filter((w) => w.id !== workspaceId);
       if (activeWorkspaceId === workspaceId) {
@@ -4812,10 +4822,21 @@ export default function App() {
     logAudit('Folder Deleted', `Deleted folder ${folderName}`, 'system');
   }, []);
 
-  // Workspace management & switching
+  // Workspace management & switching (preserves each workspace's active surface, page, and scroll state)
   const handleSelectWorkspace = useCallback((workspaceId: string) => {
+    const outgoingId = activeWorkspaceIdRef.current;
+    if (outgoingId && outgoingId !== workspaceId) {
+      const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
+        ? 'onenote'
+        : isGeminiOpenRef.current
+        ? 'gemini'
+        : 'notebooklm';
+      patchWorkspaceViewMemory(outgoingId, { activeSurface: outgoingSurface });
+    }
+
     // Only mutate workspace document in Firestore when reopening a closed workspace;
     // switching between already-open workspaces is session-local navigation and must not overwrite cloud state across sessions.
+    const targetWs = workspacesRef.current.find((w) => w.id === workspaceId);
     setWorkspaces((prev) => {
       const target = prev.find((w) => w.id === workspaceId);
       if (!target || !target.isClosed) return prev;
@@ -4826,10 +4847,18 @@ export default function App() {
       );
     });
     setActiveWorkspaceId(workspaceId);
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(false);
     setActiveTab('notebooklm');
     setIsWorkspaceSelectorOpen(false);
+
+    // Restore the remembered surface (NotebookLM / OneNote / Gemini) for the target workspace
+    if (targetWs?.mode === 'onenote-only') {
+      setIsOneNoteOpen(false);
+      setIsGeminiWorkspaceOpen(false);
+    } else {
+      const savedSurface = getWorkspaceViewMemory(workspaceId).activeSurface;
+      setIsOneNoteOpen(savedSurface === 'onenote');
+      setIsGeminiWorkspaceOpen(savedSurface === 'gemini');
+    }
   }, []);
 
   const handleOpenFolderInLibrary = useCallback((folderName: string) => {
@@ -5253,6 +5282,7 @@ export default function App() {
     const preservedGoogleKeys = localStorage.getItem('aether_google_api_keys_v1');
     const preservedUid = localStorage.getItem(LAST_SYNCED_UID_KEY);
     localStorage.clear();
+    clearAllWorkspaceViewMemory();
     if (preservedAuth) localStorage.setItem('aether_auth_user', preservedAuth);
     if (preservedKey) localStorage.setItem('aether_gemini_api_key', preservedKey);
     if (preservedGoogleKeys) localStorage.setItem('aether_google_api_keys_v1', preservedGoogleKeys);
@@ -5322,10 +5352,22 @@ export default function App() {
   );
   const handleOpenCreateModal = useCallback(() => setIsCreateModalOpen(true), []);
   const handleOpenNotebookLMTab = useCallback(() => setActiveTab('notebooklm'), []);
-  const handleOpenOneNoteModal = useCallback(() => setIsOneNoteOpen(true), []);
-  const handleCloseOneNoteModal = useCallback(() => setIsOneNoteOpen(false), []);
-  const handleOpenGeminiModal = useCallback(() => setIsGeminiWorkspaceOpen(true), []);
-  const handleCloseGeminiModal = useCallback(() => setIsGeminiWorkspaceOpen(false), []);
+  const handleOpenOneNoteModal = useCallback(() => {
+    setIsOneNoteOpen(true);
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
+  }, []);
+  const handleCloseOneNoteModal = useCallback(() => {
+    setIsOneNoteOpen(false);
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
+  }, []);
+  const handleOpenGeminiModal = useCallback(() => {
+    setIsGeminiWorkspaceOpen(true);
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
+  }, []);
+  const handleCloseGeminiModal = useCallback(() => {
+    setIsGeminiWorkspaceOpen(false);
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
+  }, []);
   const handleBackToLibraryFromOneNote = useCallback(() => setActiveTab('library'), []);
   const handleBackFromNotebookLM = useCallback(() => {
     const prev = previousTabBeforeWorkspaceRef.current;
@@ -5569,6 +5611,7 @@ export default function App() {
                 (activeWorkspace?.mode === 'onenote-only' ? (
                   <OneNoteWorkspace
                     key={activeWorkspace.id}
+                    workspaceId={activeWorkspace.id}
                     standalone={true}
                     isOpen={true}
                     notebooks={oneNoteNotebooks}
@@ -5705,6 +5748,7 @@ export default function App() {
       {/* FULLSCREEN ONENOTE WORKSPACE (LAZY-MOUNTED WITH PRESERVED 360ms HYPRLAND SLIDE ANIMATION) */}
       {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
         <OneNoteWorkspace
+          workspaceId={activeWorkspace?.id}
           notebooks={oneNoteNotebooks}
           isOpen={oneNotePresence.isVisible}
           onCloseBack={handleCloseOneNoteModal}
@@ -5718,6 +5762,7 @@ export default function App() {
       {/* FULLSCREEN GEMINI WORKSPACE (LAZY-MOUNTED WITH PRESERVED 360ms HYPRLAND SLIDE ANIMATION) */}
       {geminiPresence.shouldRender && (
         <GeminiWorkspace
+          workspaceId={activeWorkspace?.id}
           isOpen={geminiPresence.isVisible}
           onCloseBack={handleCloseGeminiModal}
           activePalette={activePalette}

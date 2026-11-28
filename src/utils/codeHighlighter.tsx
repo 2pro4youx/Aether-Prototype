@@ -1,6 +1,8 @@
-import React, { useRef, useState, useMemo } from 'react';
-import { Copy, Check, Code2 } from 'lucide-react';
+import React, { useRef, useState, useMemo, useEffect, useCallback } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Copy, Check, Code2, Play, Square, Terminal, Sparkles, X, Loader2 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, getLanguageTheme } from './languageThemes';
+import { detectCodeLanguage, runCodeSnippet, CodeRunResult } from './codeRunner';
 
 // ============================================================================
 // Official VS Code Theme Palettes (Dark+ and Light+)
@@ -828,7 +830,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   isCompanion = false,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [autoDetectEnabled, setAutoDetectEnabled] = useState(true);
+  const [wasAutoDetected, setWasAutoDetected] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const [runStatusText, setRunStatusText] = useState('');
+  const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
+  const [showStdin, setShowStdin] = useState(false);
+  const [stdinText, setStdinText] = useState('');
+  const [copiedOutput, setCopiedOutput] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const safeValue = value ?? '';
   const langTheme = getLanguageTheme(language);
@@ -839,6 +851,92 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     [lineCount]
   );
 
+  // Automatic language identification (debounced while typing/pasting; respects manual dropdown override)
+  useEffect(() => {
+    if (!onLanguageChange) return;
+    if (!safeValue.trim()) {
+      setAutoDetectEnabled(true);
+      setWasAutoDetected(false);
+      return;
+    }
+    if (!autoDetectEnabled) return;
+
+    const timer = window.setTimeout(() => {
+      const detected = detectCodeLanguage(safeValue);
+      if (detected && detected.language !== langTheme.id) {
+        onLanguageChange(detected.language);
+        setWasAutoDetected(true);
+      } else if (detected && detected.language === langTheme.id) {
+        setWasAutoDetected(true);
+      }
+    }, 260);
+
+    return () => window.clearTimeout(timer);
+  }, [safeValue, autoDetectEnabled, langTheme.id, onLanguageChange]);
+
+  // Clean up any active run if unmounted
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleManualLanguageChange = (nextVal: string) => {
+    if (!onLanguageChange) return;
+    if (nextVal === '__auto__') {
+      setAutoDetectEnabled(true);
+      const detected = detectCodeLanguage(safeValue);
+      if (detected) {
+        onLanguageChange(detected.language);
+        setWasAutoDetected(true);
+      }
+      return;
+    }
+    setAutoDetectEnabled(false);
+    setWasAutoDetected(false);
+    onLanguageChange(nextVal);
+  };
+
+  const handleRunCode = useCallback(async () => {
+    if (isRunning) {
+      abortControllerRef.current?.abort();
+      return;
+    }
+
+    // Run a final instant detection pass before executing if auto-detect is enabled
+    let effectiveLang = langTheme.id;
+    if (autoDetectEnabled && safeValue.trim()) {
+      const detected = detectCodeLanguage(safeValue);
+      if (detected) {
+        effectiveLang = detected.language;
+        if (onLanguageChange && detected.language !== langTheme.id) {
+          onLanguageChange(detected.language);
+        }
+        setWasAutoDetected(true);
+      }
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setIsRunning(true);
+    setRunStatusText(`Running ${getLanguageTheme(effectiveLang).name}...`);
+
+    try {
+      const result = await runCodeSnippet(safeValue, effectiveLang, {
+        stdin: stdinText,
+        signal: controller.signal,
+        onStatus: (msg) => setRunStatusText(msg),
+      });
+      setRunResult(result);
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setIsRunning(false);
+      setRunStatusText('');
+    }
+  }, [isRunning, langTheme.id, autoDetectEnabled, safeValue, onLanguageChange, stdinText]);
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(safeValue);
@@ -846,6 +944,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // Fallback
+    }
+  };
+
+  const handleCopyOutput = async () => {
+    if (!runResult) return;
+    const text = [runResult.stdout, runResult.returnValue ? `=> ${runResult.returnValue}` : '', runResult.stderr]
+      .filter(Boolean)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedOutput(true);
+      setTimeout(() => setCopiedOutput(false), 1800);
+    } catch {
+      // ignore
     }
   };
 
@@ -879,7 +991,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             }`
       }`}
     >
-      {/* Code Block Header (OneNote Palette with Language Indicator) */}
+      {/* Code Block Header (OneNote Palette with Auto Language Indicator & Run Button) */}
       <div
         className={`px-3 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs font-mono select-none transition-colors shrink-0 ${
           darkMode
@@ -890,23 +1002,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           {/* Language Dot Indicator */}
           <span
-            className="w-2.5 h-2.5 rounded-full shrink-0 transition-all"
+            className="w-2.5 h-2.5 rounded-full shrink-0 transition-all duration-300"
             style={{
               backgroundColor: langTheme.dotColor,
               boxShadow: `0 0 6px ${langTheme.dotColor}`,
             }}
             title={`${langTheme.name} syntax`}
           />
-          <Code2 className="w-3.5 h-3.5 shrink-0" style={{ color: langTheme.dotColor }} />
+          <Code2 className="w-3.5 h-3.5 shrink-0 transition-colors" style={{ color: langTheme.dotColor }} />
 
           {/* Language Selector */}
           {onLanguageChange ? (
             <select
               value={langTheme.id}
-              onChange={(e) => onLanguageChange(e.target.value)}
+              onChange={(e) => handleManualLanguageChange(e.target.value)}
               style={{ color: langTheme.dotColor }}
               className="bg-transparent uppercase font-bold text-xs focus:outline-none cursor-pointer tracking-wider font-mono hover:opacity-80 transition-opacity"
+              title={autoDetectEnabled ? 'Auto-detecting language (pick one to lock manually)' : 'Manual language selection'}
             >
+              <option
+                value="__auto__"
+                className={darkMode ? 'bg-slate-900 text-cyan-300' : 'bg-white text-blue-600'}
+              >
+                ✦ AUTO-DETECT
+              </option>
               {SUPPORTED_LANGUAGES.map((l) => (
                 <option
                   key={l.id}
@@ -926,6 +1045,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </span>
           )}
 
+          {/* Auto-detected subtle badge */}
+          {autoDetectEnabled && wasAutoDetected && (
+            <span
+              className={`hidden sm:inline-flex items-center gap-0.5 text-[9px] font-sans font-semibold px-1.5 py-0.5 rounded-full border ${
+                darkMode
+                  ? 'bg-cyan-500/10 text-cyan-300 border-cyan-400/25'
+                  : 'bg-sky-50 text-sky-700 border-sky-200'
+              }`}
+              title="Language automatically identified from your code"
+            >
+              <Sparkles className="w-2.5 h-2.5" />
+              <span>Auto</span>
+            </span>
+          )}
+
           {/* Line Count Badge */}
           <span
             className={`text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap ${
@@ -936,12 +1070,57 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           </span>
         </div>
 
-        {/* Right Header Actions: Copy Button + Custom Actions (e.g. + Side Image / Swap) */}
+        {/* Right Header Actions: Run Button + Stdin Toggle + Copy Button + Custom Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Interactive Run / Stop Button */}
+          <button
+            type="button"
+            onClick={handleRunCode}
+            className={`px-2.5 py-0.5 rounded-md text-[10px] font-sans font-bold transition-all flex items-center gap-1 active:scale-95 cursor-pointer border ${
+              isRunning
+                ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border-rose-500/40 shadow-sm shadow-rose-500/20'
+                : darkMode
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 border-emerald-500/35 shadow-sm shadow-emerald-500/10'
+                : 'bg-emerald-500 hover:bg-emerald-600 text-white border-emerald-600/40 shadow-sm'
+            }`}
+            title={isRunning ? 'Stop execution' : `Run ${langTheme.name} code (Ctrl+Enter)`}
+          >
+            {isRunning ? (
+              <>
+                <Square className="w-2.5 h-2.5 fill-current" />
+                <span>Stop</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-2.5 h-2.5 fill-current" />
+                <span>Run</span>
+              </>
+            )}
+          </button>
+
+          {/* Optional Stdin Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowStdin((s) => !s)}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
+              showStdin || stdinText
+                ? darkMode
+                  ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/30'
+                  : 'bg-sky-100 text-sky-700 ring-1 ring-sky-300'
+                : darkMode
+                ? 'bg-white/5 hover:bg-white/15 text-slate-400 hover:text-slate-200'
+                : 'bg-black/5 hover:bg-black/10 text-slate-500 hover:text-slate-800'
+            }`}
+            title="Provide standard input (stdin) for input() / scanf / cin"
+          >
+            <Terminal className="w-3 h-3" />
+            <span className="hidden sm:inline">Input</span>
+          </button>
+
           <button
             type="button"
             onClick={handleCopy}
-            className={`px-2 py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 ${
+            className={`px-2 py-0.5 rounded text-[10px] font-sans transition-all flex items-center gap-1 active:scale-95 cursor-pointer ${
               copied
                 ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-500/30'
                 : darkMode
@@ -966,6 +1145,42 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           {headerActions}
         </div>
       </div>
+
+      {/* Collapsible Stdin Bar */}
+      <AnimatePresence initial={false}>
+        {showStdin && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            className={`overflow-hidden border-b ${
+              darkMode ? 'bg-[#10131e] border-white/5' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="px-3 py-2 flex items-start gap-2">
+              <span
+                className={`text-[10px] font-mono uppercase tracking-wider pt-1 shrink-0 ${
+                  darkMode ? 'text-cyan-400/80' : 'text-sky-700'
+                }`}
+              >
+                stdin:
+              </span>
+              <textarea
+                value={stdinText}
+                onChange={(e) => setStdinText(e.target.value)}
+                rows={2}
+                placeholder="Optional program input lines (one per prompt/input call)..."
+                className={`flex-1 bg-transparent font-mono text-xs focus:outline-none resize-none ${
+                  darkMode
+                    ? 'text-slate-200 placeholder:text-slate-500'
+                    : 'text-slate-800 placeholder:text-slate-400'
+                }`}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Unified Scroll Container: Sticky Line Number Gutter + Pixel-Locked CSS Grid Overlay */}
       <div
@@ -1023,8 +1238,16 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             rows={lineCount}
             wrap="off"
             onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => handleCodeIndentKeyDown(e, safeValue, onChange, language)}
-            placeholder={placeholder || `# Enter ${langTheme.name} implementation...`}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                void handleRunCode();
+                return;
+              }
+              handleCodeIndentKeyDown(e, safeValue, onChange, language);
+            }}
+            placeholder={placeholder || `# Enter ${langTheme.name} implementation... (Ctrl+Enter to run)`}
             spellCheck={false}
             autoCapitalize="off"
             autoComplete="off"
@@ -1038,6 +1261,111 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           />
         </div>
       </div>
+
+      {/* Animated Output Terminal Console */}
+      <AnimatePresence initial={false}>
+        {(isRunning || runResult) && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className={`overflow-hidden border-t shrink-0 ${
+              darkMode
+                ? 'bg-[#0b0e17] border-white/10 text-slate-200'
+                : 'bg-slate-900 border-slate-300 text-slate-100'
+            }`}
+          >
+            {/* Output Console Header */}
+            <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] text-[10px] font-mono select-none">
+              <div className="flex items-center gap-2 min-w-0">
+                {isRunning ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin text-emerald-400 shrink-0" />
+                    <span className="text-emerald-300 truncate">{runStatusText || 'Running...'}</span>
+                  </>
+                ) : runResult ? (
+                  <>
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        runResult.status === 'success'
+                          ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
+                          : 'bg-rose-400 shadow-[0_0_6px_rgba(251,113,133,0.8)]'
+                      }`}
+                    />
+                    <span className="font-bold uppercase tracking-wider text-slate-300 truncate">
+                      Output · {runResult.runtimeLabel}
+                    </span>
+                    <span className="text-slate-500 shrink-0">{runResult.durationMs}ms</span>
+                  </>
+                ) : null}
+              </div>
+
+              {!isRunning && runResult && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {!runResult.htmlPreview && (
+                    <button
+                      type="button"
+                      onClick={handleCopyOutput}
+                      className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white transition cursor-pointer flex items-center gap-1"
+                      title="Copy output"
+                    >
+                      {copiedOutput ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
+                      <span>{copiedOutput ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRunResult(null)}
+                    className="p-0.5 rounded hover:bg-white/15 text-slate-400 hover:text-white transition cursor-pointer"
+                    title="Close output console"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Output Body */}
+            {!isRunning && runResult && (
+              <div className="max-h-64 overflow-auto">
+                {runResult.htmlPreview ? (
+                  <iframe
+                    title="Live Code Preview"
+                    sandbox="allow-scripts"
+                    srcDoc={runResult.htmlPreview}
+                    className="w-full h-52 bg-white border-0 block"
+                  />
+                ) : (
+                  <div className="p-3 font-mono text-xs leading-relaxed space-y-1.5 select-text">
+                    {runResult.stdout && (
+                      <pre className="m-0 whitespace-pre-wrap break-words text-emerald-200/95">
+                        {runResult.stdout}
+                      </pre>
+                    )}
+                    {runResult.returnValue && (
+                      <div className="text-cyan-300/90 whitespace-pre-wrap break-words">
+                        <span className="opacity-50 select-none">=&gt; </span>
+                        {runResult.returnValue}
+                      </div>
+                    )}
+                    {runResult.stderr && (
+                      <pre className="m-0 whitespace-pre-wrap break-words text-rose-300">
+                        {runResult.stderr}
+                      </pre>
+                    )}
+                    {!runResult.stdout && !runResult.returnValue && !runResult.stderr && (
+                      <div className="text-slate-500 italic">
+                        Program finished with no output.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

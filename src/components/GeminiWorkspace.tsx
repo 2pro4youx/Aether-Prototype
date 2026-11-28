@@ -40,8 +40,14 @@ import { extractFirstName } from '../utils/personalization';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 import { dataUrlToBlobUrl, buildImageIframeDoc } from '../utils/iframePreview';
+import {
+  getWorkspaceViewMemory,
+  patchGeminiViewMemory,
+  setGeminiConvScroll,
+} from '../utils/workspaceViewMemory';
 
 interface GeminiWorkspaceProps {
+  workspaceId?: string;
   isOpen: boolean;
   onCloseBack: () => void;
   activePalette: ColorPalette;
@@ -88,6 +94,7 @@ const SUGGESTED_PROMPTS = [
 ];
 
 export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
+  workspaceId,
   isOpen,
   onCloseBack,
   activePalette,
@@ -99,11 +106,18 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   smoothScroll = true,
   userName,
 }) => {
+  const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
+    if (
+      initialGeminiMem?.selectedConvId &&
+      conversations.some((c) => c.id === initialGeminiMem.selectedConvId)
+    ) {
+      return initialGeminiMem.selectedConvId;
+    }
     return conversations[0]?.id || '';
   });
-  const [searchQuery, setSearchQuery] = useState('');
-  const [inputMessage, setInputMessage] = useState('');
+  const [searchQuery, setSearchQuery] = useState<string>(() => initialGeminiMem?.searchQuery || '');
+  const [inputMessage, setInputMessage] = useState<string>(() => initialGeminiMem?.inputDraft || '');
   const [selectedModel, setSelectedModel] = useState(propSelectedModel || 'gemini-3.5-flash-lite');
 
   useEffect(() => {
@@ -111,15 +125,26 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       setSelectedModel(propSelectedModel);
     }
   }, [propSelectedModel]);
-  const [enableThinking, setEnableThinking] = useState(false);
-  const [enableWebSearch, setEnableWebSearch] = useState(false);
+  const [enableThinking, setEnableThinking] = useState<boolean>(
+    () => Boolean(initialGeminiMem?.enableThinking)
+  );
+  const [enableWebSearch, setEnableWebSearch] = useState<boolean>(
+    () => Boolean(initialGeminiMem?.enableWebSearch)
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() =>
+    typeof initialGeminiMem?.isSidebarCollapsed === 'boolean'
+      ? initialGeminiMem.isSidebarCollapsed
+      : true
+  );
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  const isRestoringScrollRef = useRef(false);
 
   // Attached files state (images, pdfs, txt, md, csv, code)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -146,7 +171,13 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const wasLoadingRef = useRef(false);
 
   // Smooth Lenis / RAF Momentum Scrolling for Chat Stage
-  const { wrapperRef: chatScrollContainerRef, scrollToBottom, scrollToElementTop } = useChatSmoothScroll<HTMLDivElement>({
+  const {
+    wrapperRef: chatScrollContainerRef,
+    lenisRef: chatLenisRef,
+    scrollToBottom,
+    scrollToElementTop,
+    scrollToPosition,
+  } = useChatSmoothScroll<HTMLDivElement>({
     enabled: smoothScroll && isOpen,
     deps: [selectedConvId, isLoading],
   });
@@ -379,6 +410,118 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const currentConversation = useMemo(() => {
     return conversations.find((c) => c.id === selectedConvId) || conversations[0] || null;
   }, [conversations, selectedConvId]);
+
+  const activeConvIdRef = useRef<string>(currentConversation?.id || selectedConvId);
+  activeConvIdRef.current = currentConversation?.id || selectedConvId;
+
+  // Restore saved Gemini view state when switching workspaces
+  useEffect(() => {
+    if (prevWorkspaceIdRef.current === workspaceId) return;
+    prevWorkspaceIdRef.current = workspaceId;
+    const saved = getWorkspaceViewMemory(workspaceId).gemini;
+    const nextConvId =
+      saved?.selectedConvId && conversations.some((c) => c.id === saved.selectedConvId)
+        ? saved.selectedConvId
+        : conversations[0]?.id || '';
+    setSelectedConvId(nextConvId);
+    setSearchQuery(saved?.searchQuery || '');
+    setInputMessage(saved?.inputDraft || '');
+    setEnableThinking(Boolean(saved?.enableThinking));
+    setEnableWebSearch(Boolean(saved?.enableWebSearch));
+    setIsSidebarCollapsed(
+      typeof saved?.isSidebarCollapsed === 'boolean' ? saved.isSidebarCollapsed : true
+    );
+  }, [workspaceId, conversations]);
+
+  // Persist active conversation, sidebar state, toggles, and prompt draft per workspace
+  useEffect(() => {
+    if (!workspaceId) return;
+    patchGeminiViewMemory(workspaceId, {
+      selectedConvId: currentConversation?.id || selectedConvId,
+      isSidebarCollapsed,
+      inputDraft: inputMessage,
+      searchQuery,
+      enableThinking,
+      enableWebSearch,
+    });
+  }, [
+    workspaceId,
+    currentConversation?.id,
+    selectedConvId,
+    isSidebarCollapsed,
+    inputMessage,
+    searchQuery,
+    enableThinking,
+    enableWebSearch,
+  ]);
+
+  // Restore saved chat & sidebar scroll positions on open / workspace switch / conversation switch
+  useEffect(() => {
+    if (!isOpen || !workspaceId) return;
+    const saved = getWorkspaceViewMemory(workspaceId).gemini;
+    const convId = currentConversation?.id || selectedConvId;
+    const targetChatTop = (convId && saved?.convScrollById?.[convId]) || 0;
+    const targetSidebarTop = saved?.sidebarScrollTop || 0;
+
+    isRestoringScrollRef.current = true;
+    const apply = () => {
+      if (targetChatTop > 0) {
+        scrollToPosition(targetChatTop, true);
+      } else if (chatScrollContainerRef.current) {
+        scrollToPosition(0, true);
+      }
+      if (sidebarScrollRef.current && targetSidebarTop > 0) {
+        sidebarScrollRef.current.scrollTop = targetSidebarTop;
+      }
+    };
+    apply();
+    const raf1 = requestAnimationFrame(() => {
+      apply();
+      requestAnimationFrame(() => {
+        apply();
+        isRestoringScrollRef.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      isRestoringScrollRef.current = false;
+    };
+  }, [isOpen, workspaceId, currentConversation?.id, selectedConvId, scrollToPosition, smoothScroll, chatScrollContainerRef]);
+
+  // Passively record chat & sidebar scroll positions per workspace/conversation
+  useEffect(() => {
+    if (!isOpen || !workspaceId) return;
+    const chatEl = chatScrollContainerRef.current;
+    const sideEl = sidebarScrollRef.current;
+
+    const onChatScroll = () => {
+      if (isRestoringScrollRef.current || !chatEl) return;
+      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      setGeminiConvScroll(workspaceId, activeConvIdRef.current, top);
+    };
+    const onSideScroll = () => {
+      if (isRestoringScrollRef.current || !sideEl) return;
+      patchGeminiViewMemory(workspaceId, { sidebarScrollTop: Math.max(0, Math.round(sideEl.scrollTop)) });
+    };
+
+    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    sideEl?.addEventListener('scroll', onSideScroll, { passive: true });
+
+    const lenis = chatLenisRef.current;
+    const unsubLenis = lenis
+      ? lenis.on('scroll', (e: { scroll: number }) => {
+          if (!isRestoringScrollRef.current) {
+            setGeminiConvScroll(workspaceId, activeConvIdRef.current, e.scroll);
+          }
+        })
+      : undefined;
+
+    return () => {
+      chatEl?.removeEventListener('scroll', onChatScroll);
+      sideEl?.removeEventListener('scroll', onSideScroll);
+      if (typeof unsubLenis === 'function') unsubLenis();
+    };
+  }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, smoothScroll, isSidebarCollapsed]);
 
   // Conversation transition sweep counter
   const [convChangeCount, setConvChangeCount] = useState(0);
@@ -813,7 +956,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 />
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar pr-0.5">
+              <div ref={sidebarScrollRef} className="flex-1 overflow-y-auto space-y-2 custom-scrollbar pr-0.5">
                 {filteredConversations.map((conv) => {
                   const isSelected = selectedConvId === conv.id;
                   return (

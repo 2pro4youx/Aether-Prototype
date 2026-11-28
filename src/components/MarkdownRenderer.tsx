@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import { getLanguageTheme } from '../utils/languageThemes';
 import { renderHighlightedCodeToHtml } from '../utils/codeHighlighter';
+import { detectCodeLanguage, runCodeSnippet, CodeRunResult } from '../utils/codeRunner';
 import { renderKatex, normalizeMathExpression } from '../utils/mathRenderer';
 import { cleanGeminiReply } from '../utils/geminiClient';
 
@@ -178,8 +179,8 @@ function sanitizeRenderedHtml(html: string): string {
         continue;
       }
 
-      // Only allow our internal copy-code button; strip arbitrary buttons
-      if (tag === 'button' && !el.hasAttribute('data-copy-code')) {
+      // Only allow our internal copy-code / run-code buttons; strip arbitrary buttons
+      if (tag === 'button' && !el.hasAttribute('data-copy-code') && !el.hasAttribute('data-run-code')) {
         el.remove();
         continue;
       }
@@ -249,6 +250,8 @@ function sanitizeRenderedHtml(html: string): string {
           name === 'start' ||
           name === 'open' ||
           name === 'data-copy-code' ||
+          name === 'data-run-code' ||
+          name === 'data-run-lang' ||
           name === 'data-md-img' ||
           name === 'aria-label' ||
           name === 'aria-hidden';
@@ -275,6 +278,19 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   isUser = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
+  const [runState, setRunState] = useState<{
+    running: boolean;
+    lang: string;
+    statusText: string;
+    result: CodeRunResult | null;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      runAbortRef.current?.abort();
+    };
+  }, []);
 
   const rawHtml = useMemo(() => {
     try {
@@ -355,21 +371,27 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         }</div>`;
       };
 
-      // Custom code block renderer with clean top bar, OneNote palette, and VS Code syntax highlighting
+      // Custom code block renderer with auto language identification, Run + Copy buttons, and VS Code syntax highlighting
       renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
         const escapedCode = escapeHtml(encodeURIComponent(text));
-        const langTheme = getLanguageTheme(lang);
-        const languageLabel = escapeHtml((lang ? langTheme.name : 'CODE').toUpperCase());
-        const highlightedHtml = renderHighlightedCodeToHtml(text, lang || 'python', darkMode);
+        const detected = !lang || !lang.trim() ? detectCodeLanguage(text) : null;
+        const resolvedLang = (lang && lang.trim()) || detected?.language || 'python';
+        const langTheme = getLanguageTheme(resolvedLang);
+        const languageLabel = escapeHtml((lang?.trim() || detected ? langTheme.name : 'CODE').toUpperCase());
+        const highlightedHtml = renderHighlightedCodeToHtml(text, resolvedLang, darkMode);
         return `<div class="code-block-container my-2.5 rounded-xl overflow-hidden border ${
           darkMode
             ? 'bg-[#141722] border-slate-700/80 shadow-lg shadow-black/40'
             : 'bg-white border-slate-300 shadow-md shadow-slate-200/60'
         }"><div class="code-block-header px-3 py-1.5 flex items-center justify-between text-[11px] font-mono border-b ${
           darkMode ? 'border-white/5 bg-[#181d2a] text-slate-300' : 'border-slate-200 bg-slate-100/90 text-slate-700'
-        }"><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full inline-block" style="background-color: ${langTheme.dotColor}; box-shadow: 0 0 6px ${langTheme.dotColor};"></span><span class="font-bold tracking-wider text-[10px]" style="color: ${langTheme.dotColor};">${languageLabel}</span></div><button type="button" data-copy-code="${escapedCode}" class="copy-code-btn px-2 py-0.5 rounded text-[10px] ${
+        }"><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full inline-block" style="background-color: ${langTheme.dotColor}; box-shadow: 0 0 6px ${langTheme.dotColor};"></span><span class="font-bold tracking-wider text-[10px]" style="color: ${langTheme.dotColor};">${languageLabel}</span>${
+          detected ? `<span class="text-[9px] px-1 py-0.2 rounded opacity-70 ${darkMode ? 'bg-white/5 text-cyan-300' : 'bg-sky-50 text-sky-700'}">AUTO</span>` : ''
+        }</div><div class="flex items-center gap-1.5"><button type="button" data-run-code="${escapedCode}" data-run-lang="${escapeHtml(langTheme.id)}" class="run-code-btn px-2 py-0.5 rounded text-[10px] font-sans font-bold ${
+          darkMode ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35' : 'bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-600/30'
+        } transition cursor-pointer flex items-center gap-1"><span>▶ Run</span></button><button type="button" data-copy-code="${escapedCode}" class="copy-code-btn px-2 py-0.5 rounded text-[10px] ${
           darkMode ? 'bg-white/5 hover:bg-white/15 text-slate-300' : 'bg-black/5 hover:bg-black/10 text-slate-700'
-        } transition cursor-pointer flex items-center gap-1 font-mono"><span>Copy</span></button></div><pre class="code-block-pre p-3.5 text-xs font-mono overflow-x-auto leading-relaxed m-0" style="tab-size: 4;"><code>${highlightedHtml}</code></pre></div>`;
+        } transition cursor-pointer flex items-center gap-1 font-mono"><span>Copy</span></button></div></div><pre class="code-block-pre p-3.5 text-xs font-mono overflow-x-auto leading-relaxed m-0" style="tab-size: 4;"><code>${highlightedHtml}</code></pre></div>`;
       };
 
       const parsedRaw = marked.parse(textToParse, {
@@ -432,6 +454,40 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
   }, [rawHtml]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const runTarget = (e.target as HTMLElement).closest('[data-run-code]') as HTMLElement | null;
+    if (runTarget) {
+      const encoded = runTarget.getAttribute('data-run-code');
+      const lang = runTarget.getAttribute('data-run-lang') || 'python';
+      if (encoded) {
+        const codeText = decodeURIComponent(encoded);
+        runAbortRef.current?.abort();
+        const controller = new AbortController();
+        runAbortRef.current = controller;
+        setRunState({
+          running: true,
+          lang,
+          statusText: `Running ${getLanguageTheme(lang).name}...`,
+          result: null,
+        });
+        void runCodeSnippet(codeText, lang, {
+          signal: controller.signal,
+          onStatus: (msg) =>
+            setRunState((prev) => (prev ? { ...prev, statusText: msg } : prev)),
+        }).then((result) => {
+          if (runAbortRef.current === controller) {
+            runAbortRef.current = null;
+          }
+          setRunState({
+            running: false,
+            lang,
+            statusText: '',
+            result,
+          });
+        });
+      }
+      return;
+    }
+
     const target = (e.target as HTMLElement).closest('[data-copy-code]') as HTMLElement | null;
     if (target) {
       const encoded = target.getAttribute('data-copy-code');
@@ -452,26 +508,114 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
     }
   };
 
+  const renderRunOutputPanel = () => {
+    if (!runState) return null;
+    return (
+      <div className="mt-2.5 rounded-xl overflow-hidden border border-white/15 bg-[#0b0e17] text-slate-100 shadow-lg">
+        <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] text-[10px] font-mono">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                runState.running
+                  ? 'bg-emerald-400 animate-pulse'
+                  : runState.result?.status === 'success'
+                  ? 'bg-emerald-400'
+                  : 'bg-rose-400'
+              }`}
+            />
+            <span className="font-bold uppercase tracking-wider text-slate-300 truncate">
+              {runState.running
+                ? runState.statusText || 'Running...'
+                : `Output · ${runState.result?.runtimeLabel || runState.lang.toUpperCase()}`}
+            </span>
+            {!runState.running && runState.result && (
+              <span className="text-slate-500 shrink-0">{runState.result.durationMs}ms</span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {runState.running ? (
+              <button
+                type="button"
+                onClick={() => runAbortRef.current?.abort()}
+                className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setRunState(null)}
+                className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            )}
+          </div>
+        </div>
+        {!runState.running && runState.result && (
+          <div className="max-h-60 overflow-auto">
+            {runState.result.htmlPreview ? (
+              <iframe
+                title="Live Code Preview"
+                sandbox="allow-scripts"
+                srcDoc={runState.result.htmlPreview}
+                className="w-full h-48 bg-white border-0 block"
+              />
+            ) : (
+              <div className="p-3 font-mono text-xs leading-relaxed space-y-1.5 select-text">
+                {runState.result.stdout && (
+                  <pre className="!m-0 !p-0 !border-0 !bg-transparent whitespace-pre-wrap break-words text-emerald-200/95">
+                    {runState.result.stdout}
+                  </pre>
+                )}
+                {runState.result.returnValue && (
+                  <div className="text-cyan-300/90 whitespace-pre-wrap break-words">
+                    <span className="opacity-50 select-none">=&gt; </span>
+                    {runState.result.returnValue}
+                  </div>
+                )}
+                {runState.result.stderr && (
+                  <pre className="!m-0 !p-0 !border-0 !bg-transparent whitespace-pre-wrap break-words text-rose-300">
+                    {runState.result.stderr}
+                  </pre>
+                )}
+                {!runState.result.stdout && !runState.result.returnValue && !runState.result.stderr && (
+                  <div className="text-slate-500 italic">Program finished with no output.</div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (isUser) {
     return (
-      <div
-        ref={containerRef}
-        onClick={handleClick}
-        className={`markdown-body user-bubble text-xs sm:text-sm leading-relaxed text-white !text-white ${className}`}
-        style={{ color: '#ffffff' }}
-        dangerouslySetInnerHTML={{ __html: rawHtml }}
-      />
+      <div className={className}>
+        <div
+          ref={containerRef}
+          onClick={handleClick}
+          className="markdown-body user-bubble text-xs sm:text-sm leading-relaxed text-white !text-white"
+          style={{ color: '#ffffff' }}
+          dangerouslySetInnerHTML={{ __html: rawHtml }}
+        />
+        {renderRunOutputPanel()}
+      </div>
     );
   }
 
   return (
-    <div
-      ref={containerRef}
-      onClick={handleClick}
-      className={`markdown-body ${
-        darkMode ? 'markdown-dark' : 'markdown-light'
-      } text-xs sm:text-sm leading-relaxed ${className}`}
-      dangerouslySetInnerHTML={{ __html: rawHtml }}
-    />
+    <div className={className}>
+      <div
+        ref={containerRef}
+        onClick={handleClick}
+        className={`markdown-body ${
+          darkMode ? 'markdown-dark' : 'markdown-light'
+        } text-xs sm:text-sm leading-relaxed`}
+        dangerouslySetInnerHTML={{ __html: rawHtml }}
+      />
+      {renderRunOutputPanel()}
+    </div>
   );
 });
