@@ -17,7 +17,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { GoogleAuthProvider, signInWithPopup, User } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import { auth, ensureAuthPersistence, googleProvider } from '../firebase';
 import { ColorPalette } from '../types';
 import {
   getRememberedGoogleApiKey,
@@ -151,6 +151,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
     setIsGoogleSigningIn(true);
     setGoogleAuthError(null);
     try {
+      await ensureAuthPersistence();
       const result = await signInWithPopup(auth, googleProvider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {

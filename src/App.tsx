@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
 import { GoogleAuthProvider, onAuthStateChanged, signOut, signInWithPopup, User } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { auth, ensureAuthPersistence, googleProvider } from './firebase';
 import {
   setActiveGeminiApiKey,
   getActiveGeminiApiKey,
@@ -163,6 +163,29 @@ function safeSetLocalStorage(key: string, value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function getSyncedWsStorageKey(uid: string): string {
+  return `aether_synced_ws_ids_v1_${uid}`;
+}
+
+function getPreviouslySyncedWsIds(uid: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(getSyncedWsStorageKey(uid));
+    if (!raw) return new Set<string>();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((id): id is string => typeof id === 'string' && id.length > 0));
+    }
+  } catch {
+    // ignore storage parse error
+  }
+  return new Set<string>();
+}
+
+function savePreviouslySyncedWsIds(uid: string, ids: Iterable<string>): void {
+  const unique = Array.from(new Set(ids)).filter((id) => typeof id === 'string' && id.length > 0);
+  safeSetLocalStorage(getSyncedWsStorageKey(uid), JSON.stringify(unique));
 }
 
 /**
@@ -700,6 +723,7 @@ export default function App() {
           markCloudSyncError(firstError);
           return false;
         }
+        savePreviouslySyncedWsIds(uid, currentIds);
         safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
         markCloudSyncOk();
         return true;
@@ -2737,7 +2761,12 @@ export default function App() {
   const applyLoadedCloudState = useCallback(
     (
       loaded: LoadedCloudState,
-      options?: { mergeLocal?: boolean; dirtySlices?: Set<SyncSliceKey> }
+      options?: {
+        mergeLocal?: boolean;
+        dirtySlices?: Set<SyncSliceKey>;
+        preservedLocalWorkspaces?: Workspace[];
+        dirtyWorkspaceIds?: Set<string>;
+      }
     ): {
       workspaces: Workspace[];
       dashboard: DashboardStatePayload;
@@ -2747,13 +2776,40 @@ export default function App() {
     } => {
       const mergeLocal = Boolean(options?.mergeLocal);
       const dirty = options?.dirtySlices || new Set<SyncSliceKey>();
+      const dirtyWsIds = options?.dirtyWorkspaceIds || new Set<string>();
+      const preservedLocals = options?.preservedLocalWorkspaces || [];
 
       let finalWorkspaces: Workspace[] = loaded.workspaces;
       if (mergeLocal && workspacesRef.current.length > 0) {
-        // When local workspaces have unsynced edits, local entries take precedence over stale cloud versions
-        finalWorkspaces = dirty.has('workspaces')
-          ? mergeById(loaded.workspaces, workspacesRef.current)
-          : mergeById(workspacesRef.current, loaded.workspaces);
+        // Merge per-workspace: keep local version for workspaces with unsaved local edits,
+        // and keep cloud version for clean workspaces while preserving local-only workspaces.
+        if (dirty.has('workspaces') && dirtyWsIds.size === 0) {
+          finalWorkspaces = mergeById(loaded.workspaces, workspacesRef.current);
+        } else {
+          const cloudMap = new Map(loaded.workspaces.map((w) => [w.id, w]));
+          const localMap = new Map(workspacesRef.current.map((w) => [w.id, w]));
+          const merged: Workspace[] = [];
+          const seen = new Set<string>();
+          for (const cw of loaded.workspaces) {
+            const lw = localMap.get(cw.id);
+            merged.push(lw && dirtyWsIds.has(cw.id) ? lw : cw);
+            seen.add(cw.id);
+          }
+          for (const lw of workspacesRef.current) {
+            if (!seen.has(lw.id) && !cloudMap.has(lw.id)) {
+              merged.push(lw);
+              seen.add(lw.id);
+            }
+          }
+          finalWorkspaces = merged;
+        }
+      } else if (preservedLocals.length > 0) {
+        // Never wipe local workspaces that were never confirmed uploaded to Firestore
+        // (e.g., created offline or previously blocked by a transient/serialization sync error).
+        const seen = new Set(loaded.workspaces.map((w) => w.id));
+        const unsyncedLocals = preservedLocals.filter((lw) => !seen.has(lw.id));
+        finalWorkspaces =
+          unsyncedLocals.length > 0 ? [...unsyncedLocals, ...loaded.workspaces] : loaded.workspaces;
       }
 
       suppressNextSyncRef.current.workspaces = true;
@@ -2999,6 +3055,21 @@ export default function App() {
             dirtyWsIdsSnapshot.size > 0 ||
             deletedWsIdsSnapshot.size > 0;
 
+          // Identify any local workspaces that were NEVER confirmed synced to Firestore for this account
+          // (e.g. created offline or previously failed to write due to a sync error) so hydration NEVER deletes them.
+          const previouslySyncedIds = sameAccount ? getPreviouslySyncedWsIds(user.uid) : new Set<string>();
+          const cloudWorkspaceIds = new Set(loaded.workspaces.map((w) => w.id));
+          const unsyncedLocalWorkspaces = sameAccount
+            ? workspacesRef.current.filter(
+                (lw) =>
+                  !cloudWorkspaceIds.has(lw.id) &&
+                  !deletedWsIdsSnapshot.has(lw.id) &&
+                  (dirtyWsIdsSnapshot.has(lw.id) ||
+                    !previouslySyncedIds.has(lw.id) ||
+                    loaded.workspaces.length === 0)
+              )
+            : [];
+
           const shouldPreserveLocal =
             Boolean(options?.preserveLocal) ||
             Boolean(isMigratingGuest && hasUnsyncedLocalData) ||
@@ -3014,6 +3085,8 @@ export default function App() {
             const applied = applyLoadedCloudState(cleanedLoaded, {
               mergeLocal: shouldPreserveLocal,
               dirtySlices: dirtySnapshot,
+              preservedLocalWorkspaces: unsyncedLocalWorkspaces,
+              dirtyWorkspaceIds: dirtyWsIdsSnapshot,
             });
 
             // Re-apply explicit local deletions queued while offline before pushing
@@ -3055,6 +3128,18 @@ export default function App() {
               }
             }
 
+            // Always push any recovered local-only workspaces that had not yet reached Firestore
+            if (unsyncedLocalWorkspaces.length > 0 && !shouldPreserveLocal) {
+              for (const ws of unsyncedLocalWorkspaces) {
+                await upsertWorkspaceDoc(
+                  user.uid,
+                  ws,
+                  knownWorkspaceIdsRef.current,
+                  writtenHashesRef.current
+                );
+              }
+            }
+
             // Selectively push ONLY slices/workspaces that actually had unsaved local edits in this tab
             // (opening a second clean session performs ZERO redundant writes to Firestore!)
             if (shouldPreserveLocal) {
@@ -3069,11 +3154,19 @@ export default function App() {
                 );
               }
 
-              if (pushAllOnMigration || dirtySnapshot.has('workspaces') || dirtyWsIdsSnapshot.size > 0) {
+              if (
+                pushAllOnMigration ||
+                dirtySnapshot.has('workspaces') ||
+                dirtyWsIdsSnapshot.size > 0 ||
+                unsyncedLocalWorkspaces.length > 0
+              ) {
+                const unsyncedIdSet = new Set(unsyncedLocalWorkspaces.map((w) => w.id));
                 const toPush =
-                  pushAllOnMigration || dirtyWsIdsSnapshot.size === 0
+                  pushAllOnMigration || (dirtyWsIdsSnapshot.size === 0 && unsyncedIdSet.size === 0)
                     ? effectiveWorkspaces
-                    : effectiveWorkspaces.filter((w) => dirtyWsIdsSnapshot.has(w.id));
+                    : effectiveWorkspaces.filter(
+                        (w) => dirtyWsIdsSnapshot.has(w.id) || unsyncedIdSet.has(w.id)
+                      );
                 for (const ws of toPush) {
                   await upsertWorkspaceDoc(
                     user.uid,
@@ -3122,6 +3215,7 @@ export default function App() {
                 );
               }
             }
+            savePreviouslySyncedWsIds(user.uid, effectiveWorkspaces.map((w) => w.id));
             clearAllDirtySlices();
           } else {
             // First-ever cloud login for this Google user: upload local workspaces/notes/settings
@@ -3134,6 +3228,7 @@ export default function App() {
               );
             }
             prevSyncedWorkspaceIdsRef.current = new Set(workspacesRef.current.map((w) => w.id));
+            savePreviouslySyncedWsIds(user.uid, workspacesRef.current.map((w) => w.id));
             await upsertAppStateDoc(
               user.uid,
               'dashboard',
@@ -3311,13 +3406,31 @@ export default function App() {
 
   // Firebase Auth listener: restores Google session & auto-syncs cloud data on startup/reload
   useEffect(() => {
+    let isCancelled = false;
+    let authReady = false;
+
+    void auth.authStateReady().finally(() => {
+      authReady = true;
+    });
+
     const unsub = onAuthStateChanged(auth, async (user) => {
-      if (isSigningOutRef.current) return;
+      if (isCancelled || isSigningOutRef.current) return;
+
+      // Ignore any pre-hydration null emitted before Firebase finishes reading local persistence
+      if (!user && !authReady) {
+        await auth.authStateReady();
+        if (isCancelled || isSigningOutRef.current || auth.currentUser) {
+          return;
+        }
+      }
+
       setFirebaseUser(user);
       if (user) {
         const email = user.email || `${user.uid}@gmail.com`;
         const displayName = user.displayName || email.split('@')[0] || 'Aether Learner';
         const result = await hydrateAndSubscribeUser(user, { force: true });
+        if (isCancelled || isSigningOutRef.current) return;
+
         safeSetLocalStorage(
           'aether_auth_user',
           JSON.stringify({
@@ -3351,21 +3464,26 @@ export default function App() {
         hydratingUidRef.current = null;
         hydratingPromiseRef.current = null;
         setIsCloudSyncReady(false);
-        setCloudSyncStatus('idle');
-        setCloudSyncError(null);
         setGoogleCalendarAccessToken(null);
 
-        // If saved profile was a Google account (e.g. from another project/expired session) rather than Guest,
-        // prompt re-authentication on the Lander page without wiping any local user data
+        // Keep the user inside their active workspace with all local data intact instead of
+        // forcibly kicking them out to the Lander page after reload or idle browser suspension.
         const saved = getSavedAuthProfile();
-        if (!saved.isGuest && saved.email) {
-          setIsAuthenticated(false);
-          setActiveTab('lander');
+        const hasLocalKey = Boolean(getActiveGeminiApiKey());
+        if (!saved.isGuest && saved.email && hasLocalKey) {
+          setCloudSyncStatus('error');
+          setCloudSyncError(
+            'Cloud session paused after reload or idle. Your work is saved locally — click Retry Sync in Settings to reconnect Google.'
+          );
+        } else {
+          setCloudSyncStatus('idle');
+          setCloudSyncError(null);
         }
       }
     });
 
     return () => {
+      isCancelled = true;
       unsub();
       if (cloudUnsubRef.current) {
         cloudUnsubRef.current();
@@ -3415,6 +3533,7 @@ export default function App() {
   // Connect Google account directly from Settings while keeping current workspaces/folders
   const handleConnectGoogleFromSettings = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     try {
+      await ensureAuthPersistence();
       const result = await signInWithPopup(auth, googleProvider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {
@@ -3424,7 +3543,7 @@ export default function App() {
       const email = user.email || `${user.uid}@gmail.com`;
       const displayName = user.displayName || email.split('@')[0] || 'Aether Learner';
       setFirebaseUser(user);
-      const hydration = await hydrateAndSubscribeUser(user, { force: true });
+      const hydration = await hydrateAndSubscribeUser(user, { force: true, preserveLocal: true });
       safeSetLocalStorage(
         'aether_auth_user',
         JSON.stringify({
@@ -3461,17 +3580,29 @@ export default function App() {
 
   const handleForceCloudSync = useCallback(async () => {
     const activeFbUser = firebaseUserRef.current || auth.currentUser;
-    if (!activeFbUser) return;
+    if (!activeFbUser) {
+      if (!authProfileRef.current.isGuest) {
+        await handleConnectGoogleFromSettings();
+      }
+      return;
+    }
     clearSyncQuotaPause();
+    try {
+      await activeFbUser.getIdToken(true);
+    } catch {
+      // Proceed to sync attempt even if token refresh fell back to cached token
+    }
     if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current) {
       await hydrateAndSubscribeUser(activeFbUser, { force: true, preserveLocal: true });
       return;
     }
     await flushAllCloudSync(activeFbUser.uid, { force: true, includeAnalytics: true });
-  }, [flushAllCloudSync, hydrateAndSubscribeUser]);
+  }, [flushAllCloudSync, handleConnectGoogleFromSettings, hydrateAndSubscribeUser]);
 
-  // Flush pending writes when hiding tab & auto-retry sync when returning online/foregrounded
+  // Flush pending writes when hiding tab, keep Firebase ID token fresh across idle/sleep, & auto-retry sync on wake
   useEffect(() => {
+    let lastTokenRefreshAt = Date.now();
+
     const maybeFlushOnHide = () => {
       if (!firebaseUserRef.current || !isCloudSyncReadyRef.current || isSyncQuotaPaused()) return;
       const timers = pendingSyncTimersRef.current;
@@ -3495,9 +3626,23 @@ export default function App() {
       });
     };
 
-    const maybeRetryAutoSync = (forceOnReconnect: boolean) => {
+    const refreshAuthTokenIfStale = async (minAgeMs: number) => {
       const user = firebaseUserRef.current || auth.currentUser;
       if (!user || isSigningOutRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (Date.now() - lastTokenRefreshAt < minAgeMs) return;
+      try {
+        await user.getIdToken(true);
+        lastTokenRefreshAt = Date.now();
+      } catch {
+        // Ignore transient offline refresh errors; next visibility/online event will retry
+      }
+    };
+
+    const maybeRetryAutoSync = async (forceOnReconnect: boolean) => {
+      const user = firebaseUserRef.current || auth.currentUser;
+      if (!user || isSigningOutRef.current) return;
+      await refreshAuthTokenIfStale(forceOnReconnect ? 0 : 20 * 60 * 1000);
       if (!forceOnReconnect && isSyncQuotaPaused()) return;
       const hasDirty =
         localDirtySlicesRef.current.size > 0 ||
@@ -3506,7 +3651,7 @@ export default function App() {
       if (!isCloudSyncReadyRef.current || cloudSyncStatusRef.current === 'error' || hasDirty) {
         if (forceOnReconnect) clearSyncQuotaPause();
         if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current) {
-          void hydrateAndSubscribeUser(user, { force: forceOnReconnect, preserveLocal: hasDirty });
+          void hydrateAndSubscribeUser(user, { force: forceOnReconnect, preserveLocal: true });
         } else if (hasDirty) {
           void flushAllCloudSync(user.uid, {
             includeAnalytics: localDirtySlicesRef.current.has('analytics'),
@@ -3515,15 +3660,20 @@ export default function App() {
       }
     };
 
+    // Proactively refresh the 1-hour Firebase ID token every 40 minutes while the tab stays open/idle
+    const keepAliveTimer = window.setInterval(() => {
+      void refreshAuthTokenIfStale(35 * 60 * 1000);
+    }, 40 * 60 * 1000);
+
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         maybeFlushOnHide();
       } else if (document.visibilityState === 'visible') {
-        maybeRetryAutoSync(false);
+        void maybeRetryAutoSync(false);
       }
     };
     const handleOnline = () => {
-      maybeRetryAutoSync(true);
+      void maybeRetryAutoSync(true);
     };
     const handlePageHide = () => {
       maybeFlushOnHide();
@@ -3532,6 +3682,7 @@ export default function App() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('pagehide', handlePageHide);
     return () => {
+      window.clearInterval(keepAliveTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', handlePageHide);
@@ -3689,6 +3840,7 @@ export default function App() {
       void Promise.all(ops)
         .then(() => {
           prevSyncedWorkspaceIdsRef.current = currentIds;
+          savePreviouslySyncedWsIds(uid, currentIds);
           safeSetLocalStorage(LAST_SYNCED_UID_KEY, uid);
           // Clear ONLY workspace IDs that were not edited again while this request was in flight
           const newestMap = new Map(workspacesRef.current.map((w) => [w.id, w]));
@@ -4783,6 +4935,13 @@ export default function App() {
   const handleDeleteWorkspacePermanently = useCallback((workspaceId: string) => {
     markWorkspaceDeleted(workspaceId);
     removeWorkspaceViewMemory(workspaceId);
+    const activeUid = firebaseUserRef.current?.uid || auth.currentUser?.uid;
+    if (activeUid) {
+      const prevSynced = getPreviouslySyncedWsIds(activeUid);
+      if (prevSynced.delete(workspaceId)) {
+        savePreviouslySyncedWsIds(activeUid, prevSynced);
+      }
+    }
     setWorkspaces((prev) => {
       const next = prev.filter((w) => w.id !== workspaceId);
       if (activeWorkspaceId === workspaceId) {
@@ -5805,7 +5964,7 @@ export default function App() {
       <AuthOnboardingModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        onGoogleAuthenticated={(user) => hydrateAndSubscribeUser(user, { force: true })}
+        onGoogleAuthenticated={(user) => hydrateAndSubscribeUser(user, { force: true, preserveLocal: true })}
         onComplete={(authData) => {
           if (authData?.apiKey) {
             const cleanKey = authData.apiKey.trim();

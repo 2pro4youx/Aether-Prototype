@@ -273,6 +273,8 @@ export function migrateAnalyticsRecord(record: unknown): Record<string, number> 
   return result;
 }
 
+const NESTED_ARRAY_WRAPPER_KEY = '_fsNestedArray';
+
 function sanitizeFirestoreObjectKey(key: string): string {
   if (!key) return 'empty_key';
   if (key === '__general__') return GENERAL_SESSION_KEY;
@@ -309,6 +311,81 @@ export function stripUndefined<T>(value: T): T {
   return value;
 }
 
+/**
+ * Prepares arbitrary JS data for Firestore writes:
+ * - Strips undefined properties (Firestore rejects undefined)
+ * - Replaces non-finite numbers (NaN/Infinity) with null
+ * - Sanitizes reserved __key__ field names
+ * - Transparently wraps nested arrays (e.g. OneNote tableRows: string[][]) in { _fsNestedArray: [...] }
+ *   because Firestore forbids direct arrays-inside-arrays.
+ */
+export function encodeForFirestore<T>(value: T, insideArray = false): T {
+  if (value === undefined) return null as unknown as T;
+  if (typeof value === 'number') {
+    return (Number.isFinite(value) ? value : null) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    const encodedItems = value.map((item) =>
+      encodeForFirestore(item === undefined ? null : item, true)
+    );
+    if (insideArray) {
+      return { [NESTED_ARRAY_WRAPPER_KEY]: encodedItems } as unknown as T;
+    }
+    return encodedItems as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        const safeKey = sanitizeFirestoreObjectKey(k);
+        const encodedVal = encodeForFirestore(v, false);
+        if (
+          safeKey !== k &&
+          typeof out[safeKey] === 'number' &&
+          typeof encodedVal === 'number'
+        ) {
+          out[safeKey] = (out[safeKey] as number) + encodedVal;
+        } else if (!(safeKey in out) || safeKey === k) {
+          out[safeKey] = encodedVal;
+        }
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Symmetrically restores any Firestore-encoded nested arrays ({ _fsNestedArray: [...] })
+ * back into native JS arrays (e.g. OneNote tableRows: string[][]).
+ */
+export function decodeFromFirestore<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => decodeFromFirestore(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    if (
+      keys.length === 1 &&
+      keys[0] === NESTED_ARRAY_WRAPPER_KEY &&
+      Array.isArray(obj[NESTED_ARRAY_WRAPPER_KEY])
+    ) {
+      return decodeFromFirestore(obj[NESTED_ARRAY_WRAPPER_KEY]) as unknown as T;
+    }
+    const out: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const v = obj[k];
+      if (v !== undefined) {
+        out[k] = decodeFromFirestore(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 function clampString(val: unknown, maxLen: number, fallback = ''): string {
   const str = typeof val === 'string' ? val : fallback;
   return str.slice(0, maxLen);
@@ -331,10 +408,10 @@ export function serializeWorkspaceForFirestore(uid: string, ws: Workspace) {
   const safeName = clampString(ws.name?.trim() || 'Untitled Workspace', 200, 'Untitled Workspace');
   const safeFolder = clampString(ws.folder?.trim() || 'Assorted Workspaces', 160, 'Assorted Workspaces');
 
-  let sources = Array.isArray(ws.sources) ? stripUndefined(ws.sources).slice(0, 200) : [];
-  let notebooks = Array.isArray(ws.notebooks) ? stripUndefined(ws.notebooks).slice(0, 50) : [];
-  let conversations = Array.isArray(ws.conversations) ? stripUndefined(ws.conversations).slice(0, 100) : [];
-  let chatMessages = Array.isArray(ws.chatMessages) ? stripUndefined(ws.chatMessages).slice(-300) : [];
+  let sources = Array.isArray(ws.sources) ? encodeForFirestore(ws.sources).slice(0, 200) : [];
+  let notebooks = Array.isArray(ws.notebooks) ? encodeForFirestore(ws.notebooks).slice(0, 50) : [];
+  let conversations = Array.isArray(ws.conversations) ? encodeForFirestore(ws.conversations).slice(0, 100) : [];
+  let chatMessages = Array.isArray(ws.chatMessages) ? encodeForFirestore(ws.chatMessages).slice(-300) : [];
 
   const buildPayload = () => {
     const base: Record<string, unknown> = {
@@ -465,25 +542,26 @@ export function serializeWorkspaceForFirestore(uid: string, ws: Workspace) {
     payload = buildPayload();
   }
 
-  return { safeId, payload };
+  return { safeId, payload: encodeForFirestore(payload) };
 }
 
 export function deserializeWorkspaceFromFirestore(data: Record<string, unknown>): Workspace {
+  const decoded = decodeFromFirestore(data);
   return {
-    id: String(data.id || ''),
-    name: String(data.name || 'Untitled Workspace'),
-    description: typeof data.description === 'string' ? data.description : undefined,
-    folder: String(data.folder || 'Assorted Workspaces'),
-    mode: data.mode === 'onenote-only' ? 'onenote-only' : 'full',
-    color: typeof data.color === 'string' ? data.color : undefined,
-    isClosed: Boolean(data.isClosed),
-    lastOpenedAt: typeof data.lastOpenedAt === 'string' ? data.lastOpenedAt : undefined,
-    createdAt: typeof data.createdAtLabel === 'string' ? data.createdAtLabel : 'Just now',
-    updatedAt: typeof data.updatedAtLabel === 'string' ? data.updatedAtLabel : 'Just now',
-    sources: Array.isArray(data.sources) ? (data.sources as Workspace['sources']) : [],
-    notebooks: Array.isArray(data.notebooks) ? (data.notebooks as Workspace['notebooks']) : [],
-    conversations: Array.isArray(data.conversations) ? (data.conversations as Workspace['conversations']) : [],
-    chatMessages: Array.isArray(data.chatMessages) ? (data.chatMessages as Workspace['chatMessages']) : [],
+    id: String(decoded.id || ''),
+    name: String(decoded.name || 'Untitled Workspace'),
+    description: typeof decoded.description === 'string' ? decoded.description : undefined,
+    folder: String(decoded.folder || 'Assorted Workspaces'),
+    mode: decoded.mode === 'onenote-only' ? 'onenote-only' : 'full',
+    color: typeof decoded.color === 'string' ? decoded.color : undefined,
+    isClosed: Boolean(decoded.isClosed),
+    lastOpenedAt: typeof decoded.lastOpenedAt === 'string' ? decoded.lastOpenedAt : undefined,
+    createdAt: typeof decoded.createdAtLabel === 'string' ? decoded.createdAtLabel : 'Just now',
+    updatedAt: typeof decoded.updatedAtLabel === 'string' ? decoded.updatedAtLabel : 'Just now',
+    sources: Array.isArray(decoded.sources) ? (decoded.sources as Workspace['sources']) : [],
+    notebooks: Array.isArray(decoded.notebooks) ? (decoded.notebooks as Workspace['notebooks']) : [],
+    conversations: Array.isArray(decoded.conversations) ? (decoded.conversations as Workspace['conversations']) : [],
+    chatMessages: Array.isArray(decoded.chatMessages) ? (decoded.chatMessages as Workspace['chatMessages']) : [],
   };
 }
 
@@ -601,11 +679,11 @@ export async function loadUserCloudData(
   stateSnap.forEach((docSnap) => {
     const key = docSnap.id as AppStateKey;
     const raw = docSnap.data() as Record<string, unknown>;
-    const payload = stripUndefined((raw.payload || {}) as Record<string, unknown>);
+    const payload = decodeFromFirestore(stripUndefined((raw.payload || {}) as Record<string, unknown>));
     knownStateKeys.add(key);
 
     if (writtenHashes) {
-      writtenHashes.set(`state:${key}`, stableStringify(payload));
+      writtenHashes.set(`state:${key}`, stableStringify(encodeForFirestore(payload)));
     }
 
     if (key === 'dashboard') {
@@ -759,7 +837,7 @@ export async function upsertAppStateDoc(
     return;
   }
 
-  let sanitizedPayload = stripUndefined(rawPayload) as Record<string, unknown>;
+  let sanitizedPayload = encodeForFirestore(rawPayload) as Record<string, unknown>;
   let hash = stableStringify(sanitizedPayload);
 
   if (utf8ByteLength(hash) > 850_000) {
@@ -881,6 +959,7 @@ export function subscribeToUserCloudData(
     collection(db, 'users', uid, 'workspaces'),
     where('uid', '==', uid)
   );
+  let hasReceivedInitialWsSnapshot = false;
   const unsubWorkspaces = onSnapshot(
     wsQuery,
     (snapshot) => {
@@ -889,15 +968,11 @@ export function subscribeToUserCloudData(
       if (snapshot.metadata.hasPendingWrites || snapshot.metadata.fromCache) return;
 
       const changedWorkspaces: Workspace[] = [];
-      const liveIds = new Set<string>();
-      const liveDocIds = new Set<string>();
 
       snapshot.forEach((docSnap) => {
         knownWorkspaceIds.add(docSnap.id);
-        liveDocIds.add(docSnap.id);
         const ws = deserializeWorkspaceFromFirestore(docSnap.data() as Record<string, unknown>);
         const { safeId, payload } = serializeWorkspaceForFirestore(uid, ws);
-        liveIds.add(safeId);
 
         // Per-workspace concurrency guard: if THIS specific workspace has unsaved/in-flight local edits
         // in this session, protect the user's active typing while still applying updates to all OTHER workspaces!
@@ -917,19 +992,30 @@ export function subscribeToUserCloudData(
         }
       });
 
-      // Detect deletions performed on another session (never delete workspaces currently busy locally)
+      // Only treat a workspace as remotely deleted when Firestore explicitly emits a 'removed'
+      // docChange AFTER the initial server snapshot (never infer deletions by diffing knownWorkspaceIds,
+      // which could falsely delete newly created or failed-to-sync local workspaces).
       const deletedIds = new Set<string>();
-      for (const prevId of Array.from(knownWorkspaceIds)) {
-        if (!liveIds.has(prevId) && !liveDocIds.has(prevId)) {
-          const isBusy = callbacks.isWorkspaceLocallyBusy
-            ? callbacks.isWorkspaceLocallyBusy(prevId)
-            : Boolean(callbacks.shouldAcceptRemoteSlice && !callbacks.shouldAcceptRemoteSlice('workspaces'));
-          if (isBusy) continue;
-          knownWorkspaceIds.delete(prevId);
-          writtenHashes.delete(`ws:${prevId}`);
-          deletedIds.add(prevId);
+      if (hasReceivedInitialWsSnapshot) {
+        for (const change of snapshot.docChanges()) {
+          if (change.type === 'removed') {
+            const removedDocId = change.doc.id;
+            const removedData = change.doc.data() as Record<string, unknown> | undefined;
+            const removedDataId = typeof removedData?.id === 'string' && removedData.id ? removedData.id : removedDocId;
+            const isBusy = callbacks.isWorkspaceLocallyBusy
+              ? callbacks.isWorkspaceLocallyBusy(removedDocId) || callbacks.isWorkspaceLocallyBusy(removedDataId)
+              : Boolean(callbacks.shouldAcceptRemoteSlice && !callbacks.shouldAcceptRemoteSlice('workspaces'));
+            if (isBusy) continue;
+            knownWorkspaceIds.delete(removedDocId);
+            knownWorkspaceIds.delete(removedDataId);
+            writtenHashes.delete(`ws:${removedDocId}`);
+            writtenHashes.delete(`ws:${removedDataId}`);
+            deletedIds.add(removedDocId);
+            deletedIds.add(removedDataId);
+          }
         }
       }
+      hasReceivedInitialWsSnapshot = true;
 
       if (changedWorkspaces.length > 0 || deletedIds.size > 0) {
         callbacks.onWorkspacesRemoteChange(changedWorkspaces, deletedIds);
@@ -959,8 +1045,8 @@ export function subscribeToUserCloudData(
         knownStateKeys.add(key);
 
         const raw = docSnap.data() as Record<string, unknown>;
-        const payload = stripUndefined((raw.payload || {}) as Record<string, unknown>);
-        const nextHash = stableStringify(payload);
+        const payload = decodeFromFirestore(stripUndefined((raw.payload || {}) as Record<string, unknown>));
+        const nextHash = stableStringify(encodeForFirestore(payload));
         if (writtenHashes.get(`state:${key}`) === nextHash) {
           return;
         }
