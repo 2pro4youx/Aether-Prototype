@@ -1513,6 +1513,17 @@ body.glow-tuning-active .liquid-glass-tile::after {
     0 8px 24px -4px rgba(0, 0, 0, 0.50);
 }
 
+@media (max-width: 767px) {
+  .gemini-workspace-bubble.acrylic-glass-panel,
+  .dark .gemini-workspace-bubble.acrylic-glass-panel {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 .acrylic-glass-panel-minimized {
   position: relative;
   isolation: isolate;

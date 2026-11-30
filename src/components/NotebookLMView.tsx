@@ -1217,7 +1217,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             damping: 34,
             mass: 0.65,
           }}
-          className={`relative shrink-0 md:liquid-glass rounded-none md:rounded-2xl border-0 md:border shadow-none md:shadow-xl flex-col overflow-hidden h-full ${
+          className={`relative shrink-0 ${
+            isMobileViewport ? '' : 'liquid-glass'
+          } rounded-none md:rounded-2xl border-0 md:border shadow-none md:shadow-xl flex-col overflow-hidden h-full ${
             mobileActivePane === 'sources' ? 'flex flex-1 md:flex-none' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
@@ -1675,7 +1677,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
         {/* ================= CENTER PANEL: Grounded Chat & Synthesizer ================= */}
         <div
-          className={`flex-1 min-w-0 w-full md:liquid-glass rounded-none md:rounded-2xl px-3 pt-2 pb-2 md:p-5 border-0 md:border shadow-none md:shadow-xl flex-col h-full overflow-hidden transition-all duration-300 ${
+          className={`flex-1 min-w-0 w-full ${
+            isMobileViewport ? '' : 'liquid-glass'
+          } rounded-none md:rounded-2xl px-3 pt-2 pb-2 md:p-5 border-0 md:border shadow-none md:shadow-xl flex-col h-full overflow-hidden transition-all duration-300 ${
             mobileActivePane === 'chat' ? 'flex' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
@@ -2101,7 +2105,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             damping: 34,
             mass: 0.65,
           }}
-          className={`relative shrink-0 md:liquid-glass rounded-none md:rounded-2xl border-0 md:border shadow-none md:shadow-xl flex-col overflow-hidden h-full ${
+          className={`relative shrink-0 ${
+            isMobileViewport ? '' : 'liquid-glass'
+          } rounded-none md:rounded-2xl border-0 md:border shadow-none md:shadow-xl flex-col overflow-hidden h-full ${
             mobileActivePane === 'studio' ? 'flex flex-1 md:flex-none' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'

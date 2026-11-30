@@ -8,6 +8,8 @@ import {
   Loader2,
   Bot,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Check,
   Copy,
   Trash2,
@@ -52,8 +54,28 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   settingsHiddenOnMobile = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isTucked, setIsTucked] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem('aether_assistant_tucked_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
+
+  const toggleTucked = (next: boolean) => {
+    setIsTucked(next);
+    if (next) {
+      setIsOpen(false);
+    }
+    try {
+      localStorage.setItem('aether_assistant_tucked_v1', next ? 'true' : 'false');
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -253,11 +275,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const widget = (
     <aside
       aria-label="Floating Eclipse Assistant"
-      className={`fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
-        isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
+      className={`fixed ${
+        isTucked && !isOpen
+          ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
+          : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
+              isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
+            }`
       } z-[60] ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end pointer-events-none transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      } flex-col items-end pointer-events-none transition-[transform,opacity,right,bottom] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         hidden ? '-translate-y-24 md:translate-y-28 opacity-0 pointer-events-none select-none invisible' : 'opacity-100'
       }`}
     >
@@ -265,36 +291,70 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       <LiquidGlassSvgFilter />
 
       <AnimatePresence mode="wait">
-        {/* Floating Trigger Button (when closed) */}
-        {!isOpen ? (
+        {/* Tucked Edge Reveal Tab (when hidden via arrow) */}
+        {!isOpen && isTucked ? (
           <motion.button
+            key="gemini-tucked-tab"
+            type="button"
+            initial={{ x: 24, opacity: 0, scale: 0.92 }}
+            animate={{ x: 0, opacity: 1, scale: 1 }}
+            exit={{ x: 24, opacity: 0, scale: 0.92 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+            onClick={() => toggleTucked(false)}
+            style={{
+              borderColor: `${activePalette.primary}55`,
+              boxShadow: `0 6px 24px ${activePalette.primary}22`,
+            }}
+            className={`pointer-events-auto liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-all duration-200 flex items-center gap-1 cursor-pointer group ${
+              darkMode ? 'text-slate-200 hover:text-white' : 'text-slate-700 hover:text-slate-950'
+            }`}
+            title="Show Eclipse Assistant"
+            aria-label="Show Eclipse Assistant"
+          >
+            <ChevronLeft
+              className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5"
+              style={{ color: activePalette.primary }}
+            />
+            <span
+              className="w-1.5 h-1.5 rounded-full animate-pulse"
+              style={{ backgroundColor: activePalette.primary }}
+            />
+          </motion.button>
+        ) : !isOpen ? (
+          /* Floating Trigger Pill with integrated Hide Arrow (when closed & visible) */
+          <motion.div
             key="gemini-trigger-btn"
-            initial={{ scale: 0.8, opacity: 0, y: 15, filter: 'blur(12px)' }}
+            initial={{ scale: 0.85, opacity: 0, x: 20, filter: 'blur(10px)' }}
             animate={{
               scale: 1,
               opacity: 1,
-              y: 0,
+              x: 0,
               filter: 'blur(0px)',
               transitionEnd: { filter: 'none' },
             }}
-            exit={{ scale: 0.8, opacity: 0, y: 15, filter: 'blur(12px)' }}
-            transition={{ type: 'spring', stiffness: 420, damping: 25 }}
-            onClick={() => setIsOpen(true)}
+            exit={{ scale: 0.85, opacity: 0, x: 24, filter: 'blur(10px)' }}
+            transition={{ type: 'spring', stiffness: 420, damping: 26 }}
             onPointerMove={handleTilePointerMove}
             onPointerLeave={handleTilePointerLeave}
             style={{
               borderColor: `${activePalette.primary}60`,
               boxShadow: `0 8px 32px ${activePalette.primary}25`,
             }}
-            className={`pointer-events-auto acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden w-11 h-11 p-0 justify-center md:w-auto md:h-auto md:p-3.5 md:justify-start rounded-2xl shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 flex items-center gap-2.5 cursor-pointer ${
+            className={`pointer-events-auto acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl transition-all duration-300 flex items-stretch ${
               darkMode ? 'text-slate-100' : 'text-slate-900'
             }`}
-            title="Open Eclipse"
           >
             {/* Liquid Glass Chromatic Filter Layer */}
             <div className="liquidglass pointer-events-none" aria-hidden="true" />
 
-            <div className="relative z-10 flex items-center gap-2.5">
+            {/* Main Open Assistant Trigger */}
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              className="relative z-10 flex items-center gap-2.5 w-11 h-11 justify-center md:w-auto md:h-auto md:pl-3.5 md:pr-2.5 md:py-3 md:justify-start cursor-pointer hover:brightness-110 active:scale-[0.98] transition"
+              title="Open Eclipse"
+              aria-label="Open Eclipse Assistant"
+            >
               <div
                 className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-950 font-bold shadow-md relative shrink-0"
                 style={{
@@ -312,8 +372,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   {enableThinking ? 'High Thinking' : selectedModel}
                 </p>
               </div>
-            </div>
-          </motion.button>
+            </button>
+
+            {/* Sleek Hide-to-Edge Arrow Button */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleTucked(true);
+              }}
+              className={`relative z-10 flex items-center justify-center px-1.5 md:px-2 border-l transition-colors cursor-pointer group/hide ${
+                darkMode
+                  ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
+                  : 'border-slate-300/70 text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
+              }`}
+              title="Hide Eclipse Assistant"
+              aria-label="Hide Eclipse Assistant"
+            >
+              <ChevronRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/hide:translate-x-0.5" />
+            </button>
+          </motion.div>
         ) : (
           /* Floating Chat Window (when open, handles minimized & maximized with slick spring layout morph) */
           <motion.div
@@ -442,8 +520,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </div>
               </div>
 
-              {/* Window Controls: Only Close Button */}
+              {/* Window Controls: Hide-to-Edge Arrow & Close Button */}
               <div className="flex items-center gap-1 shrink-0 ml-2">
+                <motion.button
+                  whileHover={{ scale: 1.12 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleTucked(true);
+                  }}
+                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                    darkMode
+                      ? 'hover:bg-white/10 hover:text-white text-slate-300'
+                      : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
+                  }`}
+                  title="Hide Eclipse to edge"
+                  aria-label="Hide Eclipse to edge"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </motion.button>
                 <motion.button
                   whileHover={{ scale: 1.15 }}
                   whileTap={{ scale: 0.9 }}
@@ -456,7 +551,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       ? 'hover:bg-red-500/20 hover:text-red-300 text-slate-300'
                       : 'hover:bg-red-100 hover:text-red-600 text-slate-600'
                   }`}
-                  title="Close"
+                  title="Minimize"
+                  aria-label="Minimize Eclipse"
                 >
                   <X className="w-3.5 h-3.5" />
                 </motion.button>

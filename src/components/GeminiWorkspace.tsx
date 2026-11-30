@@ -1071,10 +1071,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         />
 
         <div
-          className={`relative flex-1 h-full rounded-none md:rounded-3xl border-0 md:border shadow-none md:shadow-2xl overflow-hidden flex flex-col md:flex-row transition-[box-shadow,border-color] duration-300 gemini-workspace-bubble ${
+          className={`relative flex-1 h-full rounded-none md:rounded-3xl border-0 md:border shadow-none md:shadow-2xl overflow-hidden flex flex-col md:flex-row transition-[box-shadow,border-color] duration-300 gemini-workspace-bubble acrylic-glass-panel ${
             darkMode
-              ? 'md:acrylic-glass-panel bg-transparent md:bg-slate-900/60 md:border-white/20 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]'
-              : 'md:acrylic-glass-panel bg-transparent md:bg-white/70 md:border-slate-300/80 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.12)]'
+              ? 'bg-transparent md:bg-slate-900/60 md:border-white/20 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]'
+              : 'bg-transparent md:bg-white/70 md:border-slate-300/80 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.12)]'
           }`}
           style={{
             borderColor: `${activePalette.primary}50`,
