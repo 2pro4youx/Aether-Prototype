@@ -47,11 +47,33 @@ import {
   AlertTriangle,
   Pencil,
   Workflow,
+  Heading3,
+  Highlighter,
+  ListOrdered,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  RemoveFormatting,
 } from 'lucide-react';
 import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
 import { CodeEditor } from '../utils/codeHighlighter';
-import { parseAndRenderMath, renderKatex, normalizeMathExpression, MATH_PRESETS } from '../utils/mathRenderer';
+import { renderKatex, normalizeMathExpression, MATH_PRESETS } from '../utils/mathRenderer';
+import {
+  ONENOTE_TEXT_COLORS,
+  ONENOTE_HIGHLIGHT_COLORS,
+  InlineFormatAction,
+  hasRichFormatting,
+  renderOneNoteRichText,
+  applyInlineFormatToRaw,
+  applyInlineFormatToPlainRange,
+  eraseHighlightAtPlainOffset,
+  getPlainOffsetInElement,
+  computeGoogleNumberedLabels,
+  shouldParsePastedMarkdown,
+  parseMarkdownToNoteBlocks,
+} from '../utils/onenoteRichText';
 import { DiagramBlock, createDefaultDiagramData } from './DiagramBlock';
 import {
   getWorkspaceViewMemory,
@@ -59,19 +81,49 @@ import {
   setOneNotePageScroll,
 } from '../utils/workspaceViewMemory';
 
+interface ActiveTextSelection {
+  blockId: string;
+  itemKind?: 'bullet' | 'numbered' | 'todo';
+  itemId?: string;
+  mode: 'input' | 'rendered';
+  start: number;
+  end: number;
+  text: string;
+  rect: { top: number; left: number; width: number };
+}
+
 // Auto-expanding textarea that dynamically resizes to content scrollHeight without tall blank containers
 const AutoExpandingTextarea: React.FC<{
   id?: string;
   value: string;
   onChange: (val: string) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onKeyUp?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onMouseUp?: (e: React.MouseEvent<HTMLTextAreaElement>) => void;
+  onSelect?: (e: React.SyntheticEvent<HTMLTextAreaElement>) => void;
+  onPaste?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
   autoFocus?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
-}> = ({ id, value, onChange, onKeyDown, placeholder, className, style, autoFocus, onFocus, onBlur }) => {
+}> = ({
+  id,
+  value,
+  onChange,
+  onKeyDown,
+  onKeyUp,
+  onMouseUp,
+  onSelect,
+  onPaste,
+  placeholder,
+  className,
+  style,
+  autoFocus,
+  onFocus,
+  onBlur,
+}) => {
   const ref = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -93,6 +145,10 @@ const AutoExpandingTextarea: React.FC<{
       rows={1}
       onFocus={onFocus}
       onBlur={onBlur}
+      onSelect={onSelect}
+      onMouseUp={onMouseUp}
+      onKeyUp={onKeyUp}
+      onPaste={onPaste}
       onChange={(e) => {
         onChange(e.target.value);
         e.target.style.height = 'auto';
@@ -117,6 +173,7 @@ const INLINE_BLOCK_OPTIONS: Array<{
   { type: 'paragraph', label: 'Text', accentClass: 'text-blue-400', renderIcon: () => <Type className="w-3.5 h-3.5" /> },
   { type: 'h1', label: 'H1', accentClass: 'text-amber-400', renderIcon: () => <Heading1 className="w-3.5 h-3.5" /> },
   { type: 'h2', label: 'H2', accentClass: 'text-amber-300', renderIcon: () => <Heading2 className="w-3.5 h-3.5" /> },
+  { type: 'h3', label: 'H3', accentClass: 'text-amber-200', renderIcon: () => <Heading3 className="w-3.5 h-3.5" /> },
   { type: 'todo', label: 'To-Do', accentClass: 'text-emerald-400', renderIcon: () => <CheckSquare className="w-3.5 h-3.5" /> },
   {
     type: 'bullet',
@@ -124,6 +181,7 @@ const INLINE_BLOCK_OPTIONS: Array<{
     accentClass: 'text-orange-400',
     renderIcon: () => <span className="font-mono font-black text-sm leading-none">•</span>,
   },
+  { type: 'numbered', label: 'Numbered', accentClass: 'text-amber-400', renderIcon: () => <ListOrdered className="w-3.5 h-3.5" /> },
   { type: 'code', label: 'Code', accentClass: 'text-purple-400', renderIcon: () => <Code2 className="w-3.5 h-3.5" /> },
   { type: 'diagram', label: 'Diagram', accentClass: 'text-sky-400', renderIcon: () => <Workflow className="w-3.5 h-3.5" /> },
   { type: 'math', label: 'Math', accentClass: 'text-violet-400', renderIcon: () => <Sigma className="w-3.5 h-3.5" /> },
@@ -439,7 +497,20 @@ interface NoteBlockItemProps {
   onToggleTodo: (id: string) => void;
   onDelete: (id: string) => void;
   onInsertBlockAfter?: (afterBlockId: string, type: BlockType) => void;
+  onInsertBlocksAfter?: (afterBlockId: string, blocks: NoteBlock[], replaceTarget?: boolean) => void;
   onContextMenu?: (e: React.MouseEvent, block: NoteBlock) => void;
+  numberedStartOffset?: number;
+  highlighterMode?: 'off' | 'draw' | 'erase';
+  highlighterColor?: string;
+  onTextSelect?: (sel: ActiveTextSelection | null) => void;
+  onApplyInlineShortcut?: (
+    blockId: string,
+    action: InlineFormatAction,
+    rawStart: number,
+    rawEnd: number,
+    itemKind?: 'bullet' | 'numbered' | 'todo',
+    itemId?: string
+  ) => { nextStart: number; nextEnd: number } | null;
 }
 
 const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
@@ -456,7 +527,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   onToggleTodo,
   onDelete,
   onInsertBlockAfter,
+  onInsertBlocksAfter,
   onContextMenu,
+  numberedStartOffset = 0,
+  highlighterMode = 'off',
+  highlighterColor = '#fde047',
+  onTextSelect,
+  onApplyInlineShortcut,
 }) => {
   const dragControls = useDragControls();
   const effectiveThemeColor = userThemeColor || themeColor || '#f59e0b';
@@ -476,6 +553,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [draggedColIdx, setDraggedColIdx] = useState<number | null>(null);
   const [dragOverColIdx, setDragOverColIdx] = useState<number | null>(null);
   const tableElementRef = useRef<HTMLTableElement>(null);
+  const [liveColWidths, setLiveColWidths] = useState<number[] | null>(null);
+  const [liveRowHeights, setLiveRowHeights] = useState<number[] | null>(null);
+  const [liveHeaderHeight, setLiveHeaderHeight] = useState<number | null>(null);
+  const [activeTableResize, setActiveTableResize] = useState<{
+    kind: 'col' | 'row' | 'header';
+    index: number;
+  } | null>(null);
   const [cellContextMenu, setCellContextMenu] = useState<{
     x: number;
     y: number;
@@ -490,27 +574,189 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [isEditingCalloutMath, setIsEditingCalloutMath] = useState(false);
   const [isEditingParagraphMath, setIsEditingParagraphMath] = useState(false);
   const [isEditingQuoteMath, setIsEditingQuoteMath] = useState(false);
+  const [editingField, setEditingField] = useState<string | null>(null);
 
-  // Memoized math parsing to avoid re-running KaTeX regexes on every render
-  const mathInfo = React.useMemo(() => {
+  const isHighlighterActive = highlighterMode !== 'off';
+
+  // Exit inline raw editing whenever Highlighter Pen turns on so text stays rendered & selectable
+  useEffect(() => {
+    if (isHighlighterActive) {
+      setEditingField(null);
+      setIsEditingParagraphMath(false);
+      setIsEditingCalloutMath(false);
+      setIsEditingQuoteMath(false);
+    }
+  }, [isHighlighterActive]);
+
+  // Memoized rich-text (Markdown + inline color/highlight + KaTeX math) rendering
+  const richInfo = React.useMemo(() => {
     if (
       block.type === 'paragraph' ||
       block.type === 'callout' ||
       block.type === 'quote' ||
+      block.type === 'h1' ||
+      block.type === 'h2' ||
+      block.type === 'h3' ||
       block.type === 'math'
     ) {
-      return parseAndRenderMath(block.content || '');
+      return renderOneNoteRichText(block.content || '', darkMode);
     }
-    return { hasMath: false, html: '' };
-  }, [block.type, block.content]);
+    return { hasFormatting: false, hasMath: false, html: '' };
+  }, [block.type, block.content, darkMode]);
 
-  // Reorder table rows (clean array splice + cell color remapping)
+  // Subtle table column & row resizing (invisible hit-zones, faint 1px hairline only on hover/drag)
+  const startTableColResize = (e: React.PointerEvent, colIdx: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const tableEl = tableElementRef.current;
+    const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
+    let initialWidths: number[];
+    if (block.tableColWidths && block.tableColWidths.length === headers.length) {
+      initialWidths = [...block.tableColWidths];
+    } else if (tableEl) {
+      const ths = Array.from(tableEl.querySelectorAll('thead th')) as HTMLElement[];
+      initialWidths = headers.map((_, idx) => Math.max(76, Math.round(ths[idx]?.getBoundingClientRect().width || 160)));
+    } else {
+      initialWidths = headers.map(() => 160);
+    }
+    const startX = e.clientX;
+    const startColW = initialWidths[colIdx] || 160;
+    let latestWidths = [...initialWidths];
+
+    setActiveTableResize({ kind: 'col', index: colIdx });
+    setLiveColWidths(latestWidths);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = ev.clientX - startX;
+      const nextW = Math.max(72, Math.min(680, Math.round(startColW + delta)));
+      latestWidths = [...initialWidths];
+      latestWidths[colIdx] = nextW;
+      setLiveColWidths(latestWidths);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setActiveTableResize(null);
+      setLiveColWidths(null);
+      onUpdateBlock(block.id, { tableColWidths: latestWidths });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const resetTableColWidth = (colIdx: number) => {
+    const widths = block.tableColWidths ? [...block.tableColWidths] : [];
+    if (widths.length === 0) return;
+    // Reset column width to clean default or clear all widths if single custom
+    widths[colIdx] = 0;
+    const hasAny = widths.some((w) => w > 0);
+    onUpdateBlock(block.id, { tableColWidths: hasAny ? widths : undefined });
+  };
+
+  const startTableRowResize = (e: React.PointerEvent, rowIdx: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const tableEl = tableElementRef.current;
+    const rows = block.tableRows || [['', '', '']];
+    const trs = tableEl ? (Array.from(tableEl.querySelectorAll('tbody tr')) as HTMLElement[]) : [];
+    const initialHeights = rows.map((_, idx) =>
+      block.tableRowHeights && block.tableRowHeights[idx] && block.tableRowHeights[idx] > 0
+        ? block.tableRowHeights[idx]
+        : Math.max(36, Math.round(trs[idx]?.getBoundingClientRect().height || 40))
+    );
+    const startY = e.clientY;
+    const startRowH = initialHeights[rowIdx] || 40;
+    let latestHeights = [...initialHeights];
+
+    setActiveTableResize({ kind: 'row', index: rowIdx });
+    setLiveRowHeights(latestHeights);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: PointerEvent) => {
+      const delta = ev.clientY - startY;
+      const nextH = Math.max(32, Math.min(360, Math.round(startRowH + delta)));
+      latestHeights = [...initialHeights];
+      latestHeights[rowIdx] = nextH;
+      setLiveRowHeights(latestHeights);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setActiveTableResize(null);
+      setLiveRowHeights(null);
+      onUpdateBlock(block.id, { tableRowHeights: latestHeights });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const resetTableRowHeight = (rowIdx: number) => {
+    if (!block.tableRowHeights || block.tableRowHeights.length === 0) return;
+    const next = [...block.tableRowHeights];
+    next[rowIdx] = 0;
+    const hasAny = next.some((h) => h > 0);
+    onUpdateBlock(block.id, { tableRowHeights: hasAny ? next : undefined });
+  };
+
+  const startTableHeaderResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const theadTr = tableElementRef.current?.querySelector('thead tr') as HTMLElement | null;
+    const startH =
+      block.tableHeaderHeight && block.tableHeaderHeight > 0
+        ? block.tableHeaderHeight
+        : Math.max(36, Math.round(theadTr?.getBoundingClientRect().height || 40));
+    const startY = e.clientY;
+    let latestH = startH;
+
+    setActiveTableResize({ kind: 'header', index: 0 });
+    setLiveHeaderHeight(latestH);
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: PointerEvent) => {
+      latestH = Math.max(32, Math.min(200, Math.round(startH + (ev.clientY - startY))));
+      setLiveHeaderHeight(latestH);
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      setActiveTableResize(null);
+      setLiveHeaderHeight(null);
+      onUpdateBlock(block.id, { tableHeaderHeight: latestH });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Reorder table rows (clean array splice + cell color & row height remapping)
   const handleReorderRows = (sourceIdx: number, targetIdx: number) => {
     if (sourceIdx === targetIdx) return;
     const currentRows = [...(block.tableRows || [['', '', '']])];
     if (sourceIdx < 0 || sourceIdx >= currentRows.length || targetIdx < 0 || targetIdx >= currentRows.length) return;
     const [movedRow] = currentRows.splice(sourceIdx, 1);
     currentRows.splice(targetIdx, 0, movedRow);
+
+    let nextRowHeights = block.tableRowHeights ? [...block.tableRowHeights] : undefined;
+    if (nextRowHeights && nextRowHeights.length === currentRows.length) {
+      const [movedH] = nextRowHeights.splice(sourceIdx, 1);
+      nextRowHeights.splice(targetIdx, 0, movedH);
+    }
 
     const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
     const totalRows = currentRows.length;
@@ -541,16 +787,23 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     onUpdateBlock(block.id, {
       tableRows: currentRows,
       tableCellColors: newColors,
+      ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
     });
   };
 
-  // Reorder table columns (clean array splice + cell color remapping)
+  // Reorder table columns (clean array splice + cell color & col width remapping)
   const handleReorderCols = (sourceIdx: number, targetIdx: number) => {
     if (sourceIdx === targetIdx) return;
     const headers = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
     if (sourceIdx < 0 || sourceIdx >= headers.length || targetIdx < 0 || targetIdx >= headers.length) return;
     const [movedHeader] = headers.splice(sourceIdx, 1);
     headers.splice(targetIdx, 0, movedHeader);
+
+    let nextColWidths = block.tableColWidths ? [...block.tableColWidths] : undefined;
+    if (nextColWidths && nextColWidths.length === headers.length) {
+      const [movedW] = nextColWidths.splice(sourceIdx, 1);
+      nextColWidths.splice(targetIdx, 0, movedW);
+    }
 
     const rows = (block.tableRows || [['', '', '']]).map((row) => {
       const rowCopy = [...row];
@@ -584,6 +837,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       tableHeaders: headers,
       tableRows: rows,
       tableCellColors: newColors,
+      ...(nextColWidths ? { tableColWidths: nextColWidths } : {}),
     });
   };
 
@@ -876,7 +1130,15 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         }
       }
     }
-    onUpdateBlock(block.id, { tableRows: currentRows, tableCellColors: newColors });
+    let nextRowHeights = block.tableRowHeights ? [...block.tableRowHeights] : undefined;
+    if (nextRowHeights) {
+      nextRowHeights.splice(insertAt, 0, 0);
+    }
+    onUpdateBlock(block.id, {
+      tableRows: currentRows,
+      tableCellColors: newColors,
+      ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
+    });
     setCellContextMenu(null);
   };
 
@@ -884,6 +1146,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     const currentRows = [...(block.tableRows || [['', '', '']])];
     if (currentRows.length <= 1) return;
     currentRows.splice(targetRowIdx, 1);
+
+    let nextRowHeights = block.tableRowHeights ? [...block.tableRowHeights] : undefined;
+    if (nextRowHeights && targetRowIdx < nextRowHeights.length) {
+      nextRowHeights.splice(targetRowIdx, 1);
+    }
 
     const oldColors = block.tableCellColors || {};
     const newColors: Record<string, string> = {};
@@ -900,7 +1167,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         }
       }
     }
-    onUpdateBlock(block.id, { tableRows: currentRows, tableCellColors: newColors });
+    onUpdateBlock(block.id, {
+      tableRows: currentRows,
+      tableCellColors: newColors,
+      ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
+    });
     setCellContextMenu(null);
   };
 
@@ -908,6 +1179,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     const insertAt = left ? targetColIdx : targetColIdx + 1;
     const currentHeaders = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
     currentHeaders.splice(insertAt, 0, `Column ${currentHeaders.length + 1}`);
+
+    let nextColWidths = block.tableColWidths ? [...block.tableColWidths] : undefined;
+    if (nextColWidths) {
+      nextColWidths.splice(insertAt, 0, 160);
+    }
 
     const currentRows = (block.tableRows || [['', '', '']]).map((r) => {
       const copy = [...r];
@@ -935,7 +1211,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         }
       }
     }
-    onUpdateBlock(block.id, { tableHeaders: currentHeaders, tableRows: currentRows, tableCellColors: newColors });
+    onUpdateBlock(block.id, {
+      tableHeaders: currentHeaders,
+      tableRows: currentRows,
+      tableCellColors: newColors,
+      ...(nextColWidths ? { tableColWidths: nextColWidths } : {}),
+    });
     setCellContextMenu(null);
   };
 
@@ -943,6 +1224,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     const currentHeaders = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
     if (currentHeaders.length <= 1) return;
     currentHeaders.splice(targetColIdx, 1);
+
+    let nextColWidths = block.tableColWidths ? [...block.tableColWidths] : undefined;
+    if (nextColWidths && targetColIdx < nextColWidths.length) {
+      nextColWidths.splice(targetColIdx, 1);
+    }
 
     const currentRows = (block.tableRows || [['', '', '']]).map((r) => {
       const copy = [...r];
@@ -970,7 +1256,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         }
       }
     }
-    onUpdateBlock(block.id, { tableHeaders: currentHeaders, tableRows: currentRows, tableCellColors: newColors });
+    onUpdateBlock(block.id, {
+      tableHeaders: currentHeaders,
+      tableRows: currentRows,
+      tableCellColors: newColors,
+      ...(nextColWidths ? { tableColWidths: nextColWidths } : {}),
+    });
     setCellContextMenu(null);
   };
 
@@ -2378,7 +2669,94 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     );
   };
 
+  const reportInputSelection = (
+    el: HTMLInputElement | HTMLTextAreaElement,
+    itemKind?: 'bullet' | 'numbered' | 'todo',
+    itemId?: string
+  ) => {
+    if (!onTextSelect || isHighlighterActive) return;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (end > start) {
+      const selected = el.value.slice(start, end);
+      if (selected.trim().length > 0) {
+        const rect = el.getBoundingClientRect();
+        onTextSelect({
+          blockId: block.id,
+          itemKind,
+          itemId,
+          mode: 'input',
+          start,
+          end,
+          text: selected,
+          rect: { top: rect.top, left: rect.left, width: rect.width },
+        });
+        return;
+      }
+    }
+    onTextSelect(null);
+  };
+
+  const handleInlineShortcutKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    itemKind?: 'bullet' | 'numbered' | 'todo',
+    itemId?: string
+  ): boolean => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (!mod || e.altKey || !onApplyInlineShortcut) return false;
+    const key = e.key.toLowerCase();
+    let action: InlineFormatAction | null = null;
+    if (key === 'b' && !e.shiftKey) action = { type: 'bold' };
+    else if (key === 'i' && !e.shiftKey) action = { type: 'italic' };
+    else if (key === 'e' && !e.shiftKey) action = { type: 'code' };
+    else if (key === 'x' && e.shiftKey) action = { type: 'strike' };
+    else if (key === 'h' && e.shiftKey) action = { type: 'highlight', value: highlighterColor };
+    if (!action) return false;
+
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? 0;
+    const end = el.selectionEnd ?? 0;
+    if (end <= start) return false;
+
+    e.preventDefault();
+    const res = onApplyInlineShortcut(block.id, action, start, end, itemKind, itemId);
+    if (res) {
+      requestAnimationFrame(() => {
+        try {
+          el.focus();
+          el.setSelectionRange(res.nextStart, res.nextEnd);
+        } catch {
+          // ignore
+        }
+      });
+    }
+    return true;
+  };
+
+  const handleRichDivClick = (e: React.MouseEvent, onEnterEdit: () => void) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('a[data-onenote-link="true"]')) {
+      e.stopPropagation();
+      return;
+    }
+    if (isHighlighterActive) {
+      return;
+    }
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+      return;
+    }
+    onTextSelect?.(null);
+    onEnterEdit();
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (
+      (e.currentTarget instanceof HTMLInputElement || e.currentTarget instanceof HTMLTextAreaElement) &&
+      handleInlineShortcutKeyDown(e as React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>)
+    ) {
+      return;
+    }
     // 1. Enter key: for todo or bullet list, inserts a new todo or bullet block immediately after
     if (e.key === 'Enter' && !e.shiftKey) {
       if (block.type === 'todo') {
@@ -2911,45 +3289,127 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           </div>
         )}
 
-        {block.type === 'h1' && (
-          <input
-            type="text"
-            value={block.content}
-            onChange={(e) => onUpdateContent(block.id, e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Heading 1..."
-            style={blockTextStyle}
-            className={`w-full text-xl sm:text-2xl font-bold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
-              darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-            }`}
-          />
-        )}
+        {block.type === 'h1' && (() => {
+          const showRendered =
+            editingField !== 'h1' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
+          return showRendered ? (
+            <div
+              data-rich-block-id={block.id}
+              onClick={(e) => handleRichDivClick(e, () => setEditingField('h1'))}
+              style={blockTextStyle}
+              className={`w-full text-xl sm:text-2xl font-bold select-text py-0.5 border-b border-transparent ${
+                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+              } ${blockFontClass} ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
+              dangerouslySetInnerHTML={{ __html: richInfo.html }}
+            />
+          ) : (
+            <input
+              type="text"
+              autoFocus={editingField === 'h1'}
+              value={block.content}
+              onFocus={() => setEditingField('h1')}
+              onBlur={() => setEditingField((prev) => (prev === 'h1' ? null : prev))}
+              onChange={(e) => onUpdateContent(block.id, e.target.value)}
+              onSelect={(e) => reportInputSelection(e.currentTarget)}
+              onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+              onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+              onKeyDown={handleKeyDown}
+              placeholder="Heading 1..."
+              style={blockTextStyle}
+              className={`w-full text-xl sm:text-2xl font-bold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+              }`}
+            />
+          );
+        })()}
 
-        {block.type === 'h2' && (
-          <input
-            type="text"
-            value={block.content}
-            onChange={(e) => onUpdateContent(block.id, e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Sub-heading 2..."
-            style={blockTextStyle}
-            className={`w-full text-lg sm:text-xl font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
-              darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-            }`}
-          />
-        )}
+        {block.type === 'h2' && (() => {
+          const showRendered =
+            editingField !== 'h2' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
+          return showRendered ? (
+            <div
+              data-rich-block-id={block.id}
+              onClick={(e) => handleRichDivClick(e, () => setEditingField('h2'))}
+              style={blockTextStyle}
+              className={`w-full text-lg sm:text-xl font-semibold select-text py-0.5 border-b border-transparent ${
+                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+              } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
+              dangerouslySetInnerHTML={{ __html: richInfo.html }}
+            />
+          ) : (
+            <input
+              type="text"
+              autoFocus={editingField === 'h2'}
+              value={block.content}
+              onFocus={() => setEditingField('h2')}
+              onBlur={() => setEditingField((prev) => (prev === 'h2' ? null : prev))}
+              onChange={(e) => onUpdateContent(block.id, e.target.value)}
+              onSelect={(e) => reportInputSelection(e.currentTarget)}
+              onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+              onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+              onKeyDown={handleKeyDown}
+              placeholder="Sub-heading 2..."
+              style={blockTextStyle}
+              className={`w-full text-lg sm:text-xl font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+              }`}
+            />
+          );
+        })()}
+
+        {block.type === 'h3' && (() => {
+          const showRendered =
+            editingField !== 'h3' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
+          return showRendered ? (
+            <div
+              data-rich-block-id={block.id}
+              onClick={(e) => handleRichDivClick(e, () => setEditingField('h3'))}
+              style={blockTextStyle}
+              className={`w-full text-base sm:text-lg font-semibold select-text py-0.5 border-b border-transparent ${
+                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+              } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
+              dangerouslySetInnerHTML={{ __html: richInfo.html }}
+            />
+          ) : (
+            <input
+              type="text"
+              autoFocus={editingField === 'h3'}
+              value={block.content}
+              onFocus={() => setEditingField('h3')}
+              onBlur={() => setEditingField((prev) => (prev === 'h3' ? null : prev))}
+              onChange={(e) => onUpdateContent(block.id, e.target.value)}
+              onSelect={(e) => reportInputSelection(e.currentTarget)}
+              onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+              onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+              onKeyDown={handleKeyDown}
+              placeholder="Heading 3..."
+              style={blockTextStyle}
+              className={`w-full text-base sm:text-lg font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
+              }`}
+            />
+          );
+        })()}
 
         {block.type === 'paragraph' && (
           <div className="relative group/para w-full">
-            {mathInfo.hasMath && !isEditingParagraphMath ? (
+            {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
+            !isEditingParagraphMath ? (
               <div
-                className={`cursor-text text-sm leading-relaxed select-text py-0.5 whitespace-pre-wrap ${blockFontClass} ${
-                  darkMode ? 'text-slate-300' : 'text-slate-800'
-                }`}
+                data-rich-block-id={block.id}
+                className={`text-sm leading-relaxed select-text py-0.5 whitespace-pre-wrap break-words ${
+                  isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                } ${blockFontClass} ${darkMode ? 'text-slate-300' : 'text-slate-800'}`}
                 style={{ ...blockTextStyle, tabSize: 4 }}
-                onClick={() => setIsEditingParagraphMath(true)}
-                dangerouslySetInnerHTML={{ __html: mathInfo.html }}
-                title="Click to edit formula or text"
+                onClick={(e) => handleRichDivClick(e, () => setIsEditingParagraphMath(true))}
+                dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit Markdown or text'}
               />
             ) : (
               <AutoExpandingTextarea
@@ -2957,26 +3417,81 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 autoFocus={isEditingParagraphMath}
                 onFocus={() => setIsEditingParagraphMath(true)}
                 onBlur={() => setIsEditingParagraphMath(false)}
+                onSelect={(e) => reportInputSelection(e.currentTarget)}
+                onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text/plain');
+                  if (pasted && shouldParsePastedMarkdown(pasted) && onInsertBlocksAfter) {
+                    const parsed = parseMarkdownToNoteBlocks(pasted);
+                    if (parsed.length > 0) {
+                      e.preventDefault();
+                      onInsertBlocksAfter(block.id, parsed, block.content.trim() === '');
+                    }
+                  }
+                }}
                 onChange={(val) => {
-                  if (val === '- ' || val === '* ') {
-                    onUpdateBlock(block.id, { type: 'bullet', content: '' });
+                  // Live Markdown block shortcuts at start of empty paragraph
+                  if (val === '# ') {
+                    onUpdateBlock(block.id, { type: 'h1', content: '' });
                     return;
                   }
-                  if (val === '[] ' || val === '[ ] ') {
-                    onUpdateBlock(block.id, { type: 'todo', content: '' });
+                  if (val === '## ') {
+                    onUpdateBlock(block.id, { type: 'h2', content: '' });
+                    return;
+                  }
+                  if (val === '### ') {
+                    onUpdateBlock(block.id, { type: 'h3', content: '' });
+                    return;
+                  }
+                  if (val === '- ' || val === '* ') {
+                    onUpdateBlock(block.id, {
+                      type: 'bullet',
+                      content: '',
+                      bulletItems: [{ id: `b-${Date.now()}`, text: '', indent: 0 }],
+                    });
+                    return;
+                  }
+                  if (val === '1. ' || val === '1) ') {
+                    onUpdateBlock(block.id, {
+                      type: 'numbered',
+                      content: '',
+                      numberedItems: [{ id: `num-${Date.now()}`, text: '', indent: 0 }],
+                    });
+                    return;
+                  }
+                  if (val === '[] ' || val === '[ ] ' || val === '- [ ] ') {
+                    onUpdateBlock(block.id, {
+                      type: 'todo',
+                      content: '',
+                      todoItems: [{ id: `t-${Date.now()}`, text: '', checked: false }],
+                    });
+                    return;
+                  }
+                  if (val === '> ') {
+                    onUpdateBlock(block.id, { type: 'quote', content: '' });
+                    return;
+                  }
+                  const codeFenceMatch = val.match(/^```([a-zA-Z0-9+#-]*)(?:\s|\n)$/);
+                  if (codeFenceMatch) {
+                    onUpdateBlock(block.id, {
+                      type: 'code',
+                      language: codeFenceMatch[1] || 'python',
+                      content: '',
+                    });
                     return;
                   }
                   onUpdateContent(block.id, val);
                 }}
                 onKeyDown={handleKeyDown}
-                placeholder="Type notes, formulas, or '- ' for bullet list..."
+                placeholder="Type notes, Markdown (#, **bold**, - , 1. , > ), or $math$..."
                 style={{ ...blockTextStyle, tabSize: 4 }}
                 className={`text-sm leading-relaxed placeholder:opacity-40 ${blockFontClass} ${
                   darkMode ? 'text-slate-300 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                 }`}
               />
             )}
-            {mathInfo.hasMath && (
+            {richInfo.hasFormatting && !isHighlighterActive && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -2988,9 +3503,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     ? 'bg-violet-500/20 text-violet-300 border-violet-500/30'
                     : 'bg-white/10 text-slate-300 border-white/10 hover:bg-white/20'
                 }`}
-                title={isEditingParagraphMath ? 'Render formatted math' : 'Edit raw text / LaTeX'}
+                title={isEditingParagraphMath ? 'Render formatted Markdown / math' : 'Edit raw Markdown / LaTeX'}
               >
-                <Sigma className="w-3 h-3 text-violet-400" />
+                {richInfo.hasMath ? (
+                  <Sigma className="w-3 h-3 text-violet-400" />
+                ) : (
+                  <Pencil className="w-2.5 h-2.5 text-amber-400" />
+                )}
                 <span>{isEditingParagraphMath ? 'Render' : 'Edit'}</span>
               </button>
             )}
@@ -3009,10 +3528,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               indent: newItems[0]?.indent || 0,
             });
             if (focusId) {
+              setEditingField(`bullet:${focusId}`);
               setTimeout(() => {
                 const el = document.getElementById(`bullet-input-${block.id}-${focusId}`);
                 if (el) el.focus();
-              }, 10);
+              }, 15);
             }
           };
 
@@ -3022,6 +3542,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 const indentLevel = Math.min(3, Math.max(0, item.indent || 0));
                 // Hierarchical bullets: indent 0 = •, indent 1 = ◦, indent 2+ = ▪
                 const bulletGlyph = indentLevel === 0 ? '•' : indentLevel === 1 ? '◦' : '▪';
+                const fieldKey = `bullet:${item.id}`;
+                const itemHasRich = hasRichFormatting(item.text);
+                const showRendered =
+                  editingField !== fieldKey &&
+                  Boolean(item.text.trim()) &&
+                  (itemHasRich || isHighlighterActive);
 
                 return (
                   <div
@@ -3039,74 +3565,129 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     >
                       {bulletGlyph}
                     </span>
-                    <AutoExpandingTextarea
-                      id={`bullet-input-${block.id}-${item.id}`}
-                      value={item.text}
-                      onChange={(val) => {
-                        const next = [...items];
-                        next[idx] = { ...item, text: val };
-                        updateItems(next);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab') {
-                          e.preventDefault();
+                    {showRendered ? (
+                      <div
+                        data-rich-block-id={block.id}
+                        data-rich-item-kind="bullet"
+                        data-rich-item-id={item.id}
+                        onClick={(e) => handleRichDivClick(e, () => setEditingField(fieldKey))}
+                        style={blockTextStyle}
+                        className={`flex-1 text-sm leading-relaxed select-text break-words ${
+                          isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                        } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
+                        dangerouslySetInnerHTML={{
+                          __html: renderOneNoteRichText(item.text, darkMode).html,
+                        }}
+                      />
+                    ) : (
+                      <AutoExpandingTextarea
+                        id={`bullet-input-${block.id}-${item.id}`}
+                        autoFocus={editingField === fieldKey}
+                        onFocus={() => setEditingField(fieldKey)}
+                        onBlur={() => setEditingField((prev) => (prev === fieldKey ? null : prev))}
+                        onSelect={(e) => reportInputSelection(e.currentTarget, 'bullet', item.id)}
+                        onMouseUp={(e) => reportInputSelection(e.currentTarget, 'bullet', item.id)}
+                        onKeyUp={(e) => reportInputSelection(e.currentTarget, 'bullet', item.id)}
+                        value={item.text}
+                        onChange={(val) => {
                           const next = [...items];
-                          if (e.shiftKey) {
-                            next[idx] = { ...item, indent: Math.max(0, indentLevel - 1) };
-                          } else {
-                            next[idx] = { ...item, indent: Math.min(3, indentLevel + 1) };
-                          }
+                          next[idx] = { ...item, text: val };
                           updateItems(next);
-                          return;
-                        }
-
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          if (item.text.trim() === '') {
-                            // Enter on empty bullet item
-                            if (indentLevel > 0) {
-                              const next = [...items];
-                              next[idx] = { ...item, indent: indentLevel - 1 };
-                              updateItems(next);
+                        }}
+                        onKeyDown={(e) => {
+                          if (handleInlineShortcutKeyDown(e, 'bullet', item.id)) return;
+                          if (e.key === 'Tab') {
+                            e.preventDefault();
+                            const next = [...items];
+                            if (e.shiftKey) {
+                              next[idx] = { ...item, indent: Math.max(0, indentLevel - 1) };
                             } else {
-                              if (items.length > 1) {
-                                const next = items.filter((_, i) => i !== idx);
-                                updateItems(next, items[Math.max(0, idx - 1)]?.id);
-                                onInsertBlockAfter?.(block.id, 'paragraph');
-                              } else {
-                                onUpdateBlock(block.id, { type: 'paragraph', content: '', indent: 0, bulletItems: undefined });
-                              }
+                              next[idx] = { ...item, indent: Math.min(3, indentLevel + 1) };
                             }
+                            updateItems(next, item.id);
                             return;
                           }
 
-                          // Insert new bullet item right after with identical indent
-                          const newId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-                          const next = [...items];
-                          next.splice(idx + 1, 0, { id: newId, text: '', indent: indentLevel });
-                          updateItems(next, newId);
-                          return;
-                        }
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            if (item.text.trim() === '') {
+                              // Enter on empty bullet item
+                              if (indentLevel > 0) {
+                                const next = [...items];
+                                next[idx] = { ...item, indent: indentLevel - 1 };
+                                updateItems(next, item.id);
+                              } else {
+                                if (items.length > 1) {
+                                  const next = items.filter((_, i) => i !== idx);
+                                  updateItems(next, items[Math.max(0, idx - 1)]?.id);
+                                  onInsertBlockAfter?.(block.id, 'paragraph');
+                                } else {
+                                  onUpdateBlock(block.id, { type: 'paragraph', content: '', indent: 0, bulletItems: undefined });
+                                }
+                              }
+                              return;
+                            }
 
-                        if (e.key === 'Backspace' && item.text === '') {
-                          e.preventDefault();
-                          if (indentLevel > 0) {
+                            // Split text at caret cleanly when pressing Enter mid-line
+                            const caret = e.currentTarget.selectionStart ?? item.text.length;
+                            const before = item.text.slice(0, caret);
+                            const after = item.text.slice(caret);
+                            const newId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
                             const next = [...items];
-                            next[idx] = { ...item, indent: indentLevel - 1 };
-                            updateItems(next);
-                          } else if (items.length > 1) {
-                            const next = items.filter((_, i) => i !== idx);
-                            updateItems(next, items[Math.max(0, idx - 1)]?.id);
-                          } else {
-                            onUpdateBlock(block.id, { type: 'paragraph', content: '', indent: 0, bulletItems: undefined });
+                            next[idx] = { ...item, text: before };
+                            next.splice(idx + 1, 0, { id: newId, text: after, indent: indentLevel });
+                            updateItems(next, newId);
+                            return;
                           }
-                        }
-                      }}
-                      placeholder="List item..."
-                      className={`flex-1 text-sm leading-relaxed ${
-                        darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-                      }`}
-                    />
+
+                          if (
+                            e.key === 'Backspace' &&
+                            e.currentTarget.selectionStart === 0 &&
+                            e.currentTarget.selectionEnd === 0
+                          ) {
+                            if (indentLevel > 0) {
+                              e.preventDefault();
+                              const next = [...items];
+                              next[idx] = { ...item, indent: indentLevel - 1 };
+                              updateItems(next, item.id);
+                            } else if (item.text === '' && items.length > 1) {
+                              e.preventDefault();
+                              const next = items.filter((_, i) => i !== idx);
+                              updateItems(next, items[Math.max(0, idx - 1)]?.id);
+                            } else if (idx > 0 && item.text !== '') {
+                              e.preventDefault();
+                              const prevItem = items[idx - 1];
+                              const joinPos = prevItem.text.length;
+                              const next = items.filter((_, i) => i !== idx);
+                              next[idx - 1] = { ...prevItem, text: prevItem.text + item.text };
+                              updateItems(next, prevItem.id);
+                              setTimeout(() => {
+                                const el = document.getElementById(
+                                  `bullet-input-${block.id}-${prevItem.id}`
+                                ) as HTMLTextAreaElement | null;
+                                if (el) {
+                                  el.focus();
+                                  el.setSelectionRange(joinPos, joinPos);
+                                }
+                              }, 20);
+                            } else if (items.length === 1) {
+                              e.preventDefault();
+                              onUpdateBlock(block.id, {
+                                type: 'paragraph',
+                                content: item.text,
+                                indent: 0,
+                                bulletItems: undefined,
+                              });
+                            }
+                          }
+                        }}
+                        placeholder="List item..."
+                        style={blockTextStyle}
+                        className={`flex-1 text-sm leading-relaxed ${blockFontClass} ${
+                          darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+                        }`}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -3120,110 +3701,187 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             : block.content.includes('\n')
             ? block.content.split('\n').map((line, i) => ({
                 id: `num-init-${i}-${block.id}`,
-                text: line.replace(/^\s*\d+[\.\)]\s*/, ''),
+                text: line.replace(/^\s*(?:\d+|[a-z]{1,2}|[ivx]{1,4})[\.\)]\s*/i, ''),
                 indent: block.indent || 0,
               }))
-            : [{ id: `num-0-${block.id}`, text: block.content.replace(/^\s*\d+[\.\)]\s*/, ''), indent: block.indent || 0 }];
-          const items: Array<{ id: string; text: string; indent?: number }> = rawItems.length > 0 ? rawItems : [{ id: `num-0-${block.id}`, text: '', indent: block.indent || 0 }];
+            : [{ id: `num-0-${block.id}`, text: block.content.replace(/^\s*(?:\d+|[a-z]{1,2}|[ivx]{1,4})[\.\)]\s*/i, ''), indent: block.indent || 0 }];
+          const items: Array<{ id: string; text: string; indent?: number }> =
+            rawItems.length > 0 ? rawItems : [{ id: `num-0-${block.id}`, text: '', indent: block.indent || 0 }];
 
-          const updateNumberedItems = (next: typeof items, focusId?: string) => {
+          // Google Docs / Google Notes hierarchical labels: 1. 2. 3. -> a. b. c. -> i. ii. iii. -> 1. 2. 3.
+          const computedLabels = computeGoogleNumberedLabels(items, numberedStartOffset);
+
+          const updateNumberedItems = (
+            next: typeof items,
+            focusId?: string,
+            caretPos?: number
+          ) => {
+            const nextLabels = computeGoogleNumberedLabels(next, numberedStartOffset);
             onUpdateBlock(block.id, {
               numberedItems: next,
-              content: next.map((it, idx) => `${idx + 1}. ${it.text}`).join('\n'),
+              content: next.map((it, idx) => `${nextLabels[idx]} ${it.text}`).join('\n'),
+              indent: next[0]?.indent || 0,
             });
             if (focusId) {
+              setEditingField(`numbered:${focusId}`);
               setTimeout(() => {
-                const el = document.getElementById(`numbered-input-${block.id}-${focusId}`);
-                if (el) el.focus();
-              }, 10);
+                const el = document.getElementById(
+                  `numbered-input-${block.id}-${focusId}`
+                ) as HTMLTextAreaElement | null;
+                if (el) {
+                  el.focus();
+                  if (typeof caretPos === 'number') {
+                    el.setSelectionRange(caretPos, caretPos);
+                  }
+                }
+              }, 15);
             }
           };
 
           return (
             <div className="w-full space-y-1">
               {items.map((item, idx) => {
-                const indentLevel = item.indent ?? (block.indent || 0);
+                const indentLevel = Math.min(3, Math.max(0, item.indent ?? (block.indent || 0)));
+                const labelText = computedLabels[idx] || `${idx + 1}.`;
+                const fieldKey = `numbered:${item.id}`;
+                const itemHasRich = hasRichFormatting(item.text);
+                const showRendered =
+                  editingField !== fieldKey &&
+                  Boolean(item.text.trim()) &&
+                  (itemHasRich || isHighlighterActive);
+
                 return (
                   <div
                     key={item.id}
-                    className="flex items-start gap-2.5 w-full"
-                    style={{ paddingLeft: `${indentLevel * 20}px` }}
+                    className="flex items-start gap-2.5 w-full transition-all"
+                    style={{ paddingLeft: `${indentLevel * 24}px` }}
                   >
                     <span
-                      className={`text-xs font-mono font-bold mt-0.5 shrink-0 ${blockFontClass}`}
+                      className={`text-xs font-mono font-bold mt-[3px] shrink-0 select-none text-right min-w-[22px] ${blockFontClass}`}
                       style={blockTextStyle || { color: effectiveThemeColor }}
                     >
-                      {idx + 1}.
+                      {labelText}
                     </span>
-                    <AutoExpandingTextarea
-                      id={`numbered-input-${block.id}-${item.id}`}
-                      value={item.text}
-                      onChange={(val) => {
-                        const next = [...items];
-                        next[idx] = { ...item, text: val };
-                        updateNumberedItems(next);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab') {
-                          e.preventDefault();
+                    {showRendered ? (
+                      <div
+                        data-rich-block-id={block.id}
+                        data-rich-item-kind="numbered"
+                        data-rich-item-id={item.id}
+                        onClick={(e) => handleRichDivClick(e, () => setEditingField(fieldKey))}
+                        style={blockTextStyle}
+                        className={`flex-1 text-sm leading-relaxed select-text break-words ${
+                          isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                        } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
+                        dangerouslySetInnerHTML={{
+                          __html: renderOneNoteRichText(item.text, darkMode).html,
+                        }}
+                      />
+                    ) : (
+                      <AutoExpandingTextarea
+                        id={`numbered-input-${block.id}-${item.id}`}
+                        autoFocus={editingField === fieldKey}
+                        onFocus={() => setEditingField(fieldKey)}
+                        onBlur={() => setEditingField((prev) => (prev === fieldKey ? null : prev))}
+                        onSelect={(e) => reportInputSelection(e.currentTarget, 'numbered', item.id)}
+                        onMouseUp={(e) => reportInputSelection(e.currentTarget, 'numbered', item.id)}
+                        onKeyUp={(e) => reportInputSelection(e.currentTarget, 'numbered', item.id)}
+                        value={item.text}
+                        onChange={(val) => {
                           const next = [...items];
-                          if (e.shiftKey) {
-                            next[idx] = { ...item, indent: Math.max(0, indentLevel - 1) };
-                          } else {
-                            next[idx] = { ...item, indent: Math.min(3, indentLevel + 1) };
-                          }
+                          next[idx] = { ...item, text: val };
                           updateNumberedItems(next);
-                          return;
-                        }
-
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          if (item.text.trim() === '') {
-                            // Empty line on Enter: outdent or convert back to paragraph
-                            if (indentLevel > 0) {
-                              const next = [...items];
-                              next[idx] = { ...item, indent: indentLevel - 1 };
-                              updateNumberedItems(next);
+                        }}
+                        onKeyDown={(e) => {
+                          if (handleInlineShortcutKeyDown(e, 'numbered', item.id)) return;
+                          if (e.key === 'Tab') {
+                            e.preventDefault();
+                            const caret = e.currentTarget.selectionStart ?? item.text.length;
+                            const next = [...items];
+                            if (e.shiftKey) {
+                              next[idx] = { ...item, indent: Math.max(0, indentLevel - 1) };
                             } else {
-                              if (items.length > 1) {
-                                const next = items.filter((_, i) => i !== idx);
-                                updateNumberedItems(next, items[Math.max(0, idx - 1)]?.id);
-                                onInsertBlockAfter?.(block.id, 'paragraph');
-                              } else {
-                                onUpdateBlock(block.id, { type: 'paragraph', content: '', indent: 0, numberedItems: undefined });
-                              }
+                              // Google Notes rule: indent up to +1 deeper than previous item (max 3)
+                              const prevIndent = idx > 0 ? Math.min(3, Math.max(0, items[idx - 1].indent ?? 0)) : 0;
+                              const maxAllowed = idx === 0 ? 1 : Math.min(3, prevIndent + 1);
+                              next[idx] = { ...item, indent: Math.min(maxAllowed, indentLevel + 1) };
                             }
+                            updateNumberedItems(next, item.id, caret);
                             return;
                           }
 
-                          // Auto-progress to next numbered item (2., 3., 4., etc.)
-                          const newId = `num-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-                          const next = [...items];
-                          next.splice(idx + 1, 0, { id: newId, text: '', indent: indentLevel });
-                          updateNumberedItems(next, newId);
-                          return;
-                        }
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            if (item.text.trim() === '') {
+                              // Google Notes Enter on empty item: outdent first, or exit list to paragraph
+                              if (indentLevel > 0) {
+                                const next = [...items];
+                                next[idx] = { ...item, indent: indentLevel - 1 };
+                                updateNumberedItems(next, item.id, 0);
+                              } else {
+                                if (items.length > 1) {
+                                  const next = items.filter((_, i) => i !== idx);
+                                  updateNumberedItems(next);
+                                  onInsertBlockAfter?.(block.id, 'paragraph');
+                                } else {
+                                  onUpdateBlock(block.id, { type: 'paragraph', content: '', indent: 0, numberedItems: undefined });
+                                }
+                              }
+                              return;
+                            }
 
-                        if (e.key === 'Backspace' && item.text === '') {
-                          e.preventDefault();
-                          if (indentLevel > 0) {
+                            // Split text cleanly at cursor and auto-advance numbering
+                            const caret = e.currentTarget.selectionStart ?? item.text.length;
+                            const before = item.text.slice(0, caret);
+                            const after = item.text.slice(caret);
+                            const newId = `num-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
                             const next = [...items];
-                            next[idx] = { ...item, indent: indentLevel - 1 };
-                            updateNumberedItems(next);
-                          } else if (items.length > 1) {
-                            const next = items.filter((_, i) => i !== idx);
-                            updateNumberedItems(next, items[Math.max(0, idx - 1)]?.id);
-                          } else {
-                            onUpdateBlock(block.id, { type: 'paragraph', content: '', indent: 0, numberedItems: undefined });
+                            next[idx] = { ...item, text: before };
+                            next.splice(idx + 1, 0, { id: newId, text: after, indent: indentLevel });
+                            updateNumberedItems(next, newId, 0);
+                            return;
                           }
-                        }
-                      }}
-                      placeholder="Numbered item..."
-                      style={blockTextStyle}
-                      className={`flex-1 text-sm leading-relaxed ${blockFontClass} ${
-                        darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-                      }`}
-                    />
+
+                          if (
+                            e.key === 'Backspace' &&
+                            e.currentTarget.selectionStart === 0 &&
+                            e.currentTarget.selectionEnd === 0
+                          ) {
+                            e.preventDefault();
+                            if (indentLevel > 0) {
+                              // Outdent cleanly even when item has text (Google Notes behavior)
+                              const next = [...items];
+                              next[idx] = { ...item, indent: indentLevel - 1 };
+                              updateNumberedItems(next, item.id, 0);
+                            } else if (idx > 0) {
+                              // Merge with previous item at caret join point
+                              const prevItem = items[idx - 1];
+                              const joinPos = prevItem.text.length;
+                              const next = items.filter((_, i) => i !== idx);
+                              next[idx - 1] = { ...prevItem, text: prevItem.text + item.text };
+                              updateNumberedItems(next, prevItem.id, joinPos);
+                            } else if (items.length > 1) {
+                              if (item.text === '') {
+                                const next = items.filter((_, i) => i !== idx);
+                                updateNumberedItems(next, next[0]?.id, 0);
+                              }
+                            } else {
+                              // Single item at indent 0: convert back to paragraph preserving text
+                              onUpdateBlock(block.id, {
+                                type: 'paragraph',
+                                content: item.text,
+                                indent: 0,
+                                numberedItems: undefined,
+                              });
+                            }
+                          }
+                        }}
+                        placeholder="Numbered item..."
+                        style={blockTextStyle}
+                        className={`flex-1 text-sm leading-relaxed ${blockFontClass} ${
+                          darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+                        }`}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -3243,73 +3901,115 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               checked: newItems.every((it) => it.checked),
             });
             if (focusId) {
+              setEditingField(`todo:${focusId}`);
               setTimeout(() => {
                 const el = document.getElementById(`todo-input-${block.id}-${focusId}`);
                 if (el) el.focus();
-              }, 10);
+              }, 15);
             }
           };
 
           return (
             <div className="w-full space-y-1">
-              {items.map((item, idx) => (
-                <div key={item.id} className="flex items-start gap-2.5 w-full">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = [...items];
-                      next[idx] = { ...item, checked: !item.checked };
-                      updateItems(next);
-                    }}
-                    className="text-amber-500 shrink-0 mt-0.5 hover:opacity-80 transition cursor-pointer"
-                  >
-                    {item.checked ? (
-                      <CheckSquare className="w-4 h-4 fill-amber-500/20 text-amber-500" />
-                    ) : (
-                      <Square className="w-4 h-4 text-slate-400 hover:text-amber-400" />
-                    )}
-                  </button>
-                  <AutoExpandingTextarea
-                    id={`todo-input-${block.id}-${item.id}`}
-                    value={item.text}
-                    onChange={(val) => {
-                      const next = [...items];
-                      next[idx] = { ...item, text: val };
-                      updateItems(next);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        const newId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-                        const next = [...items];
-                        next.splice(idx + 1, 0, { id: newId, text: '', checked: false });
-                        updateItems(next, newId);
-                        return;
-                      }
+              {items.map((item, idx) => {
+                const fieldKey = `todo:${item.id}`;
+                const itemHasRich = hasRichFormatting(item.text);
+                const showRendered =
+                  editingField !== fieldKey &&
+                  Boolean(item.text.trim()) &&
+                  (itemHasRich || isHighlighterActive);
 
-                      if (e.key === 'Backspace' && item.text === '') {
-                        e.preventDefault();
-                        if (items.length > 1) {
-                          const next = items.filter((_, i) => i !== idx);
-                          updateItems(next, items[Math.max(0, idx - 1)]?.id);
-                        } else {
-                          onUpdateBlock(block.id, { type: 'paragraph', content: '', todoItems: undefined, checked: false });
-                        }
-                      }
-                    }}
-                    placeholder="Action item..."
-                    className={`flex-1 text-sm leading-relaxed ${
-                      item.checked
-                        ? darkMode
-                          ? 'line-through text-slate-500'
-                          : 'line-through text-slate-400'
-                        : darkMode
-                        ? 'text-slate-200 placeholder:text-slate-500'
-                        : 'text-slate-900 font-medium placeholder:text-slate-400'
-                    }`}
-                  />
-                </div>
-              ))}
+                return (
+                  <div key={item.id} className="flex items-start gap-2.5 w-full">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = [...items];
+                        next[idx] = { ...item, checked: !item.checked };
+                        updateItems(next);
+                      }}
+                      className="text-amber-500 shrink-0 mt-0.5 hover:opacity-80 transition cursor-pointer"
+                    >
+                      {item.checked ? (
+                        <CheckSquare className="w-4 h-4 fill-amber-500/20 text-amber-500" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 hover:text-amber-400" />
+                      )}
+                    </button>
+                    {showRendered ? (
+                      <div
+                        data-rich-block-id={block.id}
+                        data-rich-item-kind="todo"
+                        data-rich-item-id={item.id}
+                        onClick={(e) => handleRichDivClick(e, () => setEditingField(fieldKey))}
+                        style={blockTextStyle}
+                        className={`flex-1 text-sm leading-relaxed select-text break-words ${
+                          isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                        } ${blockFontClass} ${
+                          item.checked
+                            ? darkMode
+                              ? 'line-through text-slate-500'
+                              : 'line-through text-slate-400'
+                            : darkMode
+                            ? 'text-slate-200'
+                            : 'text-slate-900 font-medium'
+                        }`}
+                        dangerouslySetInnerHTML={{
+                          __html: renderOneNoteRichText(item.text, darkMode).html,
+                        }}
+                      />
+                    ) : (
+                      <AutoExpandingTextarea
+                        id={`todo-input-${block.id}-${item.id}`}
+                        autoFocus={editingField === fieldKey}
+                        onFocus={() => setEditingField(fieldKey)}
+                        onBlur={() => setEditingField((prev) => (prev === fieldKey ? null : prev))}
+                        onSelect={(e) => reportInputSelection(e.currentTarget, 'todo', item.id)}
+                        onMouseUp={(e) => reportInputSelection(e.currentTarget, 'todo', item.id)}
+                        onKeyUp={(e) => reportInputSelection(e.currentTarget, 'todo', item.id)}
+                        value={item.text}
+                        onChange={(val) => {
+                          const next = [...items];
+                          next[idx] = { ...item, text: val };
+                          updateItems(next);
+                        }}
+                        onKeyDown={(e) => {
+                          if (handleInlineShortcutKeyDown(e, 'todo', item.id)) return;
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            const newId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                            const next = [...items];
+                            next.splice(idx + 1, 0, { id: newId, text: '', checked: false });
+                            updateItems(next, newId);
+                            return;
+                          }
+
+                          if (e.key === 'Backspace' && item.text === '') {
+                            e.preventDefault();
+                            if (items.length > 1) {
+                              const next = items.filter((_, i) => i !== idx);
+                              updateItems(next, items[Math.max(0, idx - 1)]?.id);
+                            } else {
+                              onUpdateBlock(block.id, { type: 'paragraph', content: '', todoItems: undefined, checked: false });
+                            }
+                          }
+                        }}
+                        placeholder="Action item..."
+                        style={blockTextStyle}
+                        className={`flex-1 text-sm leading-relaxed ${blockFontClass} ${
+                          item.checked
+                            ? darkMode
+                              ? 'line-through text-slate-500'
+                              : 'line-through text-slate-400'
+                            : darkMode
+                            ? 'text-slate-200 placeholder:text-slate-500'
+                            : 'text-slate-900 font-medium placeholder:text-slate-400'
+                        }`}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           );
         })()}
@@ -3335,12 +4035,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           >
             <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0">
-              {mathInfo.hasMath && !isEditingCalloutMath ? (
+              {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
+              !isEditingCalloutMath ? (
                 <div
-                  className="cursor-text text-xs sm:text-sm font-medium leading-relaxed select-text"
-                  onClick={() => setIsEditingCalloutMath(true)}
-                  dangerouslySetInnerHTML={{ __html: mathInfo.html }}
-                  title="Click to edit formula or text"
+                  data-rich-block-id={block.id}
+                  className={`text-xs sm:text-sm font-medium leading-relaxed select-text break-words ${
+                    isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                  } ${blockFontClass}`}
+                  style={blockTextStyle}
+                  onClick={(e) => handleRichDivClick(e, () => setIsEditingCalloutMath(true))}
+                  dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                  title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit text or formula'}
                 />
               ) : (
                 <AutoExpandingTextarea
@@ -3348,16 +4053,20 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   autoFocus={isEditingCalloutMath}
                   onFocus={() => setIsEditingCalloutMath(true)}
                   onBlur={() => setIsEditingCalloutMath(false)}
+                  onSelect={(e) => reportInputSelection(e.currentTarget)}
+                  onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                  onKeyUp={(e) => reportInputSelection(e.currentTarget)}
                   onChange={(val) => onUpdateContent(block.id, val)}
                   onKeyDown={handleKeyDown}
                   placeholder="Highlighted principle, mathematical formula, or conceptual note..."
-                  className={`text-xs sm:text-sm font-medium leading-relaxed placeholder:opacity-40 ${
+                  style={blockTextStyle}
+                  className={`text-xs sm:text-sm font-medium leading-relaxed placeholder:opacity-40 ${blockFontClass} ${
                     darkMode ? 'text-amber-200 placeholder:text-amber-200/40' : 'text-amber-950 placeholder:text-amber-950/40'
                   }`}
                 />
               )}
             </div>
-            {mathInfo.hasMath && (
+            {richInfo.hasFormatting && !isHighlighterActive && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -3369,9 +4078,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                     : 'bg-white/10 text-slate-300 border-white/10 hover:bg-white/20'
                 }`}
-                title={isEditingCalloutMath ? 'Render formatted math' : 'Edit raw text / LaTeX'}
+                title={isEditingCalloutMath ? 'Render formatted text' : 'Edit raw Markdown / LaTeX'}
               >
-                <Sigma className="w-3 h-3 text-amber-400" />
+                {richInfo.hasMath ? (
+                  <Sigma className="w-3 h-3 text-amber-400" />
+                ) : (
+                  <Pencil className="w-2.5 h-2.5 text-amber-400" />
+                )}
                 <span>{isEditingCalloutMath ? 'Render' : 'Edit'}</span>
               </button>
             )}
@@ -3384,12 +4097,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               darkMode ? 'text-slate-300' : 'text-slate-800'
             }`}
           >
-            {mathInfo.hasMath && !isEditingQuoteMath ? (
+            {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
+            !isEditingQuoteMath ? (
               <div
-                className="cursor-text text-xs sm:text-sm leading-relaxed select-text py-0.5"
-                onClick={() => setIsEditingQuoteMath(true)}
-                dangerouslySetInnerHTML={{ __html: mathInfo.html }}
-                title="Click to edit formula or text"
+                data-rich-block-id={block.id}
+                className={`text-xs sm:text-sm leading-relaxed select-text py-0.5 break-words ${
+                  isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                } ${blockFontClass}`}
+                style={blockTextStyle}
+                onClick={(e) => handleRichDivClick(e, () => setIsEditingQuoteMath(true))}
+                dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit text or formula'}
               />
             ) : (
               <AutoExpandingTextarea
@@ -3397,15 +4115,19 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 autoFocus={isEditingQuoteMath}
                 onFocus={() => setIsEditingQuoteMath(true)}
                 onBlur={() => setIsEditingQuoteMath(false)}
+                onSelect={(e) => reportInputSelection(e.currentTarget)}
+                onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                onKeyUp={(e) => reportInputSelection(e.currentTarget)}
                 onChange={(val) => onUpdateContent(block.id, val)}
                 onKeyDown={handleKeyDown}
                 placeholder="Write quote or insight..."
-                className={`text-xs sm:text-sm leading-relaxed placeholder:opacity-40 ${
+                style={blockTextStyle}
+                className={`text-xs sm:text-sm leading-relaxed placeholder:opacity-40 ${blockFontClass} ${
                   darkMode ? 'text-slate-300 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                 }`}
               />
             )}
-            {mathInfo.hasMath && (
+            {richInfo.hasFormatting && !isHighlighterActive && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -3417,9 +4139,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                     : 'bg-white/10 text-slate-300 border-white/10 hover:bg-white/20'
                 }`}
-                title={isEditingQuoteMath ? 'Render formatted math' : 'Edit raw text / LaTeX'}
+                title={isEditingQuoteMath ? 'Render formatted text' : 'Edit raw Markdown / LaTeX'}
               >
-                <Sigma className="w-3 h-3 text-amber-400" />
+                {richInfo.hasMath ? (
+                  <Sigma className="w-3 h-3 text-amber-400" />
+                ) : (
+                  <Pencil className="w-2.5 h-2.5 text-amber-400" />
+                )}
                 <span>{isEditingQuoteMath ? 'Render' : 'Edit'}</span>
               </button>
             )}
@@ -3610,7 +4336,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     const headers = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
                     const rows = (block.tableRows || [['', '', '']]).map((r) => [...r, '']);
                     headers.push(`Column ${headers.length + 1}`);
-                    onUpdateBlock(block.id, { tableHeaders: headers, tableRows: rows });
+                    const nextColWidths = block.tableColWidths ? [...block.tableColWidths, 160] : undefined;
+                    onUpdateBlock(block.id, {
+                      tableHeaders: headers,
+                      tableRows: rows,
+                      ...(nextColWidths ? { tableColWidths: nextColWidths } : {}),
+                    });
                   }}
                   className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
                     darkMode
@@ -3628,7 +4359,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
                     const rows = [...(block.tableRows || [['', '', '']])];
                     rows.push(new Array(headers.length).fill(''));
-                    onUpdateBlock(block.id, { tableHeaders: headers, tableRows: rows });
+                    const nextRowHeights = block.tableRowHeights ? [...block.tableRowHeights, 0] : undefined;
+                    onUpdateBlock(block.id, {
+                      tableHeaders: headers,
+                      tableRows: rows,
+                      ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
+                    });
                   }}
                   className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
                     darkMode
@@ -3643,228 +4379,351 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               </div>
             </div>
 
-            {/* Responsive Table Grid */}
-            <div className="overflow-x-auto no-scrollbar py-1">
-              <table
-                ref={tableElementRef}
-                className="w-full border-separate border-spacing-0 text-left text-xs sm:text-sm"
-                onContextMenu={(e) => {
-                  const cell = (e.target as HTMLElement | null)?.closest('th, td');
-                  if (!cell) {
-                    openTableContextMenu(e, 'th-0', 0, true);
-                  }
-                }}
-              >
-                <thead>
-                  <tr className={darkMode ? 'bg-slate-900/80' : 'bg-slate-100/90'}>
-                    {(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3']).map((header, colIdx) => {
-                      const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
+            {/* Responsive Table Grid with invisible border-edge resize hit-zones */}
+            {(() => {
+              const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
+              const rows = block.tableRows || [['', '', '']];
+              const effectiveColWidths = liveColWidths ?? block.tableColWidths;
+              const hasCustomColWidths = Boolean(
+                effectiveColWidths && effectiveColWidths.some((w) => typeof w === 'number' && w > 0)
+              );
+              const effectiveRowHeights = liveRowHeights ?? block.tableRowHeights;
+              const effectiveHeaderH = liveHeaderHeight ?? block.tableHeaderHeight;
+              const totalCols = headers.length;
+              const totalRows = rows.length;
 
-                      const handleRightClick = (e: React.MouseEvent) => {
-                        openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
-                      };
-
-                      return (
-                        <th
-                          key={colIdx}
-                          onDragOver={(e) => handleColDragOver(e, colIdx)}
-                          onDrop={(e) => handleColDrop(e, colIdx)}
-                          onContextMenu={handleRightClick}
-                          style={customStyle}
-                          title="Right-click for options (colors, add/delete rows & cols) | Hold left click on handle to drag column"
-                          className={`group/th p-2 sm:p-2.5 font-semibold font-mono text-[11px] uppercase tracking-wider relative border-b border-r last:border-r-0 border-inherit transition-all ${
-                            draggedColIdx === colIdx
-                              ? 'opacity-30'
-                              : dragOverColIdx === colIdx
-                              ? darkMode
-                                ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
-                                : 'ring-2 ring-cyan-500 bg-cyan-50'
-                              : ''
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            {/* Column Drag Handle: hold with left click and drag to reorder column */}
-                            <div
-                              draggable={true}
-                              onDragStart={(e) => handleColDragStart(e, colIdx)}
-                              onDragEnd={handleColDragEnd}
-                              className="cursor-grab active:cursor-grabbing p-0.5 rounded text-slate-400 hover:text-cyan-400 opacity-60 hover:opacity-100 transition shrink-0 select-none"
-                              title={`Hold left click and drag to move Column ${colIdx + 1}`}
-                            >
-                              <GripVertical className="w-3 h-3" />
-                            </div>
-
-                            <input
-                              type="text"
-                              value={header}
-                              onContextMenu={handleRightClick}
-                              onChange={(e) => {
-                                const newHeaders = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
-                                newHeaders[colIdx] = e.target.value;
-                                onUpdateBlock(block.id, { tableHeaders: newHeaders });
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Tab') {
-                                  e.preventDefault();
-                                  const headersCount = block.tableHeaders?.length || 3;
-                                  const target = e.shiftKey
-                                    ? (colIdx > 0
-                                        ? document.getElementById(`tbl-${block.id}-th-${colIdx - 1}`)
-                                        : null)
-                                    : (colIdx < headersCount - 1
-                                        ? document.getElementById(`tbl-${block.id}-th-${colIdx + 1}`)
-                                        : document.getElementById(`tbl-${block.id}-cell-0-0`));
-                                  target?.focus();
-                                }
-                              }}
-                              id={`tbl-${block.id}-th-${colIdx}`}
-                              className="w-full bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 py-0.5 font-bold"
-                              style={{ color: customStyle?.color || effectiveThemeColor }}
-                              placeholder={`Column ${colIdx + 1}`}
+              return (
+                <div className="overflow-x-auto no-scrollbar py-1">
+                  <table
+                    ref={tableElementRef}
+                    className={`${hasCustomColWidths ? 'table-fixed w-max min-w-full' : 'w-full'} border-separate border-spacing-0 text-left text-xs sm:text-sm`}
+                    onContextMenu={(e) => {
+                      const cell = (e.target as HTMLElement | null)?.closest('th, td');
+                      if (!cell) {
+                        openTableContextMenu(e, 'th-0', 0, true);
+                      }
+                    }}
+                  >
+                    {hasCustomColWidths && (
+                      <colgroup>
+                        {headers.map((_, cIdx) => {
+                          const w = effectiveColWidths?.[cIdx];
+                          return (
+                            <col
+                              key={cIdx}
+                              style={w && w > 0 ? { width: `${w}px`, minWidth: `${w}px` } : { minWidth: '120px' }}
                             />
-                            {(block.tableHeaders || []).length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const headers = (block.tableHeaders || []).filter((_, i) => i !== colIdx);
-                                  const rows = (block.tableRows || []).map((row) => row.filter((_, i) => i !== colIdx));
-                                  onUpdateBlock(block.id, { tableHeaders: headers, tableRows: rows });
-                                }}
-                                className="opacity-0 group-hover/th:opacity-100 transition p-0.5 rounded hover:text-red-400 text-slate-400 shrink-0"
-                                title="Delete column"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            )}
-                          </div>
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {(block.tableRows || [['', '', '']]).map((row, rowIdx) => {
-                    const totalCols = (block.tableHeaders || ['Column 1', 'Column 2', 'Column 3']).length;
-                    const totalRows = (block.tableRows || [['', '', '']]).length;
-
-                    return (
+                          );
+                        })}
+                      </colgroup>
+                    )}
+                    <thead>
                       <tr
-                        key={rowIdx}
-                        onDragOver={(e) => handleRowDragOver(e, rowIdx)}
-                        onDrop={(e) => handleRowDrop(e, rowIdx)}
-                        className={`group/tr transition-colors ${
-                          draggedRowIdx === rowIdx
-                            ? 'opacity-30'
-                            : dragOverRowIdx === rowIdx
-                            ? darkMode
-                              ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
-                              : 'ring-2 ring-cyan-500 bg-cyan-50'
-                            : hoveredDeleteRowIdx === rowIdx
-                            ? darkMode
-                              ? 'bg-red-500/15'
-                              : 'bg-red-50'
-                            : darkMode
-                            ? 'hover:bg-slate-800/40'
-                            : 'hover:bg-slate-50'
-                        }`}
+                        className={darkMode ? 'bg-slate-900/80' : 'bg-slate-100/90'}
+                        style={effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : undefined}
                       >
-                        {row.map((cellValue, colIdx) => {
-                          const isLastCell = rowIdx === totalRows - 1 && colIdx === totalCols - 1;
-                          const customCellStyle = getCustomCellStyle(`${rowIdx}-${colIdx}`, false);
-
-                          const handleRightClick = (e: React.MouseEvent) => {
-                            openTableContextMenu(e, `${rowIdx}-${colIdx}`, colIdx, false, rowIdx);
+                        {headers.map((header, colIdx) => {
+                          const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
+                          const colW = effectiveColWidths?.[colIdx];
+                          const thStyle: React.CSSProperties = {
+                            ...customStyle,
+                            ...(colW && colW > 0 ? { width: `${colW}px` } : {}),
+                            ...(effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : {}),
                           };
 
+                          const handleRightClick = (e: React.MouseEvent) => {
+                            openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
+                          };
+
+                          const isResizingThisCol =
+                            activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
+                          const isResizingHeader = activeTableResize?.kind === 'header';
+
                           return (
-                            <td
+                            <th
                               key={colIdx}
-                              onContextMenu={handleRightClick}
                               onDragOver={(e) => handleColDragOver(e, colIdx)}
                               onDrop={(e) => handleColDrop(e, colIdx)}
-                              style={customCellStyle}
-                              title="Right-click for options (colors, add/delete rows & cols)"
-                              className={`p-1 sm:p-1.5 border-r last:border-r-0 ${
-                                rowIdx < totalRows - 1 ? 'border-b' : ''
-                              } border-inherit transition-colors ${
+                              onContextMenu={handleRightClick}
+                              style={thStyle}
+                              title="Right-click for options | Drag borders to resize"
+                              className={`group/th p-2 sm:p-2.5 font-semibold font-mono text-[11px] uppercase tracking-wider relative border-b border-r last:border-r-0 border-inherit transition-colors ${
                                 draggedColIdx === colIdx
                                   ? 'opacity-30'
                                   : dragOverColIdx === colIdx
                                   ? darkMode
-                                    ? 'bg-cyan-500/10'
-                                    : 'bg-cyan-50'
+                                    ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
+                                    : 'ring-2 ring-cyan-500 bg-cyan-50'
                                   : ''
                               }`}
                             >
-                              <input
-                                type="text"
-                                id={`tbl-${block.id}-cell-${rowIdx}-${colIdx}`}
-                                value={cellValue}
-                                onContextMenu={handleRightClick}
-                                onChange={(e) => {
-                                  const rows = (block.tableRows || []).map((r, ri) =>
-                                    ri === rowIdx ? r.map((c, ci) => (ci === colIdx ? e.target.value : c)) : [...r]
-                                  );
-                                  onUpdateBlock(block.id, { tableRows: rows });
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                                    e.preventDefault();
-                                    if (e.shiftKey) {
-                                      // Shift+Tab: move backward
-                                      if (colIdx > 0) {
-                                        document.getElementById(`tbl-${block.id}-cell-${rowIdx}-${colIdx - 1}`)?.focus();
-                                      } else if (rowIdx > 0) {
-                                        document.getElementById(`tbl-${block.id}-cell-${rowIdx - 1}-${totalCols - 1}`)?.focus();
-                                      } else {
-                                        document.getElementById(`tbl-${block.id}-th-${totalCols - 1}`)?.focus();
-                                      }
-                                    } else {
-                                      // Tab: move forward
-                                      if (colIdx < totalCols - 1) {
-                                        document.getElementById(`tbl-${block.id}-cell-${rowIdx}-${colIdx + 1}`)?.focus();
-                                      } else if (rowIdx < totalRows - 1) {
-                                        document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-0`)?.focus();
-                                      } else if (isLastCell) {
-                                        // At very last cell: automatically add a new row!
-                                        const newRows = [...(block.tableRows || [])];
-                                        newRows.push(new Array(totalCols).fill(''));
-                                        onUpdateBlock(block.id, { tableRows: newRows });
-                                        setTimeout(() => {
-                                          document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-0`)?.focus();
-                                        }, 50);
-                                      }
+                              <div className="flex items-center justify-between gap-1">
+                                {/* Column Drag Handle: hold with left click and drag to reorder column */}
+                                <div
+                                  draggable={true}
+                                  onDragStart={(e) => handleColDragStart(e, colIdx)}
+                                  onDragEnd={handleColDragEnd}
+                                  className="cursor-grab active:cursor-grabbing p-0.5 rounded text-slate-400 hover:text-cyan-400 opacity-60 hover:opacity-100 transition shrink-0 select-none"
+                                  title={`Hold left click and drag to move Column ${colIdx + 1}`}
+                                >
+                                  <GripVertical className="w-3 h-3" />
+                                </div>
+
+                                <input
+                                  type="text"
+                                  value={header}
+                                  onContextMenu={handleRightClick}
+                                  onChange={(e) => {
+                                    const newHeaders = [...headers];
+                                    newHeaders[colIdx] = e.target.value;
+                                    onUpdateBlock(block.id, { tableHeaders: newHeaders });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Tab') {
+                                      e.preventDefault();
+                                      const target = e.shiftKey
+                                        ? (colIdx > 0
+                                            ? document.getElementById(`tbl-${block.id}-th-${colIdx - 1}`)
+                                            : null)
+                                        : (colIdx < headers.length - 1
+                                            ? document.getElementById(`tbl-${block.id}-th-${colIdx + 1}`)
+                                            : document.getElementById(`tbl-${block.id}-cell-0-0`));
+                                      target?.focus();
                                     }
-                                  } else if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    if (rowIdx < totalRows - 1) {
-                                      document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-${colIdx}`)?.focus();
-                                    } else {
-                                      // Add new row below and focus the cell below in the same column
-                                      const newRows = [...(block.tableRows || [])];
-                                      newRows.push(new Array(totalCols).fill(''));
-                                      onUpdateBlock(block.id, { tableRows: newRows });
-                                      setTimeout(() => {
-                                        document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-${colIdx}`)?.focus();
-                                      }, 50);
-                                    }
-                                  }
+                                  }}
+                                  id={`tbl-${block.id}-th-${colIdx}`}
+                                  className="w-full min-w-0 bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 py-0.5 font-bold"
+                                  style={{ color: customStyle?.color || effectiveThemeColor }}
+                                  placeholder={`Column ${colIdx + 1}`}
+                                />
+                                {headers.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteColAt(colIdx)}
+                                    className="opacity-0 group-hover/th:opacity-100 transition p-0.5 rounded hover:text-red-400 text-slate-400 shrink-0"
+                                    title="Delete column"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Invisible column-edge resize hit-zone (subtle 1px hairline only on hover/drag) */}
+                              <div
+                                onPointerDown={(e) => startTableColResize(e, colIdx)}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  resetTableColWidth(colIdx);
                                 }}
-                                placeholder="Empty cell..."
-                                className={`w-full bg-transparent px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-slate-400 rounded text-xs sm:text-sm placeholder:opacity-30 ${
-                                  darkMode ? 'text-slate-200 placeholder:text-slate-600' : 'text-slate-800 placeholder:text-slate-400'
-                                }`}
-                                style={{ color: customCellStyle?.color }}
-                              />
-                            </td>
+                                className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
+                                title="Drag to resize column (double-click to reset)"
+                              >
+                                <div
+                                  className={`w-[1px] h-full transition-opacity ${
+                                    isResizingThisCol ? 'opacity-65' : 'opacity-0 group-hover/colres:opacity-45'
+                                  }`}
+                                  style={{ backgroundColor: effectiveThemeColor }}
+                                />
+                              </div>
+
+                              {/* Invisible header-bottom row resize hit-zone */}
+                              <div
+                                onPointerDown={startTableHeaderResize}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateBlock(block.id, { tableHeaderHeight: undefined });
+                                }}
+                                className="group/rowres absolute left-0 right-0 -bottom-[3px] h-[6px] cursor-row-resize z-10 select-none flex items-center"
+                                title="Drag to resize header height (double-click to reset)"
+                              >
+                                <div
+                                  className={`h-[1px] w-full transition-opacity ${
+                                    isResizingHeader ? 'opacity-65' : 'opacity-0 group-hover/rowres:opacity-45'
+                                  }`}
+                                  style={{ backgroundColor: effectiveThemeColor }}
+                                />
+                              </div>
+                            </th>
                           );
                         })}
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody>
+                      {rows.map((row, rowIdx) => {
+                        const rowH = effectiveRowHeights?.[rowIdx];
+                        const isResizingThisRow =
+                          activeTableResize?.kind === 'row' && activeTableResize.index === rowIdx;
+
+                        return (
+                          <tr
+                            key={rowIdx}
+                            onDragOver={(e) => handleRowDragOver(e, rowIdx)}
+                            onDrop={(e) => handleRowDrop(e, rowIdx)}
+                            style={rowH && rowH > 0 ? { height: `${rowH}px` } : undefined}
+                            className={`group/tr transition-colors ${
+                              draggedRowIdx === rowIdx
+                                ? 'opacity-30'
+                                : dragOverRowIdx === rowIdx
+                                ? darkMode
+                                  ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
+                                  : 'ring-2 ring-cyan-500 bg-cyan-50'
+                                : hoveredDeleteRowIdx === rowIdx
+                                ? darkMode
+                                  ? 'bg-red-500/15'
+                                  : 'bg-red-50'
+                                : darkMode
+                                ? 'hover:bg-slate-800/40'
+                                : 'hover:bg-slate-50'
+                            }`}
+                          >
+                            {row.map((cellValue, colIdx) => {
+                              const isLastCell = rowIdx === totalRows - 1 && colIdx === totalCols - 1;
+                              const customCellStyle = getCustomCellStyle(`${rowIdx}-${colIdx}`, false);
+                              const colW = effectiveColWidths?.[colIdx];
+                              const tdStyle: React.CSSProperties = {
+                                ...customCellStyle,
+                                ...(colW && colW > 0 ? { width: `${colW}px` } : {}),
+                                ...(rowH && rowH > 0 ? { height: `${rowH}px` } : {}),
+                              };
+                              const isResizingThisCol =
+                                activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
+
+                              const handleRightClick = (e: React.MouseEvent) => {
+                                openTableContextMenu(e, `${rowIdx}-${colIdx}`, colIdx, false, rowIdx);
+                              };
+
+                              return (
+                                <td
+                                  key={colIdx}
+                                  onContextMenu={handleRightClick}
+                                  onDragOver={(e) => handleColDragOver(e, colIdx)}
+                                  onDrop={(e) => handleColDrop(e, colIdx)}
+                                  style={tdStyle}
+                                  title="Right-click for options | Drag borders to resize"
+                                  className={`relative p-1 sm:p-1.5 border-r last:border-r-0 align-top ${
+                                    rowIdx < totalRows - 1 ? 'border-b' : ''
+                                  } border-inherit transition-colors ${
+                                    draggedColIdx === colIdx
+                                      ? 'opacity-30'
+                                      : dragOverColIdx === colIdx
+                                      ? darkMode
+                                        ? 'bg-cyan-500/10'
+                                        : 'bg-cyan-50'
+                                      : ''
+                                  }`}
+                                >
+                                  <textarea
+                                    rows={1}
+                                    id={`tbl-${block.id}-cell-${rowIdx}-${colIdx}`}
+                                    value={cellValue}
+                                    onContextMenu={handleRightClick}
+                                    onChange={(e) => {
+                                      const nextRows = rows.map((r, ri) =>
+                                        ri === rowIdx ? r.map((c, ci) => (ci === colIdx ? e.target.value : c)) : [...r]
+                                      );
+                                      onUpdateBlock(block.id, { tableRows: nextRows });
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                                        e.preventDefault();
+                                        if (e.shiftKey) {
+                                          if (colIdx > 0) {
+                                            document.getElementById(`tbl-${block.id}-cell-${rowIdx}-${colIdx - 1}`)?.focus();
+                                          } else if (rowIdx > 0) {
+                                            document.getElementById(`tbl-${block.id}-cell-${rowIdx - 1}-${totalCols - 1}`)?.focus();
+                                          } else {
+                                            document.getElementById(`tbl-${block.id}-th-${totalCols - 1}`)?.focus();
+                                          }
+                                        } else {
+                                          if (colIdx < totalCols - 1) {
+                                            document.getElementById(`tbl-${block.id}-cell-${rowIdx}-${colIdx + 1}`)?.focus();
+                                          } else if (rowIdx < totalRows - 1) {
+                                            document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-0`)?.focus();
+                                          } else if (isLastCell) {
+                                            const newRows = [...rows, new Array(totalCols).fill('')];
+                                            const nextRowHeights = block.tableRowHeights ? [...block.tableRowHeights, 0] : undefined;
+                                            onUpdateBlock(block.id, {
+                                              tableRows: newRows,
+                                              ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
+                                            });
+                                            setTimeout(() => {
+                                              document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-0`)?.focus();
+                                            }, 50);
+                                          }
+                                        }
+                                      } else if (e.key === 'Enter' && !e.shiftKey) {
+                                        e.preventDefault();
+                                        if (rowIdx < totalRows - 1) {
+                                          document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-${colIdx}`)?.focus();
+                                        } else {
+                                          const newRows = [...rows, new Array(totalCols).fill('')];
+                                          const nextRowHeights = block.tableRowHeights ? [...block.tableRowHeights, 0] : undefined;
+                                          onUpdateBlock(block.id, {
+                                            tableRows: newRows,
+                                            ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
+                                          });
+                                          setTimeout(() => {
+                                            document.getElementById(`tbl-${block.id}-cell-${rowIdx + 1}-${colIdx}`)?.focus();
+                                          }, 50);
+                                        }
+                                      }
+                                    }}
+                                    placeholder="Empty cell..."
+                                    className={`w-full h-full min-h-[28px] bg-transparent px-2 py-1.5 resize-none overflow-hidden focus:outline-none focus:ring-1 focus:ring-slate-400 rounded text-xs sm:text-sm leading-snug placeholder:opacity-30 ${
+                                      darkMode ? 'text-slate-200 placeholder:text-slate-600' : 'text-slate-800 placeholder:text-slate-400'
+                                    }`}
+                                    style={{
+                                      color: customCellStyle?.color,
+                                      ...(rowH && rowH > 0 ? { minHeight: `${Math.max(24, rowH - 12)}px` } : {}),
+                                    }}
+                                  />
+
+                                  {/* Invisible column-edge resize hit-zone on every body cell */}
+                                  <div
+                                    onPointerDown={(e) => startTableColResize(e, colIdx)}
+                                    onDoubleClick={(e) => {
+                                      e.stopPropagation();
+                                      resetTableColWidth(colIdx);
+                                    }}
+                                    className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
+                                    title="Drag to resize column (double-click to reset)"
+                                  >
+                                    <div
+                                      className={`w-[1px] h-full transition-opacity ${
+                                        isResizingThisCol ? 'opacity-65' : 'opacity-0 group-hover/colres:opacity-40'
+                                      }`}
+                                      style={{ backgroundColor: effectiveThemeColor }}
+                                    />
+                                  </div>
+
+                                  {/* Invisible row-bottom resize hit-zone */}
+                                  <div
+                                    onPointerDown={(e) => startTableRowResize(e, rowIdx)}
+                                    onDoubleClick={(e) => {
+                                      e.stopPropagation();
+                                      resetTableRowHeight(rowIdx);
+                                    }}
+                                    className="group/rowres absolute left-0 right-0 -bottom-[3px] h-[6px] cursor-row-resize z-10 select-none flex items-center"
+                                    title="Drag to resize row height (double-click to reset)"
+                                  >
+                                    <div
+                                      className={`h-[1px] w-full transition-opacity ${
+                                        isResizingThisRow ? 'opacity-65' : 'opacity-0 group-hover/rowres:opacity-40'
+                                      }`}
+                                      style={{ backgroundColor: effectiveThemeColor }}
+                                    />
+                                  </div>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
 
             {/* Table Cell Color & Table Operations Context Menu (rendered via Portal for unclipped viewport positioning) */}
             {cellContextMenu && typeof document !== 'undefined' && createPortal(
@@ -4654,6 +5513,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 ['', '', ''],
               ]
             : undefined,
+        bulletItems:
+          type === 'bullet' ? [{ id: `b-${Date.now()}`, text: '', indent: 0 }] : undefined,
+        numberedItems:
+          type === 'numbered' ? [{ id: `num-${Date.now()}`, text: '', indent: 0 }] : undefined,
+        todoItems:
+          type === 'todo' ? [{ id: `t-${Date.now()}`, text: '', checked: false }] : undefined,
       };
 
       updateCurrentPage((page) => {
@@ -4704,6 +5569,29 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       handleAddBlock(type, afterBlockId);
     },
     [handleAddBlock]
+  );
+
+  const handleInsertBlocksAfter = React.useCallback(
+    (afterBlockId: string, newBlocksToInsert: NoteBlock[], replaceTarget = false) => {
+      if (!newBlocksToInsert || newBlocksToInsert.length === 0) return;
+      updateCurrentPage((page) => {
+        const nextBlocks = [...page.blocks];
+        const idx = nextBlocks.findIndex((b) => b.id === afterBlockId);
+        if (idx === -1) {
+          nextBlocks.push(...newBlocksToInsert);
+        } else if (replaceTarget) {
+          nextBlocks.splice(idx, 1, ...newBlocksToInsert);
+        } else {
+          nextBlocks.splice(idx + 1, 0, ...newBlocksToInsert);
+        }
+        return {
+          ...page,
+          blocks: nextBlocks,
+          updatedAt: 'Just now',
+        };
+      });
+    },
+    [updateCurrentPage]
   );
 
   // Update specific fields on a block with fast shallow map (avoids deep JSON cloning)
@@ -4889,11 +5777,360 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [sectionToDelete, setSectionToDelete] = useState<OneNoteSection | null>(null);
   const [pageToDelete, setPageToDelete] = useState<OneNotePage | null>(null);
 
-  // Right-click formatting context menu state
+  // Continuous Highlighter Pen tool state ('off' | 'draw' | 'erase')
+  const [highlighterMode, setHighlighterMode] = useState<'off' | 'draw' | 'erase'>('off');
+  const [highlighterColor, setHighlighterColor] = useState<string>('#fde047');
+
+  // Active text selection state (for Floating Selection Toolbar & selection-aware Context Menu)
+  const [activeSelection, setActiveSelection] = useState<ActiveTextSelection | null>(null);
+  const activeSelectionRef = useRef<ActiveTextSelection | null>(null);
+  activeSelectionRef.current = activeSelection;
+
+  // Clear floating selection when page changes or Highlighter Pen turns on
+  useEffect(() => {
+    setActiveSelection(null);
+  }, [selectedPageId, selectedSectionId, highlighterMode]);
+
+  // Dismiss floating selection toolbar on outside click or scroll
+  useEffect(() => {
+    if (!activeSelection) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[data-onenote-selection-toolbar="true"]')) return;
+      if (target?.closest?.('[data-onenote-context-menu="true"]')) return;
+      // If clicking inside an input/textarea or rich div, mouseup will recompute selection
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.closest?.('[data-rich-block-id]')
+      ) {
+        return;
+      }
+      setActiveSelection(null);
+    };
+    const onScroll = () => setActiveSelection(null);
+    window.addEventListener('pointerdown', onPointerDown);
+    contentScrollRef.current?.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      contentScrollRef.current?.removeEventListener('scroll', onScroll);
+    };
+  }, [activeSelection]);
+
+  // Read/write helper for a block's main content or specific list item text
+  const readBlockTargetText = useCallback(
+    (block: NoteBlock, itemKind?: 'bullet' | 'numbered' | 'todo', itemId?: string): string => {
+      if (itemKind === 'bullet' && itemId && Array.isArray(block.bulletItems)) {
+        return block.bulletItems.find((it) => it.id === itemId)?.text ?? block.content ?? '';
+      }
+      if (itemKind === 'numbered' && itemId && Array.isArray(block.numberedItems)) {
+        return block.numberedItems.find((it) => it.id === itemId)?.text ?? block.content ?? '';
+      }
+      if (itemKind === 'todo' && itemId && Array.isArray(block.todoItems)) {
+        return block.todoItems.find((it) => it.id === itemId)?.text ?? block.content ?? '';
+      }
+      return block.content || '';
+    },
+    []
+  );
+
+  const patchBlockTargetText = useCallback(
+    (
+      block: NoteBlock,
+      newText: string,
+      itemKind?: 'bullet' | 'numbered' | 'todo',
+      itemId?: string
+    ): NoteBlock => {
+      if (itemKind === 'bullet' && itemId) {
+        const items =
+          block.bulletItems && block.bulletItems.length > 0
+            ? block.bulletItems
+            : [{ id: itemId, text: block.content || '', indent: block.indent || 0 }];
+        const nextItems = items.map((it) => (it.id === itemId ? { ...it, text: newText } : it));
+        return {
+          ...block,
+          bulletItems: nextItems,
+          content: nextItems.map((it) => it.text).join('\n'),
+        };
+      }
+      if (itemKind === 'numbered' && itemId) {
+        const items =
+          block.numberedItems && block.numberedItems.length > 0
+            ? block.numberedItems
+            : [{ id: itemId, text: block.content || '', indent: block.indent || 0 }];
+        const nextItems = items.map((it) => (it.id === itemId ? { ...it, text: newText } : it));
+        const labels = computeGoogleNumberedLabels(nextItems);
+        return {
+          ...block,
+          numberedItems: nextItems,
+          content: nextItems.map((it, idx) => `${labels[idx]} ${it.text}`).join('\n'),
+        };
+      }
+      if (itemKind === 'todo' && itemId) {
+        const items =
+          block.todoItems && block.todoItems.length > 0
+            ? block.todoItems
+            : [{ id: itemId, text: block.content || '', checked: Boolean(block.checked) }];
+        const nextItems = items.map((it) => (it.id === itemId ? { ...it, text: newText } : it));
+        return {
+          ...block,
+          todoItems: nextItems,
+          content: nextItems.map((it) => `${it.checked ? '[x] ' : '[ ] '}${it.text}`).join('\n'),
+        };
+      }
+      return { ...block, content: newText };
+    },
+    []
+  );
+
+  const applyFormatToSelection = useCallback(
+    (sel: ActiveTextSelection, action: InlineFormatAction) => {
+      updateCurrentPage((page) => ({
+        ...page,
+        blocks: page.blocks.map((b) => {
+          if (b.id !== sel.blockId) return b;
+          const raw = readBlockTargetText(b, sel.itemKind, sel.itemId);
+          const nextText =
+            sel.mode === 'input'
+              ? applyInlineFormatToRaw(raw, sel.start, sel.end, action).text
+              : applyInlineFormatToPlainRange(raw, sel.start, sel.end, action, sel.text);
+          return patchBlockTargetText(b, nextText, sel.itemKind, sel.itemId);
+        }),
+        updatedAt: 'Just now',
+      }));
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // ignore
+      }
+      setActiveSelection(null);
+    },
+    [updateCurrentPage, readBlockTargetText, patchBlockTargetText]
+  );
+
+  const handleApplyInlineShortcut = useCallback(
+    (
+      blockId: string,
+      action: InlineFormatAction,
+      rawStart: number,
+      rawEnd: number,
+      itemKind?: 'bullet' | 'numbered' | 'todo',
+      itemId?: string
+    ): { nextStart: number; nextEnd: number } | null => {
+      const targetBlock = currentPage?.blocks.find((b) => b.id === blockId);
+      if (!targetBlock) return null;
+      const raw = readBlockTargetText(targetBlock, itemKind, itemId);
+      const result = applyInlineFormatToRaw(raw, rawStart, rawEnd, action);
+      updateCurrentPage((page) => ({
+        ...page,
+        blocks: page.blocks.map((b) =>
+          b.id === blockId ? patchBlockTargetText(b, result.text, itemKind, itemId) : b
+        ),
+        updatedAt: 'Just now',
+      }));
+      return { nextStart: result.nextStart, nextEnd: result.nextEnd };
+    },
+    [currentPage, readBlockTargetText, patchBlockTargetText, updateCurrentPage]
+  );
+
+  // Handles both Continuous Highlighter Pen (draw/erase across single or multiple blocks)
+  // and Floating Selection Toolbar detection on rendered rich-text blocks
+  const handleCanvasPointerUp = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const root = contentInnerRef.current;
+      if (!root) return;
+
+      // Ignore clicks inside inputs/textareas when not in highlighter mode (their own onSelect handles it)
+      const target = e.target as HTMLElement | null;
+      if (
+        highlighterMode === 'off' &&
+        (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+      ) {
+        return;
+      }
+
+      const sel = window.getSelection();
+
+      // 1. CONTINUOUS HIGHLIGHTER PEN MODE (draw or erase)
+      if (highlighterMode !== 'off') {
+        if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+          const selectedStr = sel.toString();
+          if (selectedStr.trim().length > 0) {
+            const range = sel.getRangeAt(0);
+            const richEls = Array.from(
+              root.querySelectorAll<HTMLElement>('[data-rich-block-id]')
+            ).filter((el) => {
+              try {
+                return range.intersectsNode(el);
+              } catch {
+                return false;
+              }
+            });
+
+            if (richEls.length > 0) {
+              const updates: Array<{
+                blockId: string;
+                itemKind?: 'bullet' | 'numbered' | 'todo';
+                itemId?: string;
+                plainStart: number;
+                plainEnd: number;
+                hint?: string;
+              }> = [];
+
+              for (const el of richEls) {
+                const bId = el.getAttribute('data-rich-block-id');
+                if (!bId) continue;
+                const itemKind = (el.getAttribute('data-rich-item-kind') || undefined) as
+                  | 'bullet'
+                  | 'numbered'
+                  | 'todo'
+                  | undefined;
+                const itemId = el.getAttribute('data-rich-item-id') || undefined;
+
+                const fullLen = getPlainOffsetInElement(el, el, el.childNodes.length);
+                const startOffset = el.contains(range.startContainer)
+                  ? getPlainOffsetInElement(el, range.startContainer, range.startOffset)
+                  : 0;
+                const endOffset = el.contains(range.endContainer)
+                  ? getPlainOffsetInElement(el, range.endContainer, range.endOffset)
+                  : fullLen;
+
+                const pStart = Math.max(0, Math.min(startOffset, endOffset));
+                const pEnd = Math.max(startOffset, endOffset);
+                if (pEnd > pStart) {
+                  updates.push({
+                    blockId: bId,
+                    itemKind,
+                    itemId,
+                    plainStart: pStart,
+                    plainEnd: pEnd,
+                    hint: richEls.length === 1 ? selectedStr : undefined,
+                  });
+                }
+              }
+
+              if (updates.length > 0) {
+                const action: InlineFormatAction =
+                  highlighterMode === 'draw'
+                    ? { type: 'highlight', value: highlighterColor }
+                    : { type: 'highlight', value: null };
+
+                updateCurrentPage((page) => ({
+                  ...page,
+                  blocks: page.blocks.map((b) => {
+                    const blockUpdates = updates.filter((u) => u.blockId === b.id);
+                    if (blockUpdates.length === 0) return b;
+                    let updatedBlock = b;
+                    for (const u of blockUpdates) {
+                      const raw = readBlockTargetText(updatedBlock, u.itemKind, u.itemId);
+                      const nextText = applyInlineFormatToPlainRange(
+                        raw,
+                        u.plainStart,
+                        u.plainEnd,
+                        action,
+                        u.hint
+                      );
+                      updatedBlock = patchBlockTargetText(updatedBlock, nextText, u.itemKind, u.itemId);
+                    }
+                    return updatedBlock;
+                  }),
+                  updatedAt: 'Just now',
+                }));
+              }
+            }
+          }
+          try {
+            sel.removeAllRanges();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+
+        // Single click on a <mark data-hl> in Eraser mode peels that highlight off immediately
+        if (highlighterMode === 'erase') {
+          const markEl = target?.closest?.('mark[data-hl]') as HTMLElement | null;
+          const richEl = markEl?.closest?.('[data-rich-block-id]') as HTMLElement | null;
+          if (markEl && richEl) {
+            const bId = richEl.getAttribute('data-rich-block-id');
+            const itemKind = (richEl.getAttribute('data-rich-item-kind') || undefined) as
+              | 'bullet'
+              | 'numbered'
+              | 'todo'
+              | undefined;
+            const itemId = richEl.getAttribute('data-rich-item-id') || undefined;
+            if (bId) {
+              const offset = getPlainOffsetInElement(richEl, markEl, 0);
+              updateCurrentPage((page) => ({
+                ...page,
+                blocks: page.blocks.map((b) => {
+                  if (b.id !== bId) return b;
+                  const raw = readBlockTargetText(b, itemKind, itemId);
+                  const nextText = eraseHighlightAtPlainOffset(raw, offset);
+                  return patchBlockTargetText(b, nextText, itemKind, itemId);
+                }),
+                updatedAt: 'Just now',
+              }));
+            }
+          }
+        }
+        return;
+      }
+
+      // 2. NORMAL MODE: Detect selection inside a rendered rich-text element for the Floating Selection Toolbar
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        return;
+      }
+      const selectedStr = sel.toString();
+      if (!selectedStr.trim()) return;
+
+      const range = sel.getRangeAt(0);
+      const startEl = (
+        range.startContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.startContainer as HTMLElement)
+          : range.startContainer.parentElement
+      )?.closest?.('[data-rich-block-id]') as HTMLElement | null;
+      const endEl = (
+        range.endContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.endContainer as HTMLElement)
+          : range.endContainer.parentElement
+      )?.closest?.('[data-rich-block-id]') as HTMLElement | null;
+
+      if (startEl && startEl === endEl) {
+        const bId = startEl.getAttribute('data-rich-block-id');
+        if (!bId) return;
+        const itemKind = (startEl.getAttribute('data-rich-item-kind') || undefined) as
+          | 'bullet'
+          | 'numbered'
+          | 'todo'
+          | undefined;
+        const itemId = startEl.getAttribute('data-rich-item-id') || undefined;
+        const pStart = getPlainOffsetInElement(startEl, range.startContainer, range.startOffset);
+        const pEnd = getPlainOffsetInElement(startEl, range.endContainer, range.endOffset);
+        const rect = range.getBoundingClientRect();
+        if (Math.max(pStart, pEnd) > Math.min(pStart, pEnd) && rect.width > 0) {
+          setActiveSelection({
+            blockId: bId,
+            itemKind,
+            itemId,
+            mode: 'rendered',
+            start: Math.min(pStart, pEnd),
+            end: Math.max(pStart, pEnd),
+            text: selectedStr,
+            rect: { top: rect.top, left: rect.left, width: rect.width },
+          });
+        }
+      }
+    },
+    [highlighterMode, highlighterColor, updateCurrentPage, readBlockTargetText, patchBlockTargetText]
+  );
+
+  // Right-click formatting context menu state (selection-aware!)
   const [blockContextMenu, setBlockContextMenu] = useState<{
     x: number;
     y: number;
     block: NoteBlock;
+    selection: ActiveTextSelection | null;
   } | null>(null);
 
   // Close context menu on outside click or escape key
@@ -4916,51 +6153,131 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleBlockContextMenu = useCallback((e: React.MouseEvent, block: NoteBlock) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = Math.min(e.clientX, window.innerWidth - 240);
-    const y = Math.min(e.clientY, window.innerHeight - 380);
-    setBlockContextMenu({ x, y, block });
+
+    // Snapshot any active text selection within this block so right-click applies color/format ONLY to selected text
+    let snappedSelection: ActiveTextSelection | null = null;
+    const existing = activeSelectionRef.current;
+    if (existing && existing.blockId === block.id && existing.end > existing.start) {
+      snappedSelection = existing;
+    } else {
+      const target = e.target as HTMLElement | null;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        const start = target.selectionStart ?? 0;
+        const end = target.selectionEnd ?? 0;
+        if (end > start && target.value.slice(start, end).trim().length > 0) {
+          let itemKind: 'bullet' | 'numbered' | 'todo' | undefined;
+          let itemId: string | undefined;
+          const elId = target.id || '';
+          const bulletPrefix = `bullet-input-${block.id}-`;
+          const numPrefix = `numbered-input-${block.id}-`;
+          const todoPrefix = `todo-input-${block.id}-`;
+          if (elId.startsWith(bulletPrefix)) {
+            itemKind = 'bullet';
+            itemId = elId.slice(bulletPrefix.length);
+          } else if (elId.startsWith(numPrefix)) {
+            itemKind = 'numbered';
+            itemId = elId.slice(numPrefix.length);
+          } else if (elId.startsWith(todoPrefix)) {
+            itemKind = 'todo';
+            itemId = elId.slice(todoPrefix.length);
+          }
+          const rect = target.getBoundingClientRect();
+          snappedSelection = {
+            blockId: block.id,
+            itemKind,
+            itemId,
+            mode: 'input',
+            start,
+            end,
+            text: target.value.slice(start, end),
+            rect: { top: rect.top, left: rect.left, width: rect.width },
+          };
+        }
+      } else {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.toString().trim().length > 0) {
+          const range = sel.getRangeAt(0);
+          const richEl = (
+            range.startContainer.nodeType === Node.ELEMENT_NODE
+              ? (range.startContainer as HTMLElement)
+              : range.startContainer.parentElement
+          )?.closest?.(`[data-rich-block-id="${block.id}"]`) as HTMLElement | null;
+          if (richEl && richEl.contains(range.endContainer)) {
+            const pStart = getPlainOffsetInElement(richEl, range.startContainer, range.startOffset);
+            const pEnd = getPlainOffsetInElement(richEl, range.endContainer, range.endOffset);
+            if (Math.max(pStart, pEnd) > Math.min(pStart, pEnd)) {
+              const rect = range.getBoundingClientRect();
+              snappedSelection = {
+                blockId: block.id,
+                itemKind: (richEl.getAttribute('data-rich-item-kind') || undefined) as
+                  | 'bullet'
+                  | 'numbered'
+                  | 'todo'
+                  | undefined,
+                itemId: richEl.getAttribute('data-rich-item-id') || undefined,
+                mode: 'rendered',
+                start: Math.min(pStart, pEnd),
+                end: Math.max(pStart, pEnd),
+                text: sel.toString(),
+                rect: { top: rect.top, left: rect.left, width: rect.width },
+              };
+            }
+          }
+        }
+      }
+    }
+
+    const x = Math.min(e.clientX, window.innerWidth - 252);
+    const y = Math.min(e.clientY, window.innerHeight - 440);
+    setBlockContextMenu({ x, y, block, selection: snappedSelection });
   }, []);
 
-  const handleFormatBold = (block: NoteBlock) => {
-    let content = block.content || '';
-    if (content.startsWith('**') && content.endsWith('**') && content.length >= 4) {
-      content = content.slice(2, -2);
-    } else {
-      content = `**${content}**`;
+  const handleFormatActionFromMenu = (
+    block: NoteBlock,
+    action: InlineFormatAction,
+    selection?: ActiveTextSelection | null
+  ) => {
+    if (selection && selection.blockId === block.id && selection.end > selection.start) {
+      applyFormatToSelection(selection, action);
+      setBlockContextMenu(null);
+      return;
     }
-    handleUpdateBlockContent(block.id, content);
-    setBlockContextMenu(null);
-  };
-
-  const handleFormatItalic = (block: NoteBlock) => {
-    let content = block.content || '';
-    if (content.startsWith('*') && content.endsWith('*') && content.length >= 2) {
-      content = content.slice(1, -1);
-    } else {
-      content = `*${content}*`;
-    }
-    handleUpdateBlockContent(block.id, content);
-    setBlockContextMenu(null);
-  };
-
-  const handleFormatCode = (block: NoteBlock) => {
-    let content = block.content || '';
-    if (content.startsWith('`') && content.endsWith('`') && content.length >= 2) {
-      content = content.slice(1, -1);
-    } else {
-      content = `\`${content}\``;
-    }
-    handleUpdateBlockContent(block.id, content);
+    const content = block.content || '';
+    const next = applyInlineFormatToRaw(content, 0, content.length, action).text;
+    handleUpdateBlockContent(block.id, next);
     setBlockContextMenu(null);
   };
 
   const handleConvertBlockType = (block: NoteBlock, newType: BlockType) => {
-    handleUpdateBlock(block.id, { type: newType });
+    const patch: Partial<NoteBlock> = { type: newType };
+    if (newType === 'numbered' && (!block.numberedItems || block.numberedItems.length === 0)) {
+      const lines = (block.content || '').split('\n');
+      patch.numberedItems = lines.map((line, i) => ({
+        id: `num-${Date.now()}-${i}`,
+        text: line.replace(/^\s*(?:\d+|[a-z]{1,2}|[ivx]{1,4})[\.\)]\s*/i, ''),
+        indent: block.indent || 0,
+      }));
+    } else if (newType === 'bullet' && (!block.bulletItems || block.bulletItems.length === 0)) {
+      const lines = (block.content || '').split('\n');
+      patch.bulletItems = lines.map((line, i) => ({
+        id: `b-${Date.now()}-${i}`,
+        text: line.replace(/^\s*[-*+•◦▪]\s*/, ''),
+        indent: block.indent || 0,
+      }));
+    } else if (newType === 'todo' && (!block.todoItems || block.todoItems.length === 0)) {
+      const lines = (block.content || '').split('\n');
+      patch.todoItems = lines.map((line, i) => ({
+        id: `t-${Date.now()}-${i}`,
+        text: line.replace(/^\s*\[[ xX]\]\s*/, ''),
+        checked: /^\s*\[[xX]\]\s*/.test(line),
+      }));
+    }
+    handleUpdateBlock(block.id, patch);
     setBlockContextMenu(null);
   };
 
   const handleChangeIndent = (block: NoteBlock, delta: number) => {
-    const newIndent = Math.max(0, Math.min(6, (block.indent || 0) + delta));
+    const newIndent = Math.max(0, Math.min(3, (block.indent || 0) + delta));
     handleUpdateBlock(block.id, { indent: newIndent });
     setBlockContextMenu(null);
   };
@@ -5189,10 +6506,18 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isNotebookDropdownOpen]);
 
-  // Escape key listener for quick Hyprland-style workspace return or closing dropdown
+  // Escape key listener for exiting Highlighter Pen, dropdowns, or Hyprland-style workspace return
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) {
+        if (highlighterMode !== 'off') {
+          setHighlighterMode('off');
+          return;
+        }
+        if (activeSelectionRef.current) {
+          setActiveSelection(null);
+          return;
+        }
         if (isNotebookDropdownOpen) {
           setIsNotebookDropdownOpen(false);
           return;
@@ -5204,7 +6529,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCloseBack, isNotebookDropdownOpen, standalone]);
+  }, [isOpen, onCloseBack, isNotebookDropdownOpen, standalone, highlighterMode]);
 
   // Helper to apply saved scroll positions cleanly to both Lenis and native containers
   const restoreOneNoteScrollPositions = useCallback(() => {
@@ -6550,6 +7875,19 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               </button>
               <button
                 type="button"
+                onClick={() => handleAddBlock('numbered')}
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                  darkMode
+                    ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
+                    : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
+                }`}
+                title="Insert hierarchical numbered list (1. a. i. — Tab to indent)"
+              >
+                <ListOrdered className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Numbered</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => handleAddBlock('code')}
                 className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
                   darkMode
@@ -6638,6 +7976,75 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <Workflow className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                 <span className={darkMode ? 'text-white' : 'text-slate-800'}>Diagram</span>
               </button>
+
+              {/* Continuous Highlighter Pen Tool */}
+              <div className={`h-5 w-px mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHighlighterMode((prev) => (prev === 'off' ? 'draw' : 'off'))
+                  }
+                  className={`px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border ${
+                    highlighterMode !== 'off'
+                      ? darkMode
+                        ? 'bg-amber-400/20 text-amber-200 border-amber-400/50 shadow-[0_0_14px_rgba(251,191,36,0.25)]'
+                        : 'bg-amber-100 text-amber-900 border-amber-400 shadow-xs'
+                      : darkMode
+                      ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
+                      : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
+                  }`}
+                  title="Highlighter Pen — drag across text continuously to highlight (Esc to stop)"
+                >
+                  <Highlighter className="w-3.5 h-3.5 shrink-0" style={{ color: highlighterColor }} />
+                  <span>Highlighter</span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border border-black/25 shrink-0"
+                    style={{ backgroundColor: highlighterColor }}
+                  />
+                </button>
+                {highlighterMode !== 'off' && (
+                  <div
+                    className={`flex items-center gap-1 px-1.5 py-1 rounded-xl border ${
+                      darkMode ? 'bg-slate-900/80 border-white/10' : 'bg-white/90 border-slate-200'
+                    }`}
+                  >
+                    {ONENOTE_HIGHLIGHT_COLORS.map((swatch) => (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        onClick={() => {
+                          setHighlighterColor(swatch.value);
+                          setHighlighterMode('draw');
+                        }}
+                        title={`Highlight ${swatch.label}`}
+                        className={`w-4 h-4 rounded-full transition hover:scale-115 active:scale-95 cursor-pointer border ${
+                          highlighterMode === 'draw' && highlighterColor === swatch.value
+                            ? 'ring-2 ring-white ring-offset-1 ring-offset-slate-900 scale-110 border-white'
+                            : 'border-black/20'
+                        }`}
+                        style={{ backgroundColor: swatch.dotBg }}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHighlighterMode((prev) => (prev === 'erase' ? 'draw' : 'erase'))
+                      }
+                      title="Erase highlights by clicking or dragging across them"
+                      className={`ml-0.5 p-1 rounded-lg transition cursor-pointer ${
+                        highlighterMode === 'erase'
+                          ? 'bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/50'
+                          : darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Editable Content Stream (Spacious 16:9 widescreen canvas) */}
@@ -6656,7 +8063,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               >
               <div
                 ref={contentInnerRef}
-                className="max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28"
+                onMouseUp={handleCanvasPointerUp}
+                className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 ${
+                  highlighterMode !== 'off' ? 'cursor-crosshair' : ''
+                }`}
               >
                 <div
                   key={`${selectedSectionId}-${selectedPageId}`}
@@ -6769,25 +8179,47 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     initial={false}
                   >
                     <AnimatePresence initial={false}>
-                      {currentPage.blocks.map((block, idx) => (
-                        <NoteBlockItem
-                          key={block.id}
-                          block={block}
-                          darkMode={darkMode}
-                          themeColor={currentSection?.color || activePalette.primary}
-                          userThemeColor={activePalette.primary}
-                          isWorkspaceEntering={isWorkspaceEntering}
-                          blockIndex={idx}
-                          totalBlocks={currentPage.blocks.length}
-                          onMoveBlock={handleMoveBlock}
-                          onUpdateContent={handleUpdateBlockContent}
-                          onUpdateBlock={handleUpdateBlock}
-                          onToggleTodo={handleToggleTodo}
-                          onDelete={handleDeleteBlock}
-                          onInsertBlockAfter={(afterId, type) => handleAddBlock(type, afterId)}
-                          onContextMenu={handleBlockContextMenu}
-                        />
-                      ))}
+                      {(() => {
+                        let runningTopLevelNumbers = 0;
+                        return currentPage.blocks.map((block, idx) => {
+                          const startOffset = block.type === 'numbered' ? runningTopLevelNumbers : 0;
+                          if (block.type === 'numbered') {
+                            const items =
+                              block.numberedItems && block.numberedItems.length > 0
+                                ? block.numberedItems
+                                : [{ id: '0', text: block.content || '', indent: block.indent || 0 }];
+                            const topCount = items.filter((it) => (it.indent ?? (block.indent || 0)) === 0).length;
+                            runningTopLevelNumbers += Math.max(1, topCount);
+                          } else {
+                            runningTopLevelNumbers = 0;
+                          }
+                          return (
+                            <NoteBlockItem
+                              key={block.id}
+                              block={block}
+                              darkMode={darkMode}
+                              themeColor={currentSection?.color || activePalette.primary}
+                              userThemeColor={activePalette.primary}
+                              isWorkspaceEntering={isWorkspaceEntering}
+                              blockIndex={idx}
+                              totalBlocks={currentPage.blocks.length}
+                              numberedStartOffset={startOffset}
+                              highlighterMode={highlighterMode}
+                              highlighterColor={highlighterColor}
+                              onTextSelect={setActiveSelection}
+                              onApplyInlineShortcut={handleApplyInlineShortcut}
+                              onMoveBlock={handleMoveBlock}
+                              onUpdateContent={handleUpdateBlockContent}
+                              onUpdateBlock={handleUpdateBlock}
+                              onToggleTodo={handleToggleTodo}
+                              onDelete={handleDeleteBlock}
+                              onInsertBlockAfter={(afterId, type) => handleAddBlock(type, afterId)}
+                              onInsertBlocksAfter={handleInsertBlocksAfter}
+                              onContextMenu={handleBlockContextMenu}
+                            />
+                          );
+                        });
+                      })()}
                     </AnimatePresence>
                   </Reorder.Group>
                 </>
@@ -6799,6 +8231,71 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 </div>
               </div>
             </div>
+
+              {/* Active Highlighter Pen Floating Indicator Pill */}
+              {highlighterMode !== 'off' && (
+                <div
+                  className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full border backdrop-blur-2xl shadow-2xl text-xs select-none ${
+                    darkMode
+                      ? 'bg-slate-950/90 border-white/15 text-slate-200 shadow-black/70'
+                      : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
+                  }`}
+                >
+                  <Highlighter
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: highlighterMode === 'erase' ? '#fb7185' : highlighterColor }}
+                  />
+                  <span className="font-semibold whitespace-nowrap">
+                    {highlighterMode === 'erase'
+                      ? 'Highlight Eraser · Click or drag'
+                      : 'Highlighter Pen · Drag across any text'}
+                  </span>
+                  <div className="hidden sm:flex items-center gap-1 pl-1 border-l border-white/10">
+                    {ONENOTE_HIGHLIGHT_COLORS.map((swatch) => (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        onClick={() => {
+                          setHighlighterColor(swatch.value);
+                          setHighlighterMode('draw');
+                        }}
+                        className={`w-3.5 h-3.5 rounded-full cursor-pointer transition hover:scale-115 ${
+                          highlighterMode === 'draw' && highlighterColor === swatch.value
+                            ? 'ring-2 ring-white scale-110'
+                            : 'opacity-80'
+                        }`}
+                        style={{ backgroundColor: swatch.dotBg }}
+                        title={swatch.label}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHighlighterMode((prev) => (prev === 'erase' ? 'draw' : 'erase'))
+                      }
+                      className={`p-1 rounded-full transition cursor-pointer ${
+                        highlighterMode === 'erase'
+                          ? 'bg-rose-500/25 text-rose-300'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                      title="Toggle Highlight Eraser"
+                    >
+                      <Eraser className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHighlighterMode('off')}
+                    className={`ml-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                      darkMode
+                        ? 'bg-white/10 hover:bg-white/20 text-white'
+                        : 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                    }`}
+                  >
+                    Done
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* MOBILE THUMB-ZONE BOTTOM INSERT BLOCK DOCK (< 768px ONLY) */}
@@ -6811,6 +8308,20 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 }`}
                 style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
               >
+                <button
+                  type="button"
+                  onClick={() => setHighlighterMode((prev) => (prev === 'off' ? 'draw' : 'off'))}
+                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1 shrink-0 transition active:scale-95 ${
+                    highlighterMode !== 'off'
+                      ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
+                      : darkMode
+                      ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
+                  title="Toggle Highlighter Pen"
+                >
+                  <Highlighter className="w-3.5 h-3.5" style={{ color: highlighterColor }} />
+                </button>
                 <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
                   {INLINE_BLOCK_OPTIONS.map((opt) => (
                     <button
@@ -6917,47 +8428,194 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           document.body
         )}
 
-      {/* Right-click Formatting Context Menu (Image 5) */}
+      {/* Floating Selection Formatting Bar (applies Markdown, Color & Highlight strictly to selected text) */}
+      {activeSelection &&
+        highlighterMode === 'off' &&
+        !blockContextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-onenote-selection-toolbar="true"
+            onMouseDown={(e) => e.preventDefault()}
+            className={`fixed z-[140] flex items-center gap-1 px-2 py-1.5 rounded-2xl border backdrop-blur-2xl shadow-2xl select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
+              darkMode
+                ? 'bg-slate-950/95 border-white/15 text-slate-200 shadow-black/80'
+                : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/35'
+            }`}
+            style={{
+              top: `${Math.max(10, activeSelection.rect.top > 72 ? activeSelection.rect.top - 52 : activeSelection.rect.top + 36)}px`,
+              left: `${Math.max(
+                12,
+                Math.min(
+                  activeSelection.rect.left + activeSelection.rect.width / 2 - 210,
+                  window.innerWidth - 436
+                )
+              )}px`,
+            }}
+          >
+            {/* Inline Markdown buttons */}
+            <button
+              type="button"
+              title="Bold (Ctrl+B)"
+              onClick={() => applyFormatToSelection(activeSelection, { type: 'bold' })}
+              className="p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Italic (Ctrl+I)"
+              onClick={() => applyFormatToSelection(activeSelection, { type: 'italic' })}
+              className="p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Strikethrough (Ctrl+Shift+X)"
+              onClick={() => applyFormatToSelection(activeSelection, { type: 'strike' })}
+              className="p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
+            >
+              <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title="Inline Code (Ctrl+E)"
+              onClick={() => applyFormatToSelection(activeSelection, { type: 'code' })}
+              className="p-1.5 rounded-lg hover:bg-white/10 transition cursor-pointer"
+            >
+              <Code className="w-3.5 h-3.5" />
+            </button>
+
+            <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
+
+            {/* Selected Text Color Swatches */}
+            <div className="flex items-center gap-1 px-0.5" title="Selected Text Color">
+              <span className="text-[10px] font-mono opacity-60 pr-0.5">A</span>
+              {ONENOTE_TEXT_COLORS.slice(0, 5).map((sw) => (
+                <button
+                  key={sw.id}
+                  type="button"
+                  title={`Text ${sw.label}`}
+                  onClick={() =>
+                    applyFormatToSelection(activeSelection, { type: 'color', value: sw.value })
+                  }
+                  className="w-3.5 h-3.5 rounded-full border border-white/20 hover:scale-120 active:scale-95 transition cursor-pointer"
+                  style={{ backgroundColor: sw.dotBg }}
+                />
+              ))}
+            </div>
+
+            <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
+
+            {/* Selected Text Highlight Swatches */}
+            <div className="flex items-center gap-1 px-0.5" title="Highlight Selection">
+              <Highlighter className="w-3 h-3 opacity-70 mr-0.5" />
+              {ONENOTE_HIGHLIGHT_COLORS.slice(0, 5).map((sw) => (
+                <button
+                  key={sw.id}
+                  type="button"
+                  title={`Highlight ${sw.label}`}
+                  onClick={() =>
+                    applyFormatToSelection(activeSelection, { type: 'highlight', value: sw.value })
+                  }
+                  className="w-3.5 h-3.5 rounded-sm border border-black/20 hover:scale-120 active:scale-95 transition cursor-pointer"
+                  style={{ backgroundColor: sw.dotBg }}
+                />
+              ))}
+            </div>
+
+            <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
+
+            <button
+              type="button"
+              title="Clear inline formatting on selection"
+              onClick={() => applyFormatToSelection(activeSelection, { type: 'clear' })}
+              className="p-1.5 rounded-lg hover:bg-rose-500/20 hover:text-rose-300 transition cursor-pointer"
+            >
+              <RemoveFormatting className="w-3.5 h-3.5" />
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {/* Right-click Formatting Context Menu (selection-aware: applies to highlighted text when selected) */}
       {blockContextMenu && (
         <div
-          className={`fixed z-[130] w-60 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-2xl select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
+          data-onenote-context-menu="true"
+          className={`fixed z-[130] w-64 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-2xl select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
             darkMode
               ? 'bg-slate-950/95 border-white/20 text-slate-200 shadow-black/80'
               : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/40'
           }`}
           style={{
-            top: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.y, window.innerHeight - 340)) : blockContextMenu.y}px`,
-            left: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.x, window.innerWidth - 252)) : blockContextMenu.x}px`,
+            top: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.y, window.innerHeight - 450)) : blockContextMenu.y}px`,
+            left: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.x, window.innerWidth - 268)) : blockContextMenu.x}px`,
           }}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold border-b border-white/10 mb-1 flex items-center justify-between">
-            <span>Block Formatting</span>
-            <span className="font-semibold text-amber-400">Context</span>
+            <span>{blockContextMenu.selection ? 'Selection Format' : 'Block Formatting'}</span>
+            <span className="font-semibold text-amber-400">
+              {blockContextMenu.selection ? 'Selected Text' : 'Whole Block'}
+            </span>
           </div>
 
           {/* Inline Text Styles */}
           <div className="space-y-0.5">
             <button
               type="button"
-              onClick={() => handleFormatBold(blockContextMenu.block)}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition font-bold"
+              onClick={() =>
+                handleFormatActionFromMenu(
+                  blockContextMenu.block,
+                  { type: 'bold' },
+                  blockContextMenu.selection
+                )
+              }
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition font-bold cursor-pointer"
             >
               <span>Bold Text</span>
               <span className="text-[10px] font-mono opacity-50">**bold**</span>
             </button>
             <button
               type="button"
-              onClick={() => handleFormatItalic(blockContextMenu.block)}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition italic"
+              onClick={() =>
+                handleFormatActionFromMenu(
+                  blockContextMenu.block,
+                  { type: 'italic' },
+                  blockContextMenu.selection
+                )
+              }
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition italic cursor-pointer"
             >
               <span>Italic Text</span>
               <span className="text-[10px] font-mono opacity-50">*italic*</span>
             </button>
             <button
               type="button"
-              onClick={() => handleFormatCode(blockContextMenu.block)}
-              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition font-mono"
+              onClick={() =>
+                handleFormatActionFromMenu(
+                  blockContextMenu.block,
+                  { type: 'strike' },
+                  blockContextMenu.selection
+                )
+              }
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition line-through cursor-pointer"
+            >
+              <span>Strikethrough</span>
+              <span className="text-[10px] font-mono opacity-50">~~strike~~</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleFormatActionFromMenu(
+                  blockContextMenu.block,
+                  { type: 'code' },
+                  blockContextMenu.selection
+                )
+              }
+              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition font-mono cursor-pointer"
             >
               <span>Inline Code</span>
               <span className="text-[10px] font-mono opacity-50">`code`</span>
@@ -6966,14 +8624,18 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
           <div className="h-px bg-white/10 my-1" />
 
-          {/* Text Color Swatches */}
+          {/* Text Color Swatches (applies to selection when highlighted, else whole block) */}
           <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold flex items-center justify-between">
-            <span>Text Color</span>
-            {blockContextMenu.block.textColor && (
+            <span>{blockContextMenu.selection ? 'Selection Color' : 'Text Color'}</span>
+            {(blockContextMenu.selection || blockContextMenu.block.textColor) && (
               <button
                 type="button"
                 onClick={() => {
-                  handleUpdateBlock(blockContextMenu.block.id, { textColor: undefined });
+                  if (blockContextMenu.selection) {
+                    applyFormatToSelection(blockContextMenu.selection, { type: 'color', value: null });
+                  } else {
+                    handleUpdateBlock(blockContextMenu.block.id, { textColor: undefined });
+                  }
                   setBlockContextMenu(null);
                 }}
                 className="text-[9px] text-amber-400 hover:underline cursor-pointer"
@@ -6983,31 +8645,84 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             )}
           </div>
           <div className="flex items-center gap-1.5 px-2.5 py-1">
-            {[
-              { label: 'Default', value: undefined, bg: 'bg-slate-400' },
-              { label: 'Amber', value: '#fbbf24', bg: 'bg-amber-400' },
-              { label: 'Emerald', value: '#34d399', bg: 'bg-emerald-400' },
-              { label: 'Sky', value: '#38bdf8', bg: 'bg-sky-400' },
-              { label: 'Rose', value: '#fb7185', bg: 'bg-rose-400' },
-              { label: 'Violet', value: '#a78bfa', bg: 'bg-violet-400' },
-              { label: 'Muted', value: '#94a3b8', bg: 'bg-slate-400' },
-            ].map((swatch) => (
+            {ONENOTE_TEXT_COLORS.map((swatch) => (
               <button
-                key={swatch.label}
+                key={swatch.id}
                 type="button"
                 title={swatch.label}
                 onClick={() => {
-                  handleUpdateBlock(blockContextMenu.block.id, { textColor: swatch.value });
+                  if (blockContextMenu.selection) {
+                    applyFormatToSelection(blockContextMenu.selection, {
+                      type: 'color',
+                      value: swatch.value,
+                    });
+                  } else {
+                    handleUpdateBlock(blockContextMenu.block.id, { textColor: swatch.value });
+                  }
                   setBlockContextMenu(null);
                 }}
-                className={`w-5 h-5 rounded-full ${swatch.bg} border transition hover:scale-110 active:scale-95 cursor-pointer ${
-                  blockContextMenu.block.textColor === swatch.value
+                className={`w-5 h-5 rounded-full border transition hover:scale-110 active:scale-95 cursor-pointer ${
+                  !blockContextMenu.selection && blockContextMenu.block.textColor === swatch.value
                     ? 'ring-2 ring-white ring-offset-1 ring-offset-slate-950 scale-105'
                     : 'border-white/20'
                 }`}
+                style={{ backgroundColor: swatch.dotBg }}
               />
             ))}
           </div>
+
+          {/* Highlight Color Swatches */}
+          <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold flex items-center justify-between">
+            <span>Highlight</span>
+            <button
+              type="button"
+              onClick={() =>
+                handleFormatActionFromMenu(
+                  blockContextMenu.block,
+                  { type: 'highlight', value: null },
+                  blockContextMenu.selection
+                )
+              }
+              className="text-[9px] text-amber-400 hover:underline cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="flex items-center gap-1.5 px-2.5 py-1">
+            {ONENOTE_HIGHLIGHT_COLORS.map((swatch) => (
+              <button
+                key={swatch.id}
+                type="button"
+                title={`Highlight ${swatch.label}`}
+                onClick={() =>
+                  handleFormatActionFromMenu(
+                    blockContextMenu.block,
+                    { type: 'highlight', value: swatch.value },
+                    blockContextMenu.selection
+                  )
+                }
+                className="w-5 h-5 rounded-md border border-black/25 transition hover:scale-110 active:scale-95 cursor-pointer"
+                style={{ backgroundColor: swatch.dotBg }}
+              />
+            ))}
+          </div>
+
+          {blockContextMenu.selection && (
+            <button
+              type="button"
+              onClick={() =>
+                handleFormatActionFromMenu(
+                  blockContextMenu.block,
+                  { type: 'clear' },
+                  blockContextMenu.selection
+                )
+              }
+              className="w-full mt-0.5 flex items-center justify-between px-2.5 py-1 rounded-lg hover:bg-white/10 text-slate-400 hover:text-slate-200 text-[11px] transition cursor-pointer"
+            >
+              <span>Clear Selection Formatting</span>
+              <RemoveFormatting className="w-3 h-3" />
+            </button>
+          )}
 
           {/* Font Family Style Selection */}
           <div className="h-px bg-white/10 my-1" />

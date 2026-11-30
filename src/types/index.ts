@@ -203,9 +203,12 @@ export interface NoteBlock {
   tableHeaders?: string[];
   tableRows?: string[][];
   tableCellColors?: Record<string, string>; // cell key (e.g. '0-1' or 'th-0') mapped to color theme ID
+  tableColWidths?: number[]; // optional persisted column widths in px
+  tableRowHeights?: number[]; // optional persisted body row heights in px
+  tableHeaderHeight?: number; // optional persisted header row height in px
   todoItems?: Array<{ id: string; text: string; checked: boolean }>;
   bulletItems?: Array<{ id: string; text: string; indent: number }>;
-  numberedItems?: Array<{ id: string; text: string }>;
+  numberedItems?: Array<{ id: string; text: string; indent?: number }>;
   textColor?: string;
   fontFamily?: 'default' | 'mono' | 'serif' | 'display';
   imageUrl?: string;

@@ -1,4 +1,5 @@
 import { NoteBlock, OneNoteNotebook } from '../types';
+import { computeGoogleNumberedLabels, stripRichTextMarkup } from './onenoteRichText';
 
 export interface OneNoteGroundingSource {
   id: string;
@@ -18,7 +19,7 @@ export interface OneNoteGroundingBundle {
 
 function serializeBlock(block: NoteBlock): string {
   const parts: string[] = [];
-  const raw = (block.content || '').trim();
+  const raw = stripRichTextMarkup(block.content || '').trim();
 
   switch (block.type) {
     case 'h1':
@@ -43,7 +44,7 @@ function serializeBlock(block: NoteBlock): string {
       if (Array.isArray(block.todoItems) && block.todoItems.length > 0) {
         const lines = block.todoItems
           .filter((item) => item && item.text && item.text.trim())
-          .map((item) => `- [${item.checked ? 'x' : ' '}] ${item.text.trim()}`);
+          .map((item) => `- [${item.checked ? 'x' : ' '}] ${stripRichTextMarkup(item.text).trim()}`);
         if (lines.length > 0) parts.push(lines.join('\n'));
       } else if (raw) {
         parts.push(`- [${block.checked ? 'x' : ' '}] ${raw}`);
@@ -54,7 +55,7 @@ function serializeBlock(block: NoteBlock): string {
       if (Array.isArray(block.bulletItems) && block.bulletItems.length > 0) {
         const lines = block.bulletItems
           .filter((item) => item && item.text && item.text.trim())
-          .map((item) => `${'  '.repeat(Math.max(0, item.indent || 0))}- ${item.text.trim()}`);
+          .map((item) => `${'  '.repeat(Math.max(0, item.indent || 0))}- ${stripRichTextMarkup(item.text).trim()}`);
         if (lines.length > 0) parts.push(lines.join('\n'));
       } else if (raw) {
         parts.push(`${'  '.repeat(Math.max(0, block.indent || 0))}- ${raw}`);
@@ -63,9 +64,11 @@ function serializeBlock(block: NoteBlock): string {
     }
     case 'numbered': {
       if (Array.isArray(block.numberedItems) && block.numberedItems.length > 0) {
-        const lines = block.numberedItems
-          .filter((item) => item && item.text && item.text.trim())
-          .map((item, idx) => `${idx + 1}. ${item.text.trim()}`);
+        const nonEmpty = block.numberedItems.filter((item) => item && item.text && item.text.trim());
+        const labels = computeGoogleNumberedLabels(nonEmpty);
+        const lines = nonEmpty.map(
+          (item, idx) => `${'  '.repeat(Math.max(0, item.indent || 0))}${labels[idx]} ${stripRichTextMarkup(item.text).trim()}`
+        );
         if (lines.length > 0) parts.push(lines.join('\n'));
       } else if (raw) {
         parts.push(`1. ${raw}`);
