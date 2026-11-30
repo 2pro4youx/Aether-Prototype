@@ -1423,6 +1423,249 @@ app.post('/api/gemini/decode-timetable', async (req, res) => {
   }
 });
 
+// Live Multimodal Syllabus Image/PDF to Card Generation Stream Endpoint (SSE + NDJSON)
+app.post('/api/gemini/decode-syllabus-stream', async (req, res) => {
+  try {
+    const {
+      imageDataUrl,
+      mimeType: explicitMime,
+      targetCourseName,
+      targetCourseCode,
+      existingCourses = [],
+    } = req.body as {
+      imageDataUrl?: string;
+      mimeType?: string;
+      targetCourseName?: string;
+      targetCourseCode?: string;
+      existingCourses?: Array<{ code?: string; name?: string }>;
+    };
+
+    if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.includes('base64,')) {
+      return res.status(400).json({ error: 'A valid base64 image or PDF of the syllabus is required.' });
+    }
+
+    const apiKey = resolveApiKey(req);
+    if (!apiKey) {
+      return res.status(401).json({
+        error: 'Gemini API key is missing. Configure GEMINI_API_KEY in Secrets or Settings.',
+      });
+    }
+
+    const [header, base64Data] = imageDataUrl.split('base64,');
+    let mimeType = explicitMime || '';
+    if (!mimeType || !mimeType.includes('/')) {
+      const match = header.match(/data:([^;]+);/);
+      mimeType = match?.[1] || 'image/png';
+    }
+    if (!isAllowedMediaMime(mimeType)) {
+      return res.status(400).json({
+        error: 'Unsupported syllabus file format. Please upload PNG, JPEG, WEBP, GIF, or PDF.',
+      });
+    }
+
+    const cleanTargetName = typeof targetCourseName === 'string' ? targetCourseName.trim().slice(0, 140) : '';
+    const cleanTargetCode = typeof targetCourseCode === 'string' ? targetCourseCode.trim().slice(0, 40) : '';
+
+    const existingList = Array.isArray(existingCourses)
+      ? existingCourses
+          .slice(0, 30)
+          .map((c) => [c?.code, c?.name].filter(Boolean).join(' - ').trim())
+          .filter(Boolean)
+      : [];
+
+    const targetHint = cleanTargetName
+      ? `The user wants extracted topics added to the active course: ${cleanTargetCode ? `${cleanTargetCode} - ` : ''}${cleanTargetName}. Use that exact courseCode and courseName unless the image explicitly lists multiple distinct courses.\n`
+      : existingList.length > 0
+      ? `Existing courses in the tracker (reuse exact code/name if the syllabus matches one): ${existingList.join(', ')}.\n`
+      : '';
+
+    const extractionPrompt =
+      'Inspect this syllabus, course outline, or curriculum image/document carefully and extract EVERY course and EVERY syllabus unit, module, chapter, or topic in order.\n' +
+      targetHint +
+      'OUTPUT FORMAT (CRITICAL — STRICT NDJSON ONLY, NO MARKDOWN FENCES, NO EXTRA TEXT):\n' +
+      'Emit ONE compact JSON object per line as you read through the document top-to-bottom:\n' +
+      '1. Before listing topics for a course, emit one course line:\n' +
+      '{"type":"course","code":"COURSE_CODE_OR_EMPTY","name":"Clean Course Title"}\n' +
+      '2. Then emit one line per distinct unit/module/topic/chapter (concise, readable study card title, 4-140 chars):\n' +
+      '{"type":"topic","courseCode":"COURSE_CODE_OR_EMPTY","courseName":"Clean Course Title","title":"Unit 1: Topic Title"}\n' +
+      'Rules:\n' +
+      '- Never wrap output in ```json fences or arrays. Strictly one valid JSON object per line.\n' +
+      '- Break dense multi-topic paragraphs or comma-separated module subtopics into clean, trackable topic cards (aim for granular study units, typically 4 to 25 topics per course).\n' +
+      '- If no course name is visible in the image, infer a clear subject title from the topics (e.g. "Linear Algebra" or "Operating Systems").';
+
+    const contents = {
+      parts: [
+        {
+          inlineData: {
+            mimeType,
+            data: base64Data.trim(),
+          },
+        },
+        {
+          text: extractionPrompt,
+        },
+      ],
+    };
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+
+    let clientDisconnected = false;
+    req.on('close', () => {
+      clientDisconnected = true;
+    });
+
+    const emitEvent = (payload: Record<string, unknown>) => {
+      if (clientDisconnected || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    emitEvent({ type: 'status', message: 'Scanning syllabus image with Gemini Vision...' });
+
+    let lineBuffer = '';
+    let emittedCourses = 0;
+    let emittedTopics = 0;
+
+    const processLine = (rawLine: string) => {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith('```') || trimmed === '[' || trimmed === ']') return;
+      const start = trimmed.indexOf('{');
+      const end = trimmed.lastIndexOf('}');
+      if (start === -1 || end <= start) return;
+      try {
+        const obj = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
+        const kind = String(obj.type || '').toLowerCase();
+        if (kind === 'course') {
+          const name = String(obj.name || obj.courseName || '').trim().slice(0, 160);
+          const code = String(obj.code || obj.courseCode || '').trim().slice(0, 40);
+          if (name || code) {
+            emittedCourses += 1;
+            emitEvent({
+              type: 'course',
+              code,
+              name: name || code,
+            });
+          }
+        } else if (kind === 'topic') {
+          const title = String(obj.title || obj.topic || '').trim().slice(0, 220);
+          const courseName = String(obj.courseName || obj.name || cleanTargetName || '').trim().slice(0, 160);
+          const courseCode = String(obj.courseCode || obj.code || cleanTargetCode || '').trim().slice(0, 40);
+          if (title) {
+            emittedTopics += 1;
+            emitEvent({
+              type: 'topic',
+              courseCode,
+              courseName: courseName || courseCode || 'Scanned Syllabus',
+              title,
+            });
+          }
+        }
+      } catch {
+        // Ignore partial or malformed non-JSON lines
+      }
+    };
+
+    const flushBuffer = (final = false) => {
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = final ? '' : (lines.pop() ?? '');
+      for (const line of lines) {
+        processLine(line);
+      }
+      if (final && lineBuffer.trim()) {
+        processLine(lineBuffer);
+        lineBuffer = '';
+      }
+    };
+
+    if (vertexKeyCache.get(apiKey) === 'aiplatform') {
+      const vertexResult = await callVertexExpressRest(apiKey, 'gemini-4-hydrogen', contents, {});
+      lineBuffer = vertexResult.text || '';
+      flushBuffer(true);
+      emitEvent({
+        type: 'done',
+        modelUsed: vertexResult.modelUsed,
+        coursesCount: emittedCourses,
+        topicsCount: emittedTopics,
+      });
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    let modelUsed = candidateModels[0];
+    let streamed = false;
+    let lastError: unknown = null;
+
+    for (const modelName of candidateModels) {
+      try {
+        const stream = await ai.models.generateContentStream({
+          model: modelName,
+          contents,
+          config:
+            modelName === 'gemini-4-hydrogen'
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : undefined,
+        });
+        modelUsed = modelName;
+        for await (const chunk of stream) {
+          if (clientDisconnected) break;
+          const text = chunk.text;
+          if (text) {
+            lineBuffer += text;
+            flushBuffer(false);
+          }
+        }
+        flushBuffer(true);
+        streamed = true;
+        break;
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || err);
+        const status = err?.status ?? err?.code;
+        if (isAuthErrorStatus(typeof status === 'number' ? status : undefined, msg)) {
+          throw err;
+        }
+      }
+    }
+
+    if (!streamed) {
+      throw lastError || new Error('Failed to decode syllabus image.');
+    }
+
+    emitEvent({
+      type: 'done',
+      modelUsed,
+      coursesCount: emittedCourses,
+      topicsCount: emittedTopics,
+    });
+    if (!res.writableEnded) {
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }
+  } catch (err: unknown) {
+    const errorMessage = safeErrorMessage(err, 'Failed to decode syllabus image');
+    console.error('Syllabus Stream Decode Error:', errorMessage);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: errorMessage });
+    }
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: errorMessage })}\n\n`);
+      res.end();
+    }
+  }
+});
+
 // Functional User Memory Extraction Endpoint (powers the Settings -> Gemini Personalization Memory Slider)
 app.post('/api/gemini/learn-memory', async (req, res) => {
   try {

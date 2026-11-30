@@ -1,5 +1,0 @@
-{
-  "summary":  "Security audit summary covering API key exposure prevention (.gitignore, .env.example, env-first Firebase config), iframe preview sandboxing, header-based API key transport, server hardening, and verification checks.",
-  "updatedAt":  "2026-11-30T00:25:17.884505360Z",
-  "userFacing":  true
-}

@@ -1241,3 +1241,202 @@ export async function decodeTimetableImage(options: {
     modelUsed: restResult.modelUsed,
   };
 }
+
+export interface DecodedSyllabusCourseEvent {
+  code?: string;
+  name: string;
+}
+
+export interface DecodedSyllabusTopicEvent {
+  courseCode?: string;
+  courseName: string;
+  title: string;
+}
+
+/**
+ * Live Multimodal Syllabus Image/PDF to Card Generation Feed.
+ * Streams detected courses and syllabus topics line-by-line via SSE so cards animate into
+ * the Syllabus Tracker live as Gemini reads the photo.
+ */
+export async function streamSyllabusFromImage(options: {
+  imageDataUrl: string;
+  mimeType?: string;
+  targetCourseName?: string;
+  targetCourseCode?: string;
+  existingCourses?: Array<{ code?: string; name: string }>;
+  signal?: AbortSignal;
+  onStatus?: (message: string) => void;
+  onCourse?: (course: DecodedSyllabusCourseEvent) => void;
+  onTopic?: (topic: DecodedSyllabusTopicEvent) => void;
+}): Promise<{ modelUsed?: string; coursesCount: number; topicsCount: number }> {
+  const {
+    imageDataUrl,
+    mimeType: explicitMime,
+    targetCourseName,
+    targetCourseCode,
+    existingCourses = [],
+    signal,
+    onStatus,
+    onCourse,
+    onTopic,
+  } = options;
+
+  const apiKey = getActiveGeminiApiKey();
+  let coursesCount = 0;
+  let topicsCount = 0;
+  let modelUsed: string | undefined;
+
+  const handleParsedEvent = (evt: Record<string, unknown>) => {
+    const kind = String(evt.type || '').toLowerCase();
+    if (kind === 'status' && typeof evt.message === 'string') {
+      onStatus?.(evt.message);
+    } else if (kind === 'course') {
+      const name = String(evt.name || '').trim();
+      const code = String(evt.code || '').trim() || undefined;
+      if (name || code) {
+        coursesCount += 1;
+        onCourse?.({ code, name: name || code || 'Scanned Course' });
+      }
+    } else if (kind === 'topic') {
+      const title = String(evt.title || '').trim();
+      const courseName = String(evt.courseName || targetCourseName || 'Scanned Syllabus').trim();
+      const courseCode = String(evt.courseCode || targetCourseCode || '').trim() || undefined;
+      if (title) {
+        topicsCount += 1;
+        onTopic?.({ courseCode, courseName, title });
+      }
+    } else if (kind === 'done') {
+      if (typeof evt.modelUsed === 'string') modelUsed = evt.modelUsed;
+    } else if (kind === 'error') {
+      throw new Error(String(evt.error || 'Failed to decode syllabus image.'));
+    }
+  };
+
+  // 1. Prefer live Express SSE stream
+  if (backendApiStatus !== 'static-host') {
+    try {
+      const res = await fetch('/api/gemini/decode-syllabus-stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+        },
+        signal,
+        body: JSON.stringify({
+          imageDataUrl,
+          mimeType: explicitMime,
+          targetCourseName,
+          targetCourseCode,
+          existingCourses,
+        }),
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('text/event-stream') && res.body) {
+        backendApiStatus = 'available';
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const line = frame
+              .split('\n')
+              .map((l) => l.trim())
+              .find((l) => l.startsWith('data:'));
+            if (!line) continue;
+            const payloadStr = line.slice(5).trim();
+            if (!payloadStr || payloadStr === '[DONE]') continue;
+            const parsed = JSON.parse(payloadStr) as Record<string, unknown>;
+            handleParsedEvent(parsed);
+          }
+        }
+
+        return { modelUsed, coursesCount, topicsCount };
+      }
+
+      if (res.status === 404 || contentType.includes('text/html')) {
+        backendApiStatus = 'static-host';
+      } else {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || `HTTP ${res.status}: Failed to decode syllabus image.`);
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') throw err;
+      if (backendApiStatus === 'available') {
+        throw err;
+      }
+      // Fall through to static-host direct REST fallback only when backend isn't reachable
+      if (!(err instanceof TypeError) && backendApiStatus !== 'static-host') {
+        throw err;
+      }
+      backendApiStatus = 'static-host';
+    }
+  }
+
+  // 2. Static-host fallback (Firebase Hosting / CDN deployments without Express)
+  if (!apiKey) {
+    throw new Error('Gemini API key is missing. Please add it in Settings.');
+  }
+
+  onStatus?.('Scanning syllabus image with Gemini Vision...');
+  const [header, base64Data] = imageDataUrl.split('base64,');
+  let mimeType = explicitMime || '';
+  if (!mimeType || !mimeType.includes('/')) {
+    const match = header.match(/data:([^;]+);/);
+    mimeType = match?.[1] || 'image/png';
+  }
+
+  const targetHint = targetCourseName
+    ? `Add extracted topics to course "${targetCourseCode ? `${targetCourseCode} - ` : ''}${targetCourseName}" unless multiple courses appear. `
+    : '';
+
+  const extractionPrompt =
+    'Inspect this syllabus or curriculum image carefully and extract every course and every syllabus unit, module, chapter, or topic. ' +
+    targetHint +
+    'Return ONLY newline-delimited JSON (NDJSON), one object per line: ' +
+    '{"type":"course","code":"","name":""} followed by {"type":"topic","courseCode":"","courseName":"","title":""} lines.';
+
+  const restResult = await callDirectGoogleRest({
+    apiKey,
+    model: 'gemini-4-hydrogen',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType, data: base64Data.trim() } },
+          { text: extractionPrompt },
+        ],
+      },
+    ],
+    timeoutMs: 65000,
+  });
+
+  const lines = restResult.text.split(/\r?\n/);
+  for (const rawLine of lines) {
+    if (signal?.aborted) break;
+    const trimmed = rawLine.trim();
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start === -1 || end <= start) continue;
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
+      handleParsedEvent(parsed);
+      await new Promise((r) => window.setTimeout(r, 45));
+    } catch {
+      // ignore non-JSON lines
+    }
+  }
+
+  return {
+    modelUsed: restResult.modelUsed,
+    coursesCount,
+    topicsCount,
+  };
+}

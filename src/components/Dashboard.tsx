@@ -2279,6 +2279,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                               }))
                           : setSyllabusCourses
                       }
+                      calendarEvents={card.isolated ? [] : localCalendarEvents}
+                      onChangeCalendarEvents={card.isolated ? undefined : setLocalCalendarEvents}
                       activePalette={activePalette}
                       darkMode={darkMode}
                       searchQuery=""

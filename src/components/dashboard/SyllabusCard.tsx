@@ -1,7 +1,28 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { BookOpen, Plus, CheckCircle2, Circle, X, Pencil } from 'lucide-react';
-import { SyllabusCourse, ColorPalette } from '../../types';
+import {
+  BookOpen,
+  Plus,
+  CheckCircle2,
+  Circle,
+  X,
+  Pencil,
+  CalendarDays,
+  ImagePlus,
+  Sparkles,
+  Loader2,
+  RefreshCw,
+  Square,
+  Check,
+  FileText,
+  Upload,
+} from 'lucide-react';
+import {
+  SyllabusCourse,
+  SyllabusTopic,
+  CalendarEventEntry,
+  ColorPalette,
+} from '../../types';
 import { DashboardModal } from './DashboardModal';
 import {
   CARD_ITEM_INITIAL,
@@ -12,6 +33,13 @@ import {
   CARD_CHIP_ANIMATE,
   CARD_CHIP_EXIT,
 } from './cardItemMotion';
+import {
+  getGoogleCalendarAccessToken,
+  reauthorizeGoogleCalendar,
+  pullGoogleCalendarEvents,
+  mergeGoogleAndLocalEvents,
+} from '../../utils/googleCalendarSync';
+import { streamSyllabusFromImage } from '../../utils/geminiClient';
 
 interface SyllabusCardProps {
   courses: SyllabusCourse[];
@@ -21,6 +49,209 @@ interface SyllabusCardProps {
   searchQuery?: string;
   cardTitle?: string;
   onEditTitle?: () => void;
+  calendarEvents?: CalendarEventEntry[];
+  onChangeCalendarEvents?: (events: CalendarEventEntry[]) => void;
+}
+
+interface CalendarCourseCandidate {
+  key: string;
+  code: string;
+  name: string;
+  eventCount: number;
+  source: 'google' | 'local';
+  sampleTitle: string;
+  alreadyAdded: boolean;
+}
+
+type LiveFeedMode = 'auto' | 'active';
+
+interface LiveFeedState {
+  status: 'streaming' | 'done' | 'error';
+  fileName: string;
+  previewUrl?: string;
+  isPdf: boolean;
+  statusMessage: string;
+  coursesAdded: number;
+  topicsAdded: number;
+  queueIndex: number;
+  queueTotal: number;
+  mode: LiveFeedMode;
+  targetCourseLabel?: string;
+  error?: string;
+}
+
+const SKIP_TITLE_PATTERNS = [
+  /^\[(?:task|deadline|reminder|todo)\]/i,
+  /^(?:lunch|breakfast|dinner|break|recess|free|holiday|vacation|sleep|gym|workout|meeting|standup|sync|call|birthday|office hours|\(untitled event\))$/i,
+];
+
+function normalizeKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function findMatchingCourseIndex(
+  list: SyllabusCourse[],
+  code?: string,
+  name?: string
+): number {
+  const normCode = code ? normalizeKey(code) : '';
+  const normName = name ? normalizeKey(name) : '';
+
+  if (normCode) {
+    const byCode = list.findIndex((c) => {
+      const cCode = c.code ? normalizeKey(c.code) : '';
+      const cName = normalizeKey(c.name);
+      return (cCode && cCode === normCode) || cName === normCode;
+    });
+    if (byCode !== -1) return byCode;
+  }
+
+  if (normName) {
+    const byName = list.findIndex((c) => {
+      const cCode = c.code ? normalizeKey(c.code) : '';
+      const cName = normalizeKey(c.name);
+      return (
+        cName === normName ||
+        (cCode && cCode === normName) ||
+        (normName.length >= 5 && (cName.includes(normName) || normName.includes(cName)))
+      );
+    });
+    if (byName !== -1) return byName;
+  }
+
+  return -1;
+}
+
+function parseCourseFromCalendarEvent(
+  event: CalendarEventEntry
+): { code: string; name: string } | null {
+  let raw = (event.title || '').trim();
+  if (!raw) return null;
+
+  for (const pat of SKIP_TITLE_PATTERNS) {
+    if (pat.test(raw)) return null;
+  }
+
+  // Strip common bracket prefixes like [Class], [Lecture], [Exam], [Lab], [Tutorial], [Study]
+  raw = raw
+    .replace(/^\[(?:class|lecture|lab|tutorial|study|exam|course|seminar|workshop)\]\s*/i, '')
+    .trim();
+
+  // Strip timetable slot prefix like "A11-MAT3003-LT-AB02-418-ALL"
+  raw = raw.replace(/^[A-Z]{1,3}\d{1,2}\s*[-–—]\s*/i, '').trim();
+
+  // Strip trailing slot-grid room/type tails like "-LT-AB02-418-ALL" or "-ALL"
+  raw = raw.replace(/-(?:LT|LTP|P|L|T|TH|LO|ELA|ETH|SS|J)-.*$/i, '').trim();
+  raw = raw.replace(/-ALL$/i, '').trim();
+
+  // Strip trailing session kind suffixes like "(Lecture)", "(Lab)", " - Tutorial"
+  raw = raw
+    .replace(
+      /\s*(?:\((?:lecture|lab|tutorial|study|class|exam|seminar|practical|workshop|session)\)|[-–—]\s*(?:lecture|lab|tutorial|study|class|exam|seminar|practical|workshop))$/i,
+      ''
+    )
+    .trim();
+
+  // Strip trailing room info in brackets like "[Room 304]" or "(AB02-418)"
+  raw = raw.replace(/\s*(?:\[[^\]]{1,24}\]|\([A-Z]{1,4}\d{1,3}[-/]\d{1,4}\))$/i, '').trim();
+
+  if (!raw || raw.length < 2) return null;
+  for (const pat of SKIP_TITLE_PATTERNS) {
+    if (pat.test(raw)) return null;
+  }
+
+  // Try matching standard course codes like "CS301", "MAT 3003", "ECE-204", "BIO101A"
+  const codeMatch = raw.match(
+    /^([A-Z]{2,6}\s?-?\d{3,4}[A-Z]?)\s*(?:[:\-–—|·]\s*(.+)|\(([^)]+)\)|\s+(.+))?$/i
+  );
+
+  let code = '';
+  let name = raw;
+
+  if (codeMatch) {
+    code = codeMatch[1].replace(/\s+/g, '').toUpperCase();
+    const rest = (codeMatch[2] || codeMatch[3] || codeMatch[4] || '').trim();
+    if (rest && rest.length >= 2) {
+      name = rest;
+    } else {
+      // Check if description provides a friendly course title
+      const desc = (event.description || '').trim();
+      const descCourseMatch = desc.match(/(?:course|subject|title)\s*[:\-]\s*([^\n\r]{3,70})/i);
+      name = descCourseMatch?.[1]?.trim() || code;
+    }
+  } else {
+    // Check if code appears in parentheses at the end: "Linear Algebra (MAT3003)"
+    const trailingCode = raw.match(/^(.+?)\s*\(([A-Z]{2,6}\s?-?\d{3,4}[A-Z]?)\)$/i);
+    if (trailingCode) {
+      name = trailingCode[1].trim();
+      code = trailingCode[2].replace(/\s+/g, '').toUpperCase();
+    }
+  }
+
+  name = name.replace(/\s+/g, ' ').trim();
+  if (!name) return null;
+
+  return { code, name };
+}
+
+function extractCoursesFromCalendarEvents(
+  events: CalendarEventEntry[],
+  existingCourses: SyllabusCourse[]
+): CalendarCourseCandidate[] {
+  const map = new Map<string, CalendarCourseCandidate>();
+
+  for (const ev of events) {
+    const parsed = parseCourseFromCalendarEvent(ev);
+    if (!parsed) continue;
+
+    const dedupKey = normalizeKey(parsed.code || parsed.name);
+    if (!dedupKey) continue;
+
+    const existing = map.get(dedupKey);
+    if (existing) {
+      existing.eventCount += 1;
+      if (ev.source === 'google') existing.source = 'google';
+      // Prefer a richer descriptive name over a bare code
+      if (
+        existing.code &&
+        normalizeKey(existing.name) === normalizeKey(existing.code) &&
+        normalizeKey(parsed.name) !== normalizeKey(parsed.code)
+      ) {
+        existing.name = parsed.name;
+      }
+      if (!existing.code && parsed.code) {
+        existing.code = parsed.code;
+      }
+    } else {
+      const alreadyAdded =
+        findMatchingCourseIndex(existingCourses, parsed.code, parsed.name) !== -1;
+      map.set(dedupKey, {
+        key: dedupKey,
+        code: parsed.code,
+        name: parsed.name,
+        eventCount: 1,
+        source: ev.source === 'google' ? 'google' : 'local',
+        sampleTitle: ev.title,
+        alreadyAdded,
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.alreadyAdded !== b.alreadyAdded) return a.alreadyAdded ? 1 : -1;
+    if (a.source !== b.source) return a.source === 'google' ? -1 : 1;
+    if (a.eventCount !== b.eventCount) return b.eventCount - a.eventCount;
+    return (a.code || a.name).localeCompare(b.code || b.name);
+  });
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
 }
 
 export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
@@ -31,6 +262,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   searchQuery = '',
   cardTitle,
   onEditTitle,
+  calendarEvents = [],
+  onChangeCalendarEvents,
 }) => {
   const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.id || '');
   const [showAddCourse, setShowAddCourse] = useState(false);
@@ -45,8 +278,560 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   const [topicsInput, setTopicsInput] = useState('');
   const [inlineTopic, setInlineTopic] = useState('');
 
+  // Calendar import modal state
+  const [showCalendarImport, setShowCalendarImport] = useState(false);
+  const [selectedCandidateKeys, setSelectedCandidateKeys] = useState<Record<string, boolean>>({});
+  const [editedCandidates, setEditedCandidates] = useState<
+    Record<string, { code: string; name: string }>
+  >({});
+  const [calendarSyncing, setCalendarSyncing] = useState(false);
+  const [calendarSyncMessage, setCalendarSyncMessage] = useState<{
+    kind: 'info' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Live image-to-card generation feed state
+  const [liveFeed, setLiveFeed] = useState<LiveFeedState | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [liveHighlightIds, setLiveHighlightIds] = useState<Record<string, boolean>>({});
+
+  // Refs to prevent stale closures during rapid SSE streaming
+  const coursesRef = useRef<SyllabusCourse[]>(courses);
+  coursesRef.current = courses;
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scanModeOverrideRef = useRef<LiveFeedMode | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const highlightTimersRef = useRef<number[]>([]);
+  const seqRef = useRef(0);
+
+  const applyCoursesUpdate = useCallback(
+    (updater: (prev: SyllabusCourse[]) => SyllabusCourse[]) => {
+      const next = updater(coursesRef.current);
+      coursesRef.current = next;
+      onChangeCourses(next);
+      return next;
+    },
+    [onChangeCourses]
+  );
+
+  const flashLiveHighlight = useCallback((id: string) => {
+    setLiveHighlightIds((prev) => ({ ...prev, [id]: true }));
+    const timer = window.setTimeout(() => {
+      setLiveHighlightIds((prev) => {
+        if (!prev[id]) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
+    }, 2600);
+    highlightTimersRef.current.push(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      highlightTimersRef.current.forEach((t) => window.clearTimeout(t));
+      highlightTimersRef.current = [];
+    };
+  }, []);
+
   const activeCourse =
     courses.find((c) => c.id === selectedCourseId) || courses[0] || null;
+
+  const calendarCandidates = useMemo(
+    () => extractCoursesFromCalendarEvents(calendarEvents, courses),
+    [calendarEvents, courses]
+  );
+
+  const newCalendarCourseCount = useMemo(
+    () => calendarCandidates.filter((c) => !c.alreadyAdded).length,
+    [calendarCandidates]
+  );
+
+  // Keep candidate checkboxes and editable overrides synchronized when opening or after Google Calendar pull
+  const syncCandidateSelectionFromList = useCallback(
+    (candidates: CalendarCourseCandidate[], preserveExisting = false) => {
+      setSelectedCandidateKeys((prev) => {
+        const next: Record<string, boolean> = preserveExisting ? { ...prev } : {};
+        for (const cand of candidates) {
+          if (!preserveExisting || !(cand.key in next)) {
+            next[cand.key] = !cand.alreadyAdded;
+          }
+        }
+        return next;
+      });
+      setEditedCandidates((prev) => {
+        const next: Record<string, { code: string; name: string }> = preserveExisting
+          ? { ...prev }
+          : {};
+        for (const cand of candidates) {
+          if (!preserveExisting || !(cand.key in next)) {
+            next[cand.key] = { code: cand.code, name: cand.name };
+          }
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const openCalendarImportModal = () => {
+    setCalendarSyncMessage(null);
+    syncCandidateSelectionFromList(calendarCandidates, false);
+    setShowCalendarImport(true);
+  };
+
+  useEffect(() => {
+    if (showCalendarImport) {
+      syncCandidateSelectionFromList(calendarCandidates, true);
+    }
+  }, [calendarCandidates, showCalendarImport, syncCandidateSelectionFromList]);
+
+  const handleSyncGoogleCalendar = async () => {
+    if (!onChangeCalendarEvents || calendarSyncing) return;
+    setCalendarSyncing(true);
+    setCalendarSyncMessage(null);
+    try {
+      let token = getGoogleCalendarAccessToken();
+      if (!token) {
+        token = await reauthorizeGoogleCalendar();
+      }
+      let pulled: CalendarEventEntry[];
+      try {
+        pulled = await pullGoogleCalendarEvents(token);
+      } catch (err: any) {
+        const msg = String(err?.message || '');
+        if (/expired|reconnect|401|403/i.test(msg)) {
+          const freshToken = await reauthorizeGoogleCalendar();
+          pulled = await pullGoogleCalendarEvents(freshToken);
+        } else {
+          throw err;
+        }
+      }
+
+      const merged = mergeGoogleAndLocalEvents(calendarEvents, pulled);
+      onChangeCalendarEvents(merged);
+
+      const nextCandidates = extractCoursesFromCalendarEvents(merged, coursesRef.current);
+      syncCandidateSelectionFromList(nextCandidates, false);
+
+      setCalendarSyncMessage({
+        kind: 'info',
+        text: `Synced ${pulled.length} Google Calendar ${
+          pulled.length === 1 ? 'event' : 'events'
+        } · ${nextCandidates.length} ${nextCandidates.length === 1 ? 'course' : 'courses'} found.`,
+      });
+    } catch (err: any) {
+      setCalendarSyncMessage({
+        kind: 'error',
+        text: err?.message || 'Could not sync Google Calendar.',
+      });
+    } finally {
+      setCalendarSyncing(false);
+    }
+  };
+
+  const handleConfirmImportCalendarCourses = (e: React.FormEvent) => {
+    e.preventDefault();
+    const chosen = calendarCandidates.filter((c) => selectedCandidateKeys[c.key]);
+    if (chosen.length === 0) return;
+
+    let firstAddedId = '';
+    applyCoursesUpdate((prev) => {
+      const next = [...prev];
+      const now = Date.now();
+      chosen.forEach((cand, idx) => {
+        const edited = editedCandidates[cand.key];
+        const finalCode = (edited?.code ?? cand.code).trim().toUpperCase();
+        const finalName = (edited?.name ?? cand.name).trim() || finalCode;
+        if (!finalName) return;
+
+        const existingIdx = findMatchingCourseIndex(next, finalCode, finalName);
+        if (existingIdx !== -1) {
+          if (!firstAddedId) firstAddedId = next[existingIdx].id;
+          return;
+        }
+
+        const newId = `syl-cal-${now}-${idx}`;
+        next.push({
+          id: newId,
+          code: finalCode || undefined,
+          name: finalName,
+          topics: [],
+        });
+        if (!firstAddedId) firstAddedId = newId;
+        flashLiveHighlight(newId);
+      });
+      return next;
+    });
+
+    if (firstAddedId) {
+      setSelectedCourseId(firstAddedId);
+    }
+    setShowCalendarImport(false);
+  };
+
+  const selectedCalendarCount = useMemo(
+    () => calendarCandidates.filter((c) => selectedCandidateKeys[c.key]).length,
+    [calendarCandidates, selectedCandidateKeys]
+  );
+
+  // Live Image/PDF-to-Card Generation Feed processor
+  const processSyllabusFiles = useCallback(
+    async (files: File[], modeOverride?: LiveFeedMode) => {
+      const validFiles = files.filter(
+        (f) => f.type.startsWith('image/') || f.type === 'application/pdf'
+      );
+      if (validFiles.length === 0) {
+        setLiveFeed({
+          status: 'error',
+          fileName: files[0]?.name || 'Unsupported file',
+          isPdf: false,
+          statusMessage: 'Please upload an image (PNG, JPG, WebP) or PDF syllabus.',
+          coursesAdded: 0,
+          topicsAdded: 0,
+          queueIndex: 1,
+          queueTotal: 1,
+          mode: modeOverride || 'auto',
+          error: 'Only image and PDF files can be scanned into syllabus cards.',
+        });
+        return;
+      }
+
+      // Abort any previous active scan
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      const requestedMode: LiveFeedMode = modeOverride ?? 'auto';
+      const lockedActiveCourse =
+        requestedMode === 'active'
+          ? coursesRef.current.find((c) => c.id === selectedCourseId) ||
+            coursesRef.current[0] ||
+            null
+          : null;
+      const effectiveMode: LiveFeedMode = lockedActiveCourse ? 'active' : 'auto';
+      const targetCourseLabel = lockedActiveCourse
+        ? lockedActiveCourse.code
+          ? `${lockedActiveCourse.code} · ${lockedActiveCourse.name}`
+          : lockedActiveCourse.name
+        : undefined;
+
+      let totalCoursesCreated = 0;
+      let totalTopicsCreated = 0;
+
+      for (let i = 0; i < validFiles.length; i += 1) {
+        if (controller.signal.aborted) break;
+        const file = validFiles[i];
+        const isPdf = file.type === 'application/pdf';
+
+        let dataUrl = '';
+        try {
+          dataUrl = await readFileAsDataUrl(file);
+        } catch (err: any) {
+          setLiveFeed({
+            status: 'error',
+            fileName: file.name,
+            isPdf,
+            statusMessage: 'Could not read file.',
+            coursesAdded: totalCoursesCreated,
+            topicsAdded: totalTopicsCreated,
+            queueIndex: i + 1,
+            queueTotal: validFiles.length,
+            mode: effectiveMode,
+            targetCourseLabel,
+            error: err?.message || 'Failed to read syllabus file.',
+          });
+          return;
+        }
+
+        const previewUrl = isPdf ? undefined : dataUrl;
+
+        setLiveFeed({
+          status: 'streaming',
+          fileName: file.name,
+          previewUrl,
+          isPdf,
+          statusMessage:
+            validFiles.length > 1
+              ? `Scanning image ${i + 1} of ${validFiles.length}...`
+              : 'Connecting live syllabus vision feed...',
+          coursesAdded: totalCoursesCreated,
+          topicsAdded: totalTopicsCreated,
+          queueIndex: i + 1,
+          queueTotal: validFiles.length,
+          mode: effectiveMode,
+          targetCourseLabel,
+        });
+
+        try {
+          await streamSyllabusFromImage({
+            imageDataUrl: dataUrl,
+            mimeType: file.type,
+            targetCourseName: lockedActiveCourse?.name,
+            targetCourseCode: lockedActiveCourse?.code,
+            existingCourses: coursesRef.current.map((c) => ({
+              code: c.code,
+              name: c.name,
+            })),
+            signal: controller.signal,
+            onStatus: (message) => {
+              setLiveFeed((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      statusMessage: message,
+                    }
+                  : prev
+              );
+            },
+            onCourse: (detected) => {
+              if (controller.signal.aborted) return;
+              if (effectiveMode === 'active' && lockedActiveCourse) {
+                setSelectedCourseId(lockedActiveCourse.id);
+                return;
+              }
+
+              let targetId = '';
+              let wasCreated = false;
+              applyCoursesUpdate((prev) => {
+                const matchIdx = findMatchingCourseIndex(prev, detected.code, detected.name);
+                if (matchIdx !== -1) {
+                  targetId = prev[matchIdx].id;
+                  return prev;
+                }
+                seqRef.current += 1;
+                const newId = `syl-live-${Date.now()}-${seqRef.current}`;
+                targetId = newId;
+                wasCreated = true;
+                return [
+                  ...prev,
+                  {
+                    id: newId,
+                    code: detected.code?.trim().toUpperCase() || undefined,
+                    name: detected.name.trim() || detected.code?.trim() || 'Scanned Course',
+                    topics: [],
+                  },
+                ];
+              });
+
+              if (targetId) {
+                setSelectedCourseId(targetId);
+                if (wasCreated) {
+                  totalCoursesCreated += 1;
+                  flashLiveHighlight(targetId);
+                  setLiveFeed((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          coursesAdded: totalCoursesCreated,
+                          statusMessage: `Detected ${detected.code ? `${detected.code} · ` : ''}${detected.name}`,
+                        }
+                      : prev
+                  );
+                }
+              }
+            },
+            onTopic: (detected) => {
+              if (controller.signal.aborted) return;
+              const cleanTitle = detected.title.trim();
+              if (!cleanTitle) return;
+
+              let courseIdToFocus = '';
+              let createdTopicId = '';
+              let createdCourseId = '';
+
+              applyCoursesUpdate((prev) => {
+                let targetIdx = -1;
+                if (effectiveMode === 'active' && lockedActiveCourse) {
+                  targetIdx = prev.findIndex((c) => c.id === lockedActiveCourse.id);
+                }
+                if (targetIdx === -1) {
+                  targetIdx = findMatchingCourseIndex(
+                    prev,
+                    detected.courseCode,
+                    detected.courseName
+                  );
+                }
+
+                const next = [...prev];
+                if (targetIdx === -1) {
+                  seqRef.current += 1;
+                  const newCourseId = `syl-live-${Date.now()}-${seqRef.current}`;
+                  createdCourseId = newCourseId;
+                  next.push({
+                    id: newCourseId,
+                    code: detected.courseCode?.trim().toUpperCase() || undefined,
+                    name:
+                      detected.courseName.trim() ||
+                      detected.courseCode?.trim() ||
+                      'Scanned Syllabus',
+                    topics: [],
+                  });
+                  targetIdx = next.length - 1;
+                }
+
+                const targetCourse = next[targetIdx];
+                courseIdToFocus = targetCourse.id;
+
+                const normTitle = normalizeKey(cleanTitle);
+                const alreadyExists = targetCourse.topics.some(
+                  (t) => normalizeKey(t.title) === normTitle
+                );
+                if (alreadyExists) {
+                  return next;
+                }
+
+                seqRef.current += 1;
+                const newTopicId = `top-live-${Date.now()}-${seqRef.current}`;
+                createdTopicId = newTopicId;
+                const newTopic: SyllabusTopic = {
+                  id: newTopicId,
+                  title: cleanTitle,
+                  completed: false,
+                };
+                next[targetIdx] = {
+                  ...targetCourse,
+                  topics: [...targetCourse.topics, newTopic],
+                };
+                return next;
+              });
+
+              if (createdCourseId) {
+                totalCoursesCreated += 1;
+                flashLiveHighlight(createdCourseId);
+              }
+              if (courseIdToFocus) {
+                setSelectedCourseId(courseIdToFocus);
+              }
+              if (createdTopicId) {
+                totalTopicsCreated += 1;
+                flashLiveHighlight(createdTopicId);
+                setLiveFeed((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        coursesAdded: totalCoursesCreated,
+                        topicsAdded: totalTopicsCreated,
+                        statusMessage: `Added “${cleanTitle}”`,
+                      }
+                    : prev
+                );
+              }
+            },
+          });
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || controller.signal.aborted) {
+            setLiveFeed((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: 'done',
+                    statusMessage: `Stopped · ${totalCoursesCreated} ${
+                      totalCoursesCreated === 1 ? 'course' : 'courses'
+                    }, ${totalTopicsCreated} ${totalTopicsCreated === 1 ? 'topic' : 'topics'} kept.`,
+                  }
+                : prev
+            );
+            return;
+          }
+
+          setLiveFeed((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'error',
+                  error: err?.message || 'Failed to decode syllabus image.',
+                  statusMessage: 'Scan interrupted',
+                }
+              : null
+          );
+          return;
+        }
+      }
+
+      if (!controller.signal.aborted) {
+        setLiveFeed((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'done',
+                coursesAdded: totalCoursesCreated,
+                topicsAdded: totalTopicsCreated,
+                statusMessage:
+                  totalCoursesCreated > 0 || totalTopicsCreated > 0
+                    ? `Live feed complete · ${totalCoursesCreated} new ${
+                        totalCoursesCreated === 1 ? 'course' : 'courses'
+                      }, ${totalTopicsCreated} ${totalTopicsCreated === 1 ? 'topic' : 'topics'}`
+                    : 'Scan finished · no new syllabus cards detected (duplicates skipped).',
+              }
+            : prev
+        );
+      }
+    },
+    [applyCoursesUpdate, flashLiveHighlight, selectedCourseId]
+  );
+
+  const triggerFilePicker = (mode?: LiveFeedMode) => {
+    scanModeOverrideRef.current = mode ?? null;
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    const override = scanModeOverrideRef.current ?? undefined;
+    scanModeOverrideRef.current = null;
+    if (files.length > 0) {
+      void processSyllabusFiles(files, override);
+    }
+  };
+
+  const handleStopLiveFeed = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (Array.from(e.dataTransfer.types || []).includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (!isDragOver) setIsDragOver(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    setIsDragOver(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      void processSyllabusFiles(files);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && (item.type.startsWith('image/') || item.type === 'application/pdf')) {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void processSyllabusFiles(imageFiles);
+    }
+  };
 
   const totalTopics = courses.reduce((sum, c) => sum + c.topics.length, 0);
   const completedTopics = courses.reduce(
@@ -85,8 +870,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
     if (!courseName.trim()) return;
 
     if (editingCourseId) {
-      onChangeCourses(
-        courses.map((c) =>
+      applyCoursesUpdate((prev) =>
+        prev.map((c) =>
           c.id === editingCourseId
             ? {
                 ...c,
@@ -116,8 +901,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       })),
     };
 
-    const next = [...courses, newCourse];
-    onChangeCourses(next);
+    applyCoursesUpdate((prev) => [...prev, newCourse]);
     setSelectedCourseId(newCourse.id);
     closeCourseModal();
   };
@@ -125,8 +909,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   const handleSaveTopicTitle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTopic || !editingTopic.title.trim()) return;
-    onChangeCourses(
-      courses.map((c) =>
+    applyCoursesUpdate((prev) =>
+      prev.map((c) =>
         c.id === editingTopic.courseId
           ? {
               ...c,
@@ -147,28 +931,29 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       .split(/\n|,/g)
       .map((s) => s.trim())
       .filter(Boolean);
-    const updated = courses.map((c) =>
-      c.id === activeCourse.id
-        ? {
-            ...c,
-            topics: [
-              ...c.topics,
-              ...items.map((title, i) => ({
-                id: `top-${Date.now()}-${i}`,
-                title,
-                completed: false,
-              })),
-            ],
-          }
-        : c
+    applyCoursesUpdate((prev) =>
+      prev.map((c) =>
+        c.id === activeCourse.id
+          ? {
+              ...c,
+              topics: [
+                ...c.topics,
+                ...items.map((title, i) => ({
+                  id: `top-${Date.now()}-${i}`,
+                  title,
+                  completed: false,
+                })),
+              ],
+            }
+          : c
+      )
     );
-    onChangeCourses(updated);
     setInlineTopic('');
   };
 
   const handleToggleTopic = (courseId: string, topicId: string) => {
-    onChangeCourses(
-      courses.map((c) =>
+    applyCoursesUpdate((prev) =>
+      prev.map((c) =>
         c.id === courseId
           ? {
               ...c,
@@ -182,8 +967,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   };
 
   const handleDeleteTopic = (courseId: string, topicId: string) => {
-    onChangeCourses(
-      courses.map((c) =>
+    applyCoursesUpdate((prev) =>
+      prev.map((c) =>
         c.id === courseId
           ? { ...c, topics: c.topics.filter((t) => t.id !== topicId) }
           : c
@@ -192,8 +977,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   };
 
   const handleDeleteCourse = (courseId: string) => {
-    const next = courses.filter((c) => c.id !== courseId);
-    onChangeCourses(next);
+    const next = applyCoursesUpdate((prev) => prev.filter((c) => c.id !== courseId));
     if (selectedCourseId === courseId) {
       setSelectedCourseId(next[0]?.id || '');
     }
@@ -214,7 +998,56 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       : 0;
 
   return (
-    <div className="flex flex-col gap-4 h-full min-h-0">
+    <div
+      className="relative flex flex-col gap-3.5 h-full min-h-0 outline-none"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      onPaste={handlePaste}
+      tabIndex={-1}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        multiple
+        onChange={handleFileInputChange}
+        className="hidden"
+      />
+
+      {/* Drag-and-drop overlay for instant live image-to-card generation */}
+      <AnimatePresence>
+        {isDragOver && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.16 }}
+            className="absolute inset-0 z-30 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 p-6 text-center backdrop-blur-md pointer-events-none"
+            style={{
+              borderColor: activePalette.primary,
+              backgroundColor: darkMode ? 'rgba(9, 13, 24, 0.86)' : 'rgba(255, 255, 255, 0.88)',
+            }}
+          >
+            <div
+              className="w-11 h-11 rounded-2xl flex items-center justify-center shadow-lg"
+              style={{
+                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+              }}
+            >
+              <Upload className="w-5 h-5 text-slate-950" />
+            </div>
+            <p className={`text-sm font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+              Drop syllabus image or PDF
+            </p>
+            <p className={`text-xs max-w-[240px] ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+              Courses and topic cards will stream live into your tracker as Gemini reads the page.
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Header */}
       <div className="flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -254,7 +1087,61 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Import from Calendar button */}
+          <button
+            type="button"
+            onClick={openCalendarImportModal}
+            className={`relative h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
+              darkMode
+                ? 'bg-slate-900/50 border-white/10 text-slate-200 hover:border-white/25 hover:bg-slate-800/70'
+                : 'bg-white/70 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
+            }`}
+            title="Import courses fetched in your Calendar"
+          >
+            <CalendarDays className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="hidden sm:inline">Calendar</span>
+            {newCalendarCourseCount > 0 && (
+              <span
+                className="px-1.5 py-0.2 rounded-md text-[10px] font-bold text-slate-950 tabular-nums leading-4"
+                style={{ backgroundColor: activePalette.primary }}
+              >
+                {newCalendarCourseCount}
+              </span>
+            )}
+          </button>
+
+          {/* Live Image-to-Card Scan button */}
+          <button
+            type="button"
+            onClick={() => triggerFilePicker('auto')}
+            className={`h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
+              liveFeed?.status === 'streaming'
+                ? 'border-transparent text-slate-950'
+                : darkMode
+                ? 'bg-slate-900/50 border-white/10 text-slate-200 hover:border-white/25 hover:bg-slate-800/70'
+                : 'bg-white/70 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
+            }`}
+            style={
+              liveFeed?.status === 'streaming'
+                ? {
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }
+                : undefined
+            }
+            title="Live image/PDF to card feed (or drag & drop / Ctrl+V a syllabus screenshot)"
+          >
+            {liveFeed?.status === 'streaming' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <ImagePlus className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            )}
+            <span className="hidden sm:inline">
+              {liveFeed?.status === 'streaming' ? 'Live' : 'Scan'}
+            </span>
+          </button>
+
+          {/* Manual Add Course button */}
           <button
             type="button"
             onClick={openAddCourse}
@@ -262,13 +1149,473 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
               background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
             className="w-8 h-8 rounded-xl text-slate-950 flex items-center justify-center font-bold shadow-md hover:scale-105 active:scale-95 transition shrink-0"
-            title="Add course syllabus"
+            title="Add course syllabus manually"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
           </button>
         </div>
       </div>
 
+      {/* Live Image-to-Card Generation Feed Banner */}
+      <AnimatePresence initial={false}>
+        {liveFeed && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2 }}
+            className={`shrink-0 rounded-xl border p-2.5 flex items-center gap-3 liquid-glass-tile ${
+              liveFeed.status === 'error'
+                ? darkMode
+                  ? 'border-rose-500/40 bg-rose-950/25'
+                  : 'border-rose-300 bg-rose-50/70'
+                : ''
+            }`}
+            style={
+              liveFeed.status === 'streaming'
+                ? { borderColor: `${activePalette.primary}65` }
+                : undefined
+            }
+          >
+            {/* Thumbnail with animated live scan laser */}
+            <div
+              className={`relative w-11 h-11 rounded-lg overflow-hidden shrink-0 border flex items-center justify-center ${
+                darkMode ? 'bg-slate-950/80 border-white/10' : 'bg-slate-100 border-slate-200'
+              }`}
+            >
+              {liveFeed.previewUrl ? (
+                <img
+                  src={liveFeed.previewUrl}
+                  alt={liveFeed.fileName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <FileText className="w-5 h-5" style={{ color: activePalette.primary }} />
+              )}
+              {liveFeed.status === 'streaming' && (
+                <motion.div
+                  initial={{ top: '0%' }}
+                  animate={{ top: ['0%', '88%', '0%'] }}
+                  transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+                  className="absolute left-0 right-0 h-0.5 shadow-sm"
+                  style={{
+                    backgroundColor: activePalette.primary,
+                    boxShadow: `0 0 8px ${activePalette.primary}`,
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Live telemetry / progress info */}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {liveFeed.status === 'streaming' ? (
+                  <span
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider text-slate-950 shrink-0"
+                    style={{ backgroundColor: activePalette.primary }}
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                    Live
+                  </span>
+                ) : liveFeed.status === 'done' ? (
+                  <CheckCircle2
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: activePalette.primary }}
+                  />
+                ) : null}
+                <span
+                  className={`text-xs font-semibold truncate ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  {liveFeed.fileName}
+                </span>
+                {liveFeed.queueTotal > 1 && (
+                  <span
+                    className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {liveFeed.queueIndex}/{liveFeed.queueTotal}
+                  </span>
+                )}
+              </div>
+              <p
+                className={`text-[11px] truncate mt-0.5 ${
+                  liveFeed.status === 'error'
+                    ? darkMode
+                      ? 'text-rose-300'
+                      : 'text-rose-700'
+                    : darkMode
+                    ? 'text-slate-400'
+                    : 'text-slate-600'
+                }`}
+              >
+                {liveFeed.error || liveFeed.statusMessage}
+              </p>
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
+                <span
+                  className="text-[10px] font-mono tabular-nums font-semibold"
+                  style={{ color: activePalette.primary }}
+                >
+                  +{liveFeed.coursesAdded} {liveFeed.coursesAdded === 1 ? 'course' : 'courses'} · +
+                  {liveFeed.topicsAdded} {liveFeed.topicsAdded === 1 ? 'topic' : 'topics'}
+                </span>
+                {liveFeed.mode === 'active' && liveFeed.targetCourseLabel && (
+                  <span
+                    className={`text-[10px] truncate max-w-[160px] ${
+                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    → {liveFeed.targetCourseLabel}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Feed Actions */}
+            <div className="flex items-center gap-1 shrink-0">
+              {liveFeed.status === 'streaming' ? (
+                <button
+                  type="button"
+                  onClick={handleStopLiveFeed}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 border transition ${
+                    darkMode
+                      ? 'bg-rose-500/15 border-rose-500/35 text-rose-300 hover:bg-rose-500/25'
+                      : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                  }`}
+                  title="Stop live generation"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  Stop
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => triggerFilePicker()}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                      darkMode
+                        ? 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                    title="Scan another syllabus image or PDF"
+                  >
+                    Scan more
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLiveFeed(null)}
+                    className={`p-1 rounded-lg transition ${
+                      darkMode
+                        ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                    }`}
+                    title="Dismiss banner"
+                    aria-label="Dismiss live feed banner"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Import Courses from Calendar Modal */}
+      <DashboardModal
+        isOpen={showCalendarImport}
+        onClose={() => setShowCalendarImport(false)}
+        title="Import Courses from Calendar"
+        subtitle="Select courses extracted from your synced Google Calendar & local calendar events."
+        icon={<CalendarDays className="w-4 h-4" style={{ color: activePalette.primary }} />}
+        activePalette={activePalette}
+        darkMode={darkMode}
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleConfirmImportCalendarCourses} className="space-y-3.5">
+          {/* Top bar: Google Calendar Sync & Quick Select */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {onChangeCalendarEvents ? (
+              <button
+                type="button"
+                onClick={handleSyncGoogleCalendar}
+                disabled={calendarSyncing}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition disabled:opacity-60 ${
+                  darkMode
+                    ? 'bg-slate-900/70 border-white/15 text-slate-100 hover:bg-slate-800'
+                    : 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${calendarSyncing ? 'animate-spin' : ''}`}
+                  style={{ color: activePalette.primary }}
+                />
+                {calendarSyncing ? 'Syncing Calendar...' : 'Sync Google Calendar'}
+              </button>
+            ) : (
+              <span
+                className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}
+              >
+                {calendarEvents.length} calendar {calendarEvents.length === 1 ? 'event' : 'events'}
+              </span>
+            )}
+
+            {calendarCandidates.length > 0 && (
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    calendarCandidates.forEach((c) => {
+                      next[c.key] = !c.alreadyAdded;
+                    });
+                    setSelectedCandidateKeys(next);
+                  }}
+                  className={`px-2 py-1 rounded-lg transition ${
+                    darkMode
+                      ? 'text-slate-300 hover:bg-white/10'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Select New
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    calendarCandidates.forEach((c) => {
+                      next[c.key] = true;
+                    });
+                    setSelectedCandidateKeys(next);
+                  }}
+                  className={`px-2 py-1 rounded-lg transition ${
+                    darkMode
+                      ? 'text-slate-300 hover:bg-white/10'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCandidateKeys({})}
+                  className={`px-2 py-1 rounded-lg transition ${
+                    darkMode
+                      ? 'text-slate-400 hover:bg-white/10'
+                      : 'text-slate-500 hover:bg-slate-100'
+                  }`}
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+          </div>
+
+          {calendarSyncMessage && (
+            <div
+              className={`px-3 py-2 rounded-xl text-xs border ${
+                calendarSyncMessage.kind === 'error'
+                  ? darkMode
+                    ? 'bg-rose-950/40 border-rose-500/35 text-rose-300'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                  : darkMode
+                  ? 'bg-slate-900/70 border-white/10 text-slate-200'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              {calendarSyncMessage.text}
+            </div>
+          )}
+
+          {/* Extracted Courses List */}
+          {calendarCandidates.length > 0 ? (
+            <div className="max-h-72 overflow-y-auto pr-1 space-y-2">
+              {calendarCandidates.map((cand) => {
+                const checked = Boolean(selectedCandidateKeys[cand.key]);
+                const editVal = editedCandidates[cand.key] || {
+                  code: cand.code,
+                  name: cand.name,
+                };
+                return (
+                  <div
+                    key={cand.key}
+                    className={`rounded-xl border p-2.5 transition ${
+                      checked
+                        ? darkMode
+                          ? 'bg-slate-900/80 border-white/20'
+                          : 'bg-white border-slate-300 shadow-xs'
+                        : darkMode
+                        ? 'bg-slate-950/45 border-white/8 opacity-75'
+                        : 'bg-slate-50/70 border-slate-200 opacity-80'
+                    }`}
+                    style={
+                      checked
+                        ? { borderColor: `${activePalette.primary}55` }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedCandidateKeys((prev) => ({
+                            ...prev,
+                            [cand.key]: !prev[cand.key],
+                          }))
+                        }
+                        className={`mt-1 w-4 h-4 rounded flex items-center justify-center border shrink-0 transition ${
+                          checked
+                            ? 'border-transparent text-slate-950'
+                            : darkMode
+                            ? 'border-white/25 bg-slate-950'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                        style={
+                          checked
+                            ? { backgroundColor: activePalette.primary }
+                            : undefined
+                        }
+                        aria-label={`Select ${editVal.name}`}
+                      >
+                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                      </button>
+
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            type="text"
+                            value={editVal.code}
+                            onChange={(e) =>
+                              setEditedCandidates((prev) => ({
+                                ...prev,
+                                [cand.key]: { ...editVal, code: e.target.value },
+                              }))
+                            }
+                            placeholder="Code"
+                            className={`px-2 py-1 rounded-lg text-xs font-mono border focus:outline-none ${
+                              darkMode
+                                ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                                : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                            }`}
+                          />
+                          <input
+                            type="text"
+                            value={editVal.name}
+                            onChange={(e) =>
+                              setEditedCandidates((prev) => ({
+                                ...prev,
+                                [cand.key]: { ...editVal, name: e.target.value },
+                              }))
+                            }
+                            placeholder="Course name"
+                            className={`col-span-2 px-2 py-1 rounded-lg text-xs font-medium border focus:outline-none ${
+                              darkMode
+                                ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                                : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400'
+                            }`}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span
+                            className={`truncate ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                            title={cand.sampleTitle}
+                          >
+                            From “{cand.sampleTitle}”
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`px-1.5 py-0.5 rounded font-medium ${
+                                cand.source === 'google'
+                                  ? darkMode
+                                    ? 'bg-sky-500/15 text-sky-300'
+                                    : 'bg-sky-100 text-sky-700'
+                                  : darkMode
+                                  ? 'bg-white/8 text-slate-300'
+                                  : 'bg-slate-200/70 text-slate-600'
+                              }`}
+                            >
+                              {cand.source === 'google' ? 'Google Cal' : 'Calendar'}
+                            </span>
+                            <span
+                              className={`tabular-nums ${
+                                darkMode ? 'text-slate-400' : 'text-slate-500'
+                              }`}
+                            >
+                              {cand.eventCount}×
+                            </span>
+                            {cand.alreadyAdded && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-semibold ${
+                                  darkMode
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-emerald-100 text-emerald-700'
+                                }`}
+                              >
+                                Added
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              className={`rounded-xl border border-dashed py-8 px-4 text-center space-y-2 ${
+                darkMode ? 'border-white/15 bg-slate-950/40' : 'border-slate-300 bg-slate-50'
+              }`}
+            >
+              <CalendarDays
+                className={`w-6 h-6 mx-auto ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
+              />
+              <p className={`text-xs font-medium ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                No courses found in your Calendar yet.
+              </p>
+              <p className={`text-[11px] ${darkMode ? 'text-slate-500' : 'text-slate-500'}`}>
+                Sync Google Calendar above or add classes in your Calendar / Timetable card to
+                import them here in one click.
+              </p>
+            </div>
+          )}
+
+          <div className="pt-2 flex items-center justify-between gap-2">
+            <span className={`text-xs tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              {selectedCalendarCount} of {calendarCandidates.length} selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCalendarImport(false)}
+                className={`px-4 py-2 rounded-xl text-xs transition ${
+                  darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={selectedCalendarCount === 0}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition disabled:opacity-40"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                }}
+              >
+                Add Selected ({selectedCalendarCount})
+              </button>
+            </div>
+          </div>
+        </form>
+      </DashboardModal>
+
+      {/* Add / Edit Course Modal */}
       <DashboardModal
         isOpen={showAddCourse}
         onClose={closeCourseModal}
@@ -440,12 +1787,14 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
+      {/* Course Selector Chips & Active Course Body */}
       {courses.length > 0 && (
         <>
           <div className="flex items-center gap-1.5 relative overflow-x-auto pb-1 shrink-0">
             <AnimatePresence mode="popLayout" initial={false}>
               {courses.map((c) => {
                 const active = activeCourse?.id === c.id;
+                const isLiveNew = Boolean(liveHighlightIds[c.id]);
                 return (
                   <motion.div
                     key={c.id}
@@ -472,10 +1821,24 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                               backgroundColor: `${activePalette.primary}20`,
                               borderColor: `${activePalette.primary}60`,
                               color: activePalette.primary,
+                              boxShadow: isLiveNew
+                                ? `0 0 14px ${activePalette.primary}55`
+                                : undefined,
+                            }
+                          : isLiveNew
+                          ? {
+                              borderColor: `${activePalette.primary}75`,
+                              boxShadow: `0 0 12px ${activePalette.primary}45`,
                             }
                           : {}
                       }
                     >
+                      {isLiveNew && (
+                        <Sparkles
+                          className="w-3 h-3 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        />
+                      )}
                       <span>{c.code ? `${c.code} · ${c.name}` : c.name}</span>
                     </button>
                   </motion.div>
@@ -531,18 +1894,31 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 </button>
               </div>
 
-              <form onSubmit={handleAddTopicToCourse} className="flex items-center gap-2 shrink-0">
+              <form onSubmit={handleAddTopicToCourse} className="flex items-center gap-1.5 shrink-0">
                 <input
                   type="text"
                   value={inlineTopic}
                   onChange={(e) => setInlineTopic(e.target.value)}
-                  placeholder="Add syllabus topic or unit..."
-                  className={`flex-1 px-3 py-1.5 rounded-xl text-xs border focus:outline-none ${
+                  placeholder="Add syllabus topic or paste an image..."
+                  className={`flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs border focus:outline-none ${
                     darkMode
                       ? 'bg-slate-950/60 border-white/10 text-slate-100 placeholder-slate-500'
                       : 'bg-white/70 border-slate-300 text-slate-900 placeholder-slate-400'
                   }`}
                 />
+                <button
+                  type="button"
+                  onClick={() => triggerFilePicker('active')}
+                  className={`p-1.5 rounded-xl border transition shrink-0 ${
+                    darkMode
+                      ? 'bg-slate-900/60 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                      : 'bg-white/80 border-slate-300 text-slate-600 hover:text-slate-900'
+                  }`}
+                  title={`Stream topics from an image directly into ${activeCourse.code || activeCourse.name}`}
+                  aria-label={`Scan syllabus image into ${activeCourse.name}`}
+                >
+                  <ImagePlus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                </button>
                 <button
                   type="submit"
                   className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-950 shrink-0"
@@ -556,89 +1932,122 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
 
               <div className="flex flex-col gap-1.5 relative flex-1 min-h-0 overflow-y-auto pr-1">
                 <AnimatePresence mode="popLayout" initial={false}>
-                  {visibleTopics.map((topic) => (
-                    <motion.div
-                      key={topic.id}
-                      layout="position"
-                      initial={CARD_ITEM_INITIAL}
-                      animate={CARD_ITEM_ANIMATE}
-                      exit={CARD_ITEM_EXIT}
-                      transition={CARD_ITEM_TRANSITION}
-                      className="dashboard-item-motion"
-                    >
-                      <div
-                        onClick={() => handleToggleTopic(activeCourse.id, topic.id)}
-                        className={`group/item flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition liquid-glass-tile ${
-                          topic.completed ? 'opacity-65' : ''
-                        }`}
+                  {visibleTopics.map((topic) => {
+                    const isLiveNew = Boolean(liveHighlightIds[topic.id]);
+                    return (
+                      <motion.div
+                        key={topic.id}
+                        layout="position"
+                        initial={CARD_ITEM_INITIAL}
+                        animate={CARD_ITEM_ANIMATE}
+                        exit={CARD_ITEM_EXIT}
+                        transition={CARD_ITEM_TRANSITION}
+                        className="dashboard-item-motion"
                       >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {topic.completed ? (
-                        <CheckCircle2
-                          className="w-4 h-4 shrink-0"
-                          style={{ color: activePalette.primary }}
-                        />
-                      ) : (
-                        <Circle
-                          className={`w-4 h-4 shrink-0 ${
-                            darkMode ? 'text-slate-500' : 'text-slate-400'
+                        <div
+                          onClick={() => handleToggleTopic(activeCourse.id, topic.id)}
+                          className={`group/item flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition liquid-glass-tile ${
+                            topic.completed ? 'opacity-65' : ''
                           }`}
-                        />
-                      )}
-                      <span
-                        className={`text-xs font-medium truncate ${
-                          topic.completed ? 'line-through text-slate-500' : ''
-                        }`}
-                      >
-                        {topic.title}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteTopic(activeCourse.id, topic.id);
-                        }}
-                        className={`p-1 rounded opacity-60 group-hover/item:opacity-100 transition ${
-                          darkMode
-                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                        }`}
-                        title="Remove topic"
-                        aria-label="Remove topic"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingTopic({
-                            courseId: activeCourse.id,
-                            topicId: topic.id,
-                            title: topic.title,
-                          });
-                        }}
-                        className={`p-1 rounded opacity-60 group-hover/item:opacity-100 transition ${
-                          darkMode
-                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                        }`}
-                        title="Edit topic"
-                        aria-label="Edit topic"
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                    </motion.div>
-                  ))}
+                          style={
+                            isLiveNew
+                              ? {
+                                  borderColor: `${activePalette.primary}85`,
+                                  boxShadow: `0 0 16px ${activePalette.primary}30`,
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {topic.completed ? (
+                              <CheckCircle2
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: activePalette.primary }}
+                              />
+                            ) : (
+                              <Circle
+                                className={`w-4 h-4 shrink-0 ${
+                                  darkMode ? 'text-slate-500' : 'text-slate-400'
+                                }`}
+                              />
+                            )}
+                            <span
+                              className={`text-xs font-medium truncate ${
+                                topic.completed ? 'line-through text-slate-500' : ''
+                              }`}
+                            >
+                              {topic.title}
+                            </span>
+                            {isLiveNew && (
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider text-slate-950 shrink-0"
+                                style={{ backgroundColor: activePalette.primary }}
+                              >
+                                New
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteTopic(activeCourse.id, topic.id);
+                              }}
+                              className={`p-1 rounded opacity-60 group-hover/item:opacity-100 transition ${
+                                darkMode
+                                  ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                              }`}
+                              title="Remove topic"
+                              aria-label="Remove topic"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingTopic({
+                                  courseId: activeCourse.id,
+                                  topicId: topic.id,
+                                  title: topic.title,
+                                });
+                              }}
+                              className={`p-1 rounded opacity-60 group-hover/item:opacity-100 transition ${
+                                darkMode
+                                  ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                              }`}
+                              title="Edit topic"
+                              aria-label="Edit topic"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
                 </AnimatePresence>
                 {visibleTopics.length === 0 && (
-                  <p className={`text-xs text-center py-6 ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
-                    No topics added in {activeCourse.name} yet.
-                  </p>
+                  <div className="flex flex-col items-center justify-center text-center py-6 px-3 gap-2">
+                    <p className={`text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
+                      No topics added in {activeCourse.name} yet.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => triggerFilePicker('active')}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition ${
+                        darkMode
+                          ? 'bg-slate-900/50 border-white/10 text-slate-200 hover:border-white/25'
+                          : 'bg-white/70 border-slate-200 text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                      Scan syllabus image into {activeCourse.code || activeCourse.name}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -646,21 +2055,57 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         </>
       )}
 
+      {/* Empty State */}
       {courses.length === 0 && (
-        <div className="flex flex-col items-center justify-center text-center py-10 px-4 gap-3 flex-1">
-          <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Add courses and paste or enter syllabus units to track coverage.
+        <div className="flex flex-col items-center justify-center text-center py-8 px-4 gap-3 flex-1">
+          <p className={`text-xs max-w-[280px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            Add courses manually, import them from your Calendar, or drop a syllabus photo to stream
+            cards live.
           </p>
-          <button
-            type="button"
-            onClick={openAddCourse}
-            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-950 transition hover:opacity-90"
-            style={{
-              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-            }}
-          >
-            Add First Course
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={openCalendarImportModal}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition ${
+                darkMode
+                  ? 'bg-slate-900/60 border-white/15 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+              Import from Calendar
+              {newCalendarCourseCount > 0 && (
+                <span
+                  className="px-1.5 py-0.2 rounded text-[10px] font-bold text-slate-950 tabular-nums"
+                  style={{ backgroundColor: activePalette.primary }}
+                >
+                  {newCalendarCourseCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerFilePicker('auto')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition ${
+                darkMode
+                  ? 'bg-slate-900/60 border-white/15 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+              }`}
+            >
+              <ImagePlus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+              Live Image Scan
+            </button>
+            <button
+              type="button"
+              onClick={openAddCourse}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-950 transition hover:opacity-90"
+              style={{
+                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+              }}
+            >
+              Add Course
+            </button>
+          </div>
         </div>
       )}
     </div>
