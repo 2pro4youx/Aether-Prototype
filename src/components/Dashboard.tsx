@@ -371,14 +371,121 @@ interface StudyMatrixHeatmapProps {
   isPinned: boolean;
 }
 
+const MONTH_SHORT_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
 const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
   ({ studyDays, darkMode, activePalette, isPinned }) => {
     const [hoveredDay, setHoveredDay] = useState<StudyDay | null>(null);
 
+    const { totalCols, monthLabelsByCol } = useMemo(() => {
+      const cols = Math.max(1, Math.ceil(studyDays.length / 7));
+      const labels = new Map<number, string>();
+      if (studyDays.length === 0) {
+        return { totalCols: cols, monthLabelsByCol: labels };
+      }
+
+      const parseMonthDay = (dateStr: string) => {
+        const parts = dateStr.split('-');
+        const month = Number(parts[1]) - 1;
+        const day = Number(parts[2]);
+        return {
+          month: Number.isFinite(month) && month >= 0 && month <= 11 ? month : 0,
+          day: Number.isFinite(day) ? day : 1,
+        };
+      };
+
+      const candidates: Array<{ col: number; label: string }> = [];
+      let prevColMonth = -1;
+
+      for (let col = 0; col < cols; col++) {
+        const startIdx = col * 7;
+        const endIdx = Math.min(studyDays.length, startIdx + 7);
+        let firstOfMonthIdx = -1;
+        let colFirstMonth = -1;
+
+        for (let i = startIdx; i < endIdx; i++) {
+          const { month, day } = parseMonthDay(studyDays[i].date);
+          if (i === startIdx) colFirstMonth = month;
+          if (day === 1) {
+            firstOfMonthIdx = month;
+            break;
+          }
+        }
+
+        if (col === 0) {
+          if (colFirstMonth >= 0) {
+            candidates.push({ col: 0, label: MONTH_SHORT_NAMES[colFirstMonth] });
+            prevColMonth = firstOfMonthIdx >= 0 ? firstOfMonthIdx : colFirstMonth;
+          }
+        } else if (firstOfMonthIdx >= 0) {
+          candidates.push({ col, label: MONTH_SHORT_NAMES[firstOfMonthIdx] });
+          prevColMonth = firstOfMonthIdx;
+        } else if (colFirstMonth >= 0 && colFirstMonth !== prevColMonth) {
+          candidates.push({ col, label: MONTH_SHORT_NAMES[colFirstMonth] });
+          prevColMonth = colFirstMonth;
+        }
+      }
+
+      // Apply GitHub-style spacing rules:
+      // 1) If col 0 is immediately followed by another month within 2 columns, drop the cramped leading partial label.
+      if (candidates.length >= 2 && candidates[0].col === 0 && candidates[1].col <= 2) {
+        candidates.shift();
+      }
+
+      // 2) Keep at least 3 columns between labels and avoid clipping on the final trailing column.
+      let lastPlacedCol = -10;
+      for (const item of candidates) {
+        if (item.col >= cols - 1) continue;
+        if (item.col - lastPlacedCol < 3) continue;
+        labels.set(item.col, item.label);
+        lastPlacedCol = item.col;
+      }
+
+      return { totalCols: cols, monthLabelsByCol: labels };
+    }, [studyDays]);
+
     return (
       <div className="overflow-x-auto pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center">
         <div className="min-w-[640px] md:min-w-[760px]">
-          <div className="grid grid-flow-col grid-rows-7 gap-0.5 md:gap-1">
+          {/* GitHub-style Month Labels Row aligned to exact week columns */}
+          <div
+            className={`grid gap-0.5 md:gap-1 mb-1 md:mb-1.5 select-none ${
+              darkMode ? 'text-slate-400' : 'text-slate-500'
+            }`}
+            style={{ gridTemplateColumns: `repeat(${totalCols}, minmax(0, 1fr))` }}
+            aria-hidden="true"
+          >
+            {Array.from({ length: totalCols }, (_, colIdx) => {
+              const monthLabel = monthLabelsByCol.get(colIdx);
+              return (
+                <div key={colIdx} className="relative h-3.5 md:h-4">
+                  {monthLabel && (
+                    <span className="absolute left-0 bottom-0 text-[9px] md:text-[11px] font-medium leading-none tracking-tight whitespace-nowrap">
+                      {monthLabel}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div
+            className="grid grid-flow-col grid-rows-7 gap-0.5 md:gap-1"
+            style={{ gridTemplateColumns: `repeat(${totalCols}, minmax(0, 1fr))` }}
+          >
             {studyDays.map((day) => {
               let cellStyle: React.CSSProperties = {
                 backgroundColor: darkMode
