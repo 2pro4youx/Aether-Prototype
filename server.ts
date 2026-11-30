@@ -28,12 +28,14 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('X-XSS-Protection', '0');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   next();
 });
 
 // Lightweight sliding-window per-IP rate limiter for /api/* routes (prevents brute-force & abuse)
 const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_CLEANUP_INTERVAL_MS = 60_000;
+const MAX_RATE_LIMIT_BUCKETS = 10_000;
 
 setInterval(() => {
   const now = Date.now();
@@ -46,17 +48,16 @@ setInterval(() => {
 
 function createApiRateLimiter(maxRequests: number, windowMs: number, scope: string) {
   return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const forwarded = req.headers['x-forwarded-for'];
-    const rawIp =
-      (Array.isArray(forwarded) ? forwarded[0] : typeof forwarded === 'string' ? forwarded.split(',')[0] : '') ||
-      req.ip ||
-      req.socket?.remoteAddress ||
-      'unknown';
-    const key = `${scope}:${rawIp.trim()}`;
+    const rawIp = req.ip || req.socket?.remoteAddress || 'unknown';
+    const key = `${scope}:${String(rawIp).trim().slice(0, 64)}`;
     const now = Date.now();
     const existing = rateLimitBuckets.get(key);
 
     if (!existing || now >= existing.resetAt) {
+      if (rateLimitBuckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+        const oldestKey = rateLimitBuckets.keys().next().value;
+        if (oldestKey) rateLimitBuckets.delete(oldestKey);
+      }
       rateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
       return next();
     }
@@ -122,6 +123,15 @@ function isAllowedMediaMime(mime: string): boolean {
 }
 
 const vertexKeyCache = new Map<string, 'generativelanguage' | 'aiplatform'>();
+const MAX_VERTEX_KEY_CACHE_SIZE = 500;
+
+function setVertexKeyCache(apiKey: string, mode: 'generativelanguage' | 'aiplatform') {
+  if (vertexKeyCache.size >= MAX_VERTEX_KEY_CACHE_SIZE && !vertexKeyCache.has(apiKey)) {
+    const oldestKey = vertexKeyCache.keys().next().value;
+    if (oldestKey) vertexKeyCache.delete(oldestKey);
+  }
+  vertexKeyCache.set(apiKey, mode);
+}
 
 function isAuthErrorStatus(status: number | undefined, message: string): boolean {
   if (status === 400 || status === 401 || status === 403) {
@@ -176,17 +186,18 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
 
   try {
     // 1. Always try native Google AI Studio / Generative Language API FIRST (~150ms).
-    // Note: Modern Google AI Studio keys can start with either `AIza...` OR `AQ.Ab8...`.
+    // Pass API key via x-goog-api-key header rather than query string so keys never appear in URL logs.
     const glResp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=8&key=${encodeURIComponent(cleanKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=8`,
       {
         method: 'GET',
+        headers: { 'x-goog-api-key': cleanKey },
         signal: controller.signal,
       }
     );
 
     if (glResp.ok) {
-      vertexKeyCache.set(cleanKey, 'generativelanguage');
+      setVertexKeyCache(cleanKey, 'generativelanguage');
       const data = await glResp.json().catch(() => ({}));
       const modelNames: string[] = Array.isArray(data?.models)
         ? data.models.map((m: any) => String(m?.name || '').replace(/^models\//, ''))
@@ -204,15 +215,18 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
     }
 
     const glErrJson = await glResp.json().catch(() => null);
-    const glErrMsg = glErrJson?.error?.message || `HTTP ${glResp.status}: Invalid Gemini API key.`;
+    const glErrMsg = redactSecrets(glErrJson?.error?.message || `HTTP ${glResp.status}: Invalid Gemini API key.`);
 
     // 2. If this is an `AQ.` key and Generative Language API rejected it, check Vertex AI Express once.
     if (cleanKey.startsWith('AQ.')) {
       const vxResp = await fetch(
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(cleanKey)}`,
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': cleanKey,
+          },
           signal: controller.signal,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
@@ -224,7 +238,7 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
       );
 
       if (vxResp.ok) {
-        vertexKeyCache.set(cleanKey, 'aiplatform');
+        setVertexKeyCache(cleanKey, 'aiplatform');
         return { valid: true, model: 'gemini-3.5-flash-lite', mode: 'vertex-express' };
       }
       const vxErr = await vxResp.json().catch(() => null);
@@ -249,7 +263,7 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
     }
     return {
       valid: false,
-      error: err instanceof Error ? err.message : 'Verification request failed.',
+      error: safeErrorMessage(err, 'Verification request failed.'),
     };
   } finally {
     clearTimeout(timer);
@@ -292,10 +306,13 @@ async function callVertexExpressRest(
     }
 
     const resp = await fetch(
-      `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify(body),
       }
     );
@@ -324,13 +341,17 @@ async function callVertexExpressRest(
 
 // Instant API Key Verification Endpoint (< 500ms, zero multi-model stalls)
 app.post('/api/gemini/verify', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const apiKey = resolveApiKey(req);
   if (!apiKey) {
     return res.status(400).json({ valid: false, error: 'Please provide a Gemini API key.' });
   }
   const result = await verifyKeyFast(apiKey);
   if (!result.valid) {
-    return res.status(401).json(result);
+    return res.status(401).json({
+      ...result,
+      error: redactSecrets(result.error || 'Invalid Gemini API key.'),
+    });
   }
   return res.json(result);
 });
@@ -857,15 +878,21 @@ app.post('/api/gemini/stream', async (req, res) => {
     contentsParts.push({ text: promptWithContext });
 
     if (Array.isArray(attachments) && attachments.length > 0) {
-      for (const att of attachments) {
+      for (const att of attachments.slice(0, 8)) {
         if (att.dataUrl && typeof att.dataUrl === 'string' && att.dataUrl.includes('base64,')) {
           const [header, base64Data] = att.dataUrl.split('base64,');
           if (base64Data && base64Data.trim()) {
-            let mimeType = att.type || 'image/png';
-            contentsParts.push({ inlineData: { mimeType, data: base64Data.trim() } });
+            let mimeType = att.type || '';
+            if (!mimeType || !mimeType.includes('/')) {
+              const match = header.match(/data:([^;]+);/);
+              mimeType = match?.[1] || 'image/png';
+            }
+            if (isAllowedMediaMime(mimeType)) {
+              contentsParts.push({ inlineData: { mimeType, data: base64Data.trim() } });
+            }
           }
         } else if (att.textContent && !att.isImage) {
-          contentsParts.push({ text: `\n\n[Document: ${att.name}]\n${att.textContent.slice(0, 45000)}\n` });
+          contentsParts.push({ text: `\n\n[Document: ${String(att.name || 'document').slice(0, 120)}]\n${String(att.textContent).slice(0, 45000)}\n` });
         }
       }
     }
@@ -1507,7 +1534,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
       memories: Array.isArray(parsed.memories) ? parsed.memories.slice(0, 2) : [],
     });
   } catch (err) {
-    console.warn('Memory learning endpoint warning:', err);
+    console.warn('Memory learning endpoint warning:', safeErrorMessage(err, 'Memory extraction failed'));
     return res.json({ memories: [] });
   }
 });

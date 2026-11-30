@@ -13,8 +13,19 @@ coverage/
 *.key
 *.p12
 *.pfx
+*.secret
+*.secret.*
 *service-account*.json
 *firebase-adminsdk*.json
 credentials*.json
 secrets*.json
 
+# Firebase project config files (use .env or firebase-applet-config.example.json instead)
+firebase-applet-config.json
+firebase_applet_config.xml
+google-services.json
+GoogleService-Info.plist
+.firebase/
+
+# Local scratch & debug scripts
+scratch/

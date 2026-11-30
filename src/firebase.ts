@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported as isAnalyticsSupported, type Analytics } from 'firebase/analytics';
 import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
@@ -10,14 +11,29 @@ import {
   type Auth,
 } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import { getFirebaseConfig } from './utils/firebaseConfig';
 
+const firebaseConfig = getFirebaseConfig();
 const app = initializeApp(firebaseConfig);
 
-const firestoreDatabaseId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const db = firestoreDatabaseId
-  ? getFirestore(app, firestoreDatabaseId)
-  : getFirestore(app);
+const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
+export const db =
+  firestoreDatabaseId && firestoreDatabaseId !== '(default)'
+    ? getFirestore(app, firestoreDatabaseId)
+    : getFirestore(app);
+
+// Safely initialize Firebase Analytics only in supported browser environments when measurementId is present
+export let analytics: Analytics | null = null;
+export const analyticsReady: Promise<Analytics | null> =
+  typeof window !== 'undefined' && Boolean(firebaseConfig.measurementId)
+    ? isAnalyticsSupported()
+        .then((supported) => {
+          if (!supported) return null;
+          analytics = getAnalytics(app);
+          return analytics;
+        })
+        .catch(() => null)
+    : Promise.resolve(null);
 
 // Prefer browserLocalPersistence (synchronous localStorage) with indexedDB fallback so auth sessions
 // survive reloads and long idle/sleep periods cleanly even inside partitioned or sandboxed iframes.

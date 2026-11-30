@@ -416,8 +416,8 @@ async function callDirectGoogleRest(options: {
     let lastError: Error | null = null;
     for (const m of candidates) {
       const endpoint = useVertex
-        ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`
-        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
 
       const payload: Record<string, any> = { contents };
       if (systemInstruction) {
@@ -429,7 +429,10 @@ async function callDirectGoogleRest(options: {
 
       const resp = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         signal: controller.signal,
         body: JSON.stringify(payload),
       });
@@ -536,9 +539,10 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
   try {
     // Always try native Google AI Studio / Generative Language API FIRST (~150ms).
     const glResp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=8&key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=8`,
       {
         method: 'GET',
+        headers: { 'x-goog-api-key': apiKey },
         signal: controller.signal,
       }
     );
@@ -567,10 +571,13 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
     // If this is an `AQ.` key and Generative Language API rejected it, check Vertex AI Express once.
     if (apiKey.startsWith('AQ.')) {
       const vxResp = await fetch(
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           signal: controller.signal,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'OK' }] }],

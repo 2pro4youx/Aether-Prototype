@@ -13,7 +13,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { getFirebaseConfig } from './firebaseConfig';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AuditLog,
@@ -191,9 +191,12 @@ export function isOfflineSyncError(err: unknown): boolean {
 }
 
 export function getQuotaUpgradeUrl(): string {
-  const cfg = firebaseConfig as { projectId?: string; firestoreDatabaseId?: string };
-  const projectId = cfg.projectId || 'daw-9be97';
+  const cfg = getFirebaseConfig();
+  const projectId = cfg.projectId;
   const dbId = cfg.firestoreDatabaseId || '(default)';
+  if (!projectId) {
+    return 'https://console.firebase.google.com/';
+  }
   return `https://console.firebase.google.com/project/${encodeURIComponent(
     projectId
   )}/firestore/databases/${encodeURIComponent(dbId)}/data?openUpgradeDialog=true`;

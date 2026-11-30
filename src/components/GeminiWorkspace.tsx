@@ -39,7 +39,7 @@ import { callGeminiChat, AVAILABLE_GEMINI_MODELS, GeminiModelInfo } from '../uti
 import { extractFirstName } from '../utils/personalization';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
-import { dataUrlToBlobUrl, buildImageIframeDoc } from '../utils/iframePreview';
+import { dataUrlToBlobUrl, buildImageIframeDoc, sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import {
   getWorkspaceViewMemory,
   patchGeminiViewMemory,
@@ -2477,9 +2477,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {viewingAttachment.dataUrl && (
+                  {sanitizeSafeDownloadUrl(viewingAttachment.dataUrl) && (
                     <a
-                      href={viewingAttachment.dataUrl}
+                      href={sanitizeSafeDownloadUrl(viewingAttachment.dataUrl)}
                       download={viewingAttachment.name}
                       className="p-1.5 rounded-lg border hover:bg-white/10 transition text-xs flex items-center gap-1 cursor-pointer"
                       title="Download file"
@@ -2511,6 +2511,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               <div className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden bg-black/20">
                 {viewingAttachment.isImage && viewingAttachment.dataUrl ? (
                   <iframe
+                    sandbox=""
                     srcDoc={buildImageIframeDoc(viewingAttachment.dataUrl, viewingAttachment.name, darkMode)}
                     title={viewingAttachment.name}
                     className="w-full h-[65vh] border-0 rounded-xl"
