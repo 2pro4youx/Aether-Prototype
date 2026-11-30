@@ -64,8 +64,10 @@ import {
   ONENOTE_TEXT_COLORS,
   ONENOTE_HIGHLIGHT_COLORS,
   InlineFormatAction,
+  hexToRgba,
   hasRichFormatting,
   renderOneNoteRichText,
+  renderLiveDiscordMarkdown,
   applyInlineFormatToRaw,
   applyInlineFormatToPlainRange,
   eraseHighlightAtPlainOffset,
@@ -92,7 +94,7 @@ interface ActiveTextSelection {
   rect: { top: number; left: number; width: number };
 }
 
-// Auto-expanding textarea that dynamically resizes to content scrollHeight without tall blank containers
+// Auto-expanding textarea with Discord-style instant live Markdown rendering while typing (0px caret drift)
 const AutoExpandingTextarea: React.FC<{
   id?: string;
   value: string;
@@ -108,6 +110,8 @@ const AutoExpandingTextarea: React.FC<{
   autoFocus?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
+  darkMode?: boolean;
+  liveMarkdown?: boolean;
 }> = ({
   id,
   value,
@@ -123,39 +127,183 @@ const AutoExpandingTextarea: React.FC<{
   autoFocus,
   onFocus,
   onBlur,
+  darkMode = true,
+  liveMarkdown = true,
 }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
 
+  const syncHeight = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(22, el.scrollHeight)}px`;
+  }, []);
+
   useEffect(() => {
-    if (ref.current) {
-      ref.current.style.height = 'auto';
-      ref.current.style.height = `${Math.max(22, ref.current.scrollHeight)}px`;
-    }
-  }, [value]);
+    syncHeight();
+  }, [value, syncHeight]);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncHeight());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [syncHeight]);
+
+  const liveHtml = React.useMemo(
+    () => (liveMarkdown && value.length > 0 ? renderLiveDiscordMarkdown(value, darkMode) : ''),
+    [liveMarkdown, value, darkMode]
+  );
+
+  const isFlex = /\bflex-1\b/.test(className || '');
+  const cleanClass = (className || '').replace(/\bflex-1\b/g, '').trim();
+  const useLiveOverlay = liveMarkdown && value.length > 0;
 
   return (
-    <textarea
-      id={id}
-      ref={ref}
-      autoFocus={autoFocus}
-      value={value}
-      placeholder={placeholder}
-      className={`w-full bg-transparent resize-none overflow-hidden focus:outline-none ${className || ''}`}
-      style={style}
-      rows={1}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onSelect={onSelect}
-      onMouseUp={onMouseUp}
-      onKeyUp={onKeyUp}
-      onPaste={onPaste}
-      onChange={(e) => {
-        onChange(e.target.value);
-        e.target.style.height = 'auto';
-        e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
-      }}
-      onKeyDown={onKeyDown}
-    />
+    <div className={`relative ${isFlex ? 'flex-1 min-w-0' : 'w-full'}`}>
+      {useLiveOverlay && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none select-none absolute inset-0 whitespace-pre-wrap break-words overflow-hidden ${cleanClass}`}
+          style={style}
+          dangerouslySetInnerHTML={{ __html: liveHtml }}
+        />
+      )}
+      <textarea
+        id={id}
+        ref={ref}
+        autoFocus={autoFocus}
+        value={value}
+        placeholder={placeholder}
+        className={`relative z-10 block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${
+          useLiveOverlay
+            ? `onenote-live-md-input ${darkMode ? 'caret-amber-300' : 'caret-amber-600'}`
+            : ''
+        } ${cleanClass}`}
+        style={
+          useLiveOverlay
+            ? { ...style, color: 'transparent', WebkitTextFillColor: 'transparent' }
+            : style
+        }
+        rows={1}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onSelect={onSelect}
+        onMouseUp={onMouseUp}
+        onKeyUp={onKeyUp}
+        onPaste={onPaste}
+        onChange={(e) => {
+          onChange(e.target.value);
+          e.target.style.height = 'auto';
+          e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
+        }}
+        onKeyDown={onKeyDown}
+      />
+    </div>
+  );
+};
+
+// Single-line heading input with Discord-style instant live Markdown rendering while typing
+const LiveMarkdownInput: React.FC<{
+  value: string;
+  onChange: (val: string) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onKeyUp?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onMouseUp?: (e: React.MouseEvent<HTMLInputElement>) => void;
+  onSelect?: (e: React.SyntheticEvent<HTMLInputElement>) => void;
+  placeholder?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  autoFocus?: boolean;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  darkMode?: boolean;
+}> = ({
+  value,
+  onChange,
+  onKeyDown,
+  onKeyUp,
+  onMouseUp,
+  onSelect,
+  placeholder,
+  className,
+  style,
+  autoFocus,
+  onFocus,
+  onBlur,
+  darkMode = true,
+}) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+
+  const syncScroll = useCallback(() => {
+    if (inputRef.current && backdropRef.current) {
+      backdropRef.current.scrollLeft = inputRef.current.scrollLeft;
+    }
+  }, []);
+
+  useEffect(() => {
+    syncScroll();
+  }, [value, syncScroll]);
+
+  const liveHtml = React.useMemo(
+    () => (value.length > 0 ? renderLiveDiscordMarkdown(value, darkMode) : ''),
+    [value, darkMode]
+  );
+
+  const useLiveOverlay = value.length > 0;
+  const backdropClass = (className || '').replace(/\bfocus:[^\s]+/g, '').trim();
+
+  return (
+    <div className="relative w-full">
+      {useLiveOverlay && (
+        <div
+          ref={backdropRef}
+          aria-hidden="true"
+          className={`pointer-events-none select-none absolute inset-0 whitespace-pre overflow-hidden ${backdropClass}`}
+          style={style}
+          dangerouslySetInnerHTML={{ __html: liveHtml }}
+        />
+      )}
+      <input
+        ref={inputRef}
+        type="text"
+        autoFocus={autoFocus}
+        value={value}
+        placeholder={placeholder}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onScroll={syncScroll}
+        onChange={(e) => {
+          onChange(e.target.value);
+          requestAnimationFrame(syncScroll);
+        }}
+        onSelect={(e) => {
+          syncScroll();
+          onSelect?.(e);
+        }}
+        onMouseUp={(e) => {
+          syncScroll();
+          onMouseUp?.(e);
+        }}
+        onKeyUp={(e) => {
+          syncScroll();
+          onKeyUp?.(e);
+        }}
+        onKeyDown={onKeyDown}
+        style={
+          useLiveOverlay
+            ? { ...style, color: 'transparent', WebkitTextFillColor: 'transparent' }
+            : style
+        }
+        className={`relative z-10 ${
+          useLiveOverlay
+            ? `onenote-live-md-input ${darkMode ? 'caret-amber-300' : 'caret-amber-600'}`
+            : ''
+        } ${className || ''}`}
+      />
+    </div>
   );
 };
 
@@ -3305,13 +3453,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               dangerouslySetInnerHTML={{ __html: richInfo.html }}
             />
           ) : (
-            <input
-              type="text"
+            <LiveMarkdownInput
+              darkMode={darkMode}
               autoFocus={editingField === 'h1'}
               value={block.content}
               onFocus={() => setEditingField('h1')}
               onBlur={() => setEditingField((prev) => (prev === 'h1' ? null : prev))}
-              onChange={(e) => onUpdateContent(block.id, e.target.value)}
+              onChange={(val) => onUpdateContent(block.id, val)}
               onSelect={(e) => reportInputSelection(e.currentTarget)}
               onMouseUp={(e) => reportInputSelection(e.currentTarget)}
               onKeyUp={(e) => reportInputSelection(e.currentTarget)}
@@ -3341,13 +3489,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               dangerouslySetInnerHTML={{ __html: richInfo.html }}
             />
           ) : (
-            <input
-              type="text"
+            <LiveMarkdownInput
+              darkMode={darkMode}
               autoFocus={editingField === 'h2'}
               value={block.content}
               onFocus={() => setEditingField('h2')}
               onBlur={() => setEditingField((prev) => (prev === 'h2' ? null : prev))}
-              onChange={(e) => onUpdateContent(block.id, e.target.value)}
+              onChange={(val) => onUpdateContent(block.id, val)}
               onSelect={(e) => reportInputSelection(e.currentTarget)}
               onMouseUp={(e) => reportInputSelection(e.currentTarget)}
               onKeyUp={(e) => reportInputSelection(e.currentTarget)}
@@ -3377,13 +3525,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               dangerouslySetInnerHTML={{ __html: richInfo.html }}
             />
           ) : (
-            <input
-              type="text"
+            <LiveMarkdownInput
+              darkMode={darkMode}
               autoFocus={editingField === 'h3'}
               value={block.content}
               onFocus={() => setEditingField('h3')}
               onBlur={() => setEditingField((prev) => (prev === 'h3' ? null : prev))}
-              onChange={(e) => onUpdateContent(block.id, e.target.value)}
+              onChange={(val) => onUpdateContent(block.id, val)}
               onSelect={(e) => reportInputSelection(e.currentTarget)}
               onMouseUp={(e) => reportInputSelection(e.currentTarget)}
               onKeyUp={(e) => reportInputSelection(e.currentTarget)}
@@ -3413,6 +3561,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               />
             ) : (
               <AutoExpandingTextarea
+                darkMode={darkMode}
                 value={block.content}
                 autoFocus={isEditingParagraphMath}
                 onFocus={() => setIsEditingParagraphMath(true)}
@@ -3581,6 +3730,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       />
                     ) : (
                       <AutoExpandingTextarea
+                        darkMode={darkMode}
                         id={`bullet-input-${block.id}-${item.id}`}
                         autoFocus={editingField === fieldKey}
                         onFocus={() => setEditingField(fieldKey)}
@@ -3778,6 +3928,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       />
                     ) : (
                       <AutoExpandingTextarea
+                        darkMode={darkMode}
                         id={`numbered-input-${block.id}-${item.id}`}
                         autoFocus={editingField === fieldKey}
                         onFocus={() => setEditingField(fieldKey)}
@@ -3960,6 +4111,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       />
                     ) : (
                       <AutoExpandingTextarea
+                        darkMode={darkMode}
                         id={`todo-input-${block.id}-${item.id}`}
                         autoFocus={editingField === fieldKey}
                         onFocus={() => setEditingField(fieldKey)}
@@ -4049,6 +4201,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 />
               ) : (
                 <AutoExpandingTextarea
+                  darkMode={darkMode}
                   value={block.content}
                   autoFocus={isEditingCalloutMath}
                   onFocus={() => setIsEditingCalloutMath(true)}
@@ -4111,6 +4264,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               />
             ) : (
               <AutoExpandingTextarea
+                darkMode={darkMode}
                 value={block.content}
                 autoFocus={isEditingQuoteMath}
                 onFocus={() => setIsEditingQuoteMath(true)}
@@ -5786,9 +5940,20 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const activeSelectionRef = useRef<ActiveTextSelection | null>(null);
   activeSelectionRef.current = activeSelection;
 
-  // Clear floating selection when page changes or Highlighter Pen turns on
+  // Clear floating selection when page changes or Highlighter Pen turns on,
+  // and blur any focused input inside the canvas so all blocks immediately become rich-selectable
   useEffect(() => {
     setActiveSelection(null);
+    if (highlighterMode !== 'off') {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        contentInnerRef.current?.contains(activeEl) &&
+        (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement)
+      ) {
+        activeEl.blur();
+      }
+    }
   }, [selectedPageId, selectedSectionId, highlighterMode]);
 
   // Dismiss floating selection toolbar on outside click or scroll
@@ -5798,6 +5963,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const target = e.target as HTMLElement | null;
       if (target?.closest?.('[data-onenote-selection-toolbar="true"]')) return;
       if (target?.closest?.('[data-onenote-context-menu="true"]')) return;
+      if (target?.closest?.('[data-onenote-highlighter-ui="true"]')) return;
       // If clicking inside an input/textarea or rich div, mouseup will recompute selection
       if (
         target instanceof HTMLInputElement ||
@@ -5933,151 +6099,220 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     [currentPage, readBlockTargetText, patchBlockTargetText, updateCurrentPage]
   );
 
-  // Handles both Continuous Highlighter Pen (draw/erase across single or multiple blocks)
-  // and Floating Selection Toolbar detection on rendered rich-text blocks
+  // Commits any active DOM selection across one or more rich-text blocks into a highlight/erase action
+  const commitDomSelectionHighlight = useCallback(
+    (action: InlineFormatAction, targetEl?: HTMLElement | null, allowSingleClickErase = false): boolean => {
+      const root = contentInnerRef.current;
+      if (!root) return false;
+      const sel = window.getSelection();
+
+      if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+        const selectedStr = sel.toString();
+        if (selectedStr.trim().length > 0) {
+          const range = sel.getRangeAt(0);
+          const richEls = Array.from(
+            root.querySelectorAll<HTMLElement>('[data-rich-block-id]')
+          ).filter((el) => {
+            try {
+              return range.intersectsNode(el);
+            } catch {
+              return false;
+            }
+          });
+
+          if (richEls.length > 0) {
+            const updates: Array<{
+              blockId: string;
+              itemKind?: 'bullet' | 'numbered' | 'todo';
+              itemId?: string;
+              plainStart: number;
+              plainEnd: number;
+              hint?: string;
+            }> = [];
+
+            for (const el of richEls) {
+              const bId = el.getAttribute('data-rich-block-id');
+              if (!bId) continue;
+              const itemKind = (el.getAttribute('data-rich-item-kind') || undefined) as
+                | 'bullet'
+                | 'numbered'
+                | 'todo'
+                | undefined;
+              const itemId = el.getAttribute('data-rich-item-id') || undefined;
+
+              const fullLen = getPlainOffsetInElement(el, el, el.childNodes.length);
+              const startOffset = el.contains(range.startContainer)
+                ? getPlainOffsetInElement(el, range.startContainer, range.startOffset)
+                : 0;
+              const endOffset = el.contains(range.endContainer)
+                ? getPlainOffsetInElement(el, range.endContainer, range.endOffset)
+                : fullLen;
+
+              const pStart = Math.max(0, Math.min(startOffset, endOffset));
+              const pEnd = Math.max(startOffset, endOffset);
+              if (pEnd > pStart) {
+                updates.push({
+                  blockId: bId,
+                  itemKind,
+                  itemId,
+                  plainStart: pStart,
+                  plainEnd: pEnd,
+                  hint: richEls.length === 1 ? selectedStr : undefined,
+                });
+              }
+            }
+
+            if (updates.length > 0) {
+              updateCurrentPage((page) => ({
+                ...page,
+                blocks: page.blocks.map((b) => {
+                  const blockUpdates = updates.filter((u) => u.blockId === b.id);
+                  if (blockUpdates.length === 0) return b;
+                  let updatedBlock = b;
+                  for (const u of blockUpdates) {
+                    const raw = readBlockTargetText(updatedBlock, u.itemKind, u.itemId);
+                    const nextText = applyInlineFormatToPlainRange(
+                      raw,
+                      u.plainStart,
+                      u.plainEnd,
+                      action,
+                      u.hint
+                    );
+                    updatedBlock = patchBlockTargetText(updatedBlock, nextText, u.itemKind, u.itemId);
+                  }
+                  return updatedBlock;
+                }),
+                updatedAt: 'Just now',
+              }));
+              try {
+                sel.removeAllRanges();
+              } catch {
+                // ignore
+              }
+              return true;
+            }
+          }
+        }
+      }
+
+      // Single click on a <mark data-hl> in Eraser mode peels that highlight off immediately
+      if (allowSingleClickErase && targetEl && root.contains(targetEl)) {
+        const markEl = targetEl.closest?.('mark[data-hl]') as HTMLElement | null;
+        const richEl = markEl?.closest?.('[data-rich-block-id]') as HTMLElement | null;
+        if (markEl && richEl) {
+          const bId = richEl.getAttribute('data-rich-block-id');
+          const itemKind = (richEl.getAttribute('data-rich-item-kind') || undefined) as
+            | 'bullet'
+            | 'numbered'
+            | 'todo'
+            | undefined;
+          const itemId = richEl.getAttribute('data-rich-item-id') || undefined;
+          if (bId) {
+            const offset = getPlainOffsetInElement(richEl, markEl, 0);
+            updateCurrentPage((page) => ({
+              ...page,
+              blocks: page.blocks.map((b) => {
+                if (b.id !== bId) return b;
+                const raw = readBlockTargetText(b, itemKind, itemId);
+                const nextText = eraseHighlightAtPlainOffset(raw, offset);
+                return patchBlockTargetText(b, nextText, itemKind, itemId);
+              }),
+              updatedAt: 'Just now',
+            }));
+            return true;
+          }
+        }
+      }
+
+      return false;
+    },
+    [updateCurrentPage, readBlockTargetText, patchBlockTargetText]
+  );
+
+  // Immediately highlights any currently active selection (from input/textarea OR rendered rich text)
+  const applyHighlightToCurrentSelectionIfAny = useCallback(
+    (color: string): boolean => {
+      const existing = activeSelectionRef.current;
+      if (existing && existing.end > existing.start) {
+        applyFormatToSelection(existing, { type: 'highlight', value: color });
+        return true;
+      }
+      return commitDomSelectionHighlight({ type: 'highlight', value: color }, null, false);
+    },
+    [applyFormatToSelection, commitDomSelectionHighlight]
+  );
+
+  const handleHighlighterToggleClick = useCallback(() => {
+    if (highlighterMode === 'off') {
+      applyHighlightToCurrentSelectionIfAny(highlighterColor);
+      setHighlighterMode('draw');
+    } else {
+      setHighlighterMode('off');
+    }
+  }, [highlighterMode, highlighterColor, applyHighlightToCurrentSelectionIfAny]);
+
+  const handleHighlighterSwatchClick = useCallback(
+    (color: string) => {
+      applyHighlightToCurrentSelectionIfAny(color);
+      setHighlighterColor(color);
+      setHighlighterMode('draw');
+    },
+    [applyHighlightToCurrentSelectionIfAny]
+  );
+
+  // Global active-selection commit listener whenever Highlighter Pen is active
+  // Captures mouse drags even if released outside the note column, touch drags, double-clicks, and Shift+Arrow selections
+  useEffect(() => {
+    if (!isOpen || highlighterMode === 'off') return;
+    const action: InlineFormatAction =
+      highlighterMode === 'draw'
+        ? { type: 'highlight', value: highlighterColor }
+        : { type: 'highlight', value: null };
+    const allowClickErase = highlighterMode === 'erase';
+
+    const onPointerFinish = (ev: MouseEvent | TouchEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest?.('[data-onenote-highlighter-ui="true"]')) return;
+      const didCommit = commitDomSelectionHighlight(action, target, allowClickErase);
+      if (!didCommit && (ev.type === 'dblclick' || ev.type === 'touchend')) {
+        requestAnimationFrame(() => {
+          commitDomSelectionHighlight(action, target, false);
+        });
+      }
+    };
+
+    const onKeyUp = (ev: KeyboardEvent) => {
+      if (ev.key === 'Shift') {
+        commitDomSelectionHighlight(action, null, false);
+      }
+    };
+
+    window.addEventListener('mouseup', onPointerFinish);
+    window.addEventListener('touchend', onPointerFinish);
+    window.addEventListener('dblclick', onPointerFinish);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('mouseup', onPointerFinish);
+      window.removeEventListener('touchend', onPointerFinish);
+      window.removeEventListener('dblclick', onPointerFinish);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [isOpen, highlighterMode, highlighterColor, commitDomSelectionHighlight]);
+
+  // Normal mode: Detect selection inside a rendered rich-text element for the Floating Selection Toolbar
   const handleCanvasPointerUp = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (highlighterMode !== 'off') return;
       const root = contentInnerRef.current;
       if (!root) return;
 
-      // Ignore clicks inside inputs/textareas when not in highlighter mode (their own onSelect handles it)
+      // Ignore clicks inside inputs/textareas (their own onSelect handles it)
       const target = e.target as HTMLElement | null;
-      if (
-        highlighterMode === 'off' &&
-        (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
-      ) {
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         return;
       }
 
       const sel = window.getSelection();
-
-      // 1. CONTINUOUS HIGHLIGHTER PEN MODE (draw or erase)
-      if (highlighterMode !== 'off') {
-        if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-          const selectedStr = sel.toString();
-          if (selectedStr.trim().length > 0) {
-            const range = sel.getRangeAt(0);
-            const richEls = Array.from(
-              root.querySelectorAll<HTMLElement>('[data-rich-block-id]')
-            ).filter((el) => {
-              try {
-                return range.intersectsNode(el);
-              } catch {
-                return false;
-              }
-            });
-
-            if (richEls.length > 0) {
-              const updates: Array<{
-                blockId: string;
-                itemKind?: 'bullet' | 'numbered' | 'todo';
-                itemId?: string;
-                plainStart: number;
-                plainEnd: number;
-                hint?: string;
-              }> = [];
-
-              for (const el of richEls) {
-                const bId = el.getAttribute('data-rich-block-id');
-                if (!bId) continue;
-                const itemKind = (el.getAttribute('data-rich-item-kind') || undefined) as
-                  | 'bullet'
-                  | 'numbered'
-                  | 'todo'
-                  | undefined;
-                const itemId = el.getAttribute('data-rich-item-id') || undefined;
-
-                const fullLen = getPlainOffsetInElement(el, el, el.childNodes.length);
-                const startOffset = el.contains(range.startContainer)
-                  ? getPlainOffsetInElement(el, range.startContainer, range.startOffset)
-                  : 0;
-                const endOffset = el.contains(range.endContainer)
-                  ? getPlainOffsetInElement(el, range.endContainer, range.endOffset)
-                  : fullLen;
-
-                const pStart = Math.max(0, Math.min(startOffset, endOffset));
-                const pEnd = Math.max(startOffset, endOffset);
-                if (pEnd > pStart) {
-                  updates.push({
-                    blockId: bId,
-                    itemKind,
-                    itemId,
-                    plainStart: pStart,
-                    plainEnd: pEnd,
-                    hint: richEls.length === 1 ? selectedStr : undefined,
-                  });
-                }
-              }
-
-              if (updates.length > 0) {
-                const action: InlineFormatAction =
-                  highlighterMode === 'draw'
-                    ? { type: 'highlight', value: highlighterColor }
-                    : { type: 'highlight', value: null };
-
-                updateCurrentPage((page) => ({
-                  ...page,
-                  blocks: page.blocks.map((b) => {
-                    const blockUpdates = updates.filter((u) => u.blockId === b.id);
-                    if (blockUpdates.length === 0) return b;
-                    let updatedBlock = b;
-                    for (const u of blockUpdates) {
-                      const raw = readBlockTargetText(updatedBlock, u.itemKind, u.itemId);
-                      const nextText = applyInlineFormatToPlainRange(
-                        raw,
-                        u.plainStart,
-                        u.plainEnd,
-                        action,
-                        u.hint
-                      );
-                      updatedBlock = patchBlockTargetText(updatedBlock, nextText, u.itemKind, u.itemId);
-                    }
-                    return updatedBlock;
-                  }),
-                  updatedAt: 'Just now',
-                }));
-              }
-            }
-          }
-          try {
-            sel.removeAllRanges();
-          } catch {
-            // ignore
-          }
-          return;
-        }
-
-        // Single click on a <mark data-hl> in Eraser mode peels that highlight off immediately
-        if (highlighterMode === 'erase') {
-          const markEl = target?.closest?.('mark[data-hl]') as HTMLElement | null;
-          const richEl = markEl?.closest?.('[data-rich-block-id]') as HTMLElement | null;
-          if (markEl && richEl) {
-            const bId = richEl.getAttribute('data-rich-block-id');
-            const itemKind = (richEl.getAttribute('data-rich-item-kind') || undefined) as
-              | 'bullet'
-              | 'numbered'
-              | 'todo'
-              | undefined;
-            const itemId = richEl.getAttribute('data-rich-item-id') || undefined;
-            if (bId) {
-              const offset = getPlainOffsetInElement(richEl, markEl, 0);
-              updateCurrentPage((page) => ({
-                ...page,
-                blocks: page.blocks.map((b) => {
-                  if (b.id !== bId) return b;
-                  const raw = readBlockTargetText(b, itemKind, itemId);
-                  const nextText = eraseHighlightAtPlainOffset(raw, offset);
-                  return patchBlockTargetText(b, nextText, itemKind, itemId);
-                }),
-                updatedAt: 'Just now',
-              }));
-            }
-          }
-        }
-        return;
-      }
-
-      // 2. NORMAL MODE: Detect selection inside a rendered rich-text element for the Floating Selection Toolbar
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
         return;
       }
@@ -6122,7 +6357,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
       }
     },
-    [highlighterMode, highlighterColor, updateCurrentPage, readBlockTargetText, patchBlockTargetText]
+    [highlighterMode]
   );
 
   // Right-click formatting context menu state (selection-aware!)
@@ -7979,12 +8214,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
               {/* Continuous Highlighter Pen Tool */}
               <div className={`h-5 w-px mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
-              <div className="flex items-center gap-1 shrink-0">
+              <div
+                data-onenote-highlighter-ui="true"
+                onMouseDown={(e) => e.preventDefault()}
+                className="flex items-center gap-1 shrink-0"
+              >
                 <button
                   type="button"
-                  onClick={() =>
-                    setHighlighterMode((prev) => (prev === 'off' ? 'draw' : 'off'))
-                  }
+                  onClick={handleHighlighterToggleClick}
                   className={`px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border ${
                     highlighterMode !== 'off'
                       ? darkMode
@@ -7994,7 +8231,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                       : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                   }`}
-                  title="Highlighter Pen — drag across text continuously to highlight (Esc to stop)"
+                  title="Highlighter Pen — select text to highlight live in ink color (Esc to stop)"
                 >
                   <Highlighter className="w-3.5 h-3.5 shrink-0" style={{ color: highlighterColor }} />
                   <span>Highlighter</span>
@@ -8013,10 +8250,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       <button
                         key={swatch.id}
                         type="button"
-                        onClick={() => {
-                          setHighlighterColor(swatch.value);
-                          setHighlighterMode('draw');
-                        }}
+                        onClick={() => handleHighlighterSwatchClick(swatch.value)}
                         title={`Highlight ${swatch.label}`}
                         className={`w-4 h-4 rounded-full transition hover:scale-115 active:scale-95 cursor-pointer border ${
                           highlighterMode === 'draw' && highlighterColor === swatch.value
@@ -8064,8 +8298,19 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <div
                 ref={contentInnerRef}
                 onMouseUp={handleCanvasPointerUp}
+                style={
+                  highlighterMode === 'draw'
+                    ? ({
+                        '--onenote-active-hl': hexToRgba(highlighterColor, darkMode ? 0.46 : 0.56),
+                      } as React.CSSProperties)
+                    : undefined
+                }
                 className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 ${
-                  highlighterMode !== 'off' ? 'cursor-crosshair' : ''
+                  highlighterMode === 'draw'
+                    ? 'cursor-crosshair onenote-highlighter-active'
+                    : highlighterMode === 'erase'
+                    ? 'cursor-crosshair onenote-highlighter-erase'
+                    : ''
                 }`}
               >
                 <div
@@ -8235,6 +8480,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               {/* Active Highlighter Pen Floating Indicator Pill */}
               {highlighterMode !== 'off' && (
                 <div
+                  data-onenote-highlighter-ui="true"
+                  onMouseDown={(e) => e.preventDefault()}
                   className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full border backdrop-blur-2xl shadow-2xl text-xs select-none ${
                     darkMode
                       ? 'bg-slate-950/90 border-white/15 text-slate-200 shadow-black/70'
@@ -8248,17 +8495,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   <span className="font-semibold whitespace-nowrap">
                     {highlighterMode === 'erase'
                       ? 'Highlight Eraser · Click or drag'
-                      : 'Highlighter Pen · Drag across any text'}
+                      : 'Highlighter Pen · Select any text'}
                   </span>
                   <div className="hidden sm:flex items-center gap-1 pl-1 border-l border-white/10">
                     {ONENOTE_HIGHLIGHT_COLORS.map((swatch) => (
                       <button
                         key={swatch.id}
                         type="button"
-                        onClick={() => {
-                          setHighlighterColor(swatch.value);
-                          setHighlighterMode('draw');
-                        }}
+                        onClick={() => handleHighlighterSwatchClick(swatch.value)}
                         className={`w-3.5 h-3.5 rounded-full cursor-pointer transition hover:scale-115 ${
                           highlighterMode === 'draw' && highlighterColor === swatch.value
                             ? 'ring-2 ring-white scale-110'
@@ -8310,7 +8554,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               >
                 <button
                   type="button"
-                  onClick={() => setHighlighterMode((prev) => (prev === 'off' ? 'draw' : 'off'))}
+                  data-onenote-highlighter-ui="true"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleHighlighterToggleClick}
                   className={`h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1 shrink-0 transition active:scale-95 ${
                     highlighterMode !== 'off'
                       ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
