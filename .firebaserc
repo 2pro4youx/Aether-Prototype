@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "daw-9be97"
+  },
+  "targets": {
+    "daw-9be97": {
+      "hosting": {
+        "main": [
+          "aetherapp"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}
