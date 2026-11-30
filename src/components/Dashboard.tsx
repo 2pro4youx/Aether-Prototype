@@ -805,6 +805,48 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     }
   }, [localCalendarEvents, onUpdateLocalCalendarEvents]);
 
+  // Aggregate calendar events and timetable slots across both primary state and any isolated cards
+  // so importing courses into any Syllabus Tracker card always sees all user schedules.
+  const allCalendarEvents = useMemo<CalendarEventEntry[]>(() => {
+    const seen = new Set<string>();
+    const combined: CalendarEventEntry[] = [];
+    const addEvents = (list?: CalendarEventEntry[]) => {
+      if (!list) return;
+      for (const ev of list) {
+        if (!ev?.id || seen.has(ev.id)) continue;
+        seen.add(ev.id);
+        combined.push(ev);
+      }
+    };
+    addEvents(localCalendarEvents);
+    for (const c of cards) {
+      if (c.type === 'calendar' && c.isolated && c.calendarEvents?.length) {
+        addEvents(c.calendarEvents);
+      }
+    }
+    return combined;
+  }, [localCalendarEvents, cards]);
+
+  const allTimetableSlots = useMemo<TimetableSlot[]>(() => {
+    const seen = new Set<string>();
+    const combined: TimetableSlot[] = [];
+    const addSlots = (list?: TimetableSlot[]) => {
+      if (!list) return;
+      for (const slot of list) {
+        if (!slot?.id || seen.has(slot.id)) continue;
+        seen.add(slot.id);
+        combined.push(slot);
+      }
+    };
+    addSlots(timetableSlots);
+    for (const c of cards) {
+      if (c.type === 'timetable' && c.isolated && c.timetableSlots?.length) {
+        addSlots(c.timetableSlots);
+      }
+    }
+    return combined;
+  }, [timetableSlots, cards]);
+
   // Drag-and-drop card reordering (no drag icon)
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dragReadyCardId, setDragReadyCardId] = useState<string | null>(null);
@@ -2279,8 +2321,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                               }))
                           : setSyllabusCourses
                       }
-                      calendarEvents={card.isolated ? [] : localCalendarEvents}
-                      onChangeCalendarEvents={card.isolated ? undefined : setLocalCalendarEvents}
+                      calendarEvents={allCalendarEvents}
+                      timetableSlots={allTimetableSlots}
+                      onChangeCalendarEvents={setLocalCalendarEvents}
                       activePalette={activePalette}
                       darkMode={darkMode}
                       searchQuery=""
@@ -2321,8 +2364,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                               }))
                           : setTimetableSlots
                       }
-                      calendarEvents={card.isolated ? [] : localCalendarEvents}
-                      onChangeCalendarEvents={card.isolated ? undefined : setLocalCalendarEvents}
+                      calendarEvents={allCalendarEvents}
+                      onChangeCalendarEvents={setLocalCalendarEvents}
                       tasks={card.isolated ? [] : tasks}
                       activePalette={activePalette}
                       darkMode={darkMode}

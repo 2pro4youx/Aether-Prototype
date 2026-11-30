@@ -1,5 +1,5 @@
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import { auth } from '../firebase';
 import { CalendarEventEntry, TaskItem } from '../types';
 
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -29,7 +29,15 @@ export function subscribeGoogleCalendarToken(
 }
 
 export async function reauthorizeGoogleCalendar(): Promise<string> {
-  const result = await signInWithPopup(auth, googleProvider);
+  const provider = new GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/calendar.events');
+  provider.setCustomParameters({
+    include_granted_scopes: 'true',
+    prompt: 'consent',
+    ...(auth.currentUser?.email ? { login_hint: auth.currentUser.email } : {}),
+  });
+
+  const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const token = credential?.accessToken;
   if (!token) {
@@ -37,6 +45,40 @@ export async function reauthorizeGoogleCalendar(): Promise<string> {
   }
   setGoogleCalendarAccessToken(token);
   return token;
+}
+
+async function throwGoogleCalendarApiError(res: Response, fallbackPrefix: string): Promise<never> {
+  const errBody = await res.json().catch(() => null);
+  const apiMessage = String(errBody?.error?.message || '').trim();
+  const reason = String(errBody?.error?.errors?.[0]?.reason || '').trim();
+
+  if (res.status === 401) {
+    setGoogleCalendarAccessToken(null);
+    throw new Error('Google Calendar session expired. Please reconnect your Google account.');
+  }
+
+  if (res.status === 403) {
+    if (
+      reason === 'accessNotConfigured' ||
+      /has not been used in project|is disabled/i.test(apiMessage)
+    ) {
+      throw new Error(
+        `Google Calendar API is not enabled on this Firebase/Cloud project yet. ${apiMessage}`
+      );
+    }
+    if (
+      reason === 'insufficientPermissions' ||
+      /insufficient.*scope|insufficient.*permission/i.test(apiMessage)
+    ) {
+      setGoogleCalendarAccessToken(null);
+      throw new Error(
+        'Google Calendar permission was not granted. Please check the Calendar access box in the Google sign-in popup.'
+      );
+    }
+    throw new Error(apiMessage || `${fallbackPrefix} (403 Forbidden)`);
+  }
+
+  throw new Error(apiMessage || `${fallbackPrefix} (${res.status})`);
 }
 
 function toLocalDateKey(d: Date): string {
@@ -121,14 +163,8 @@ export async function pullGoogleCalendarEvents(accessToken: string): Promise<Cal
     },
   });
 
-  if (res.status === 401 || res.status === 403) {
-    setGoogleCalendarAccessToken(null);
-    throw new Error('Google Calendar session expired. Please reconnect your Google account.');
-  }
-
   if (!res.ok) {
-    const errBody = await res.json().catch(() => null);
-    throw new Error(errBody?.error?.message || `Google Calendar sync failed (${res.status})`);
+    await throwGoogleCalendarApiError(res, 'Google Calendar sync failed');
   }
 
   const data = (await res.json()) as { items?: GoogleCalendarApiEvent[] };
@@ -245,13 +281,8 @@ export async function pushDashboardItemsToGoogleCalendar(options: {
   const listRes = await fetch(`${CALENDAR_API_BASE}?${existingParams.toString()}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  if (listRes.status === 401 || listRes.status === 403) {
-    setGoogleCalendarAccessToken(null);
-    throw new Error('Google Calendar session expired. Please reconnect your Google account.');
-  }
   if (!listRes.ok) {
-    const errBody = await listRes.json().catch(() => null);
-    throw new Error(errBody?.error?.message || `Failed to inspect Google Calendar (${listRes.status})`);
+    await throwGoogleCalendarApiError(listRes, 'Failed to inspect Google Calendar');
   }
 
   const listData = (await listRes.json()) as { items?: GoogleCalendarApiEvent[] };
@@ -327,13 +358,8 @@ export async function pushDashboardItemsToGoogleCalendar(options: {
       body: JSON.stringify(item.payload),
     });
 
-    if (resp.status === 401 || resp.status === 403) {
-      setGoogleCalendarAccessToken(null);
-      throw new Error('Google Calendar session expired. Please reconnect your Google account.');
-    }
     if (!resp.ok) {
-      const errBody = await resp.json().catch(() => null);
-      throw new Error(errBody?.error?.message || `Failed syncing event (${resp.status})`);
+      await throwGoogleCalendarApiError(resp, 'Failed syncing event');
     }
     const saved = (await resp.json()) as { id?: string };
     if (saved.id) {
@@ -356,12 +382,7 @@ export async function deleteGoogleCalendarEventById(
       Authorization: `Bearer ${accessToken}`,
     },
   });
-  if (resp.status === 401 || resp.status === 403) {
-    setGoogleCalendarAccessToken(null);
-    throw new Error('Google Calendar session expired. Please reconnect your Google account.');
-  }
   if (!resp.ok && resp.status !== 404 && resp.status !== 410) {
-    const errBody = await resp.json().catch(() => null);
-    throw new Error(errBody?.error?.message || `Failed to delete Google Calendar event (${resp.status})`);
+    await throwGoogleCalendarApiError(resp, 'Failed to delete Google Calendar event');
   }
 }

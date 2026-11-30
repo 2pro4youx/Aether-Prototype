@@ -8,6 +8,7 @@ import {
   X,
   Pencil,
   CalendarDays,
+  CalendarRange,
   ImagePlus,
   Sparkles,
   Loader2,
@@ -21,6 +22,8 @@ import {
   SyllabusCourse,
   SyllabusTopic,
   CalendarEventEntry,
+  TimetableSlot,
+  WeekdayShort,
   ColorPalette,
 } from '../../types';
 import { DashboardModal } from './DashboardModal';
@@ -50,15 +53,23 @@ interface SyllabusCardProps {
   cardTitle?: string;
   onEditTitle?: () => void;
   calendarEvents?: CalendarEventEntry[];
+  timetableSlots?: TimetableSlot[];
   onChangeCalendarEvents?: (events: CalendarEventEntry[]) => void;
 }
 
-interface CalendarCourseCandidate {
+type ImportSourceTab = 'all' | 'timetable' | 'calendar';
+
+interface ImportCourseCandidate {
   key: string;
   code: string;
   name: string;
   eventCount: number;
-  source: 'google' | 'local';
+  timetableCount: number;
+  calendarCount: number;
+  fromTimetable: boolean;
+  fromGoogleCalendar: boolean;
+  fromLocalCalendar: boolean;
+  timetableDays: WeekdayShort[];
   sampleTitle: string;
   alreadyAdded: boolean;
 }
@@ -194,52 +205,113 @@ function parseCourseFromCalendarEvent(
   return { code, name };
 }
 
-function extractCoursesFromCalendarEvents(
+function parseCourseFromRawTitle(
+  rawTitle: string,
+  description?: string
+): { code: string; name: string } | null {
+  return parseCourseFromCalendarEvent({
+    id: 'tmp',
+    title: rawTitle,
+    date: '',
+    description,
+  });
+}
+
+const WEEKDAY_ORDER: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function extractImportCourseCandidates(
   events: CalendarEventEntry[],
+  slots: TimetableSlot[],
   existingCourses: SyllabusCourse[]
-): CalendarCourseCandidate[] {
-  const map = new Map<string, CalendarCourseCandidate>();
+): ImportCourseCandidate[] {
+  const map = new Map<string, ImportCourseCandidate>();
 
-  for (const ev of events) {
-    const parsed = parseCourseFromCalendarEvent(ev);
-    if (!parsed) continue;
-
-    const dedupKey = normalizeKey(parsed.code || parsed.name);
-    if (!dedupKey) continue;
+  const upsertCandidate = (params: {
+    code: string;
+    name: string;
+    sampleTitle: string;
+    kind: 'timetable' | 'google' | 'local';
+    day?: WeekdayShort;
+  }) => {
+    const dedupKey = normalizeKey(params.code || params.name);
+    if (!dedupKey) return;
 
     const existing = map.get(dedupKey);
     if (existing) {
       existing.eventCount += 1;
-      if (ev.source === 'google') existing.source = 'google';
+      if (params.kind === 'timetable') {
+        existing.fromTimetable = true;
+        existing.timetableCount += 1;
+        if (params.day && !existing.timetableDays.includes(params.day)) {
+          existing.timetableDays.push(params.day);
+          existing.timetableDays.sort(
+            (a, b) => WEEKDAY_ORDER.indexOf(a) - WEEKDAY_ORDER.indexOf(b)
+          );
+        }
+      } else {
+        existing.calendarCount += 1;
+        if (params.kind === 'google') existing.fromGoogleCalendar = true;
+        else existing.fromLocalCalendar = true;
+      }
+
       // Prefer a richer descriptive name over a bare code
       if (
         existing.code &&
         normalizeKey(existing.name) === normalizeKey(existing.code) &&
-        normalizeKey(parsed.name) !== normalizeKey(parsed.code)
+        normalizeKey(params.name) !== normalizeKey(params.code)
       ) {
-        existing.name = parsed.name;
+        existing.name = params.name;
       }
-      if (!existing.code && parsed.code) {
-        existing.code = parsed.code;
+      if (!existing.code && params.code) {
+        existing.code = params.code;
       }
     } else {
       const alreadyAdded =
-        findMatchingCourseIndex(existingCourses, parsed.code, parsed.name) !== -1;
+        findMatchingCourseIndex(existingCourses, params.code, params.name) !== -1;
       map.set(dedupKey, {
         key: dedupKey,
-        code: parsed.code,
-        name: parsed.name,
+        code: params.code,
+        name: params.name,
         eventCount: 1,
-        source: ev.source === 'google' ? 'google' : 'local',
-        sampleTitle: ev.title,
+        timetableCount: params.kind === 'timetable' ? 1 : 0,
+        calendarCount: params.kind === 'timetable' ? 0 : 1,
+        fromTimetable: params.kind === 'timetable',
+        fromGoogleCalendar: params.kind === 'google',
+        fromLocalCalendar: params.kind === 'local',
+        timetableDays: params.day ? [params.day] : [],
+        sampleTitle: params.sampleTitle,
         alreadyAdded,
       });
     }
+  };
+
+  for (const slot of slots) {
+    const parsed = parseCourseFromRawTitle(slot.subject || '');
+    if (!parsed) continue;
+    upsertCandidate({
+      code: parsed.code,
+      name: parsed.name,
+      sampleTitle: slot.subject,
+      kind: 'timetable',
+      day: slot.day,
+    });
+  }
+
+  for (const ev of events) {
+    const parsed = parseCourseFromCalendarEvent(ev);
+    if (!parsed) continue;
+    upsertCandidate({
+      code: parsed.code,
+      name: parsed.name,
+      sampleTitle: ev.title,
+      kind: ev.source === 'google' ? 'google' : 'local',
+    });
   }
 
   return Array.from(map.values()).sort((a, b) => {
     if (a.alreadyAdded !== b.alreadyAdded) return a.alreadyAdded ? 1 : -1;
-    if (a.source !== b.source) return a.source === 'google' ? -1 : 1;
+    if (a.fromTimetable !== b.fromTimetable) return a.fromTimetable ? -1 : 1;
+    if (a.fromGoogleCalendar !== b.fromGoogleCalendar) return a.fromGoogleCalendar ? -1 : 1;
     if (a.eventCount !== b.eventCount) return b.eventCount - a.eventCount;
     return (a.code || a.name).localeCompare(b.code || b.name);
   });
@@ -263,6 +335,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   cardTitle,
   onEditTitle,
   calendarEvents = [],
+  timetableSlots = [],
   onChangeCalendarEvents,
 }) => {
   const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.id || '');
@@ -278,8 +351,9 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   const [topicsInput, setTopicsInput] = useState('');
   const [inlineTopic, setInlineTopic] = useState('');
 
-  // Calendar import modal state
+  // Calendar + Timetable import modal state
   const [showCalendarImport, setShowCalendarImport] = useState(false);
+  const [importSourceTab, setImportSourceTab] = useState<ImportSourceTab>('all');
   const [selectedCandidateKeys, setSelectedCandidateKeys] = useState<Record<string, boolean>>({});
   const [editedCandidates, setEditedCandidates] = useState<
     Record<string, { code: string; name: string }>
@@ -339,19 +413,39 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   const activeCourse =
     courses.find((c) => c.id === selectedCourseId) || courses[0] || null;
 
-  const calendarCandidates = useMemo(
-    () => extractCoursesFromCalendarEvents(calendarEvents, courses),
-    [calendarEvents, courses]
+  const importCandidates = useMemo(
+    () => extractImportCourseCandidates(calendarEvents, timetableSlots, courses),
+    [calendarEvents, timetableSlots, courses]
   );
 
-  const newCalendarCourseCount = useMemo(
-    () => calendarCandidates.filter((c) => !c.alreadyAdded).length,
-    [calendarCandidates]
+  const timetableCandidateCount = useMemo(
+    () => importCandidates.filter((c) => c.fromTimetable).length,
+    [importCandidates]
+  );
+
+  const calendarCandidateCount = useMemo(
+    () => importCandidates.filter((c) => c.fromGoogleCalendar || c.fromLocalCalendar).length,
+    [importCandidates]
+  );
+
+  const visibleImportCandidates = useMemo(() => {
+    if (importSourceTab === 'timetable') {
+      return importCandidates.filter((c) => c.fromTimetable);
+    }
+    if (importSourceTab === 'calendar') {
+      return importCandidates.filter((c) => c.fromGoogleCalendar || c.fromLocalCalendar);
+    }
+    return importCandidates;
+  }, [importCandidates, importSourceTab]);
+
+  const newImportCourseCount = useMemo(
+    () => importCandidates.filter((c) => !c.alreadyAdded).length,
+    [importCandidates]
   );
 
   // Keep candidate checkboxes and editable overrides synchronized when opening or after Google Calendar pull
   const syncCandidateSelectionFromList = useCallback(
-    (candidates: CalendarCourseCandidate[], preserveExisting = false) => {
+    (candidates: ImportCourseCandidate[], preserveExisting = false) => {
       setSelectedCandidateKeys((prev) => {
         const next: Record<string, boolean> = preserveExisting ? { ...prev } : {};
         for (const cand of candidates) {
@@ -376,17 +470,18 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
     []
   );
 
-  const openCalendarImportModal = () => {
+  const openCalendarImportModal = (initialTab: ImportSourceTab = 'all') => {
     setCalendarSyncMessage(null);
-    syncCandidateSelectionFromList(calendarCandidates, false);
+    setImportSourceTab(initialTab);
+    syncCandidateSelectionFromList(importCandidates, false);
     setShowCalendarImport(true);
   };
 
   useEffect(() => {
     if (showCalendarImport) {
-      syncCandidateSelectionFromList(calendarCandidates, true);
+      syncCandidateSelectionFromList(importCandidates, true);
     }
-  }, [calendarCandidates, showCalendarImport, syncCandidateSelectionFromList]);
+  }, [importCandidates, showCalendarImport, syncCandidateSelectionFromList]);
 
   const handleSyncGoogleCalendar = async () => {
     if (!onChangeCalendarEvents || calendarSyncing) return;
@@ -394,15 +489,17 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
     setCalendarSyncMessage(null);
     try {
       let token = getGoogleCalendarAccessToken();
+      let freshlyAuthorized = false;
       if (!token) {
         token = await reauthorizeGoogleCalendar();
+        freshlyAuthorized = true;
       }
       let pulled: CalendarEventEntry[];
       try {
         pulled = await pullGoogleCalendarEvents(token);
       } catch (err: any) {
         const msg = String(err?.message || '');
-        if (/expired|reconnect|401|403/i.test(msg)) {
+        if (!freshlyAuthorized && /expired|reconnect|401/i.test(msg)) {
           const freshToken = await reauthorizeGoogleCalendar();
           pulled = await pullGoogleCalendarEvents(freshToken);
         } else {
@@ -413,14 +510,22 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       const merged = mergeGoogleAndLocalEvents(calendarEvents, pulled);
       onChangeCalendarEvents(merged);
 
-      const nextCandidates = extractCoursesFromCalendarEvents(merged, coursesRef.current);
-      syncCandidateSelectionFromList(nextCandidates, false);
+      const nextCandidates = extractImportCourseCandidates(
+        merged,
+        timetableSlots,
+        coursesRef.current
+      );
+      syncCandidateSelectionFromList(nextCandidates, true);
+
+      const calCoursesFound = nextCandidates.filter(
+        (c) => c.fromGoogleCalendar || c.fromLocalCalendar
+      ).length;
 
       setCalendarSyncMessage({
         kind: 'info',
         text: `Synced ${pulled.length} Google Calendar ${
           pulled.length === 1 ? 'event' : 'events'
-        } · ${nextCandidates.length} ${nextCandidates.length === 1 ? 'course' : 'courses'} found.`,
+        } · ${calCoursesFound} calendar ${calCoursesFound === 1 ? 'course' : 'courses'} found.`,
       });
     } catch (err: any) {
       setCalendarSyncMessage({
@@ -434,7 +539,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
 
   const handleConfirmImportCalendarCourses = (e: React.FormEvent) => {
     e.preventDefault();
-    const chosen = calendarCandidates.filter((c) => selectedCandidateKeys[c.key]);
+    const chosen = visibleImportCandidates.filter((c) => selectedCandidateKeys[c.key]);
     if (chosen.length === 0) return;
 
     let firstAddedId = '';
@@ -453,7 +558,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           return;
         }
 
-        const newId = `syl-cal-${now}-${idx}`;
+        const newId = `syl-imp-${now}-${idx}`;
         next.push({
           id: newId,
           code: finalCode || undefined,
@@ -472,9 +577,9 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
     setShowCalendarImport(false);
   };
 
-  const selectedCalendarCount = useMemo(
-    () => calendarCandidates.filter((c) => selectedCandidateKeys[c.key]).length,
-    [calendarCandidates, selectedCandidateKeys]
+  const selectedImportCount = useMemo(
+    () => visibleImportCandidates.filter((c) => selectedCandidateKeys[c.key]).length,
+    [visibleImportCandidates, selectedCandidateKeys]
   );
 
   // Live Image/PDF-to-Card Generation Feed processor
@@ -1088,25 +1193,25 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Import from Calendar button */}
+          {/* Import from Timetable or Calendar button */}
           <button
             type="button"
-            onClick={openCalendarImportModal}
+            onClick={() => openCalendarImportModal('all')}
             className={`relative h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
               darkMode
                 ? 'bg-slate-900/50 border-white/10 text-slate-200 hover:border-white/25 hover:bg-slate-800/70'
                 : 'bg-white/70 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
             }`}
-            title="Import courses fetched in your Calendar"
+            title="Import courses from Timetable or Calendar"
           >
-            <CalendarDays className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="hidden sm:inline">Calendar</span>
-            {newCalendarCourseCount > 0 && (
+            <CalendarRange className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="hidden sm:inline">Import</span>
+            {newImportCourseCount > 0 && (
               <span
                 className="px-1.5 py-0.2 rounded-md text-[10px] font-bold text-slate-950 tabular-nums leading-4"
                 style={{ backgroundColor: activePalette.primary }}
               >
-                {newCalendarCourseCount}
+                {newImportCourseCount}
               </span>
             )}
           </button>
@@ -1323,21 +1428,72 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         )}
       </AnimatePresence>
 
-      {/* Import Courses from Calendar Modal */}
+      {/* Import Courses from Timetable or Calendar Modal */}
       <DashboardModal
         isOpen={showCalendarImport}
         onClose={() => setShowCalendarImport(false)}
-        title="Import Courses from Calendar"
-        subtitle="Select courses extracted from your synced Google Calendar & local calendar events."
-        icon={<CalendarDays className="w-4 h-4" style={{ color: activePalette.primary }} />}
+        title="Import Courses from Timetable or Calendar"
+        subtitle="Pull courses directly from your Timetable block or synced Calendar events."
+        icon={<CalendarRange className="w-4 h-4" style={{ color: activePalette.primary }} />}
         activePalette={activePalette}
         darkMode={darkMode}
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleConfirmImportCalendarCourses} className="space-y-3.5">
+          {/* Source Filter Tabs: All / Timetable / Calendar */}
+          <div
+            className={`grid grid-cols-3 gap-1 p-1 rounded-xl border ${
+              darkMode ? 'bg-slate-950/70 border-white/10' : 'bg-slate-100/90 border-slate-200'
+            }`}
+          >
+            {(
+              [
+                { id: 'all' as const, label: 'All', count: importCandidates.length },
+                { id: 'timetable' as const, label: 'Timetable', count: timetableCandidateCount },
+                { id: 'calendar' as const, label: 'Calendar', count: calendarCandidateCount },
+              ]
+            ).map((tab) => {
+              const active = importSourceTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setImportSourceTab(tab.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                    active
+                      ? 'text-slate-950 shadow-xs'
+                      : darkMode
+                      ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  }`}
+                  style={
+                    active
+                      ? {
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }
+                      : undefined
+                  }
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums ${
+                      active
+                        ? 'bg-slate-950/15 text-slate-950'
+                        : darkMode
+                        ? 'bg-white/10 text-slate-300'
+                        : 'bg-slate-200/80 text-slate-700'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           {/* Top bar: Google Calendar Sync & Quick Select */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {onChangeCalendarEvents ? (
+            {importSourceTab !== 'timetable' && onChangeCalendarEvents ? (
               <button
                 type="button"
                 onClick={handleSyncGoogleCalendar}
@@ -1358,20 +1514,22 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
               <span
                 className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}
               >
-                {calendarEvents.length} calendar {calendarEvents.length === 1 ? 'event' : 'events'}
+                {timetableSlots.length} timetable {timetableSlots.length === 1 ? 'slot' : 'slots'}
               </span>
             )}
 
-            {calendarCandidates.length > 0 && (
+            {visibleImportCandidates.length > 0 && (
               <div className="flex items-center gap-1.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => {
-                    const next: Record<string, boolean> = {};
-                    calendarCandidates.forEach((c) => {
-                      next[c.key] = !c.alreadyAdded;
+                    setSelectedCandidateKeys((prev) => {
+                      const next = { ...prev };
+                      visibleImportCandidates.forEach((c) => {
+                        next[c.key] = !c.alreadyAdded;
+                      });
+                      return next;
                     });
-                    setSelectedCandidateKeys(next);
                   }}
                   className={`px-2 py-1 rounded-lg transition ${
                     darkMode
@@ -1384,11 +1542,13 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => {
-                    const next: Record<string, boolean> = {};
-                    calendarCandidates.forEach((c) => {
-                      next[c.key] = true;
+                    setSelectedCandidateKeys((prev) => {
+                      const next = { ...prev };
+                      visibleImportCandidates.forEach((c) => {
+                        next[c.key] = true;
+                      });
+                      return next;
                     });
-                    setSelectedCandidateKeys(next);
                   }}
                   className={`px-2 py-1 rounded-lg transition ${
                     darkMode
@@ -1400,7 +1560,15 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedCandidateKeys({})}
+                  onClick={() => {
+                    setSelectedCandidateKeys((prev) => {
+                      const next = { ...prev };
+                      visibleImportCandidates.forEach((c) => {
+                        next[c.key] = false;
+                      });
+                      return next;
+                    });
+                  }}
                   className={`px-2 py-1 rounded-lg transition ${
                     darkMode
                       ? 'text-slate-400 hover:bg-white/10'
@@ -1415,7 +1583,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
 
           {calendarSyncMessage && (
             <div
-              className={`px-3 py-2 rounded-xl text-xs border ${
+              className={`px-3 py-2 rounded-xl text-xs border leading-relaxed ${
                 calendarSyncMessage.kind === 'error'
                   ? darkMode
                     ? 'bg-rose-950/40 border-rose-500/35 text-rose-300'
@@ -1430,9 +1598,9 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           )}
 
           {/* Extracted Courses List */}
-          {calendarCandidates.length > 0 ? (
+          {visibleImportCandidates.length > 0 ? (
             <div className="max-h-72 overflow-y-auto pr-1 space-y-2">
-              {calendarCandidates.map((cand) => {
+              {visibleImportCandidates.map((cand) => {
                 const checked = Boolean(selectedCandidateKeys[cand.key]);
                 const editVal = editedCandidates[cand.key] || {
                   code: cand.code,
@@ -1525,22 +1693,44 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                             }`}
                             title={cand.sampleTitle}
                           >
-                            From “{cand.sampleTitle}”
+                            {cand.timetableDays.length > 0
+                              ? `${cand.timetableDays.join(', ')} · “${cand.sampleTitle}”`
+                              : `From “${cand.sampleTitle}”`}
                           </span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span
-                              className={`px-1.5 py-0.5 rounded font-medium ${
-                                cand.source === 'google'
-                                  ? darkMode
+                          <div className="flex items-center gap-1 shrink-0">
+                            {cand.fromTimetable && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-medium ${
+                                  darkMode
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                Timetable
+                              </span>
+                            )}
+                            {cand.fromGoogleCalendar && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-medium ${
+                                  darkMode
                                     ? 'bg-sky-500/15 text-sky-300'
                                     : 'bg-sky-100 text-sky-700'
-                                  : darkMode
-                                  ? 'bg-white/8 text-slate-300'
-                                  : 'bg-slate-200/70 text-slate-600'
-                              }`}
-                            >
-                              {cand.source === 'google' ? 'Google Cal' : 'Calendar'}
-                            </span>
+                                }`}
+                              >
+                                Google Cal
+                              </span>
+                            )}
+                            {!cand.fromGoogleCalendar && cand.fromLocalCalendar && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-medium ${
+                                  darkMode
+                                    ? 'bg-white/8 text-slate-300'
+                                    : 'bg-slate-200/70 text-slate-600'
+                                }`}
+                              >
+                                Calendar
+                              </span>
+                            )}
                             <span
                               className={`tabular-nums ${
                                 darkMode ? 'text-slate-400' : 'text-slate-500'
@@ -1573,22 +1763,33 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 darkMode ? 'border-white/15 bg-slate-950/40' : 'border-slate-300 bg-slate-50'
               }`}
             >
-              <CalendarDays
-                className={`w-6 h-6 mx-auto ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
-              />
+              {importSourceTab === 'timetable' ? (
+                <CalendarRange
+                  className={`w-6 h-6 mx-auto ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
+                />
+              ) : (
+                <CalendarDays
+                  className={`w-6 h-6 mx-auto ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
+                />
+              )}
               <p className={`text-xs font-medium ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                No courses found in your Calendar yet.
+                {importSourceTab === 'timetable'
+                  ? 'No courses found in your Timetable block yet.'
+                  : importSourceTab === 'calendar'
+                  ? 'No courses found in your Calendar yet.'
+                  : 'No courses found in your Timetable or Calendar yet.'}
               </p>
               <p className={`text-[11px] ${darkMode ? 'text-slate-500' : 'text-slate-500'}`}>
-                Sync Google Calendar above or add classes in your Calendar / Timetable card to
-                import them here in one click.
+                {importSourceTab === 'timetable'
+                  ? 'Scan or add classes in your Timetable card and they will appear here automatically.'
+                  : 'Sync Google Calendar above or add classes in your Timetable / Calendar block to import them here.'}
               </p>
             </div>
           )}
 
           <div className="pt-2 flex items-center justify-between gap-2">
             <span className={`text-xs tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {selectedCalendarCount} of {calendarCandidates.length} selected
+              {selectedImportCount} of {visibleImportCandidates.length} selected
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1602,13 +1803,13 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
               </button>
               <button
                 type="submit"
-                disabled={selectedCalendarCount === 0}
+                disabled={selectedImportCount === 0}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition disabled:opacity-40"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                 }}
               >
-                Add Selected ({selectedCalendarCount})
+                Add Selected ({selectedImportCount})
               </button>
             </div>
           </div>
@@ -2058,28 +2259,28 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       {/* Empty State */}
       {courses.length === 0 && (
         <div className="flex flex-col items-center justify-center text-center py-8 px-4 gap-3 flex-1">
-          <p className={`text-xs max-w-[280px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Add courses manually, import them from your Calendar, or drop a syllabus photo to stream
-            cards live.
+          <p className={`text-xs max-w-[300px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            Add courses manually, import them from your Timetable or Calendar, or drop a syllabus
+            photo to stream cards live.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              onClick={openCalendarImportModal}
+              onClick={() => openCalendarImportModal('all')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition ${
                 darkMode
                   ? 'bg-slate-900/60 border-white/15 text-slate-100 hover:bg-slate-800'
                   : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
               }`}
             >
-              <CalendarDays className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              Import from Calendar
-              {newCalendarCourseCount > 0 && (
+              <CalendarRange className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+              Import Timetable / Calendar
+              {newImportCourseCount > 0 && (
                 <span
                   className="px-1.5 py-0.2 rounded text-[10px] font-bold text-slate-950 tabular-nums"
                   style={{ backgroundColor: activePalette.primary }}
                 >
-                  {newCalendarCourseCount}
+                  {newImportCourseCount}
                 </span>
               )}
             </button>
