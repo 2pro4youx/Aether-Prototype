@@ -67,6 +67,26 @@ function getTodayShort(): WeekdayShort {
   return JS_DAY_TO_WEEKDAY[new Date().getDay()];
 }
 
+function toLocalDateKey(dt: Date): string {
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Returns the exact YYYY-MM-DD date key for a weekday within the current Mon–Sun week
+ * containing today. Today's weekday tab always resolves to today's exact local date.
+ */
+function getCurrentWeekDateKeyForWeekday(weekday: WeekdayShort): string {
+  const now = new Date();
+  const todayMonIdx = (now.getDay() + 6) % 7; // Mon=0 ... Sun=6
+  const targetIdx = WEEKDAYS.indexOf(weekday);
+  const diffDays = targetIdx - todayMonIdx;
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffDays);
+  return toLocalDateKey(target);
+}
+
 function dateKeyToWeekday(dateKey: string): WeekdayShort {
   const parts = dateKey.split('-').map(Number);
   if (parts.length === 3 && !parts.some(Number.isNaN)) {
@@ -174,15 +194,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   }, [lunchWindow]);
 
   // Google Calendar & Tasks sync menu state
+  // Unimported Google Calendar sessions stay hidden by default until explicitly enabled
   const [showCalendarSyncModal, setShowCalendarSyncModal] = useState(false);
   const [syncTab, setSyncTab] = useState<'all' | 'events' | 'tasks'>('all');
-  const [showSyncedInTimetable, setShowSyncedInTimetable] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('aether_timetable_show_synced_v1') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [showSyncedInTimetable, setShowSyncedInTimetable] = useState<boolean>(false);
   const [selectedImportKeys, setSelectedImportKeys] = useState<Set<string>>(new Set());
   const [isRefreshingGoogle, setIsRefreshingGoogle] = useState(false);
   const [isFirebaseGoogleUser, setIsFirebaseGoogleUser] = useState<boolean>(() =>
@@ -194,11 +209,11 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   useEffect(() => {
     try {
-      localStorage.setItem('aether_timetable_show_synced_v1', String(showSyncedInTimetable));
+      localStorage.removeItem('aether_timetable_show_synced_v1');
     } catch {
       // Ignore storage errors
     }
-  }, [showSyncedInTimetable]);
+  }, []);
 
   useEffect(() => {
     setCalendarToken(getGoogleCalendarAccessToken());
@@ -417,23 +432,63 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     onChangeSlots(slots.filter((s) => s.id !== id));
   };
 
-  // Build syncable candidates from Calendar events and Tasks
+  // Build syncable candidates from Calendar events and Tasks.
+  // Deduplicate recurring weekly calendar events (same weekday + title + time) so an 8-month
+  // Google Calendar sync doesn't inflate 3 classes into 19+ repeated entries.
   const syncableCandidates = useMemo<SyncableCandidate[]>(() => {
     const items: SyncableCandidate[] = [];
+    const todayKey = toLocalDateKey(new Date());
+    const eventGroups = new Map<string, { candidate: SyncableCandidate; occurrences: number }>();
 
     for (const ev of calendarEvents) {
-      items.push({
+      const weekday = dateKeyToWeekday(ev.date);
+      const start = ev.allDay ? '' : ev.startTime || '';
+      const end = ev.allDay ? '' : ev.endTime || '';
+      const normTitle = (ev.title || '').trim().toLowerCase();
+      const groupKey = `${weekday}|${normTitle}|${start}|${end}`;
+
+      const candidate: SyncableCandidate = {
         key: `ev:${ev.id}`,
         itemType: 'event',
         isGoogleEvent: ev.source === 'google',
-        day: dateKeyToWeekday(ev.date),
+        day: weekday,
         date: ev.date,
         title: ev.title,
-        startTime: ev.allDay ? '' : ev.startTime || '',
-        endTime: ev.allDay ? '' : ev.endTime || '',
+        startTime: start,
+        endTime: end,
         room: ev.location || undefined,
         kind: 'Lecture',
         metaLabel: ev.source === 'google' ? 'Google Event' : 'Calendar Event',
+      };
+
+      const existing = eventGroups.get(groupKey);
+      if (!existing) {
+        eventGroups.set(groupKey, { candidate, occurrences: 1 });
+      } else {
+        existing.occurrences += 1;
+        // Prefer the occurrence on today's date, otherwise the nearest upcoming date >= today
+        const prevDate = existing.candidate.date;
+        const currDate = candidate.date;
+        const prevUpcoming = prevDate >= todayKey;
+        const currUpcoming = currDate >= todayKey;
+        if (
+          currDate === todayKey ||
+          (currUpcoming && !prevUpcoming) ||
+          (currUpcoming && prevUpcoming && currDate < prevDate) ||
+          (!currUpcoming && !prevUpcoming && currDate > prevDate)
+        ) {
+          existing.candidate = candidate;
+        }
+      }
+    }
+
+    for (const { candidate, occurrences } of eventGroups.values()) {
+      items.push({
+        ...candidate,
+        metaLabel:
+          occurrences > 1
+            ? `${candidate.metaLabel} · Weekly (${occurrences}×)`
+            : candidate.metaLabel,
       });
     }
 
@@ -580,19 +635,74 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     return true;
   });
 
-  // Optional inline overlay items for the selected weekday when Show Synced is toggled on
+  const selectedWeekdayDateKey = useMemo(
+    () => getCurrentWeekDateKeyForWeekday(selectedDay),
+    [selectedDay]
+  );
+
+  // Optional inline overlay items strictly for THIS week's exact date of the selected weekday,
+  // shown ONLY when the user explicitly toggles Show Calendar Overlay on.
   const inlineSyncedForSelectedDay = useMemo(() => {
     if (!showSyncedInTimetable) return [];
-    return syncableCandidates.filter((item) => {
-      if (item.day !== selectedDay) return false;
-      if (item.date === 'No due date') return false;
-      if (isAlreadyInTimetable(item)) return false;
-      if (q && !item.title.toLowerCase().includes(q) && !(item.room || '').toLowerCase().includes(q)) {
-        return false;
+
+    const exactDateItems: SyncableCandidate[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const ev of calendarEvents) {
+      if (ev.date !== selectedWeekdayDateKey) continue;
+      const start = ev.allDay ? '' : ev.startTime || '';
+      const end = ev.allDay ? '' : ev.endTime || '';
+      const dedupKey = `ev|${ev.title.trim().toLowerCase()}|${start}|${end}`;
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+
+      const candidate: SyncableCandidate = {
+        key: `ev:${ev.id}`,
+        itemType: 'event',
+        isGoogleEvent: ev.source === 'google',
+        day: selectedDay,
+        date: ev.date,
+        title: ev.title,
+        startTime: start,
+        endTime: end,
+        room: ev.location || undefined,
+        kind: 'Lecture',
+        metaLabel: ev.source === 'google' ? 'Google Event' : 'Calendar Event',
+      };
+
+      if (isAlreadyInTimetable(candidate)) continue;
+      if (q && !candidate.title.toLowerCase().includes(q) && !(candidate.room || '').toLowerCase().includes(q)) {
+        continue;
       }
-      return true;
-    });
-  }, [showSyncedInTimetable, syncableCandidates, selectedDay, slots, q]);
+      exactDateItems.push(candidate);
+    }
+
+    for (const { task, date, startTime: taskStart } of extractTimedTasksForCalendar(tasks)) {
+      if (task.completed || date !== selectedWeekdayDateKey) continue;
+      const candidate: SyncableCandidate = {
+        key: `task:${task.id}`,
+        itemType: 'task',
+        isGoogleEvent: false,
+        day: selectedDay,
+        date,
+        title: task.title,
+        startTime: taskStart,
+        endTime: '',
+        room: task.category || undefined,
+        kind: 'Study',
+        metaLabel: `Task · ${task.category}`,
+      };
+      if (isAlreadyInTimetable(candidate)) continue;
+      if (q && !candidate.title.toLowerCase().includes(q) && !(candidate.room || '').toLowerCase().includes(q)) {
+        continue;
+      }
+      exactDateItems.push(candidate);
+    }
+
+    return exactDateItems.sort((a, b) =>
+      (a.startTime || '99:99').localeCompare(b.startTime || '99:99')
+    );
+  }, [showSyncedInTimetable, calendarEvents, tasks, selectedWeekdayDateKey, selectedDay, slots, q]);
 
   const nowHHMM = `${String(new Date().getHours()).padStart(2, '0')}:${String(
     new Date().getMinutes()
@@ -1085,7 +1195,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             <button
               type="button"
               onClick={() => setShowSyncedInTimetable((prev) => !prev)}
-              className="flex items-center gap-2 text-left font-medium"
+              className="flex items-center gap-2.5 text-left font-medium flex-1 min-w-0"
             >
               {showSyncedInTimetable ? (
                 <Eye className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
@@ -1094,16 +1204,32 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   className={`w-4 h-4 shrink-0 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}
                 />
               )}
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className={darkMode ? 'text-slate-100' : 'text-slate-900'}>
                   {showSyncedInTimetable
-                    ? 'Showing Calendar events & tasks inside Timetable'
-                    : 'Show Calendar events & tasks inside Timetable'}
+                    ? 'Showing this week’s Calendar events in Timetable'
+                    : 'Unimported Calendar sessions are hidden'}
                 </div>
                 <div className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Displays matching day events & timed tasks right alongside classes
+                  {showSyncedInTimetable
+                    ? 'Click to hide non-imported Google Calendar events from the timetable'
+                    : 'Toggle on to preview this week’s Calendar events alongside your classes'}
                 </div>
               </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                  showSyncedInTimetable
+                    ? 'text-slate-950'
+                    : darkMode
+                    ? 'bg-white/10 text-slate-400'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+                style={
+                  showSyncedInTimetable ? { backgroundColor: activePalette.primary } : undefined
+                }
+              >
+                {showSyncedInTimetable ? 'Visible' : 'Hidden'}
+              </span>
             </button>
 
             {isFirebaseGoogleUser && onChangeCalendarEvents && (
@@ -1813,7 +1939,41 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             return items;
           })()}
 
-          {inlineSyncedForSelectedDay.map((item) => (
+          {showSyncedInTimetable && inlineSyncedForSelectedDay.length > 0 && (
+            <motion.div
+              key={`tt-inline-header-${selectedWeekdayDateKey}`}
+              layout="position"
+              initial={CARD_ITEM_INITIAL}
+              animate={CARD_ITEM_ANIMATE}
+              exit={CARD_ITEM_EXIT}
+              transition={CARD_ITEM_TRANSITION}
+              className="dashboard-item-motion"
+            >
+              <div className="flex items-center justify-between gap-2 px-1 pt-1">
+                <span
+                  className={`text-[10px] font-semibold uppercase tracking-wider ${
+                    darkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Calendar preview · {selectedWeekdayDateKey} ({inlineSyncedForSelectedDay.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSyncedInTimetable(false)}
+                  className={`text-[10px] font-semibold flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
+                    darkMode
+                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                  }`}
+                >
+                  <EyeOff className="w-3 h-3" />
+                  Hide
+                </button>
+              </div>
+            </motion.div>
+          )}
+
+          {showSyncedInTimetable && inlineSyncedForSelectedDay.map((item) => (
             <motion.div
               key={`tt-inline-${item.key}`}
               layout="position"

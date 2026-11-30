@@ -415,7 +415,11 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
             )}
           </div>
           <p className={`text-xs truncate tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {localEvents.length} {localEvents.length === 1 ? 'event' : 'events'}
+            {selectedDayEvents.length}{' '}
+            {selectedDate === todayKey ? 'today' : 'on day'}
+            {localEvents.length !== selectedDayEvents.length
+              ? ` · ${localEvents.length} synced`
+              : ''}
             {visibleTimedTasks.length > 0
               ? ` · ${visibleTimedTasks.length} timed ${
                   visibleTimedTasks.length === 1 ? 'task' : 'tasks'
