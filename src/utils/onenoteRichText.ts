@@ -65,6 +65,72 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+/**
+ * Ensures inline/block text colors remain clearly legible on dark (or light) backgrounds
+ * instead of disappearing into the canvas when a dark color is used on dark theme.
+ */
+export function ensureReadableTextColor(hex: string, darkMode: boolean): string {
+  if (!SAFE_HEX_RE.test(hex)) return hex;
+  const clean = hex.replace('#', '');
+  let r = 248;
+  let g = 250;
+  let b = 252;
+  if (clean.length === 3) {
+    r = parseInt(clean[0] + clean[0], 16);
+    g = parseInt(clean[1] + clean[1], 16);
+    b = parseInt(clean[2] + clean[2], 16);
+  } else if (clean.length >= 6) {
+    r = parseInt(clean.slice(0, 2), 16);
+    g = parseInt(clean.slice(2, 4), 16);
+    b = parseInt(clean.slice(4, 6), 16);
+  }
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  if (darkMode && lum < 0.22) {
+    // Lift very dark colors smoothly toward legible light-tinted versions on dark theme
+    const lift = 0.62;
+    const nr = Math.min(255, Math.round(r + (240 - r) * lift));
+    const ng = Math.min(255, Math.round(g + (244 - g) * lift));
+    const nb = Math.min(255, Math.round(b + (252 - b) * lift));
+    return `rgb(${nr}, ${ng}, ${nb})`;
+  }
+  if (!darkMode && lum > 0.86) {
+    // Deepen near-white colors on light theme so they remain visible
+    const drop = 0.52;
+    const nr = Math.max(0, Math.round(r * (1 - drop)));
+    const ng = Math.max(0, Math.round(g * (1 - drop)));
+    const nb = Math.max(0, Math.round(b * (1 - drop)));
+    return `rgb(${nr}, ${ng}, ${nb})`;
+  }
+  return hex;
+}
+
+/**
+ * Wraps plain text words outside HTML tags in paint-only `skewX(-10deg)` spans
+ * so real-time Discord italic / bold-italic has 0.000px horizontal glyph advance drift
+ * relative to the underlying <textarea> / <input> caret.
+ */
+function wrapZeroDriftItalic(innerHtml: string, extraStyle = ''): string {
+  const parts = innerHtml.split(/(<[^>]+>)/g);
+  return parts
+    .map((part) => {
+      if (!part || part.startsWith('<')) return part;
+      // Split on whitespace runs while preserving exact whitespace characters as plain text nodes
+      return part
+        .split(/(\s+)/g)
+        .map((seg) => {
+          if (!seg || /^\s+$/.test(seg)) return seg;
+          // Keep super-long unbreakable tokens inline so break-words still wraps identically
+          if (seg.length > 28) {
+            return extraStyle ? `<span style="${extraStyle}">${seg}</span>` : seg;
+          }
+          const styleAttr = `display:inline-block;transform:skewX(-10deg)${extraStyle ? `;${extraStyle}` : ''}`;
+          return `<span style="${styleAttr}">${seg}</span>`;
+        })
+        .join('');
+    })
+    .join('');
+}
+
 const GFM_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$/;
 
 function isPipeTableRow(line: string): boolean {
@@ -141,7 +207,7 @@ export function hasRichFormatting(raw: string): boolean {
   if (/`[^`\n]+?`/.test(raw)) return true;
   if (/\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)/i.test(raw)) return true;
   if (containsMarkdownTable(raw)) return true;
-  if (/(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$)/.test(raw)) return true;
+  if (/(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(raw)) return true;
   // Auto-detected formula line (matching parseAndRenderMath behavior)
   if (!raw.includes('\n') && raw.length < 140 && raw.includes('=')) {
     if (
@@ -157,13 +223,13 @@ export function hasRichFormatting(raw: string): boolean {
 }
 
 /**
- * Returns true ONLY when the raw text actually contains live Markdown / color / highlight / math syntax
+ * Returns true ONLY when the raw text actually contains live Markdown / color / highlight / math / list syntax
  * so plain-text inputs render natively without an overlay and NEVER obscure text selection.
  */
 export function hasLiveMarkdownSyntax(raw: string): boolean {
   if (!raw) return false;
   if (hasRichFormatting(raw)) return true;
-  if (/(^|\n)(?:#{1,3} |-# |> )/.test(raw)) return true;
+  if (/(^|\n)(?:#{1,3} |-# |> |[ \t]*[-*•] |[ \t]*\d+[\.\)] )/.test(raw)) return true;
   return false;
 }
 
@@ -271,7 +337,8 @@ function renderOneNoteInlineRichText(
       (full, hex: string, inner: string) => {
         if (!SAFE_HEX_RE.test(hex)) return full;
         hasFormatting = true;
-        return `<span data-text-color="${hex}" style="color:${hex}">${inner}</span>`;
+        const visibleColor = ensureReadableTextColor(hex, darkMode);
+        return `<span data-text-color="${hex}" style="color:${visibleColor};-webkit-text-fill-color:${visibleColor}">${inner}</span>`;
       }
     );
     if (next === html) break;
@@ -384,7 +451,7 @@ export function renderOneNoteRichText(
   const normalized = raw.replace(/\r\n/g, '\n');
   const hasBlockStructures =
     containsMarkdownTable(normalized) ||
-    /(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$)/.test(normalized);
+    /(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(normalized);
 
   if (!hasBlockStructures) {
     return renderOneNoteInlineRichText(normalized, darkMode);
@@ -532,6 +599,52 @@ export function renderOneNoteRichText(
       continue;
     }
 
+    // 5. Inline Bullet List (- / * / • with optional nested indentation) inside populated text blocks
+    if (/^[ \t]*[-*•] \S/.test(line)) {
+      flushInlineLines(plainBuffer);
+      plainBuffer = [];
+      hasFormatting = true;
+      const bulletRows: string[] = [];
+      while (i < lines.length) {
+        const bm = lines[i].match(/^([ \t]*)[-*•] (.*)$/);
+        if (!bm) break;
+        const spaces = bm[1].replace(/\t/g, '  ').length;
+        const indentLevel = Math.min(3, Math.floor(spaces / 2));
+        const glyph = indentLevel === 0 ? '•' : indentLevel === 1 ? '◦' : '▪';
+        const glyphSize = indentLevel === 0 ? '14px' : indentLevel === 1 ? '12px' : '10px';
+        const rendered = renderOneNoteInlineRichText(bm[2], darkMode);
+        if (rendered.hasMath) hasMath = true;
+        bulletRows.push(
+          `<div class="flex items-start gap-2.5 leading-relaxed" style="padding-left:${indentLevel * 20}px"><span class="font-bold select-none shrink-0 text-amber-400 font-mono mt-0.5 text-center" style="font-size:${glyphSize};width:14px">${glyph}</span><div class="flex-1 min-w-0">${rendered.html}</div></div>`
+        );
+        i++;
+      }
+      htmlParts.push(`<div class="my-0.5 space-y-0.5">${bulletRows.join('')}</div>`);
+      continue;
+    }
+
+    // 6. Inline Numbered List (1. / 2. / 1) with optional nested indentation) inside populated text blocks
+    if (/^[ \t]*\d+[\.\)] \S/.test(line)) {
+      flushInlineLines(plainBuffer);
+      plainBuffer = [];
+      hasFormatting = true;
+      const numRows: string[] = [];
+      while (i < lines.length) {
+        const nm = lines[i].match(/^([ \t]*)(\d+[\.\)]) (.*)$/);
+        if (!nm) break;
+        const spaces = nm[1].replace(/\t/g, '  ').length;
+        const indentLevel = Math.min(3, Math.floor(spaces / 2));
+        const rendered = renderOneNoteInlineRichText(nm[3], darkMode);
+        if (rendered.hasMath) hasMath = true;
+        numRows.push(
+          `<div class="flex items-start gap-2.5 leading-relaxed" style="padding-left:${indentLevel * 20}px"><span class="text-xs font-mono font-bold text-amber-400 select-none shrink-0 mt-[3px] min-w-[20px] text-right">${escapeHtml(nm[2])}</span><div class="flex-1 min-w-0">${rendered.html}</div></div>`
+        );
+        i++;
+      }
+      htmlParts.push(`<div class="my-0.5 space-y-0.5">${numRows.join('')}</div>`);
+      continue;
+    }
+
     plainBuffer.push(line);
     i++;
   }
@@ -558,30 +671,31 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
     return `\u0000LMD${idx}\u0000`;
   };
 
-  const marker = (sym: string) => `<span class="opacity-30">${sym}</span>`;
-  const faintMarker = (sym: string) => `<span class="opacity-25">${sym}</span>`;
+  const marker = (sym: string) => `<span style="opacity:0.42">${sym}</span>`;
+  const faintMarker = (sym: string) => `<span style="opacity:0.32">${sym}</span>`;
   const boldShadow = 'text-shadow:0.45px 0 0 currentColor,-0.15px 0 0 currentColor';
 
   let working = raw;
 
-  // 1. Protect block & inline LaTeX ($...$ / $$...$$) with identical glyph metrics
-  const mathColor = darkMode ? 'text-violet-300' : 'text-violet-700';
-  const mathBg = darkMode ? 'rgba(139, 92, 246, 0.16)' : 'rgba(139, 92, 246, 0.12)';
+  // 1. Protect block & inline LaTeX ($...$ / $$...$$) with identical glyph metrics & crisp dark-mode color
+  const mathHex = darkMode ? '#c4b5fd' : '#6d28d9';
+  const mathBg = darkMode ? 'rgba(139, 92, 246, 0.20)' : 'rgba(139, 92, 246, 0.12)';
   working = working.replace(/\$\$([\s\S]+?)\$\$/g, (_, math: string) =>
     pushToken(
-      `<span class="${mathColor}" style="background-color:${mathBg};border-radius:3px">${marker('$$')}${escapeHtml(math)}${marker('$$')}</span>`
+      `<span style="color:${mathHex};-webkit-text-fill-color:${mathHex};background-color:${mathBg};border-radius:3px">${marker('$$')}${escapeHtml(math)}${marker('$$')}</span>`
     )
   );
   working = working.replace(/(?<!\$)\$(?!\$)([^\$\n]+?)(?<!\$)\$(?!\$)/g, (_, math: string) =>
     pushToken(
-      `<span class="${mathColor}" style="background-color:${mathBg};border-radius:3px">${marker('$')}${escapeHtml(math)}${marker('$')}</span>`
+      `<span style="color:${mathHex};-webkit-text-fill-color:${mathHex};background-color:${mathBg};border-radius:3px">${marker('$')}${escapeHtml(math)}${marker('$')}</span>`
     )
   );
 
-  // 2. Protect inline code `...` (no font-mono or horizontal padding -> 0px caret drift)
+  // 2. Protect inline code `...` (no font-mono or horizontal padding -> 0.00px caret drift; crisp readable color on dark & light themes)
+  const codeColor = darkMode ? '#fcd34d' : '#be123c';
   const codeStyle = darkMode
-    ? 'background-color:rgba(30,41,59,0.92);color:#fcd34d;border-radius:3px;box-shadow:0 0 0 1px rgba(255,255,255,0.12)'
-    : 'background-color:rgba(226,232,240,0.9);color:#be123c;border-radius:3px;box-shadow:0 0 0 1px rgba(148,163,184,0.35)';
+    ? `background-color:rgba(30,41,59,0.72);color:${codeColor};-webkit-text-fill-color:${codeColor};border-radius:3px;box-shadow:0 0 0 1px rgba(255,255,255,0.14)`
+    : `background-color:rgba(226,232,240,0.85);color:${codeColor};-webkit-text-fill-color:${codeColor};border-radius:3px;box-shadow:0 0 0 1px rgba(148,163,184,0.38)`;
   working = working.replace(/`([^`\n]+?)`/g, (_, codeText: string) =>
     pushToken(
       `<span style="${codeStyle}">${marker('`')}${escapeHtml(codeText)}${marker('`')}</span>`
@@ -592,25 +706,26 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
   let html = escapeHtml(working);
 
   // 4. Markdown links: [label](https://...) — validate safe protocol & tokenize to avoid inner regex interference
-  const linkClass = darkMode ? 'text-sky-400 underline underline-offset-2' : 'text-sky-600 underline underline-offset-2';
+  const linkColor = darkMode ? '#38bdf8' : '#0284c7';
   html = html.replace(
     /\[([^\]]+)\]\(([^)\s]+)\)/g,
     (full, label: string, rawUrl: string) => {
       const unescapedUrl = rawUrl.replace(/&amp;/g, '&');
       if (!SAFE_URL_RE.test(unescapedUrl)) return full;
       return pushToken(
-        `${marker('[')}<span class="${linkClass}">${label}</span>${marker(`](${rawUrl})`)}`
+        `${marker('[')}<span style="color:${linkColor};-webkit-text-fill-color:${linkColor};text-decoration:underline;text-underline-offset:2px">${label}</span>${marker(`](${rawUrl})`)}`
       );
     }
   );
 
-  // 5. Inline color tokens: {color:#hex}...{/color}
+  // 5. Inline color tokens: {color:#hex}...{/color} (explicit -webkit-text-fill-color + dark-mode contrast guard)
   for (let pass = 0; pass < 3; pass++) {
     const next = html.replace(
       /\{color:(#[0-9a-fA-F]{3,8})\}([\s\S]*?)\{\/color\}/g,
       (full, hex: string, inner: string) => {
         if (!SAFE_HEX_RE.test(hex)) return full;
-        return `${faintMarker(`{color:${hex}}`)}<span style="color:${hex}">${inner}</span>${faintMarker('{/color}')}`;
+        const visibleColor = ensureReadableTextColor(hex, darkMode);
+        return `${faintMarker(`{color:${hex}}`)}<span style="color:${visibleColor};-webkit-text-fill-color:${visibleColor}">${inner}</span>${faintMarker('{/color}')}`;
       }
     );
     if (next === html) break;
@@ -625,7 +740,7 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
       (full, hex: string, inner: string) => {
         if (!SAFE_HEX_RE.test(hex)) return full;
         const bg = hexToRgba(hex, hlAlpha);
-        const border = hexToRgba(hex, darkMode ? 0.48 : 0.58);
+        const border = hexToRgba(hex, darkMode ? 0.52 : 0.62);
         return `${faintMarker(`{hl:${hex}}`)}<span style="background-color:${bg};border-radius:3px;border-bottom:1.5px solid ${border};box-decoration-break:clone;-webkit-box-decoration-break:clone">${inner}</span>${faintMarker('{/hl}')}`;
       }
     );
@@ -636,48 +751,49 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
   // 7. Markdown ==highlight==
   html = html.replace(/==([^\n=]+?)==/g, (_, inner: string) => {
     const bg = hexToRgba('#fde047', hlAlpha);
-    const border = hexToRgba('#fde047', darkMode ? 0.48 : 0.58);
+    const border = hexToRgba('#fde047', darkMode ? 0.52 : 0.62);
     return `${marker('==')}<span style="background-color:${bg};border-radius:3px;border-bottom:1.5px solid ${border};box-decoration-break:clone;-webkit-box-decoration-break:clone">${inner}</span>${marker('==')}`;
   });
 
-  // 8. Bold + Italic ***text***
+  // 8. Single-line Bold + Italic ***text*** (0.000px glyph advance drift via skewX + text-shadow)
   html = html.replace(
-    /\*\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*\*/g,
+    /\*\*\*((?!\s)(?:(?!\*\*\*)[^\n])+?(?<!\s))\*\*\*/g,
     (_, inner: string) =>
-      `${marker('***')}<span class="italic" style="${boldShadow}">${inner}</span>${marker('***')}`
+      `${marker('***')}${wrapZeroDriftItalic(inner, boldShadow)}${marker('***')}`
   );
 
-  // 9. Bold **text** (zero horizontal width drift via subpixel text-shadow)
+  // 9. Single-line Bold **text** (safely allows nested *italic* inside **bold**; 0.000px width drift)
   html = html.replace(
-    /\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*/g,
+    /\*\*((?!\s)(?:(?!\*\*)[^\n])*?(?:\*[^*\n]+\*|[^\s*]))\*\*/g,
     (_, inner: string) => `${marker('**')}<span style="${boldShadow}">${inner}</span>${marker('**')}`
   );
 
-  // 10. Discord-style Underline __text__
+  // 10. Single-line Discord-style Underline __text__
   html = html.replace(
-    /__([^\s_](?:[\s\S]*?[^\s_])?)__/g,
+    /__((?!\s)(?:(?!__)[^\n])+?(?<!\s))__/g,
     (_, inner: string) =>
-      `${marker('__')}<span class="underline underline-offset-2">${inner}</span>${marker('__')}`
+      `${marker('__')}<span style="text-decoration:underline;text-underline-offset:2px">${inner}</span>${marker('__')}`
   );
 
-  // 11. Italic *text* and _text_ (skip snake_case identifiers)
+  // 11. Single-line Italic *text* and _text_ (0.000px glyph advance drift via paint-only skewX)
   html = html.replace(
-    /(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)/g,
-    (_, inner: string) => `${marker('*')}<span class="italic">${inner}</span>${marker('*')}`
+    /(?<!\*)\*((?!\s)[^*\n]+?(?<!\s))\*(?!\*)/g,
+    (_, inner: string) => `${marker('*')}${wrapZeroDriftItalic(inner)}${marker('*')}`
   );
   html = html.replace(
-    /(?<![A-Za-z0-9_])_([^\s_](?:[^_\n]*?[^\s_])?)_(?![A-Za-z0-9_])/g,
-    (_, inner: string) => `${marker('_')}<span class="italic">${inner}</span>${marker('_')}`
+    /(?<![A-Za-z0-9_])_((?!\s)[^_\n]+?(?<!\s))_(?![A-Za-z0-9_])/g,
+    (_, inner: string) => `${marker('_')}${wrapZeroDriftItalic(inner)}${marker('_')}`
   );
 
-  // 12. Strikethrough ~~text~~
+  // 12. Single-line Strikethrough ~~text~~
   html = html.replace(
-    /~~([^\s~](?:[\s\S]*?[^\s~])?)~~/g,
+    /~~((?!\s)(?:(?!~~)[^\n])+?(?<!\s))~~/g,
     (_, inner: string) =>
-      `${marker('~~')}<span class="line-through opacity-75">${inner}</span>${marker('~~')}`
+      `${marker('~~')}<span style="text-decoration:line-through;opacity:0.75">${inner}</span>${marker('~~')}`
   );
 
-  // 13. Discord line-level live accents (on multi-line notes: # heading, -# subtext, > quote)
+  // 13. Discord line-level live accents (headings, subtext, quotes, inline bullets, inline numbered items)
+  const accentMarkerColor = darkMode ? '#fbbf24' : '#d97706';
   html = html.replace(
     /(^|\n)(#{1,3} )([^\n]*)/g,
     (_, br: string, hashes: string, rest: string) =>
@@ -686,12 +802,22 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
   html = html.replace(
     /(^|\n)(-# )([^\n]*)/g,
     (_, br: string, prefix: string, rest: string) =>
-      `${br}${marker(prefix)}<span class="opacity-60">${rest}</span>`
+      `${br}${marker(prefix)}<span style="opacity:0.65">${rest}</span>`
   );
   html = html.replace(
     /(^|\n)(&gt; )([^\n]*)/g,
     (_, br: string, prefix: string, rest: string) =>
-      `${br}${marker(prefix)}<span class="italic opacity-85">${rest}</span>`
+      `${br}${marker(prefix)}<span style="opacity:0.88">${wrapZeroDriftItalic(rest)}</span>`
+  );
+  html = html.replace(
+    /(^|\n)([ \t]*)([-*•] )([^\n]*)/g,
+    (_, br: string, indent: string, bulletSym: string, rest: string) =>
+      `${br}${indent}<span style="color:${accentMarkerColor};-webkit-text-fill-color:${accentMarkerColor};${boldShadow}">${bulletSym}</span>${rest}`
+  );
+  html = html.replace(
+    /(^|\n)([ \t]*)(\d+[\.\)] )([^\n]*)/g,
+    (_, br: string, indent: string, numSym: string, rest: string) =>
+      `${br}${indent}<span style="color:${accentMarkerColor};-webkit-text-fill-color:${accentMarkerColor};${boldShadow}">${numSym}</span>${rest}`
   );
 
   // 14. Preserve trailing newline height to match <textarea>

@@ -49,6 +49,16 @@ import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import { formatSourceExpiryBadge, RemovedExpiredSourceInfo } from '../utils/sourceRetention';
 import { extractOneNoteGroundingSources } from '../utils/onenoteContext';
+import {
+  ONENOTE_AUTO_GENERATION_PROTOCOL,
+  SavedOneNotePageRef,
+  ParsedOneNoteSpec,
+  extractOneNoteDirectives,
+  detectExplicitMakeNotesIntent,
+  inferNoteTitleFromMarkdownOrPrompt,
+  createOneNotePagesFromSpecs,
+  focusOneNotePage,
+} from '../utils/onenoteNoteWriter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 import {
   dataUrlToBlobUrl,
@@ -64,6 +74,7 @@ import {
 interface NotebookLMViewProps {
   sources: NotebookSource[];
   oneNoteNotebooks?: OneNoteNotebook[];
+  onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
   workspaceId?: string;
   chatMessages?: ChatMessage[];
   onUpdateChatMessages?: (msgs: ChatMessage[]) => void;
@@ -93,6 +104,7 @@ export interface ChatMessage {
   timestamp: string;
   model?: string;
   attachments?: ChatAttachment[];
+  savedOneNotePages?: SavedOneNotePageRef[];
 }
 
 const NOTEBOOK_INCLUDE_ONENOTE_KEY = 'aether_notebooklm_include_onenote_v1';
@@ -104,10 +116,20 @@ interface NotebookChatMessageRowProps {
   activePalette: ColorPalette;
   onViewAttachment: (att: ChatAttachment) => void;
   onDeleteMessage: (msgId: string) => void;
+  onOpenSavedNote?: (ref: SavedOneNotePageRef) => void;
+  onSaveMessageToOneNote?: (msg: ChatMessage) => void;
 }
 
 const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo(
-  ({ message: m, darkMode, activePalette, onViewAttachment, onDeleteMessage }) => (
+  ({
+    message: m,
+    darkMode,
+    activePalette,
+    onViewAttachment,
+    onDeleteMessage,
+    onOpenSavedNote,
+    onSaveMessageToOneNote,
+  }) => (
     <motion.div
       data-msg-id={m.id}
       data-msg-role={m.role}
@@ -276,6 +298,49 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
           isUser={m.role === 'user'}
         />
 
+        {/* Synced-to-OneNote interactive banner cards */}
+        {m.role === 'assistant' && m.savedOneNotePages && m.savedOneNotePages.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {m.savedOneNotePages.map((pageRef) => (
+              <div
+                key={pageRef.pageId}
+                className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border ${
+                  darkMode
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                    <NotebookPen className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold truncate leading-tight">
+                      Saved to OneNote: {pageRef.pageTitle}
+                    </p>
+                    <p className="text-[10px] opacity-75 font-mono truncate">
+                      {pageRef.notebookName} / {pageRef.sectionName} · {pageRef.blockCount} blocks
+                    </p>
+                  </div>
+                </div>
+                {onOpenSavedNote && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSavedNote(pageRef)}
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-950 shrink-0 hover:opacity-90 transition cursor-pointer flex items-center gap-1"
+                  >
+                    <span>Open Note</span>
+                    <ChevronRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
         <div
           className={`flex items-center justify-between text-[10px] mt-2 pt-1.5 border-t font-mono ${
             m.role === 'user'
@@ -298,6 +363,20 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
           </div>
 
           <div className="flex items-center gap-1.5">
+            {m.role === 'assistant' &&
+              onSaveMessageToOneNote &&
+              (!m.savedOneNotePages || m.savedOneNotePages.length === 0) &&
+              !m.content.trim().startsWith('⚠️') && (
+                <button
+                  type="button"
+                  onClick={() => onSaveMessageToOneNote(m)}
+                  className="opacity-75 hover:opacity-100 transition px-1.5 py-0.5 rounded hover:bg-white/10 flex items-center gap-1 text-[10px] cursor-pointer"
+                  title="Convert and save this reply as a OneNote page"
+                >
+                  <NotebookPen className="w-3 h-3 text-amber-400" />
+                  <span className="hidden sm:inline">Save to OneNote</span>
+                </button>
+              )}
             <button
               type="button"
               onClick={() => {
@@ -326,6 +405,7 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
 export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   sources,
   oneNoteNotebooks,
+  onUpdateOneNoteNotebooks,
   workspaceId,
   chatMessages,
   onUpdateChatMessages,
@@ -494,6 +574,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   const [studioOutput, setStudioOutput] = useState<{ title: string; content: string } | null>(null);
   const [savedStudioToSources, setSavedStudioToSources] = useState(false);
+  const [savedStudioToOneNote, setSavedStudioToOneNote] = useState<SavedOneNotePageRef | null>(null);
 
   // Deck minimization states to prevent clipping and give full widescreen focus (remembered per workspace)
   const [isSourcesMinimized, setIsSourcesMinimized] = useState<boolean>(
@@ -919,6 +1000,52 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     [onUpdateChatMessages]
   );
 
+  const handleOpenSavedOneNotePage = useCallback(
+    (ref: SavedOneNotePageRef) => {
+      focusOneNotePage(workspaceId, ref);
+      onOpenOneNoteNotes();
+    },
+    [workspaceId, onOpenOneNoteNotes]
+  );
+
+  const handleSaveMessageToOneNote = useCallback(
+    (msg: ChatMessage) => {
+      if (!onUpdateOneNoteNotebooks || !msg.content.trim()) return;
+      const sourceNames = selectedSources.map((s) => s.title);
+      const title = inferNoteTitleFromMarkdownOrPrompt(msg.content, '', sourceNames);
+      const sourceHint = [
+        ...selectedSources.map((s) => s.title),
+        ...(activeOneNoteSources.length > 0 ? ['OneNote Notes'] : []),
+      ]
+        .slice(0, 6)
+        .join(', ');
+
+      const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+        oneNoteNotebooks || [],
+        [{ title, markdown: msg.content, sourceHint: sourceHint || 'NotebookLM Chat' }]
+      );
+      if (savedPages.length === 0) return;
+
+      onUpdateOneNoteNotebooks(updatedNotebooks);
+      focusOneNotePage(workspaceId, savedPages[0]);
+      setMessages((prev) => {
+        const updated = prev.map((item) =>
+          item.id === msg.id ? { ...item, savedOneNotePages: savedPages } : item
+        );
+        onUpdateChatMessages?.(updated);
+        return updated;
+      });
+    },
+    [
+      onUpdateOneNoteNotebooks,
+      oneNoteNotebooks,
+      selectedSources,
+      activeOneNoteSources.length,
+      workspaceId,
+      onUpdateChatMessages,
+    ]
+  );
+
   const handleSendMessage = async (customPrompt?: string) => {
     const textToSend = (customPrompt || inputQuery).trim();
     if ((!textToSend && attachments.length === 0) || isLoading) return;
@@ -927,9 +1054,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     setAttachments([]);
     if (!customPrompt) setInputQuery('');
 
-    // In standard Grounded mode, require at least one checked source, OneNote page, or attached file.
-    // In Unhinged mode, source restrictions are completely lifted so you can chat freely about anything.
-    if (!unhingedMode && effectiveGroundingSources.length === 0 && currentAttachments.length === 0) {
+    const isMakeNotesRequest = detectExplicitMakeNotesIntent(textToSend);
+
+    // In standard Grounded mode, require at least one checked source, OneNote page, attached file,
+    // OR an explicit "make notes" query (which can synthesize notes from queries too).
+    if (
+      !unhingedMode &&
+      !isMakeNotesRequest &&
+      effectiveGroundingSources.length === 0 &&
+      currentAttachments.length === 0
+    ) {
       const userMessage: ChatMessage = {
         id: `u-${Date.now()}`,
         role: 'user',
@@ -939,7 +1073,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const guidanceNotice: ChatMessage = {
         id: `notice-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ **No Sources Grounded in NotebookLM**\n\nNotebookLM synthesizes answers directly from your active grounded documents and OneNote Canvas notes.\n\nCurrently, you have 0 active sources or OneNote pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **OneNote Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Or toggle **Unhinged Mode** in the header above to remove source restrictions and chat freely about any topic.`,
+        content: `⚠️ **No Sources Grounded in NotebookLM**\n\nNotebookLM synthesizes answers directly from your active grounded documents and OneNote Canvas notes.\n\nCurrently, you have 0 active sources or OneNote pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **OneNote Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Ask me to **"Make notes on <any topic>"** to generate structured notes directly into OneNote, or toggle **Unhinged Mode** above.`,
         model: selectedModel,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -994,43 +1128,165 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         onTouchSources?.(selectedSources.map((s) => s.id));
       }
 
+      // Forward binary PDF & Image files checked in the Sources Deck as multimodal attachments
+      // so Gemini can visually read PDFs and images when generating notes or answering questions!
+      const attachedNames = new Set(currentAttachments.map((a) => a.name.toLowerCase()));
+      const sourceMultimodalAttachments: ChatAttachment[] = selectedSources
+        .filter(
+          (s) =>
+            Boolean(s.dataUrl) &&
+            (s.isImage ||
+              s.type === 'pdf' ||
+              (s.mimeType && (s.mimeType.startsWith('image/') || s.mimeType === 'application/pdf'))) &&
+            !attachedNames.has(s.title.toLowerCase())
+        )
+        .slice(0, 4)
+        .map((s) => ({
+          id: `src-mm-${s.id}`,
+          name: s.title,
+          type: s.mimeType || (s.isImage ? 'image/png' : 'application/pdf'),
+          size: s.dataUrl ? Math.round((s.dataUrl.length * 3) / 4) : 0,
+          sizeFormatted: 'Source',
+          isImage: Boolean(s.isImage || s.mimeType?.startsWith('image/')),
+          dataUrl: s.dataUrl,
+        }));
+
+      const combinedAttachments = [...currentAttachments, ...sourceMultimodalAttachments];
+
       const hasOneNoteContext = activeOneNoteSources.length > 0;
       const sourceKindLabel = hasOneNoteContext
         ? 'uploaded knowledge sources and OneNote Canvas notes (cite specific OneNote Notebook / Section / Page titles when referencing notes)'
         : 'provided knowledge sources';
 
-      const finalPrompt = unhingedMode
+      const existingSectionsList = (oneNoteNotebooks || [])
+        .flatMap((nb) => nb.sections.map((s) => s.title))
+        .filter(Boolean)
+        .slice(0, 12);
+
+      const existingPagesList = (oneNoteNotebooks || [])
+        .flatMap((nb) =>
+          nb.sections.flatMap((s) => s.pages.map((p) => `"${p.title}" (in ${s.title})`))
+        )
+        .filter(Boolean)
+        .slice(0, 16);
+
+      const oneNoteGuidance = onUpdateOneNoteNotebooks
+        ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${
+            existingSectionsList.length > 0
+              ? `\nExisting OneNote sections: ${existingSectionsList.join(', ')}.`
+              : ''
+          }${
+            existingPagesList.length > 0
+              ? `\nExisting OneNote pages (you can append to one using [[APPEND_ONENOTE: Page Title]] if the user asks to add to it): ${existingPagesList.join(', ')}.`
+              : ''
+          }\n\n`
+        : '';
+
+      const groundingPrefix = unhingedMode
         ? `[NotebookLM Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
             effectiveGroundingSources.length > 0
               ? ` If any of the active ${sourceKindLabel} are relevant to the prompt, feel free to weave them in and cite them.`
               : ''
-          }]\n\n${queryWithContext}`
+          }]`
         : effectiveGroundingSources.length > 0
-        ? `[NotebookLM Grounding Protocol: Prioritize and ground your answer in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or OneNote notes, provide a thorough, helpful answer connecting the material to their question and synthesizing relevant insights. ONLY if the question is completely unrelated with zero connection to any source or OneNote note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and OneNote notes in your notebook." and summarize what topics are covered.]\n\n${queryWithContext}`
-        : queryWithContext;
+        ? `[NotebookLM Grounding Protocol: Prioritize and ground your answer in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or OneNote notes, provide a thorough, helpful answer connecting the material to their question and synthesizing relevant insights.${
+            isMakeNotesRequest
+              ? ' The user is asking you to create structured study notes — synthesize all relevant PDFs, images, sources, and OneNote notes, and supplement with clear explanations if needed.'
+              : ' ONLY if the question is completely unrelated with zero connection to any source or OneNote note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and OneNote notes in your notebook." and summarize what topics are covered.'
+          }]`
+        : isMakeNotesRequest
+        ? `[NotebookLM Note Generation Mode: Create comprehensive, crystal-clear, well-structured study notes directly for the user's OneNote Canvas based on their query and any attached files/images.]`
+        : '';
+
+      const finalPrompt = `${oneNoteGuidance}${groundingPrefix ? `${groundingPrefix}\n\n` : ''}${queryWithContext}`;
 
       const result = await callGeminiChat({
         message: finalPrompt,
         rawUserMessage: textToSend || queryWithContext,
         model: selectedModel,
         enableThinking,
-        unhingedMode,
+        unhingedMode: unhingedMode || isMakeNotesRequest,
         sources: effectiveGroundingSources,
-        attachments: currentAttachments,
+        attachments: combinedAttachments,
       });
 
       if (ac.signal.aborted) return;
 
-      const mediaResult = await processAiMediaDirectives(result.reply, currentAttachments);
+      const mediaResult = await processAiMediaDirectives(result.reply, combinedAttachments);
       if (ac.signal.aborted) return;
+
+      // Extract [[SAVE_ONENOTE: Title | Section]]...[[/SAVE_ONENOTE]] directives and persist to OneNote
+      let displayReply = mediaResult.cleanedText;
+      let savedOneNotePages: SavedOneNotePageRef[] = [];
+
+      if (onUpdateOneNoteNotebooks) {
+        const parsedNotes = extractOneNoteDirectives(displayReply);
+        displayReply = parsedNotes.cleanedText;
+        let specsToCreate: ParsedOneNoteSpec[] = parsedNotes.notes;
+
+        const sourceLabels = [
+          ...currentAttachments.map((a) => a.name),
+          ...selectedSources.map((s) => s.title),
+          ...(activeOneNoteSources.length > 0 ? ['OneNote Canvas Notes'] : []),
+        ].filter((v, i, arr) => arr.indexOf(v) === i);
+        const sourceHint =
+          sourceLabels.length > 0
+            ? sourceLabels.slice(0, 6).join(', ')
+            : 'AI Query Synthesis';
+
+        // Safety-net fallback: if user explicitly prompted to make notes and AI returned rich Markdown without the tag
+        if (
+          specsToCreate.length === 0 &&
+          isMakeNotesRequest &&
+          displayReply.trim().length > 80 &&
+          !displayReply.trim().startsWith('⚠️')
+        ) {
+          const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(
+            displayReply,
+            textToSend || queryWithContext,
+            sourceLabels
+          );
+          specsToCreate = [
+            {
+              title: inferredTitle,
+              markdown: displayReply,
+              sourceHint,
+            },
+          ];
+        } else {
+          specsToCreate = specsToCreate.map((spec) => ({
+            ...spec,
+            sourceHint: spec.sourceHint || sourceHint,
+          }));
+        }
+
+        if (specsToCreate.length > 0) {
+          const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+            oneNoteNotebooks || [],
+            specsToCreate
+          );
+          if (savedPages.length > 0) {
+            onUpdateOneNoteNotebooks(updatedNotebooks);
+            focusOneNotePage(workspaceId, savedPages[0]);
+            savedOneNotePages = savedPages;
+            if (!displayReply.trim()) {
+              displayReply =
+                savedPages.length === 1
+                  ? `I've generated and saved **${savedPages[0].pageTitle}** (${savedPages[0].blockCount} structured blocks) directly into your OneNote window under **${savedPages[0].sectionName}**.`
+                  : `I've generated and saved **${savedPages.length} note pages** directly into your OneNote window.`;
+            }
+          }
+        }
+      }
 
       const assistantMessage: ChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: mediaResult.cleanedText,
+        content: displayReply,
         model: result.modelUsed || selectedModel,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
+        savedOneNotePages: savedOneNotePages.length > 0 ? savedOneNotePages : undefined,
       };
 
       setMessages((prev) => {
@@ -1061,6 +1317,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   const handleStudioAction = async (type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered') => {
     setSavedStudioToSources(false);
+    setSavedStudioToOneNote(null);
     if (effectiveGroundingSources.length === 0) {
       setStudioOutput({
         title: '⚠️ Grounding Source Required',
@@ -1913,6 +2170,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     activePalette={activePalette}
                     onViewAttachment={setViewingAttachment}
                     onDeleteMessage={handleDeleteChatMessage}
+                    onOpenSavedNote={handleOpenSavedOneNotePage}
+                    onSaveMessageToOneNote={onUpdateOneNoteNotebooks ? handleSaveMessageToOneNote : undefined}
                   />
                 ))}
               </AnimatePresence>
@@ -1940,6 +2199,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
           {/* Quick Prompt Starters */}
           <div className="flex items-center gap-1.5 md:gap-2 py-1.5 md:py-2 overflow-x-auto no-scrollbar shrink-0 text-[11px] md:text-xs">
+            {onUpdateOneNoteNotebooks && (
+              <button
+                onClick={() =>
+                  handleSendMessage(
+                    'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to OneNote.'
+                  )
+                }
+                className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-semibold flex items-center gap-1.5 cursor-pointer ${
+                  darkMode
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-sm'
+                }`}
+              >
+                <NotebookPen className="w-3 h-3" />
+                <span>Make OneNote notes</span>
+              </button>
+            )}
             <button
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
               className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
@@ -2641,6 +2917,51 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   darkMode ? 'border-white/10' : 'border-slate-200'
                 }`}
               >
+                {!studioOutput.title.startsWith('⚠️') && onUpdateOneNoteNotebooks && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (savedStudioToOneNote) {
+                        setStudioOutput(null);
+                        handleOpenSavedOneNotePage(savedStudioToOneNote);
+                        return;
+                      }
+                      const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+                        oneNoteNotebooks || [],
+                        [
+                          {
+                            title: studioOutput.title,
+                            markdown: studioOutput.content,
+                            sourceHint:
+                              selectedSources.map((s) => s.title).slice(0, 6).join(', ') ||
+                              'NotebookLM Studio',
+                          },
+                        ]
+                      );
+                      if (savedPages.length > 0) {
+                        onUpdateOneNoteNotebooks(updatedNotebooks);
+                        focusOneNotePage(workspaceId, savedPages[0]);
+                        setSavedStudioToOneNote(savedPages[0]);
+                      }
+                    }}
+                    className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                      savedStudioToOneNote
+                        ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/30'
+                        : darkMode
+                        ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
+                        : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                    }`}
+                    title={
+                      savedStudioToOneNote
+                        ? 'Open this note page in OneNote'
+                        : 'Convert and send this Studio document directly into OneNote'
+                    }
+                  >
+                    <NotebookPen className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{savedStudioToOneNote ? 'Open in OneNote →' : 'Send to OneNote'}</span>
+                  </button>
+                )}
+
                 {!studioOutput.title.startsWith('⚠️') && (
                   <button
                     type="button"

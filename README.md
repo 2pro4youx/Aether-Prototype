@@ -18,7 +18,21 @@
 
 ## 🚀 What's New & Update Notes
 
-> **Latest Update — Interactive OneNote Diagram Block, Auto-Detect & Runnable Code Blocks, Hover-Reactive `+` Block Inserter, Per-Workspace Interaction Memory, Multi-Session Sync & Compact Mobile Workspaces**
+> **Latest Update — NotebookLM AI-to-OneNote Live Note Generation, Real-Time Discord Markdown & Inline Bullets, Adaptive Auto-Hide Header & Gemini 4 Multimodal Upgrades**
+
+### ✨ New Features
+* **NotebookLM AI-to-OneNote Live Note Generation:** Prompting NotebookLM to make, write, or save notes from checked PDFs, images, active sources, existing OneNote notes, or open queries now generates richly structured OneNote pages directly inside your **OneNote Canvas** window. Includes interactive **"Saved to OneNote"** cards with an **Open Note** jump button, 1-click **"Save to OneNote"** on assistant replies, **"Send to OneNote"** inside Studio Outputs, and a **"Make OneNote notes"** quick starter.
+* **Real-Time Discord-Style OneNote Markdown & Inline Bullets:** Restored instant live Markdown formatting (`**bold**`, `*italic*`, `` `code` ``, `***bold italic***`, `__underline__`, `~~strike~~`, `==highlight==`, `{color:#hex}`, `{hl:#hex}`, `$math$`) as you type across text blocks, headings, lists, callouts, quotes, and table headers/cells—using paint-only skew/shadow rendering for **0px caret drift**. You can now also enter and nest inline bullet points (`- `, `* `, `• `) and numbered lists directly inside text blocks that already have content, with automatic `Enter` continuation and `Tab` / `Shift+Tab` nesting.
+* **`Shift+Enter` Instant Block Creation:** Pressing `Shift+Enter` inside any OneNote block now immediately creates a new text block directly beneath it and shifts focus onto it.
+* **Adaptive Auto-Hide Workspace Header:** The floating top navigation header now stays visible by default on home pages (**Landing**, **Dashboard**, **Library**, **Analytics**, **Settings**) and smoothly auto-hides inside workspaces until your cursor approaches the top edge.
+* **Gemini 4 Model Lineup & Two-Way PDF/Image Chat:** Added **Gemini 4 Hydrogen**, **Carbon**, **Neon**, and **Argon** models with a portal-backed model selector dropdown and bidirectional PDF & image sending for both user uploads and AI-generated outputs.
+
+### 🛠️ Bug Fixes & Refinements
+* **Dark-Theme Inline Color & Markdown Stability Fixes:** Fixed dark-theme text color invisibility (`-webkit-text-fill-color` & automatic contrast protection), eliminated empty cursor-drift gaps during heavy bold/italic usage, fixed unclosed/stacked Markdown formatting bugs and vertical spacing gaps, and enabled full Markdown formatting inside OneNote tables.
+
+---
+
+> **Previous Release — Interactive OneNote Diagram Block, Auto-Detect & Runnable Code Blocks, Hover-Reactive `+` Block Inserter, Per-Workspace Interaction Memory, Multi-Session Sync & Compact Mobile Workspaces**
 
 ### ✨ New Features
 * **Interactive OneNote Diagram Block:** Added a native diagrams.net-inspired **Diagram** block right inside the OneNote canvas (accessible from both the top **Insert Block** bar and the in-between `+` bar). Includes 5 core shapes (**Box**, **Card**, **Decision Diamond**, **Circle**, **Pill**), magnetic drag-from-port and click-to-connect curved arrows with inline labels, solid/dashed and single/bidirectional/plain arrow styles, double-click inline text editing, shape & canvas resizing, 7 theme-matched color accents, grid snapping, Undo/Redo, standalone `.svg` export, and automatic text serialization for NotebookLM context.

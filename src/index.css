@@ -2190,7 +2190,10 @@ html:not(.lenis) {
   transition: none !important;
 }
 
-/* OneNote Discord-style live Markdown editor: backdrop sits at z-20 above input so text stays 100% visible during selection */
+/* OneNote Discord-style live Markdown editor: transparent-text input sits above crisp backdrop at z-10 so semi-transparent selection highlights never obscure colored/formatted text */
+.onenote-live-md-backdrop {
+  -webkit-text-fill-color: currentColor;
+}
 .onenote-live-md-input::selection {
   background-color: rgba(251, 191, 36, 0.32);
   color: transparent;

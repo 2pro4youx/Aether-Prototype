@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import Lenis from 'lenis';
 import { Reorder, useDragControls, motion, AnimatePresence } from 'motion/react';
@@ -66,6 +66,7 @@ import {
   ONENOTE_HIGHLIGHT_COLORS,
   InlineFormatAction,
   hexToRgba,
+  ensureReadableTextColor,
   hasRichFormatting,
   hasLiveMarkdownSyntax,
   renderOneNoteRichText,
@@ -86,6 +87,7 @@ import {
   patchOneNoteViewMemory,
   setOneNotePageScroll,
 } from '../utils/workspaceViewMemory';
+import { ONENOTE_FOCUS_PAGE_EVENT } from '../utils/onenoteNoteWriter';
 
 interface ActiveTextSelection {
   blockId: string;
@@ -133,6 +135,8 @@ const AutoExpandingTextarea: React.FC<{
   autoFocus,
   onFocus,
   onBlur,
+  darkMode = true,
+  liveMarkdown = true,
 }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -157,35 +161,97 @@ const AutoExpandingTextarea: React.FC<{
 
   const isFlex = /\bflex-1\b/.test(className || '');
   const cleanClass = (className || '').replace(/\bflex-1\b/g, '').trim();
+  const showLiveOverlay = liveMarkdown && Boolean(value) && hasLiveMarkdownSyntax(value);
+  const liveHtml = useMemo(
+    () => (showLiveOverlay ? renderLiveDiscordMarkdown(value, darkMode) : ''),
+    [showLiveOverlay, value, darkMode]
+  );
+
+  const safeStyleColor =
+    typeof style?.color === 'string' && style.color.startsWith('#')
+      ? ensureReadableTextColor(style.color, darkMode)
+      : style?.color;
+  const resolvedStyle: React.CSSProperties | undefined = style
+    ? { ...style, ...(safeStyleColor ? { color: safeStyleColor } : {}) }
+    : undefined;
+  const caretColor = safeStyleColor || (darkMode ? '#f8fafc' : '#0f172a');
+
+  if (!showLiveOverlay) {
+    return (
+      <textarea
+        id={id}
+        ref={ref}
+        autoFocus={autoFocus}
+        value={value}
+        placeholder={placeholder}
+        className={`block ${isFlex ? 'flex-1 min-w-0' : 'w-full'} bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
+        style={{ ...resolvedStyle, caretColor }}
+        rows={1}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onSelect={onSelect}
+        onMouseUp={onMouseUp}
+        onKeyUp={onKeyUp}
+        onPaste={onPaste}
+        onContextMenu={onContextMenu}
+        onChange={(e) => {
+          onChange(e.target.value);
+          e.target.style.height = '0px';
+          e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
+        }}
+        onKeyDown={onKeyDown}
+      />
+    );
+  }
+
+  const backdropClass = cleanClass
+    .replace(/\b(?:focus:[^\s]+|placeholder:[^\s]+|bg-transparent|w-full)\b/g, '')
+    .trim();
 
   return (
-    <textarea
-      id={id}
-      ref={ref}
-      autoFocus={autoFocus}
-      value={value}
-      placeholder={placeholder}
-      className={`block ${isFlex ? 'flex-1 min-w-0' : 'w-full'} bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
-      style={style}
-      rows={1}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onSelect={onSelect}
-      onMouseUp={onMouseUp}
-      onKeyUp={onKeyUp}
-      onPaste={onPaste}
-      onContextMenu={onContextMenu}
-      onChange={(e) => {
-        onChange(e.target.value);
-        e.target.style.height = '0px';
-        e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
-      }}
-      onKeyDown={onKeyDown}
-    />
+    <div className={`relative ${isFlex ? 'flex-1 min-w-0' : 'w-full'}`}>
+      <div
+        aria-hidden="true"
+        className={`onenote-live-md-backdrop absolute inset-0 z-0 pointer-events-none select-none overflow-hidden whitespace-pre-wrap break-words ${backdropClass}`}
+        style={{
+          ...resolvedStyle,
+          WebkitTextFillColor: safeStyleColor || 'currentColor',
+        }}
+        dangerouslySetInnerHTML={{ __html: liveHtml }}
+      />
+      <textarea
+        id={id}
+        ref={ref}
+        autoFocus={autoFocus}
+        value={value}
+        placeholder={placeholder}
+        className={`onenote-live-md-input relative z-10 block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
+        style={{
+          ...resolvedStyle,
+          color: 'transparent',
+          WebkitTextFillColor: 'transparent',
+          caretColor,
+        }}
+        rows={1}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onSelect={onSelect}
+        onMouseUp={onMouseUp}
+        onKeyUp={onKeyUp}
+        onPaste={onPaste}
+        onContextMenu={onContextMenu}
+        onChange={(e) => {
+          onChange(e.target.value);
+          e.target.style.height = '0px';
+          e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
+        }}
+        onKeyDown={onKeyDown}
+      />
+    </div>
   );
 };
 
-// Single-line heading input with native crisp editing (zero cursor drift or phantom spacing)
+// Single-line heading & table-header input with real-time Discord-style Markdown (0px caret drift)
 const LiveMarkdownInput: React.FC<{
   id?: string;
   value: string;
@@ -194,6 +260,7 @@ const LiveMarkdownInput: React.FC<{
   onKeyUp?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   onMouseUp?: (e: React.MouseEvent<HTMLInputElement>) => void;
   onSelect?: (e: React.SyntheticEvent<HTMLInputElement>) => void;
+  onContextMenu?: (e: React.MouseEvent<HTMLInputElement>) => void;
   placeholder?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -209,30 +276,114 @@ const LiveMarkdownInput: React.FC<{
   onKeyUp,
   onMouseUp,
   onSelect,
+  onContextMenu,
   placeholder,
   className,
   style,
   autoFocus,
   onFocus,
   onBlur,
+  darkMode = true,
 }) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const showLiveOverlay = Boolean(value) && hasLiveMarkdownSyntax(value);
+  const liveHtml = useMemo(
+    () => (showLiveOverlay ? renderLiveDiscordMarkdown(value, darkMode) : ''),
+    [showLiveOverlay, value, darkMode]
+  );
+
+  const syncScroll = () => {
+    if (inputRef.current && backdropRef.current) {
+      backdropRef.current.scrollLeft = inputRef.current.scrollLeft;
+    }
+  };
+
+  const safeStyleColor =
+    typeof style?.color === 'string' && style.color.startsWith('#')
+      ? ensureReadableTextColor(style.color, darkMode)
+      : style?.color;
+  const resolvedStyle: React.CSSProperties | undefined = style
+    ? { ...style, ...(safeStyleColor ? { color: safeStyleColor } : {}) }
+    : undefined;
+  const caretColor = safeStyleColor || (darkMode ? '#f8fafc' : '#0f172a');
+
+  if (!showLiveOverlay) {
+    return (
+      <input
+        id={id}
+        ref={inputRef}
+        type="text"
+        autoFocus={autoFocus}
+        value={value}
+        placeholder={placeholder}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onChange={(e) => onChange(e.target.value)}
+        onSelect={onSelect}
+        onMouseUp={onMouseUp}
+        onKeyUp={onKeyUp}
+        onKeyDown={onKeyDown}
+        onContextMenu={onContextMenu}
+        style={{ ...resolvedStyle, caretColor }}
+        className={className || ''}
+      />
+    );
+  }
+
+  const backdropClass = (className || '')
+    .replace(/\b(?:focus:[^\s]+|placeholder:[^\s]+|bg-transparent|w-full)\b/g, '')
+    .trim();
+
   return (
-    <input
-      id={id}
-      type="text"
-      autoFocus={autoFocus}
-      value={value}
-      placeholder={placeholder}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      onChange={(e) => onChange(e.target.value)}
-      onSelect={onSelect}
-      onMouseUp={onMouseUp}
-      onKeyUp={onKeyUp}
-      onKeyDown={onKeyDown}
-      style={style}
-      className={className || ''}
-    />
+    <div className="relative w-full min-w-0">
+      <div
+        ref={backdropRef}
+        aria-hidden="true"
+        className={`onenote-live-md-backdrop absolute inset-0 z-0 pointer-events-none select-none overflow-hidden whitespace-pre border-b border-transparent ${backdropClass}`}
+        style={{
+          ...resolvedStyle,
+          WebkitTextFillColor: safeStyleColor || 'currentColor',
+        }}
+        dangerouslySetInnerHTML={{ __html: liveHtml }}
+      />
+      <input
+        id={id}
+        ref={inputRef}
+        type="text"
+        autoFocus={autoFocus}
+        value={value}
+        placeholder={placeholder}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onScroll={syncScroll}
+        onChange={(e) => {
+          onChange(e.target.value);
+          requestAnimationFrame(syncScroll);
+        }}
+        onSelect={(e) => {
+          syncScroll();
+          onSelect?.(e);
+        }}
+        onMouseUp={(e) => {
+          syncScroll();
+          onMouseUp?.(e);
+        }}
+        onKeyUp={(e) => {
+          syncScroll();
+          onKeyUp?.(e);
+        }}
+        onKeyDown={onKeyDown}
+        onContextMenu={onContextMenu}
+        style={{
+          ...resolvedStyle,
+          color: 'transparent',
+          WebkitTextFillColor: 'transparent',
+          caretColor,
+        }}
+        className={`onenote-live-md-input relative z-10 ${className || ''}`}
+      />
+    </div>
   );
 };
 
@@ -2842,7 +2993,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       return;
     }
 
-    // 1. Enter key: for todo or bullet list, inserts a new todo or bullet block immediately after
+    // 1. Enter key: list blocks add next item; populated paragraph blocks continue inline bullets (- / * / •) & numbered lists!
     if (e.key === 'Enter' && !e.shiftKey) {
       if (block.type === 'todo') {
         e.preventDefault();
@@ -2859,9 +3010,83 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         onInsertBlockAfter?.(block.id, 'numbered');
         return;
       }
+      if (block.type === 'paragraph' && e.currentTarget instanceof HTMLTextAreaElement) {
+        const target = e.currentTarget;
+        const start = target.selectionStart ?? 0;
+        const end = target.selectionEnd ?? 0;
+        if (start === end) {
+          const val = target.value;
+          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+          const nextNl = val.indexOf('\n', start);
+          const lineEnd = nextNl === -1 ? val.length : nextNl;
+          const currentLine = val.slice(lineStart, lineEnd);
+          const beforeCaret = val.slice(lineStart, start);
+
+          const bulletLineMatch = beforeCaret.match(/^([ \t]*)([-*•]) ([\s\S]*)$/);
+          if (bulletLineMatch) {
+            e.preventDefault();
+            const indent = bulletLineMatch[1];
+            const sym = bulletLineMatch[2];
+            const fullAfterPrefix = currentLine.slice(indent.length + 2);
+            if (fullAfterPrefix.trim() === '') {
+              // Empty bullet line: outdent if nested, else clear the bullet prefix to return to plain text
+              if (indent.length > 0) {
+                const trimLen = indent.endsWith('\t') ? 1 : Math.min(2, indent.length);
+                const nextVal = val.slice(0, lineStart) + val.slice(lineStart + trimLen);
+                onUpdateContent(block.id, nextVal);
+                const nextPos = Math.max(lineStart, start - trimLen);
+                requestAnimationFrame(() => target.setSelectionRange(nextPos, nextPos));
+              } else {
+                const nextVal = val.slice(0, lineStart) + val.slice(lineEnd);
+                onUpdateContent(block.id, nextVal);
+                requestAnimationFrame(() => target.setSelectionRange(lineStart, lineStart));
+              }
+            } else {
+              const insertion = `\n${indent}${sym} `;
+              const ok =
+                typeof document.execCommand === 'function' &&
+                document.execCommand('insertText', false, insertion);
+              if (!ok) {
+                const nextVal = val.slice(0, start) + insertion + val.slice(end);
+                onUpdateContent(block.id, nextVal);
+                const nextPos = start + insertion.length;
+                requestAnimationFrame(() => target.setSelectionRange(nextPos, nextPos));
+              }
+            }
+            return;
+          }
+
+          const numLineMatch = beforeCaret.match(/^([ \t]*)(\d+)([\.\)]) ([\s\S]*)$/);
+          if (numLineMatch) {
+            e.preventDefault();
+            const indent = numLineMatch[1];
+            const num = parseInt(numLineMatch[2], 10);
+            const punct = numLineMatch[3];
+            const prefixLen = indent.length + numLineMatch[2].length + 2;
+            const fullAfterPrefix = currentLine.slice(prefixLen);
+            if (fullAfterPrefix.trim() === '') {
+              const nextVal = val.slice(0, lineStart) + val.slice(lineEnd);
+              onUpdateContent(block.id, nextVal);
+              requestAnimationFrame(() => target.setSelectionRange(lineStart, lineStart));
+            } else {
+              const insertion = `\n${indent}${num + 1}${punct} `;
+              const ok =
+                typeof document.execCommand === 'function' &&
+                document.execCommand('insertText', false, insertion);
+              if (!ok) {
+                const nextVal = val.slice(0, start) + insertion + val.slice(end);
+                onUpdateContent(block.id, nextVal);
+                const nextPos = start + insertion.length;
+                requestAnimationFrame(() => target.setSelectionRange(nextPos, nextPos));
+              }
+            }
+            return;
+          }
+        }
+      }
     }
 
-    // 2. Tab key: List blocks use hierarchy indent; text blocks insert/remove a real inline tab (fully undoable via Ctrl+Z & Backspace)
+    // 2. Tab key: List blocks use hierarchy indent; inline bullets inside text blocks nest cleanly; plain text inserts an undoable inline tab
     if (e.key === 'Tab') {
       e.preventDefault();
       if (block.type === 'bullet' || block.type === 'numbered' || block.type === 'todo') {
@@ -2880,11 +3105,36 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         const start = target.selectionStart;
         const end = target.selectionEnd;
         const val = target.value;
+        const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+        const lineRest = val.slice(lineStart);
+        const isInlineListLine = /^[ \t]*(?:[-*•]|\d+[\.\)]) /.test(lineRest);
+
+        if (isInlineListLine) {
+          if (e.shiftKey) {
+            const removeLen = lineRest.startsWith('\t')
+              ? 1
+              : (lineRest.match(/^ {1,2}/)?.[0].length ?? 0);
+            if (removeLen > 0) {
+              const nextVal = val.slice(0, lineStart) + val.slice(lineStart + removeLen);
+              onUpdateContent(block.id, nextVal);
+              const nextStart = Math.max(lineStart, start - removeLen);
+              const nextEnd = Math.max(lineStart, end - removeLen);
+              requestAnimationFrame(() => target.setSelectionRange(nextStart, nextEnd));
+            }
+          } else {
+            // Indent inline bullet/numbered line by 2 spaces (creates nested ◦ / ▪ sub-bullets)
+            const existingIndentSpaces = (lineRest.match(/^[ \t]*/)?.[0] || '').replace(/\t/g, '  ').length;
+            if (existingIndentSpaces < 6) {
+              const nextVal = val.slice(0, lineStart) + '  ' + val.slice(lineStart);
+              onUpdateContent(block.id, nextVal);
+              requestAnimationFrame(() => target.setSelectionRange(start + 2, end + 2));
+            }
+          }
+          return;
+        }
 
         if (e.shiftKey) {
           // Outdent current line (remove 1 leading tab or up to 4 spaces) — natively undoable
-          const lineStart = val.lastIndexOf('\n', start - 1) + 1;
-          const lineRest = val.slice(lineStart);
           const removeLen = lineRest.startsWith('\t')
             ? 1
             : (lineRest.match(/^ {1,4}/)?.[0].length ?? 0);
@@ -2939,7 +3189,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     ? 'font-sans tracking-tight'
     : '';
 
-  const blockTextStyle = block.textColor ? { color: block.textColor } : undefined;
+  const blockTextStyle = block.textColor
+    ? { color: ensureReadableTextColor(block.textColor, darkMode) }
+    : undefined;
 
   return (
     <Reorder.Item
@@ -4666,8 +4918,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                     }}
                                   />
                                 ) : (
-                                  <input
-                                    type="text"
+                                  <LiveMarkdownInput
+                                    darkMode={darkMode}
                                     value={header}
                                     autoFocus={editingField === `tbl-th-${colIdx}`}
                                     onFocus={() => setEditingField(`tbl-th-${colIdx}`)}
@@ -4675,9 +4927,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                       setEditingField((prev) => (prev === `tbl-th-${colIdx}` ? null : prev))
                                     }
                                     onContextMenu={handleRightClick}
-                                    onChange={(e) => {
+                                    onChange={(nextHeader) => {
                                       const newHeaders = [...headers];
-                                      newHeaders[colIdx] = e.target.value;
+                                      newHeaders[colIdx] = nextHeader;
                                       onUpdateBlock(block.id, { tableHeaders: newHeaders });
                                     }}
                                     onKeyDown={(e) => {
@@ -5792,6 +6044,25 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     }
   }, [notebooks, selectedNotebookId, workspaceId]);
+
+  // Jump immediately to an AI-generated note page created from NotebookLM
+  useEffect(() => {
+    const handleFocusPage = (evt: Event) => {
+      const detail = (evt as CustomEvent<{
+        workspaceId?: string;
+        notebookId?: string;
+        sectionId?: string;
+        pageId?: string;
+      }>).detail;
+      if (!detail) return;
+      if (detail.workspaceId && workspaceId && detail.workspaceId !== workspaceId) return;
+      if (detail.notebookId) setSelectedNotebookId(detail.notebookId);
+      if (detail.sectionId) setSelectedSectionId(detail.sectionId);
+      if (detail.pageId) setSelectedPageId(detail.pageId);
+    };
+    window.addEventListener(ONENOTE_FOCUS_PAGE_EVENT, handleFocusPage);
+    return () => window.removeEventListener(ONENOTE_FOCUS_PAGE_EVENT, handleFocusPage);
+  }, [workspaceId]);
 
   // High-performance structural sharing updater for the currently active page (avoids deep JSON cloning)
   const updateCurrentPage = React.useCallback(

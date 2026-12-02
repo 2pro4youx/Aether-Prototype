@@ -5713,7 +5713,7 @@ export default function App() {
           activePalette={activePalette}
           isWorkspaceSelectorOpen={isWorkspaceSelectorOpen}
           isStageHidden={isOneNoteOpen || isGeminiWorkspaceOpen || isMetaverseEdit || activeTab === 'notebooklm'}
-          autoHideOnTopEdge={true}
+          autoHideOnTopEdge={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
         />
 
         {/* Main Tab View Switcher — content fades in after frost peak for a seamless reveal */}
@@ -5792,6 +5792,7 @@ export default function App() {
                     onUpdateChatMessages={handleUpdateActiveChatMessages}
                     sources={sources}
                     oneNoteNotebooks={oneNoteNotebooks}
+                    onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
                     onToggleSource={handleToggleSource}
                     onAddSource={handleAddSource}
                     onDeleteSource={handleDeleteSource}
