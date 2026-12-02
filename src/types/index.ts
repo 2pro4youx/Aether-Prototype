@@ -151,7 +151,7 @@ export interface NotebookSource {
   isGenerated?: boolean;
 }
 
-export type BlockType = 'h1' | 'h2' | 'h3' | 'paragraph' | 'todo' | 'bullet' | 'numbered' | 'code' | 'callout' | 'quote' | 'image' | 'table' | 'math' | 'diagram';
+export type BlockType = 'h1' | 'h2' | 'h3' | 'paragraph' | 'todo' | 'bullet' | 'numbered' | 'code' | 'callout' | 'quote' | 'image' | 'table' | 'math' | 'diagram' | 'drawing';
 
 export type DiagramShapeType = 'rect' | 'rounded' | 'diamond' | 'ellipse' | 'pill';
 export type DiagramPortSide = 'top' | 'right' | 'bottom' | 'left';
@@ -186,6 +186,58 @@ export interface DiagramData {
   height?: number;
 }
 
+export type DrawingPenType = 'fountain' | 'ballpoint' | 'pencil' | 'highlighter';
+export type DrawingPaperTemplate = 'blank' | 'dots' | 'grid' | 'ruled' | 'cornell';
+export type DrawingSurfaceTheme = 'auto' | 'light' | 'dark' | 'cream';
+export type DrawingShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'triangle';
+
+export interface DrawingPoint {
+  x: number;
+  y: number;
+  p?: number; // normalized pressure (0.1 .. 1.0)
+}
+
+export interface DrawingStroke {
+  id: string;
+  pen: DrawingPenType;
+  color: string;
+  size: number;
+  opacity?: number;
+  points: DrawingPoint[];
+}
+
+export interface DrawingShape {
+  id: string;
+  kind: DrawingShapeKind;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  size: number;
+  fill?: string;
+  opacity?: number;
+}
+
+export interface DrawingTextItem {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  fontSize: number;
+}
+
+export interface DrawingData {
+  title?: string;
+  height?: number;
+  template?: DrawingPaperTemplate;
+  surface?: DrawingSurfaceTheme;
+  strokes: DrawingStroke[];
+  shapes?: DrawingShape[];
+  texts?: DrawingTextItem[];
+}
+
 export interface NoteBlock {
   id: string;
   type: BlockType;
@@ -199,6 +251,8 @@ export interface NoteBlock {
   mathDisplayMode?: boolean;
   // Diagram block properties
   diagramData?: DiagramData;
+  // Notewise-style Drawing Canvas block properties
+  drawingData?: DrawingData;
   // Table block properties
   tableHeaders?: string[];
   tableRows?: string[][];
@@ -209,6 +263,8 @@ export interface NoteBlock {
   todoItems?: Array<{ id: string; text: string; checked: boolean }>;
   bulletItems?: Array<{ id: string; text: string; indent: number }>;
   numberedItems?: Array<{ id: string; text: string; indent?: number }>;
+  numberedStart?: number; // Custom 1-based starting index (e.g. 2 for "2.", 2 for "b.", 2 for "ii.")
+  numberedStyle?: 'number' | 'alpha' | 'roman'; // Top-level numbering style (default 'number')
   textColor?: string;
   fontFamily?: 'default' | 'mono' | 'serif' | 'display';
   imageUrl?: string;

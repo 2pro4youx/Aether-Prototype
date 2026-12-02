@@ -37,6 +37,16 @@ export interface FloatingChatMessage {
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  attachments?: Array<{
+    id: string;
+    name: string;
+    type: string;
+    size: number;
+    sizeFormatted: string;
+    isImage: boolean;
+    dataUrl?: string;
+    textContent?: string;
+  }>;
 }
 
 export type AppStateKey = 'dashboard' | 'analytics' | 'preferences' | 'floatingChat';

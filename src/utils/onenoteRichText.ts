@@ -65,9 +65,66 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+const GFM_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?::?-{2,}:?\s*)?\|?\s*$/;
+
+function isPipeTableRow(line: string): boolean {
+  const t = line.trim();
+  if (!t || !t.includes('|')) return false;
+  // Require at least 2 cells separated by unescaped |
+  const stripped = t.replace(/^\|/, '').replace(/\|$/, '');
+  return stripped.includes('|');
+}
+
+function splitPipeRow(line: string): string[] {
+  const t = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\' && t[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (t[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += t[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseTableAlignments(sepLine: string): Array<'left' | 'center' | 'right'> {
+  return splitPipeRow(sepLine).map((cell) => {
+    const c = cell.trim();
+    if (c.startsWith(':') && c.endsWith(':')) return 'center';
+    if (c.endsWith(':')) return 'right';
+    return 'left';
+  });
+}
+
+function findNextNonEmptyLine(lines: string[], fromIdx: number): number {
+  let j = fromIdx;
+  while (j < lines.length && lines[j].trim() === '') j++;
+  return j;
+}
+
+function containsMarkdownTable(raw: string): boolean {
+  if (!raw || !raw.includes('|') || !raw.includes('\n')) return false;
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!isPipeTableRow(lines[i])) continue;
+    const nextIdx = findNextNonEmptyLine(lines, i + 1);
+    if (nextIdx < lines.length && GFM_TABLE_SEP_RE.test(lines[nextIdx])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Quick check whether a raw OneNote string contains Markdown, inline colors,
- * inline highlights, or LaTeX math that should render as formatted HTML.
+ * inline highlights, tables, block accents, or LaTeX math that should render as formatted HTML.
  */
 export function hasRichFormatting(raw: string): boolean {
   if (!raw) return false;
@@ -75,13 +132,16 @@ export function hasRichFormatting(raw: string): boolean {
   if (/==[^\n=]+?==/.test(raw)) return true;
   if (/\$\$[\s\S]+?\$\$/.test(raw)) return true;
   if (/(?<!\$)\$(?!\$)([^\$\n]+?)(?<!\$)\$(?!\$)/.test(raw)) return true;
-  if (/\*\*[^\s*](?:[\s\S]*?[^\s*])?\*\*/.test(raw)) return true;
-  if (/__[^\s_](?:[\s\S]*?[^\s_])?__/.test(raw)) return true;
-  if (/(?<!\*)\*[^\s*](?:[^*\n]*?[^\s*])?\*(?!\*)/.test(raw)) return true;
-  if (/(?<![A-Za-z0-9_])_[^\s_](?:[^_\n]*?[^\s_])?_(?![A-Za-z0-9_])/.test(raw)) return true;
-  if (/~~[^\s~](?:[\s\S]*?[^\s~])?~~/.test(raw)) return true;
+  if (/\*\*\*(?!\s)(?:(?!\*\*\*)[^\n])+?(?<!\s)\*\*\*/.test(raw)) return true;
+  if (/\*\*(?!\s)(?:(?!\*\*)[^\n])*?(?:\*[^*\n]+\*|[^\s*])\*\*/.test(raw)) return true;
+  if (/__(?!\s)(?:(?!__)[^\n])+?(?<!\s)__/.test(raw)) return true;
+  if (/(?<!\*)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\*)/.test(raw)) return true;
+  if (/(?<![A-Za-z0-9_])_(?!\s)[^_\n]+?(?<!\s)_(?![A-Za-z0-9_])/.test(raw)) return true;
+  if (/~~(?!\s)(?:(?!~~)[^\n])+?(?<!\s)~~/.test(raw)) return true;
   if (/`[^`\n]+?`/.test(raw)) return true;
   if (/\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)/i.test(raw)) return true;
+  if (containsMarkdownTable(raw)) return true;
+  if (/(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$)/.test(raw)) return true;
   // Auto-detected formula line (matching parseAndRenderMath behavior)
   if (!raw.includes('\n') && raw.length < 140 && raw.includes('=')) {
     if (
@@ -97,13 +157,20 @@ export function hasRichFormatting(raw: string): boolean {
 }
 
 /**
- * Safely renders OneNote rich text:
- * - LaTeX math ($$...$$ and $...$)
- * - Inline Markdown (**bold**, *italic*, ***bold italic***, ~~strike~~, `code`, [label](https://url), ==highlight==)
- * - Inline colors ({color:#hex}...{/color}) and multi-color highlights ({hl:#hex}...{/hl})
- * All user text is strictly HTML-escaped prior to wrapping.
+ * Returns true ONLY when the raw text actually contains live Markdown / color / highlight / math syntax
+ * so plain-text inputs render natively without an overlay and NEVER obscure text selection.
  */
-export function renderOneNoteRichText(
+export function hasLiveMarkdownSyntax(raw: string): boolean {
+  if (!raw) return false;
+  if (hasRichFormatting(raw)) return true;
+  if (/(^|\n)(?:#{1,3} |-# |> )/.test(raw)) return true;
+  return false;
+}
+
+/**
+ * Safely renders inline OneNote rich text (no block-level table/heading splitting).
+ */
+function renderOneNoteInlineRichText(
   raw: string,
   darkMode: boolean
 ): { hasFormatting: boolean; hasMath: boolean; html: string } {
@@ -181,7 +248,7 @@ export function renderOneNoteRichText(
   // 5. Escape all remaining user text BEFORE applying safe formatting replacements
   let html = escapeHtml(working);
 
-  // 6. Markdown links: [label](https://...) — strictly validate protocol
+  // 6. Markdown links: [label](https://...) — strictly validate protocol & tokenize so underscores/asterisks in URLs never break formatting
   html = html.replace(
     /\[([^\]]+)\]\(([^)\s]+)\)/g,
     (full, label: string, rawUrl: string) => {
@@ -191,7 +258,9 @@ export function renderOneNoteRichText(
       const linkClass = darkMode
         ? 'text-sky-400 hover:text-sky-300 underline decoration-sky-400/50 underline-offset-2'
         : 'text-sky-600 hover:text-sky-700 underline decoration-sky-600/50 underline-offset-2';
-      return `<a href="${escapeHtml(unescapedUrl)}" target="_blank" rel="noopener noreferrer" data-onenote-link="true" class="${linkClass}">${label}</a>`;
+      return pushToken(
+        `<a href="${escapeHtml(unescapedUrl)}" target="_blank" rel="noopener noreferrer" data-onenote-link="true" class="${linkClass}">${label}</a>`
+      );
     }
   );
 
@@ -234,51 +303,241 @@ export function renderOneNoteRichText(
     return `<mark data-hl="#fde047" style="background-color:${bg};color:inherit;border-radius:4px;padding:0.04em 0.2em;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-bottom:1.5px solid ${border}">${inner}</mark>`;
   });
 
-  // 10. Bold + Italic ***text***
-  html = html.replace(/\*\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*\*/g, (_, inner: string) => {
-    hasFormatting = true;
-    return `<strong class="font-bold"><em>${inner}</em></strong>`;
-  });
-
-  // 11. Bold **text** & Discord-style Underline __text__
-  html = html.replace(/\*\*([^\s*](?:[\s\S]*?[^\s*])?)\*\*/g, (_, inner: string) => {
-    hasFormatting = true;
-    return `<strong class="font-bold">${inner}</strong>`;
-  });
-  html = html.replace(/__([^\s_](?:[\s\S]*?[^\s_])?)__/g, (_, inner: string) => {
-    hasFormatting = true;
-    return `<u class="underline underline-offset-2">${inner}</u>`;
-  });
-
-  // 12. Italic *text* and _text_ (avoid matching snake_case identifiers)
-  html = html.replace(/(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)/g, (_, inner: string) => {
-    hasFormatting = true;
-    return `<em class="italic">${inner}</em>`;
-  });
+  // 10. Single-line Bold + Italic ***text*** (never crosses newlines or swallows subsequent paragraphs)
   html = html.replace(
-    /(?<![A-Za-z0-9_])_([^\s_](?:[^_\n]*?[^\s_])?)_(?![A-Za-z0-9_])/g,
+    /\*\*\*((?!\s)(?:(?!\*\*\*)[^\n])+?(?<!\s))\*\*\*/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<strong class="font-bold"><em class="italic">${inner}</em></strong>`;
+    }
+  );
+
+  // 11. Single-line Bold **text** (safely allows nested *italic* inside **bold** without breaking adjacent spans)
+  html = html.replace(
+    /\*\*((?!\s)(?:(?!\*\*)[^\n])*?(?:\*[^*\n]+\*|[^\s*]))\*\*/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<strong class="font-bold">${inner}</strong>`;
+    }
+  );
+
+  // 12. Single-line Discord-style Underline __text__
+  html = html.replace(
+    /__((?!\s)(?:(?!__)[^\n])+?(?<!\s))__/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<u class="underline underline-offset-2">${inner}</u>`;
+    }
+  );
+
+  // 13. Single-line Italic *text* and _text_ (never matches bullet `* ` or snake_case identifiers)
+  html = html.replace(
+    /(?<!\*)\*((?!\s)[^*\n]+?(?<!\s))\*(?!\*)/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<em class="italic">${inner}</em>`;
+    }
+  );
+  html = html.replace(
+    /(?<![A-Za-z0-9_])_((?!\s)[^_\n]+?(?<!\s))_(?![A-Za-z0-9_])/g,
     (_, inner: string) => {
       hasFormatting = true;
       return `<em class="italic">${inner}</em>`;
     }
   );
 
-  // 13. Strikethrough ~~text~~
-  html = html.replace(/~~([^\s~](?:[\s\S]*?[^\s~])?)~~/g, (_, inner: string) => {
-    hasFormatting = true;
-    return `<del class="line-through opacity-75">${inner}</del>`;
-  });
+  // 14. Single-line Strikethrough ~~text~~
+  html = html.replace(
+    /~~((?!\s)(?:(?!~~)[^\n])+?(?<!\s))~~/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<del class="line-through opacity-75">${inner}</del>`;
+    }
+  );
 
-  // 14. Line breaks
+  // 15. Line breaks
   html = html.replace(/\n/g, '<br />');
 
-  // 15. Restore KaTeX & inline-code tokens
+  // 16. Restore KaTeX, inline-code & link tokens
   html = html.replace(/\u0000ONTOK(\d+)\u0000/g, (_, idxStr: string) => {
     const idx = parseInt(idxStr, 10);
     return tokens[idx] || '';
   });
 
   return { hasFormatting, hasMath, html };
+}
+
+/**
+ * Safely renders OneNote rich text including block-level GFM Markdown pipe tables
+ * (even when rows are separated by blank lines), headings, blockquotes, horizontal rules,
+ * LaTeX math, inline Markdown, inline colors, and highlights.
+ * All user text is strictly HTML-escaped prior to wrapping.
+ */
+export function renderOneNoteRichText(
+  raw: string,
+  darkMode: boolean
+): { hasFormatting: boolean; hasMath: boolean; html: string } {
+  if (!raw) {
+    return { hasFormatting: false, hasMath: false, html: '' };
+  }
+
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const hasBlockStructures =
+    containsMarkdownTable(normalized) ||
+    /(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$)/.test(normalized);
+
+  if (!hasBlockStructures) {
+    return renderOneNoteInlineRichText(normalized, darkMode);
+  }
+
+  const lines = normalized.split('\n');
+  const htmlParts: string[] = [];
+  let hasFormatting = false;
+  let hasMath = false;
+
+  const flushInlineLines = (chunk: string[]) => {
+    if (chunk.length === 0) return;
+    // Trim redundant blank lines adjacent to block elements (tables/headings/quotes/HRs)
+    // so there are never huge stacked vertical gaps.
+    let start = 0;
+    let end = chunk.length;
+    while (start < end && chunk[start].trim() === '') start++;
+    while (end > start && chunk[end - 1].trim() === '') end--;
+    if (start >= end) return;
+    const text = chunk.slice(start, end).join('\n');
+    const rendered = renderOneNoteInlineRichText(text, darkMode);
+    if (rendered.hasFormatting) hasFormatting = true;
+    if (rendered.hasMath) hasMath = true;
+    htmlParts.push(`<div class="leading-relaxed">${rendered.html}</div>`);
+  };
+
+  let plainBuffer: string[] = [];
+  let i = 0;
+
+  const borderCls = darkMode ? 'border-white/15' : 'border-slate-300';
+  const theadBg = darkMode ? 'bg-slate-800/85 text-slate-100' : 'bg-slate-100 text-slate-900';
+  const rowEvenBg = darkMode ? 'bg-slate-900/55' : 'bg-white';
+  const rowOddBg = darkMode ? 'bg-slate-900/25' : 'bg-slate-50/70';
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // 1. GFM Pipe Table (tolerates optional blank lines between header, separator, and body rows)
+    if (isPipeTableRow(line)) {
+      const sepIdx = findNextNonEmptyLine(lines, i + 1);
+      if (sepIdx < lines.length && GFM_TABLE_SEP_RE.test(lines[sepIdx])) {
+        flushInlineLines(plainBuffer);
+        plainBuffer = [];
+        hasFormatting = true;
+
+        const headers = splitPipeRow(line);
+        const alignments = parseTableAlignments(lines[sepIdx]);
+        const colCount = Math.max(headers.length, alignments.length);
+
+        const bodyRows: string[][] = [];
+        let cursor = sepIdx + 1;
+        while (cursor < lines.length) {
+          const nextRowIdx = findNextNonEmptyLine(lines, cursor);
+          if (nextRowIdx >= lines.length || !isPipeTableRow(lines[nextRowIdx])) break;
+          // Stop if this row is actually a new table separator
+          if (GFM_TABLE_SEP_RE.test(lines[nextRowIdx])) break;
+          const cells = splitPipeRow(lines[nextRowIdx]);
+          bodyRows.push(Array.from({ length: colCount }, (_, c) => cells[c] ?? ''));
+          cursor = nextRowIdx + 1;
+        }
+
+        const alignClass = (idx: number) =>
+          alignments[idx] === 'center'
+            ? 'text-center'
+            : alignments[idx] === 'right'
+            ? 'text-right'
+            : 'text-left';
+
+        const headerHtml = Array.from({ length: colCount }, (_, c) => {
+          const cellRendered = renderOneNoteInlineRichText(headers[c] ?? '', darkMode);
+          if (cellRendered.hasMath) hasMath = true;
+          return `<th class="px-3 py-2 text-xs font-semibold ${alignClass(c)} border-b border-r last:border-r-0 ${borderCls}">${cellRendered.html}</th>`;
+        }).join('');
+
+        const bodyHtml = bodyRows
+          .map((row, rIdx) => {
+            const tds = row
+              .map((cell, c) => {
+                const cellRendered = renderOneNoteInlineRichText(cell, darkMode);
+                if (cellRendered.hasMath) hasMath = true;
+                return `<td class="px-3 py-2 text-[13px] align-top ${alignClass(c)} border-b last:border-b-0 border-r last:border-r-0 ${borderCls}">${cellRendered.html}</td>`;
+              })
+              .join('');
+            return `<tr class="${rIdx % 2 === 0 ? rowEvenBg : rowOddBg}">${tds}</tr>`;
+          })
+          .join('');
+
+        htmlParts.push(
+          `<div class="my-1.5 overflow-x-auto rounded-lg border ${borderCls}"><table class="w-full border-collapse text-sm"><thead class="${theadBg}"><tr>${headerHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>`
+        );
+        i = cursor;
+        continue;
+      }
+    }
+
+    // 2. Horizontal Rule (--- or ***)
+    if (/^(?:-{3,}|\*{3,})\s*$/.test(trimmed)) {
+      flushInlineLines(plainBuffer);
+      plainBuffer = [];
+      hasFormatting = true;
+      htmlParts.push(`<hr class="my-2 border-t ${borderCls}" />`);
+      i++;
+      continue;
+    }
+
+    // 3. Headings (#, ##, ###)
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      flushInlineLines(plainBuffer);
+      plainBuffer = [];
+      hasFormatting = true;
+      const level = headingMatch[1].length;
+      const rendered = renderOneNoteInlineRichText(headingMatch[2], darkMode);
+      if (rendered.hasMath) hasMath = true;
+      const hCls =
+        level === 1
+          ? 'text-xl font-bold tracking-tight mt-1.5 mb-0.5'
+          : level === 2
+          ? 'text-lg font-bold tracking-tight mt-1 mb-0.5'
+          : 'text-base font-semibold mt-1 mb-0.5';
+      htmlParts.push(`<div class="${hCls}">${rendered.html}</div>`);
+      i++;
+      continue;
+    }
+
+    // 4. Blockquote (> ...)
+    if (/^>\s+/.test(trimmed)) {
+      flushInlineLines(plainBuffer);
+      plainBuffer = [];
+      hasFormatting = true;
+      const qLines: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      const rendered = renderOneNoteInlineRichText(qLines.join('\n'), darkMode);
+      if (rendered.hasMath) hasMath = true;
+      const qCls = darkMode
+        ? 'border-slate-500/60 bg-slate-800/40 text-slate-300'
+        : 'border-slate-400/70 bg-slate-100/80 text-slate-700';
+      htmlParts.push(
+        `<blockquote class="my-1 pl-3 py-1 border-l-2 italic rounded-r ${qCls}">${rendered.html}</blockquote>`
+      );
+      continue;
+    }
+
+    plainBuffer.push(line);
+    i++;
+  }
+
+  flushInlineLines(plainBuffer);
+  return { hasFormatting, hasMath, html: htmlParts.join('') };
 }
 
 /**
@@ -952,10 +1211,74 @@ function toRomanLower(n: number): string {
   return res;
 }
 
+function fromRomanLower(roman: string): number | null {
+  const s = roman.toLowerCase();
+  if (!/^[ivxlcdm]+$/.test(s)) return null;
+  const vals: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = vals[s[i]];
+    const next = i + 1 < s.length ? vals[s[i + 1]] : 0;
+    if (cur < next) total -= cur;
+    else total += cur;
+  }
+  if (total < 1 || total > 3999) return null;
+  return toRomanLower(total) === s ? total : null;
+}
+
+export interface ParsedNumberedPrefix {
+  style: 'number' | 'alpha' | 'roman';
+  start: number;
+  rest: string;
+}
+
+/**
+ * Parses arbitrary numbered list prefixes typed at the start of a paragraph:
+ * - Decimal numbers: `1. `, `2. `, `15. `, `3) `
+ * - Lowercase alphabet: `a. `, `b. `, `c) ` (`i. ` defaults to roman 1)
+ * - Canonical lowercase Roman numerals: `i. `, `ii. `, `iii. `, `iv. `, `vi) `
+ */
+export function parseNumberedListPrefix(text: string): ParsedNumberedPrefix | null {
+  const numMatch = text.match(/^(\d{1,3})[\.\)] ([\s\S]*)$/);
+  if (numMatch) {
+    const num = parseInt(numMatch[1], 10);
+    if (num >= 1 && num <= 999) {
+      return { style: 'number', start: num, rest: numMatch[2] };
+    }
+  }
+
+  const singleAlphaMatch = text.match(/^([a-z])[\.\)] ([\s\S]*)$/);
+  if (singleAlphaMatch) {
+    const ch = singleAlphaMatch[1];
+    if (ch === 'i') {
+      return { style: 'roman', start: 1, rest: singleAlphaMatch[2] };
+    }
+    return { style: 'alpha', start: ch.charCodeAt(0) - 96, rest: singleAlphaMatch[2] };
+  }
+
+  const romanMatch = text.match(/^([ivxlcdm]{2,7})[\.\)] ([\s\S]*)$/);
+  if (romanMatch) {
+    const val = fromRomanLower(romanMatch[1]);
+    if (val !== null) {
+      return { style: 'roman', start: val, rest: romanMatch[2] };
+    }
+  }
+
+  return null;
+}
+
 export function computeGoogleNumberedLabels(
   items: Array<{ indent?: number }>,
-  startOffset = 0
+  startOffset = 0,
+  baseStyle: 'number' | 'alpha' | 'roman' = 'number'
 ): string[] {
+  const styleOrder: Array<'number' | 'alpha' | 'roman'> =
+    baseStyle === 'alpha'
+      ? ['alpha', 'roman', 'number']
+      : baseStyle === 'roman'
+      ? ['roman', 'number', 'alpha']
+      : ['number', 'alpha', 'roman'];
+
   const counters = [Math.max(0, startOffset), 0, 0, 0];
   return items.map((item) => {
     const level = Math.min(3, Math.max(0, item.indent || 0));
@@ -964,9 +1287,9 @@ export function computeGoogleNumberedLabels(
       counters[d] = 0;
     }
     const count = counters[level];
-    if (level === 0) return `${count}.`;
-    if (level === 1) return `${toAlphaLabel(count)}.`;
-    if (level === 2) return `${toRomanLower(count)}.`;
+    const kind = styleOrder[level % 3];
+    if (kind === 'alpha') return `${toAlphaLabel(count)}.`;
+    if (kind === 'roman') return `${toRomanLower(count)}.`;
     return `${count}.`;
   });
 }
@@ -976,16 +1299,17 @@ export function computeGoogleNumberedLabels(
 // ============================================================================
 export function shouldParsePastedMarkdown(text: string): boolean {
   if (!text || !text.includes('\n')) return false;
+  if (containsMarkdownTable(text)) return true;
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   return lines.some(
     (line) =>
       /^#{1,3}\s+\S/.test(line) ||
       /^\s*[-*+]\s+\[[ xX]\]\s+/.test(line) ||
       /^\s*[-*+]\s+\S/.test(line) ||
-      /^\s*\d+[\.\)]\s+\S/.test(line) ||
+      /^\s*(?:\d{1,3}|[a-z]|[ivxlcdm]{2,7})[\.\)]\s+\S/.test(line) ||
       /^>\s+\S/.test(line) ||
       /^```/.test(line.trim()) ||
-      /^\|.+\|\s*$/.test(line.trim())
+      isPipeTableRow(line)
   );
 }
 
@@ -1045,37 +1369,33 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
-    // 3. Pipe Table
-    if (
-      trimmed.startsWith('|') &&
-      trimmed.endsWith('|') &&
-      i + 1 < lines.length &&
-      /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())
-    ) {
-      const splitCells = (rowLine: string) =>
-        rowLine
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((c) => c.trim());
-      const headers = splitCells(trimmed);
-      i += 2; // skip header + separator
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim().startsWith('|') && lines[i].trim().endsWith('|')) {
-        const rowCells = splitCells(lines[i]);
-        const normalized = Array.from({ length: headers.length }, (_, idx) => rowCells[idx] ?? '');
-        rows.push(normalized);
-        i++;
+    // 3. Pipe Table (tolerates optional blank lines between header, separator, and body rows)
+    if (isPipeTableRow(line)) {
+      const sepIdx = findNextNonEmptyLine(lines, i + 1);
+      if (sepIdx < lines.length && GFM_TABLE_SEP_RE.test(lines[sepIdx])) {
+        const headers = splitPipeRow(line);
+        const colCount = Math.max(headers.length, splitPipeRow(lines[sepIdx]).length);
+        const normalizedHeaders = Array.from({ length: colCount }, (_, idx) => headers[idx] ?? `Column ${idx + 1}`);
+        const rows: string[][] = [];
+        let cursor = sepIdx + 1;
+        while (cursor < lines.length) {
+          const nextRowIdx = findNextNonEmptyLine(lines, cursor);
+          if (nextRowIdx >= lines.length || !isPipeTableRow(lines[nextRowIdx])) break;
+          if (GFM_TABLE_SEP_RE.test(lines[nextRowIdx])) break;
+          const rowCells = splitPipeRow(lines[nextRowIdx]);
+          rows.push(Array.from({ length: colCount }, (_, idx) => rowCells[idx] ?? ''));
+          cursor = nextRowIdx + 1;
+        }
+        blocks.push({
+          id: nextId('b'),
+          type: 'table',
+          content: '',
+          tableHeaders: normalizedHeaders.length > 0 ? normalizedHeaders : ['Column 1', 'Column 2'],
+          tableRows: rows.length > 0 ? rows : [new Array(Math.max(1, normalizedHeaders.length)).fill('')],
+        });
+        i = cursor;
+        continue;
       }
-      blocks.push({
-        id: nextId('b'),
-        type: 'table',
-        content: '',
-        tableHeaders: headers.length > 0 ? headers : ['Column 1', 'Column 2'],
-        tableRows: rows.length > 0 ? rows : [new Array(Math.max(1, headers.length)).fill('')],
-      });
-      continue;
     }
 
     // 4. Checklist (- [ ] / - [x])
@@ -1122,23 +1442,29 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
-    // 6. Numbered list (1. / a. / i. indented)
-    if (/^\s*(?:\d+|[a-z]|[ivxlcdm]+)[\.\)]\s+\S/i.test(line) && /^\s*\d+[\.\)]\s+/.test(line)) {
+    // 6. Numbered list (1. / 2. / b. / ii. etc., including nested indentation)
+    const firstNumPrefix = parseNumberedListPrefix(line.trimStart());
+    if (firstNumPrefix && firstNumPrefix.rest.trim().length > 0) {
       const numberedItems: Array<{ id: string; text: string; indent: number }> = [];
       while (i < lines.length) {
-        const m = lines[i].match(/^(\s*)(?:\d+|[a-z]{1,2}|[ivx]{1,4})[\.\)]\s+(.*)$/i);
-        if (!m) break;
-        const spaces = m[1].replace(/\t/g, '  ').length;
+        const indentMatch = lines[i].match(/^(\s*)([\s\S]*)$/);
+        if (!indentMatch) break;
+        const parsed = parseNumberedListPrefix(indentMatch[2]);
+        if (!parsed) break;
+        const spaces = indentMatch[1].replace(/\t/g, '  ').length;
         const indent = Math.min(3, Math.floor(spaces / 2));
-        numberedItems.push({ id: nextId('ni'), text: m[2].trim(), indent });
+        numberedItems.push({ id: nextId('ni'), text: parsed.rest.trim(), indent });
         i++;
       }
-      const labels = computeGoogleNumberedLabels(numberedItems);
+      const startOffset = Math.max(0, firstNumPrefix.start - 1);
+      const labels = computeGoogleNumberedLabels(numberedItems, startOffset, firstNumPrefix.style);
       blocks.push({
         id: nextId('b'),
         type: 'numbered',
         content: numberedItems.map((it, idx) => `${labels[idx]} ${it.text}`).join('\n'),
         numberedItems,
+        numberedStart: firstNumPrefix.start > 1 || firstNumPrefix.style !== 'number' ? firstNumPrefix.start : undefined,
+        numberedStyle: firstNumPrefix.style !== 'number' ? firstNumPrefix.style : undefined,
         indent: numberedItems[0]?.indent || 0,
       });
       continue;

@@ -37,6 +37,7 @@ import { ColorPaletteId, ColorPalette, CustomPaletteConfig, CursorStyleId } from
 import { CURSOR_OPTIONS, CursorOption, getCursorGradient, generateCursorSvg, normalizeCursorStyle } from '../utils/cursorUtils';
 import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
+import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import {
   extractFirstName,
   GEMINI_INSTRUCTION_STARTERS,
@@ -1718,86 +1719,22 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           </div>
 
           <div className="flex items-center gap-2 md:gap-2.5 flex-wrap w-full sm:w-auto">
-            {/* Quick On-the-Go Model Selector Dropdown */}
-            <div className="relative z-50" ref={modelDropdownRef}>
-              <button
-                type="button"
-                onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                className={`px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-xl text-[11px] md:text-xs font-bold flex items-center gap-1.5 md:gap-2 border transition select-none liquid-glass-tile cursor-pointer shadow-sm ${
-                  darkMode
-                    ? 'bg-slate-900 border-white/15 text-slate-100 hover:bg-slate-800'
-                    : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
-                }`}
-                style={{
-                  borderColor: isModelDropdownOpen ? `${activePalette.primary}80` : undefined,
-                }}
-                title="Change active Gemini model on the go"
-              >
-                <Bot className="w-4 h-4" style={{ color: activePalette.primary }} />
-                <span>{activeModelObj.name}</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-200 opacity-60 ${
-                    isModelDropdownOpen ? 'rotate-180' : 'rotate-0'
-                  }`}
-                />
-              </button>
-
-              {/* Dropdown Options Popup */}
-              {isModelDropdownOpen && (
-                <div
-                  style={{ zIndex: 100 }}
-                  className={`absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border p-2 shadow-2xl z-[100] space-y-1.5 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 ${
-                    darkMode
-                      ? 'bg-slate-900 border-white/20 text-slate-100 shadow-2xl shadow-black/80 ring-1 ring-white/10'
-                      : 'bg-white border-slate-300 text-slate-900 shadow-2xl shadow-slate-400/50 ring-1 ring-black/5'
-                  }`}
-                >
-                  <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 border-b border-white/10 dark:border-white/10 border-slate-200 flex items-center justify-between">
-                    <span>Quick Select Model</span>
-                    <span className="text-[9px] text-cyan-400 font-bold">{modelOptions.length} Available</span>
-                  </div>
-                  <div className="max-h-72 overflow-y-auto space-y-1 custom-scrollbar pr-0.5">
-                    {modelOptions.map((m) => {
-                      const isSelected = selectedModel === m.id;
-                      return (
-                        <div
-                          key={m.id}
-                          onClick={() => {
-                            onChangeModel(m.id);
-                            setIsModelDropdownOpen(false);
-                          }}
-                          className={`p-2.5 rounded-xl text-xs flex items-center justify-between cursor-pointer transition select-none border ${
-                            isSelected
-                              ? darkMode
-                                ? 'bg-slate-800/90 border-white/25 text-white font-semibold shadow-xs'
-                                : 'bg-slate-100 border-slate-300 text-slate-950 font-semibold shadow-xs'
-                              : darkMode
-                              ? 'border-transparent text-slate-300 hover:bg-white/10 hover:text-white'
-                              : 'border-transparent text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{
-                                backgroundColor: isSelected ? activePalette.primary : 'rgba(255,255,255,0.2)',
-                              }}
-                            />
-                            <div className="truncate">
-                              <p className="font-semibold truncate">{m.name}</p>
-                              <p className="text-[10px] text-slate-400 font-mono truncate">{m.tag || m.badge}</p>
-                            </div>
-                          </div>
-                          {isSelected && (
-                            <Check className="w-4 h-4 shrink-0 text-emerald-400" />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Portal-Backed Quick On-the-Go Model Selector Dropdown */}
+            <ModelSelectorDropdown
+              selectedModel={selectedModel}
+              onSelectModel={onChangeModel}
+              activePalette={activePalette}
+              darkMode={darkMode}
+              models={modelOptions}
+              align="right"
+              headerLabel="Quick Select Model"
+              title="Change active Gemini model on the go"
+              triggerClassName={`px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-xl text-[11px] md:text-xs font-bold flex items-center gap-1.5 md:gap-2 border transition select-none liquid-glass-tile cursor-pointer shadow-sm ${
+                darkMode
+                  ? 'bg-slate-900 border-white/15 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+              }`}
+            />
 
             {/* High Thinking Mode Toggle */}
             <button

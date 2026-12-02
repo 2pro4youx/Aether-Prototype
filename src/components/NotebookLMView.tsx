@@ -43,7 +43,9 @@ import { motion, AnimatePresence } from 'motion/react';
 
 import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
+import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import { formatSourceExpiryBadge, RemovedExpiredSourceInfo } from '../utils/sourceRetention';
 import { extractOneNoteGroundingSources } from '../utils/onenoteContext';
@@ -133,43 +135,138 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
         }
       >
         {m.attachments && m.attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 mb-2.5">
-            {m.attachments.map((att) => (
-              <div
-                key={att.id}
-                onClick={() => onViewAttachment(att)}
-                className="flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border bg-white/20 border-white/30 text-white cursor-pointer hover:scale-[1.02] hover:bg-white/25 transition"
-                title="Click to view file in iframe viewer"
-              >
-                {att.isImage && att.dataUrl ? (
-                  <img
-                    src={att.dataUrl}
-                    alt={att.name}
-                    className="w-10 h-10 rounded-lg object-cover border border-white/30"
-                  />
-                ) : (
-                  <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-white/10 shrink-0">
-                    {att.name.endsWith('.pdf') ? (
-                      <FileText className="w-4 h-4 text-rose-200" />
-                    ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
-                      <FileCode className="w-4 h-4 text-cyan-200" />
-                    ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
-                      <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
-                    ) : (
-                      <File className="w-4 h-4 text-amber-200" />
-                    )}
-                  </div>
-                )}
-                <div className="text-left overflow-hidden max-w-[170px]">
-                  <p className="text-[11px] font-semibold truncate leading-tight text-white">
-                    {att.name}
-                  </p>
-                  <p className="text-[9px] text-white/80 font-mono">
-                    {att.sizeFormatted} · Click to View
-                  </p>
-                </div>
+          <div className="flex flex-col gap-2 mb-2.5">
+            {/* Inline full-preview cards for assistant-generated images */}
+            {m.role === 'assistant' && m.attachments.some((a) => a.isImage && a.dataUrl) && (
+              <div className="flex flex-wrap gap-2.5">
+                {m.attachments
+                  .filter((a) => a.isImage && a.dataUrl)
+                  .map((att) => (
+                    <div
+                      key={att.id}
+                      className={`group/img relative rounded-xl overflow-hidden border max-w-full sm:max-w-[340px] ${
+                        darkMode ? 'border-white/15 bg-black/30' : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        onClick={() => onViewAttachment(att)}
+                        className="w-full max-h-64 object-contain cursor-pointer transition group-hover/img:opacity-95"
+                      />
+                      <div
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10px] border-t ${
+                          darkMode
+                            ? 'bg-slate-950/80 border-white/10 text-slate-300'
+                            : 'bg-white/95 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <span className="truncate font-medium">{att.name}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onViewAttachment(att)}
+                            className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
+                            title="Inspect image"
+                          >
+                            <Eye className="w-3 h-3" />
+                          </button>
+                          {sanitizeSafeDownloadUrl(att.dataUrl) && (
+                            <a
+                              href={sanitizeSafeDownloadUrl(att.dataUrl)}
+                              download={att.name}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 font-semibold transition"
+                              title="Download image"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>Save</span>
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
               </div>
-            ))}
+            )}
+
+            {/* File / PDF / user-attachment chips */}
+            <div className="flex flex-wrap gap-2">
+              {m.attachments
+                .filter((att) => !(m.role === 'assistant' && att.isImage && att.dataUrl))
+                .map((att) => {
+                  const isPdf = att.type === 'application/pdf' || att.name.toLowerCase().endsWith('.pdf');
+                  return (
+                    <div
+                      key={att.id}
+                      onClick={() => onViewAttachment(att)}
+                      className={`flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border cursor-pointer hover:scale-[1.01] transition ${
+                        m.role === 'user'
+                          ? 'bg-white/20 border-white/30 text-white hover:bg-white/25'
+                          : darkMode
+                          ? 'bg-white/8 border-white/15 text-slate-100 hover:bg-white/12'
+                          : 'bg-slate-100 border-slate-300 text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                      title="Click to preview file"
+                    >
+                      {att.isImage && att.dataUrl ? (
+                        <img
+                          src={att.dataUrl}
+                          alt={att.name}
+                          className="w-10 h-10 rounded-lg object-cover border border-white/30"
+                        />
+                      ) : (
+                        <div
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                            isPdf
+                              ? 'bg-rose-500/20 text-rose-400'
+                              : m.role === 'user'
+                              ? 'bg-white/10'
+                              : darkMode
+                              ? 'bg-white/10'
+                              : 'bg-white'
+                          }`}
+                        >
+                          {isPdf ? (
+                            <FileText className="w-4 h-4 text-rose-400" />
+                          ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
+                            <FileCode className="w-4 h-4 text-cyan-400" />
+                          ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
+                            <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                          ) : (
+                            <File className="w-4 h-4 text-amber-400" />
+                          )}
+                        </div>
+                      )}
+                      <div className="text-left overflow-hidden max-w-[180px]">
+                        <p className="text-[11px] font-semibold truncate leading-tight">
+                          {att.name}
+                        </p>
+                        <p className="text-[9px] opacity-75 font-mono">
+                          {att.sizeFormatted} · {isPdf ? 'PDF' : 'Preview'}
+                        </p>
+                      </div>
+                      {sanitizeSafeDownloadUrl(att.dataUrl) && (
+                        <a
+                          href={sanitizeSafeDownloadUrl(att.dataUrl)}
+                          download={att.name}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`ml-1 p-1.5 rounded-lg transition shrink-0 ${
+                            m.role === 'user'
+                              ? 'bg-white/15 hover:bg-white/30 text-white'
+                              : darkMode
+                              ? 'bg-white/10 hover:bg-white/20 text-slate-200'
+                              : 'bg-white hover:bg-slate-200 text-slate-700'
+                          }`}
+                          title={`Download ${att.name}`}
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
           </div>
         )}
 
@@ -924,12 +1021,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       if (ac.signal.aborted) return;
 
+      const mediaResult = await processAiMediaDirectives(result.reply, currentAttachments);
+      if (ac.signal.aborted) return;
+
       const assistantMessage: ChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: result.reply,
+        content: mediaResult.cleanedText,
         model: result.modelUsed || selectedModel,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
       };
 
       setMessages((prev) => {
@@ -1768,86 +1869,20 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 />
                 <span>Unhinged</span>
               </button>
-              {/* On-the-Go Model Selector Dropdown (Desktop >= 768px) */}
-              <div className="relative z-40" ref={modelDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
-                  className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
-                    darkMode
-                      ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
-                      : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
-                  }`}
-                  style={{
-                    borderColor: isModelDropdownOpen ? `${activePalette.primary}80` : undefined,
-                  }}
-                  title="Switch Grounded Gemini Model"
-                >
-                  <Bot className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                  <span className="font-semibold truncate">{activeModelObj.name}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 opacity-60 ${
-                      isModelDropdownOpen ? 'rotate-180' : 'rotate-0'
-                    }`}
-                  />
-                </button>
-
-                {/* Dropdown Options Popup */}
-                {isModelDropdownOpen && (
-                  <div
-                    style={{ zIndex: 100 }}
-                    className={`absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border p-2 shadow-2xl z-[100] space-y-1.5 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 ${
-                      darkMode
-                        ? 'bg-slate-900 border-white/20 text-slate-100 shadow-2xl shadow-black/80 ring-1 ring-white/10'
-                        : 'bg-white border-slate-300 text-slate-900 shadow-2xl shadow-slate-400/50 ring-1 ring-black/5'
-                    }`}
-                  >
-                    <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 border-b border-white/10 dark:border-white/10 border-slate-200 flex items-center justify-between">
-                      <span>Select Model</span>
-                      <span className="text-[9px] text-cyan-400 font-bold">{AVAILABLE_GEMINI_MODELS.length} Active</span>
-                    </div>
-                    <div className="max-h-72 overflow-y-auto space-y-1 custom-scrollbar pr-0.5">
-                      {AVAILABLE_GEMINI_MODELS.map((m) => {
-                        const isSelected = selectedModel === m.id;
-                        return (
-                          <div
-                            key={m.id}
-                            onClick={() => {
-                              onChangeModel?.(m.id);
-                              setIsModelDropdownOpen(false);
-                            }}
-                            className={`p-2.5 rounded-xl text-xs flex items-center justify-between cursor-pointer transition select-none border ${
-                              isSelected
-                                ? darkMode
-                                  ? 'bg-slate-800/90 border-white/25 text-white font-semibold shadow-xs'
-                                  : 'bg-slate-100 border-slate-300 text-slate-950 font-semibold shadow-xs'
-                                : darkMode
-                                ? 'border-transparent text-slate-300 hover:bg-white/10 hover:text-white'
-                                : 'border-transparent text-slate-700 hover:bg-slate-100 hover:text-slate-950'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{
-                                  backgroundColor: isSelected ? activePalette.primary : 'rgba(255,255,255,0.2)',
-                                }}
-                              />
-                              <div className="truncate">
-                                <p className="font-semibold truncate">{m.name}</p>
-                                <p className="text-[10px] text-slate-400 font-mono truncate">{m.tag}</p>
-                              </div>
-                            </div>
-                            {isSelected && (
-                              <Check className="w-4 h-4 shrink-0 text-emerald-400" />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Portal-Backed Model Selector Dropdown (Desktop >= 768px — never clipped behind chat content) */}
+              <ModelSelectorDropdown
+                selectedModel={selectedModel}
+                onSelectModel={(id) => onChangeModel?.(id)}
+                activePalette={activePalette}
+                darkMode={darkMode}
+                align="right"
+                title="Switch Grounded Gemini Model"
+                triggerClassName={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
+                  darkMode
+                    ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
+                    : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
+                }`}
+              />
 
               {enableThinking && (
                 <span

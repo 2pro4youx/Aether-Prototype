@@ -50,7 +50,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     setSpinCount((prev) => prev + 1);
   }, [activePalette.id]);
 
-  // Auto-hide header above viewport and slide down on top-edge touch in singular OneNote workbench
+  // Auto-hide header above viewport and slide down whenever cursor approaches the top edge
   useEffect(() => {
     if (!autoHideOnTopEdge) {
       setIsEdgeRevealed(false);
@@ -60,9 +60,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     }
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (e.clientY <= 12) {
+      if (e.clientY <= 26) {
         setIsEdgeRevealed(true);
-      } else if (e.clientY > 92 && !navHoveredRef.current) {
+      } else if (e.clientY > 108 && !navHoveredRef.current) {
         setIsEdgeRevealed(false);
       }
     };
@@ -142,13 +142,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
   return (
     <>
-      {autoHideOnTopEdge && !isWorkspaceSelectorOpen && (
-        <div
-          onPointerEnter={() => setIsEdgeRevealed(true)}
-          className="hidden md:block fixed top-0 inset-x-0 h-3 z-[210] pointer-events-auto"
-          aria-hidden="true"
-        />
-      )}
 
       {/* ================= ANDROID / MOBILE CHROME (< 768px ONLY) ================= */}
       {/* Portaled directly to document.body so parent transforms (.hyprland-slide) never break position: fixed */}
@@ -349,50 +342,82 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           document.body
         )}
 
-      {/* ================= DESKTOP FLOATING PILL HEADER (>= 768px IDENTICAL) ================= */}
-      {/* Animate pure Y translation (no opacity/scale reduction) so frosted backdrop-filter stays live on every frame */}
-      <motion.header
-        initial={{ y: -96 }}
-        animate={{
-          y: isHeaderHidden ? -96 : 0,
-        }}
-        onAnimationComplete={() => {
-          if (!isHeaderHidden && isPoppingOut) {
-            setIsPoppingOut(false);
-          }
-        }}
-        transition={{
-          type: 'spring',
-          stiffness: 380,
-          damping: 32,
-          mass: 0.65,
-        }}
-        className="fixed top-4 inset-x-0 z-[200] hidden md:flex justify-center items-center pointer-events-none px-4"
-      >
-        {/* Floating Pill Container with Frosted Liquid Glass - seamless smooth edges with zero gap */}
-        <nav
-          ref={navRef}
-          aria-label="Main Navigation"
-          onPointerEnter={() => {
-            navHoveredRef.current = true;
-            setIsNavHovered(true);
-            if (autoHideOnTopEdge) setIsEdgeRevealed(true);
-          }}
-          onPointerLeave={(e) => {
-            navHoveredRef.current = false;
-            setIsNavHovered(false);
-            if (autoHideOnTopEdge && e.clientY > 92) {
-              setIsEdgeRevealed(false);
-            }
-          }}
-          className={`${
-            isHeaderHidden ? 'pointer-events-none' : 'pointer-events-auto'
-          } ${
-            isPoppingOut ? 'header-popping-out' : ''
-          } rounded-full px-5 py-2 flex items-center gap-2 sm:gap-3 shadow-2xl transition-[border-color,box-shadow,background-color] duration-200 liquid-glass no-lift overflow-hidden ${
-            darkMode ? 'text-slate-200' : 'text-slate-800'
-          }`}
-        >
+      {/* ================= DESKTOP FLOATING PILL HEADER (>= 768px) ================= */}
+      {/* Portaled directly to document.body so parent transforms/fullscreen overlays (OneNote, Gemini, NotebookLM) never hide or trap it */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            {autoHideOnTopEdge && !isWorkspaceSelectorOpen && (
+              <div
+                onPointerEnter={() => setIsEdgeRevealed(true)}
+                className="hidden md:flex fixed top-0 inset-x-0 h-5 z-[355] justify-center items-start pt-1.5 pointer-events-auto"
+                aria-hidden="true"
+              >
+                {isHeaderHidden && (
+                  <div
+                    className={`w-14 h-1 rounded-full transition-all duration-200 opacity-55 hover:opacity-100 hover:w-20 ${
+                      darkMode ? 'bg-white/40 shadow-[0_0_8px_rgba(255,255,255,0.25)]' : 'bg-slate-900/25'
+                    }`}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Animate pure Y translation (no opacity/scale reduction) so frosted backdrop-filter stays live on every frame */}
+            <motion.header
+              initial={{ y: isHeaderHidden ? -96 : 0 }}
+              animate={{
+                y: isHeaderHidden ? -96 : 0,
+              }}
+              onAnimationComplete={() => {
+                if (!isHeaderHidden && isPoppingOut) {
+                  setIsPoppingOut(false);
+                }
+              }}
+              transition={{
+                type: 'spring',
+                stiffness: 380,
+                damping: 32,
+                mass: 0.65,
+              }}
+              className="fixed top-4 inset-x-0 z-[350] hidden md:flex justify-center items-center pointer-events-none px-4"
+            >
+              {/* Floating Pill Container with Frosted Liquid Glass - seamless smooth edges with zero gap */}
+              <nav
+                ref={navRef}
+                aria-label="Main Navigation"
+                onFocusCapture={() => {
+                  navHoveredRef.current = true;
+                  setIsNavHovered(true);
+                  if (autoHideOnTopEdge) setIsEdgeRevealed(true);
+                }}
+                onBlurCapture={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    navHoveredRef.current = false;
+                    setIsNavHovered(false);
+                    if (autoHideOnTopEdge) setIsEdgeRevealed(false);
+                  }
+                }}
+                onPointerEnter={() => {
+                  navHoveredRef.current = true;
+                  setIsNavHovered(true);
+                  if (autoHideOnTopEdge) setIsEdgeRevealed(true);
+                }}
+                onPointerLeave={(e) => {
+                  navHoveredRef.current = false;
+                  setIsNavHovered(false);
+                  if (autoHideOnTopEdge && e.clientY > 108) {
+                    setIsEdgeRevealed(false);
+                  }
+                }}
+                className={`${
+                  isHeaderHidden ? 'pointer-events-none' : 'pointer-events-auto'
+                } ${
+                  isPoppingOut ? 'header-popping-out' : ''
+                } rounded-full px-5 py-2 flex items-center gap-2 sm:gap-3 shadow-2xl transition-[border-color,box-shadow,background-color] duration-200 liquid-glass no-lift overflow-hidden ${
+                  darkMode ? 'text-slate-200' : 'text-slate-800'
+                }`}
+              >
         {/* Brand / Home anchor with clean white A icon */}
         <button
           onClick={() => onSelectTab('lander')}
@@ -552,8 +577,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           <Settings className="w-3.5 h-3.5" />
           <span>Settings</span>
         </button>
-      </nav>
-    </motion.header>
+              </nav>
+            </motion.header>
+          </>,
+          document.body
+        )}
     </>
   );
 });

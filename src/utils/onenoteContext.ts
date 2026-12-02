@@ -65,7 +65,8 @@ function serializeBlock(block: NoteBlock): string {
     case 'numbered': {
       if (Array.isArray(block.numberedItems) && block.numberedItems.length > 0) {
         const nonEmpty = block.numberedItems.filter((item) => item && item.text && item.text.trim());
-        const labels = computeGoogleNumberedLabels(nonEmpty);
+        const startOffset = typeof block.numberedStart === 'number' ? Math.max(0, block.numberedStart - 1) : 0;
+        const labels = computeGoogleNumberedLabels(nonEmpty, startOffset, block.numberedStyle || 'number');
         const lines = nonEmpty.map(
           (item, idx) => `${'  '.repeat(Math.max(0, item.indent || 0))}${labels[idx]} ${stripRichTextMarkup(item.text).trim()}`
         );
@@ -109,6 +110,21 @@ function serializeBlock(block: NoteBlock): string {
         parts.push(
           `[Diagram: ${title}] Nodes: ${nodeLabels}${edgeLines.length ? ` | Flow: ${edgeLines.join('; ')}` : ''}`
         );
+      }
+      break;
+    }
+    case 'drawing': {
+      const draw = block.drawingData;
+      if (draw) {
+        const title = (draw.title || 'Handwritten Sketch').trim();
+        const strokeCount = draw.strokes?.length || 0;
+        const shapeCount = draw.shapes?.length || 0;
+        const textNotes = (draw.texts || []).map((t) => t.text.trim()).filter(Boolean);
+        if (strokeCount > 0 || shapeCount > 0 || textNotes.length > 0) {
+          parts.push(
+            `[Drawing: ${title}] (${strokeCount} strokes, ${shapeCount} shapes${textNotes.length ? `; Annotations: ${textNotes.join(' | ')}` : ''})`
+          );
+        }
       }
       break;
     }

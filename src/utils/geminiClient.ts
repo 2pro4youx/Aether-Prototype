@@ -21,40 +21,40 @@ export interface GeminiModelInfo {
 
 export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   {
-    id: 'gemini-3.5-flash-lite',
-    name: 'Gemini 3.5 Flash Lite',
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
     tag: 'Fast Multimodal',
     badge: 'Recommended Default',
-    description: 'Fast, token-efficient multimodal model balancing speed and nuanced reading of documents and visual attachments.',
+    description: 'Next-gen Gemini 4 fast multimodal model balancing speed, vision accuracy, and nuanced synthesis.',
     recommended: true,
-  },
-  {
-    id: 'gemini-3.5-flash',
-    name: 'Gemini 3.5 Flash',
-    tag: 'Vision & Multimodal Pro',
-    badge: 'Multimodal Pro',
-    description: 'Ultra-responsive, high-throughput multimodal model with exceptional vision recognition for screenshots, diagrams, handwriting, and source synthesis.',
   },
   {
     id: 'gemini-3.1-flash-lite',
     name: 'Gemini 3.1 Flash Lite',
     tag: 'Ultra-Low Latency',
     badge: 'Lightning Fast',
-    description: 'Lightweight latency-optimized vision model designed for rapid image inspection, document Q&A, and real-time study notes.',
+    description: 'Lightweight latency-optimized vision model for rapid document Q&A, quick edits, and real-time notes.',
   },
   {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    tag: 'Extended Reasoning',
-    badge: 'Advanced Synthesis',
-    description: 'Highly capable reasoning model for advanced synthesis and complex multi-source STEM analysis.',
+    id: 'gemini-4-carbon',
+    name: 'Gemini 4 Carbon',
+    tag: 'Balanced Pro · Coding',
+    badge: 'Gemini 4 Pro',
+    description: 'High-capability Gemini 4 balanced model engineered for software architecture, research synthesis, and STEM reasoning.',
+  },
+  {
+    id: 'gemini-4-neon',
+    name: 'Gemini 4 Neon',
+    tag: 'Frontier Reasoning',
+    badge: 'Frontier STEM',
+    description: 'Frontier Gemini 4 intelligence designed for multi-step scientific derivations, complex proofs, and deep code analysis.',
   },
   {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
-    tag: 'Deep Reasoning & Proofs',
+    tag: 'Deepest Thinking & Proofs',
     badge: 'Extended Thinking',
-    description: 'Extended reasoning engine with ThinkingLevel.HIGH configured to generate exhaustive, in-depth mathematical proofs and code architectures.',
+    description: 'Maximum-depth Gemini 4 reasoning engine configured for exhaustive mathematical proofs, multi-source synthesis, and complex architectures.',
   },
 ];
 
@@ -279,16 +279,19 @@ function setCachedKeyEndpoint(apiKey: string, mode: 'generativelanguage' | 'aipl
   }
 }
 
-function mapClientRestModel(model?: string): string {
+export function mapClientRestModel(model?: string): string {
   if (
     !model ||
+    model === 'gemini-3.5-flash-lite' ||
+    model === 'gemini-3.5-flash' ||
+    model === 'gemini-3.8-flash' ||
     model === 'gemini-2.5-flash-lite' ||
     model === 'gemini-2.5-flash' ||
     model === 'gemini-2.0-flash' ||
     model === 'gemini-1.5-flash' ||
     model === 'gemini-flash-latest'
   ) {
-    return 'gemini-3.5-flash-lite';
+    return 'gemini-4-hydrogen';
   }
   if (
     model === 'gemini-2.5-pro' ||
@@ -405,9 +408,14 @@ async function callDirectGoogleRest(options: {
 }): Promise<{ text: string; modelUsed: string }> {
   const { apiKey, model, contents, systemInstruction, generationConfig, timeoutMs = 30000 } = options;
   const cachedMode = getCachedKeyEndpoint(apiKey);
-  const candidates = Array.from(
-    new Set([mapClientRestModel(model), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'])
-  );
+  const mappedModel = mapClientRestModel(model);
+  const isDedicatedPro =
+    mappedModel === 'gemini-4-argon' ||
+    mappedModel === 'gemini-4-carbon' ||
+    mappedModel === 'gemini-4-neon';
+  const candidates = isDedicatedPro
+    ? [mappedModel]
+    : Array.from(new Set([mappedModel, 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']));
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -554,10 +562,10 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
         ? data.models.map((m: any) => String(m?.name || '').replace(/^models\//, ''))
         : [];
       const preferred =
-        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
-        modelNames.find((name) => name.includes('3.5-flash')) ||
-        modelNames.find((name) => name.includes('flash-lite') && !name.includes('2.5')) ||
-        'gemini-3.5-flash-lite';
+        modelNames.find((name) => name === 'gemini-4-hydrogen') ||
+        modelNames.find((name) => name.includes('gemini-4')) ||
+        modelNames.find((name) => name === 'gemini-3.1-flash-lite') ||
+        'gemini-4-hydrogen';
       return {
         valid: true,
         model: preferred,
@@ -571,7 +579,7 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
     // If this is an `AQ.` key and Generative Language API rejected it, check Vertex AI Express once.
     if (apiKey.startsWith('AQ.')) {
       const vxResp = await fetch(
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent`,
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-hydrogen:generateContent`,
         {
           method: 'POST',
           headers: {
@@ -581,16 +589,13 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
           signal: controller.signal,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
-            generationConfig: {
-              maxOutputTokens: 2,
-            },
           }),
         }
       );
 
       if (vxResp.ok) {
         setCachedKeyEndpoint(apiKey, 'aiplatform');
-        return { valid: true, model: 'gemini-3.5-flash-lite', mode: 'vertex-express' };
+        return { valid: true, model: 'gemini-4-hydrogen', mode: 'vertex-express' };
       }
       const vxErr = await vxResp.json().catch(() => null);
       const vxMsg = String(vxErr?.error?.message || '');
@@ -675,7 +680,7 @@ async function scheduleGeminiMemoryLearning(params: {
 
       const restRes = await callDirectGoogleRest({
         apiKey,
-        model: 'gemini-3.5-flash-lite',
+        model: 'gemini-4-hydrogen',
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json' },
         timeoutMs: 12000,
@@ -711,7 +716,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     message,
     rawUserMessage,
     skipMemoryLearning = false,
-    model = 'gemini-3.5-flash-lite',
+    model = 'gemini-4-hydrogen',
     enableThinking = false,
     unhingedMode = false,
     sources = [],
@@ -781,7 +786,9 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       apiKey,
     },
     apiKey,
-    35000
+    requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
+      ? 120000
+      : 45000
   );
 
   if (backendRes.status === 'ok') {
@@ -843,17 +850,32 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       ? 'You are a research synthesis assistant grounded in the provided study sources. Cite sources as [1], [2], etc., using clean Markdown and LaTeX.'
       : 'You are Gemini, a helpful, capable AI assistant. Format responses cleanly with Markdown and LaTeX when helpful.';
 
+    const mediaOutputDirective =
+      '\n\n[Rich Media & File Output Capabilities]:\n' +
+      'You can send real generated Images and downloadable PDF documents directly to the user in your reply:\n' +
+      '- To generate, draw, illustrate, or edit an IMAGE, embed on its own line: [[SEND_IMAGE: detailed visual prompt | 1:1]] (aspect ratios: 1:1, 16:9, 4:3, 3:4, 9:16).\n' +
+      '- To send, export, or create a downloadable PDF document (study guide, cheat sheet, summary, notes, worksheet, report), embed:\n' +
+      '[[SEND_PDF: Clean Document Title]]\n' +
+      '...full structured Markdown content of the PDF...\n' +
+      '[[/SEND_PDF]]\n' +
+      'Only emit [[SEND_IMAGE:...]] or [[SEND_PDF:...]] when the user asks you to generate/create/send/export an image or PDF (or clearly requests visual/PDF output).';
+
     const systemInstruction = appendPersonalizationToSystemInstruction(
-      baseSystemInstruction,
+      `${baseSystemInstruction}${mediaOutputDirective}`,
       personalization
     );
 
+    const isGemini4 = requestedModel.startsWith('gemini-4-');
     const restResult = await callDirectGoogleRest({
       apiKey,
       model: requestedModel,
       contents: [{ role: 'user', parts }],
       systemInstruction,
-      generationConfig: enableThinking ? { maxOutputTokens: 8192 } : undefined,
+      generationConfig: !isGemini4 && enableThinking ? { maxOutputTokens: 8192 } : undefined,
+      timeoutMs:
+        requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
+          ? 120000
+          : 45000,
     });
 
     const finalReply = cleanGeminiReply(restResult.text);
@@ -869,7 +891,11 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       success: true,
       reply: finalReply,
       modelUsed: restResult.modelUsed,
-      thinkingUsed: Boolean(enableThinking || model === 'gemini-4-argon'),
+      thinkingUsed: Boolean(
+        enableThinking ||
+          requestedModel === 'gemini-4-argon' ||
+          requestedModel === 'gemini-4-neon'
+      ),
     };
   } catch (err: any) {
     const errMessage = err?.message || 'Network error';
@@ -878,6 +904,126 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       error: errMessage,
       reply: `⚠️ **Gemini Error**: ${errMessage}`,
     };
+  }
+}
+
+/**
+ * Generates or edits an image using Gemini Image models (server route with direct REST fallback).
+ */
+export async function generateGeminiImage(options: {
+  prompt: string;
+  aspectRatio?: string;
+  highQuality?: boolean;
+  referenceImages?: Array<{ dataUrl?: string; type?: string }>;
+  apiKey?: string;
+}): Promise<{
+  success: boolean;
+  dataUrl?: string;
+  mimeType?: string;
+  caption?: string;
+  modelUsed?: string;
+  error?: string;
+}> {
+  const { prompt, aspectRatio = '1:1', highQuality = false, referenceImages = [], apiKey: explicitKey } = options;
+  const apiKey = (explicitKey || getActiveGeminiApiKey()).trim();
+  if (!apiKey) {
+    return { success: false, error: 'Gemini API key is missing. Please add a valid key in Settings.' };
+  }
+
+  const backendRes = await postBackendJson<{
+    dataUrl?: string;
+    mimeType?: string;
+    caption?: string;
+    modelUsed?: string;
+  }>(
+    '/api/gemini/generate-image',
+    { prompt, aspectRatio, highQuality, referenceImages, apiKey },
+    apiKey,
+    90000
+  );
+
+  if (backendRes.status === 'ok' && backendRes.data?.dataUrl) {
+    return {
+      success: true,
+      dataUrl: backendRes.data.dataUrl,
+      mimeType: backendRes.data.mimeType || 'image/png',
+      caption: backendRes.data.caption || '',
+      modelUsed: backendRes.data.modelUsed,
+    };
+  }
+
+  if (backendRes.status === 'http-error') {
+    return { success: false, error: backendRes.error };
+  }
+
+  // Direct Google REST fallback for static hosting
+  try {
+    const imageModel = highQuality ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
+    const parts: any[] = [];
+    for (const ref of referenceImages.slice(0, 3)) {
+      if (ref.dataUrl && ref.dataUrl.includes('base64,')) {
+        const [header, b64] = ref.dataUrl.split('base64,');
+        const m = header.match(/data:([^;]+);/);
+        const mimeType = ref.type || m?.[1] || 'image/png';
+        if (mimeType.startsWith('image/') && b64.trim()) {
+          parts.push({ inlineData: { mimeType, data: b64.trim() } });
+        }
+      }
+    }
+    parts.push({ text: prompt });
+
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(imageModel)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            imageConfig: {
+              aspectRatio: ['1:1', '3:4', '4:3', '9:16', '16:9'].includes(aspectRatio) ? aspectRatio : '1:1',
+            },
+          },
+        }),
+      }
+    );
+
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => null);
+      return { success: false, error: errData?.error?.message || `HTTP ${resp.status}: Image generation failed.` };
+    }
+
+    const data = await resp.json();
+    const outParts = data?.candidates?.[0]?.content?.parts || [];
+    let dataUrl = '';
+    let mimeType = 'image/png';
+    const textBits: string[] = [];
+
+    for (const p of outParts) {
+      if (p.inlineData?.data && !dataUrl) {
+        mimeType = p.inlineData.mimeType || 'image/png';
+        dataUrl = `data:${mimeType};base64,${p.inlineData.data}`;
+      } else if (typeof p.text === 'string' && p.text.trim()) {
+        textBits.push(p.text.trim());
+      }
+    }
+
+    if (!dataUrl) {
+      return { success: false, error: 'Model did not return an image for this prompt.' };
+    }
+
+    return {
+      success: true,
+      dataUrl,
+      mimeType,
+      caption: textBits.join('\n').trim(),
+      modelUsed: imageModel,
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Image generation failed.' };
   }
 }
 
@@ -894,7 +1040,7 @@ export async function streamGeminiChat(
     message,
     rawUserMessage,
     skipMemoryLearning = false,
-    model = 'gemini-3.5-flash-lite',
+    model = 'gemini-4-hydrogen',
     enableThinking = false,
     sources = [],
     attachments = [],
@@ -1065,7 +1211,7 @@ export async function synthesizeStudyDocument(options: {
 
   const restResult = await callDirectGoogleRest({
     apiKey,
-    model: model || 'gemini-3.5-flash-lite',
+    model: model || 'gemini-4-hydrogen',
     contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
     systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, insightful markdown documents.',
   });
@@ -1118,7 +1264,7 @@ export async function decodeExamScheduleImage(options: {
 
   const restResult = await callDirectGoogleRest({
     apiKey,
-    model: 'gemini-3.5-flash-lite',
+    model: 'gemini-4-hydrogen',
     contents: [
       {
         role: 'user',

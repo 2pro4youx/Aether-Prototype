@@ -292,7 +292,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
         setKeyStatus({
           tested: true,
           success: true,
-          message: `Live Connection Confirmed · ${res.model || 'gemini-3.5-flash-lite'} ready`,
+          message: `Live Connection Confirmed · ${res.model || 'gemini-4-hydrogen'} ready`,
         });
         setTimeout(() => {
           localStorage.setItem('aether_gemini_api_key', keyToTest);

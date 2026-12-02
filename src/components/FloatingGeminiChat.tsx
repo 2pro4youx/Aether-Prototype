@@ -13,13 +13,18 @@ import {
   Check,
   Copy,
   Trash2,
+  Download,
+  FileText,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 import { ColorPalette } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
-import { callGeminiChat, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
+import { callGeminiChat } from '../utils/geminiClient';
+import { processAiMediaDirectives } from '../utils/aiMediaOutput';
+import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { extractFirstName } from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 import type { FloatingChatMessage } from '../utils/firebaseSync';
@@ -246,11 +251,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       if (ac.signal.aborted) return;
 
+      const mediaResult = await processAiMediaDirectives(result.reply);
+      if (ac.signal.aborted) return;
+
       const botMsg: Message = {
         id: `b-${Date.now()}`,
         role: 'assistant',
-        text: result.reply,
+        text: mediaResult.cleanedText,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
       };
 
       setMessages((prev) => [...prev, botMsg]);
@@ -452,69 +461,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     className={`flex items-center gap-1.5 text-[10px] font-mono leading-none mt-0.5 relative ${
                       darkMode ? 'text-slate-400' : 'text-slate-600'
                     }`}
-                    ref={modelDropdownRef}
                   >
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsModelDropdownOpen(!isModelDropdownOpen);
-                      }}
-                      className="font-semibold shrink-0 flex items-center gap-1 hover:underline cursor-pointer"
-                      style={{ color: activePalette.primary }}
+                    <ModelSelectorDropdown
+                      selectedModel={selectedModel}
+                      onSelectModel={(id) => onChangeModel?.(id)}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      compact={true}
+                      align="left"
                       title="Switch Gemini model on the go"
-                    >
-                      <span>{selectedModel}</span>
-                      <ChevronDown className="w-2.5 h-2.5 opacity-70" />
-                    </button>
+                    />
                     {enableThinking ? (
                       <span className="text-red-400 font-bold shrink-0">· Thinking High</span>
                     ) : (
                       <span className="text-emerald-400 font-medium shrink-0">· Ready</span>
-                    )}
-
-                    {/* Quick Model Selector Dropdown Popup */}
-                    {isModelDropdownOpen && (
-                      <div
-                        style={{ zIndex: 100 }}
-                        className={`absolute left-0 top-full mt-1.5 w-60 rounded-xl border p-1.5 shadow-2xl space-y-1 backdrop-blur-xl animate-in fade-in duration-100 ${
-                          darkMode
-                            ? 'bg-slate-900 border-white/20 text-slate-100 shadow-black/80'
-                            : 'bg-white border-slate-300 text-slate-900 shadow-slate-400/50'
-                        }`}
-                      >
-                        <div className="px-2 py-0.5 text-[9px] font-mono uppercase tracking-wider text-slate-400 border-b border-white/10 dark:border-white/10 border-slate-200">
-                          Select Model
-                        </div>
-                        {AVAILABLE_GEMINI_MODELS.map((m) => {
-                          const isSelected = selectedModel === m.id;
-                          return (
-                            <div
-                              key={m.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onChangeModel?.(m.id);
-                                setIsModelDropdownOpen(false);
-                              }}
-                              className={`p-1.5 rounded-lg text-[11px] flex items-center justify-between cursor-pointer transition select-none ${
-                                isSelected
-                                  ? darkMode
-                                    ? 'bg-slate-800 text-white font-semibold'
-                                    : 'bg-slate-100 text-slate-950 font-semibold'
-                                  : darkMode
-                                  ? 'text-slate-300 hover:bg-white/10'
-                                  : 'text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              <div className="truncate pr-1">
-                                <p className="font-medium truncate">{m.name}</p>
-                                <p className="text-[9px] text-slate-400 font-mono truncate">{m.tag}</p>
-                              </div>
-                              {isSelected && <Check className="w-3 h-3 text-emerald-400 shrink-0" />}
-                            </div>
-                          );
-                        })}
-                      </div>
                     )}
                   </div>
                 </div>
@@ -592,6 +552,64 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                                 : {}
                             }
                           >
+                            {m.attachments && m.attachments.length > 0 && (
+                              <div className="space-y-2 mb-2">
+                                {m.attachments.map((att) => {
+                                  const safeUrl = sanitizeSafeDownloadUrl(att.dataUrl);
+                                  if (att.isImage && att.dataUrl) {
+                                    return (
+                                      <div
+                                        key={att.id}
+                                        className="rounded-lg overflow-hidden border border-white/15 bg-black/25"
+                                      >
+                                        <img
+                                          src={att.dataUrl}
+                                          alt={att.name}
+                                          className="w-full max-h-48 object-contain"
+                                        />
+                                        {safeUrl && (
+                                          <div className="flex items-center justify-between px-2 py-1 text-[10px] bg-slate-950/70">
+                                            <span className="truncate">{att.name}</span>
+                                            <a
+                                              href={safeUrl}
+                                              download={att.name}
+                                              className="inline-flex items-center gap-1 text-emerald-400 font-semibold hover:underline shrink-0 ml-2"
+                                            >
+                                              <Download className="w-2.5 h-2.5" />
+                                              Save
+                                            </a>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <div
+                                      key={att.id}
+                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-white/8"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <FileText className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                                        <span className="text-[11px] font-semibold truncate">{att.name}</span>
+                                        <span className="text-[9px] opacity-70 font-mono shrink-0">
+                                          {att.sizeFormatted}
+                                        </span>
+                                      </div>
+                                      {safeUrl && (
+                                        <a
+                                          href={safeUrl}
+                                          download={att.name}
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-[10px] font-semibold shrink-0"
+                                        >
+                                          <Download className="w-2.5 h-2.5" />
+                                          PDF
+                                        </a>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                             <MarkdownRenderer
                               content={m.text}
                               darkMode={darkMode}

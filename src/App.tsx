@@ -12,6 +12,7 @@ import {
   getActiveGeminiApiKey,
   getRememberedGoogleApiKey,
   setRememberedGoogleApiKey,
+  mapClientRestModel,
 } from './utils/geminiClient';
 import {
   getGoogleCalendarAccessToken,
@@ -1429,7 +1430,7 @@ export default function App() {
     },
     [activePaletteId]
   );
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.5-flash-lite');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-4-hydrogen');
   const [enableThinking, setEnableThinking] = useState<boolean>(false);
 
   // Precision Cursor Style & Dynamic Color Adapter Slider (0 to 100)
@@ -2707,8 +2708,11 @@ export default function App() {
         setCustomPaletteConfig({ ...p.customPaletteConfig });
       }
     }
-    if (typeof p.selectedModel === 'string' && p.selectedModel && p.selectedModel !== cur.selectedModel) {
-      setSelectedModel(p.selectedModel);
+    if (typeof p.selectedModel === 'string' && p.selectedModel) {
+      const normalizedModel = mapClientRestModel(p.selectedModel);
+      if (normalizedModel !== cur.selectedModel) {
+        setSelectedModel(normalizedModel);
+      }
     }
     if (typeof p.enableThinking === 'boolean' && p.enableThinking !== cur.enableThinking) {
       setEnableThinking(p.enableThinking);
@@ -5363,7 +5367,7 @@ export default function App() {
         if (nextPrefs.customPaletteConfig && typeof nextPrefs.customPaletteConfig.primary === 'string') {
           setCustomPaletteConfig(nextPrefs.customPaletteConfig);
         }
-        if (nextPrefs.selectedModel) setSelectedModel(nextPrefs.selectedModel);
+        if (nextPrefs.selectedModel) setSelectedModel(mapClientRestModel(nextPrefs.selectedModel));
         if (typeof nextPrefs.enableThinking === 'boolean') setEnableThinking(nextPrefs.enableThinking);
         if (nextPrefs.cursorStyle) setCursorStyle(nextPrefs.cursorStyle);
         if (typeof nextPrefs.cursorColorAdapter === 'number') setCursorColorAdapter(nextPrefs.cursorColorAdapter);
@@ -5709,7 +5713,7 @@ export default function App() {
           activePalette={activePalette}
           isWorkspaceSelectorOpen={isWorkspaceSelectorOpen}
           isStageHidden={isOneNoteOpen || isGeminiWorkspaceOpen || isMetaverseEdit || activeTab === 'notebooklm'}
-          autoHideOnTopEdge={activeTab === 'notebooklm'}
+          autoHideOnTopEdge={true}
         />
 
         {/* Main Tab View Switcher — content fades in after frost peak for a seamless reveal */}

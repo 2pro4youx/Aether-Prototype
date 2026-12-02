@@ -2190,11 +2190,15 @@ html:not(.lenis) {
   transition: none !important;
 }
 
-/* OneNote Discord-style live Markdown editor: keep backdrop formatting visible under text selection */
+/* OneNote Discord-style live Markdown editor: backdrop sits at z-20 above input so text stays 100% visible during selection */
 .onenote-live-md-input::selection {
-  background-color: rgba(251, 191, 36, 0.28);
+  background-color: rgba(251, 191, 36, 0.32);
   color: transparent;
   -webkit-text-fill-color: transparent;
+}
+.onenote-live-md-input::-moz-selection {
+  background-color: rgba(251, 191, 36, 0.32);
+  color: transparent;
 }
 
 /* OneNote Continuous Highlighter Pen: paint active drag selection live in the exact chosen ink color */

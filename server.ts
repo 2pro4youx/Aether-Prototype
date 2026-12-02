@@ -155,13 +155,16 @@ function isAuthErrorStatus(status: number | undefined, message: string): boolean
 function mapServerModel(model?: string): string {
   if (
     !model ||
+    model === 'gemini-3.5-flash-lite' ||
+    model === 'gemini-3.5-flash' ||
+    model === 'gemini-3.8-flash' ||
     model === 'gemini-2.5-flash-lite' ||
     model === 'gemini-2.5-flash' ||
     model === 'gemini-2.0-flash' ||
     model === 'gemini-1.5-flash' ||
     model === 'gemini-flash-latest'
   ) {
-    return 'gemini-3.5-flash-lite';
+    return 'gemini-4-hydrogen';
   }
   if (
     model === 'gemini-2.5-pro' ||
@@ -174,6 +177,18 @@ function mapServerModel(model?: string): string {
   }
   return model;
 }
+
+const AI_MEDIA_OUTPUT_DIRECTIVE =
+  '\n\n[Rich Media & File Output Capabilities]:\n' +
+  'You can send real generated Images and downloadable PDF documents directly to the user inside your response:\n' +
+  '- Whenever the user asks you to generate, draw, illustrate, create, visualize, or edit an IMAGE, include on its own line:\n' +
+  '  [[SEND_IMAGE: detailed descriptive visual prompt | 1:1]]\n' +
+  '  (Supported aspect ratios: 1:1, 16:9, 4:3, 3:4, 9:16; omit or use 1:1 by default.)\n' +
+  '- Whenever the user asks you to send, create, generate, or export a PDF document (notes, cheat sheet, study guide, summary, worksheet, report, etc.), include:\n' +
+  '  [[SEND_PDF: Clear Document Title]]\n' +
+  '  ...full clean Markdown content of the PDF...\n' +
+  '  [[/SEND_PDF]]\n' +
+  'You may also write a brief conversational note before or after the directive. Only emit [[SEND_IMAGE:...]] or [[SEND_PDF:...]] when the user explicitly requests an image or PDF file.';
 
 async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: string; mode?: string; error?: string }> {
   const cleanKey = apiKey.replace(/^["']|["']$/g, '').trim();
@@ -188,7 +203,7 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
     // 1. Always try native Google AI Studio / Generative Language API FIRST (~150ms).
     // Pass API key via x-goog-api-key header rather than query string so keys never appear in URL logs.
     const glResp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=8`,
+      `https://generativelanguage.googleapis.com/v1beta/models?pageSize=12`,
       {
         method: 'GET',
         headers: { 'x-goog-api-key': cleanKey },
@@ -203,10 +218,10 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
         ? data.models.map((m: any) => String(m?.name || '').replace(/^models\//, ''))
         : [];
       const preferred =
-        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
-        modelNames.find((name) => name.includes('3.5-flash')) ||
-        modelNames.find((name) => name.includes('flash-lite') && !name.includes('2.5')) ||
-        'gemini-3.5-flash-lite';
+        modelNames.find((name) => name === 'gemini-4-hydrogen') ||
+        modelNames.find((name) => name.includes('gemini-4')) ||
+        modelNames.find((name) => name === 'gemini-3.1-flash-lite') ||
+        'gemini-4-hydrogen';
       return {
         valid: true,
         model: preferred,
@@ -220,7 +235,7 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
     // 2. If this is an `AQ.` key and Generative Language API rejected it, check Vertex AI Express once.
     if (cleanKey.startsWith('AQ.')) {
       const vxResp = await fetch(
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent`,
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-hydrogen:generateContent`,
         {
           method: 'POST',
           headers: {
@@ -230,16 +245,13 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
           signal: controller.signal,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'OK' }] }],
-            generationConfig: {
-              maxOutputTokens: 2,
-            },
           }),
         }
       );
 
       if (vxResp.ok) {
         setVertexKeyCache(cleanKey, 'aiplatform');
-        return { valid: true, model: 'gemini-3.5-flash-lite', mode: 'vertex-express' };
+        return { valid: true, model: 'gemini-4-hydrogen', mode: 'vertex-express' };
       }
       const vxErr = await vxResp.json().catch(() => null);
       const vxMsg = String(vxErr?.error?.message || '');
@@ -276,9 +288,12 @@ async function callVertexExpressRest(
   contents: any,
   config?: Record<string, any>
 ): Promise<{ text: string; modelUsed: string }> {
-  const models = Array.from(
-    new Set([mapServerModel(model), 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'])
-  );
+  const mapped = mapServerModel(model);
+  const isDedicatedPro =
+    mapped === 'gemini-4-argon' || mapped === 'gemini-4-carbon' || mapped === 'gemini-4-neon';
+  const models = isDedicatedPro
+    ? [mapped]
+    : Array.from(new Set([mapped, 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']));
   let lastError: any = null;
 
   for (const m of models) {
@@ -373,7 +388,7 @@ app.get('/api/gemini/status', async (req, res) => {
     return res.json({
       connected: true,
       keyConfigured: true,
-      model: check.model || 'gemini-3.5-flash-lite',
+      model: check.model || 'gemini-4-hydrogen',
       reply: 'PONG',
     });
   }
@@ -550,7 +565,7 @@ app.post('/api/gemini/chat', async (req, res) => {
   try {
     const {
       message,
-      model = 'gemini-3.5-flash-lite',
+      model = 'gemini-4-hydrogen',
       enableThinking = false,
       unhingedMode = false,
       sources = [],
@@ -599,13 +614,15 @@ app.post('/api/gemini/chat', async (req, res) => {
           .join('\n---\n');
     }
 
-    // Normalize requested model to valid fast multimodal models
+    // Preserve the exact Gemini 4 model selected by the user (never overwrite Argon/Carbon/Neon!)
     const requestedModel = mapServerModel(model);
-
-    const targetModel = enableThinking ? 'gemini-4-hydrogen' : requestedModel;
-    const isExtendedModel =
-      enableThinking ||
-      model === 'gemini-4-argon';
+    const targetModel = requestedModel;
+    const isGemini4Model = targetModel.startsWith('gemini-4-');
+    const isDedicatedPro =
+      targetModel === 'gemini-4-argon' ||
+      targetModel === 'gemini-4-carbon' ||
+      targetModel === 'gemini-4-neon';
+    const isExtendedModel = enableThinking || isDedicatedPro;
 
     const baseSystemInstruction = hasImages
       ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect the visual data provided in the attached image parts. Carefully describe what you see, transcribe any visible text, words, and labels with complete accuracy, and format your response in clean Markdown.`
@@ -630,19 +647,22 @@ app.post('/api/gemini/chat', async (req, res) => {
             `Respond naturally, directly, intelligently, and conversationally without being subservient. ` +
             `Format your responses using clean Markdown, bullet points, and LaTeX math formulas when applicable.`);
 
-    const systemInstruction = appendServerPersonalization(baseSystemInstruction, personalization);
+    const systemInstruction = appendServerPersonalization(
+      `${baseSystemInstruction}${AI_MEDIA_OUTPUT_DIRECTIVE}`,
+      personalization
+    );
 
     const config: Record<string, unknown> = {
       systemInstruction,
     };
 
-    // Extended models receive a high token budget for expansive long-form generation by default
-    if (isExtendedModel) {
+    // Never cap maxOutputTokens on Gemini 4 models (thinking + response share the budget)
+    if (isExtendedModel && !isGemini4Model) {
       config.maxOutputTokens = 8192;
     }
 
-    // If using high thinking mode
-    if (enableThinking) {
+    // Configure high thinking level when explicitly toggled ON or using Gemini 4 Argon
+    if (enableThinking || targetModel === 'gemini-4-argon') {
       config.thinkingConfig = {
         thinkingLevel: ThinkingLevel.HIGH,
       };
@@ -706,17 +726,17 @@ app.post('/api/gemini/chat', async (req, res) => {
       return res.json({
         reply: cleanGeminiReply(vertexResult.text),
         modelUsed: vertexResult.modelUsed,
-        thinkingUsed: Boolean(enableThinking || model === 'gemini-4-argon'),
+        thinkingUsed: Boolean(enableThinking || targetModel === 'gemini-4-argon' || targetModel === 'gemini-4-neon'),
       });
     }
 
-    // Candidate fallback models in priority order (strictly valid active models)
-    const candidateModels = [
-      targetModel,
-      'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite',
-      'gemini-4-hydrogen',
-    ].filter((v, i, a) => a.indexOf(v) === i);
+    // Respect explicit Gemini 4 Pro/Reasoning selection (Argon/Carbon/Neon) without silently downgrading it;
+    // only fall back across fast default models when using Hydrogen or Flash Lite.
+    const candidateModels = isDedicatedPro
+      ? [targetModel]
+      : [targetModel, 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'].filter(
+          (v, i, a) => a.indexOf(v) === i
+        );
 
     let response: any = null;
     let successfulModel = targetModel;
@@ -793,11 +813,118 @@ app.post('/api/gemini/chat', async (req, res) => {
     return res.json({
       reply,
       modelUsed: successfulModel,
-      thinkingUsed: Boolean(enableThinking || targetModel === 'gemini-4-argon'),
+      thinkingUsed: Boolean(
+        enableThinking ||
+          targetModel === 'gemini-4-argon' ||
+          targetModel === 'gemini-4-neon'
+      ),
     });
   } catch (err: unknown) {
     const errorMessage = safeErrorMessage(err, 'Internal Gemini Server Error');
     console.error('Gemini API Error:', errorMessage);
+    return res.status(500).json({ error: errorMessage });
+  }
+});
+
+// Multimodal Image Generation & Editing Endpoint (gemini-3.1-flash-lite-image / gemini-nano-banana-2.1)
+app.post('/api/gemini/generate-image', async (req, res) => {
+  try {
+    const {
+      prompt,
+      aspectRatio = '1:1',
+      highQuality = false,
+      imageSize,
+      referenceImages = [],
+    } = req.body as {
+      prompt?: string;
+      aspectRatio?: string;
+      highQuality?: boolean;
+      imageSize?: string;
+      referenceImages?: Array<{ dataUrl?: string; type?: string }>;
+    };
+
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ error: 'An image prompt is required.' });
+    }
+    if (prompt.length > 8000) {
+      return res.status(413).json({ error: 'Image prompt exceeds maximum length.' });
+    }
+
+    const apiKey = resolveApiKey(req);
+    if (!apiKey) {
+      return res.status(401).json({
+        error: 'Gemini API key is missing. Please add a valid key in Settings.',
+      });
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    if (Array.isArray(referenceImages)) {
+      for (const ref of referenceImages.slice(0, 3)) {
+        if (ref?.dataUrl && typeof ref.dataUrl === 'string' && ref.dataUrl.includes('base64,')) {
+          const [header, b64] = ref.dataUrl.split('base64,');
+          const m = header.match(/data:([^;]+);/);
+          const mimeType = ref.type || m?.[1] || 'image/png';
+          if (mimeType.startsWith('image/') && isAllowedMediaMime(mimeType) && b64.trim()) {
+            parts.push({ inlineData: { mimeType, data: b64.trim() } });
+          }
+        }
+      }
+    }
+    parts.push({ text: prompt.trim() });
+
+    const validRatios = ['1:1', '3:4', '4:3', '9:16', '16:9'];
+    const safeRatio = validRatios.includes(aspectRatio) ? aspectRatio : '1:1';
+    const useNanoBanana = Boolean(highQuality || imageSize);
+    const imageModel = useNanoBanana ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
+
+    const imageConfig: Record<string, string> = { aspectRatio: safeRatio };
+    if (useNanoBanana && imageSize && ['1K', '2K', '4K'].includes(imageSize)) {
+      imageConfig.imageSize = imageSize;
+    }
+
+    const response = await ai.models.generateContent({
+      model: imageModel,
+      contents: { parts },
+      config: { imageConfig },
+    });
+
+    let dataUrl = '';
+    let mimeType = 'image/png';
+    const captionParts: string[] = [];
+
+    for (const part of response?.candidates?.[0]?.content?.parts ?? []) {
+      if (part.inlineData?.data && !dataUrl) {
+        mimeType = part.inlineData.mimeType || 'image/png';
+        dataUrl = `data:${mimeType};base64,${part.inlineData.data}`;
+      } else if (typeof part.text === 'string' && part.text.trim()) {
+        captionParts.push(part.text.trim());
+      }
+    }
+
+    if (!dataUrl) {
+      return res.status(502).json({
+        error: 'The image model did not return image bytes for that prompt. Try rephrasing your visual description.',
+      });
+    }
+
+    return res.json({
+      dataUrl,
+      mimeType,
+      caption: captionParts.join('\n').trim(),
+      modelUsed: imageModel,
+    });
+  } catch (err: unknown) {
+    const errorMessage = safeErrorMessage(err, 'Image generation failed');
+    console.error('Gemini Image Generation Error:', errorMessage);
     return res.status(500).json({ error: errorMessage });
   }
 });
@@ -807,7 +934,7 @@ app.post('/api/gemini/stream', async (req, res) => {
   try {
     const {
       message,
-      model = 'gemini-3.5-flash-lite',
+      model = 'gemini-4-hydrogen',
       enableThinking = false,
       sources = [],
       attachments = [],
@@ -853,8 +980,13 @@ app.post('/api/gemini/stream', async (req, res) => {
           .join('\n---\n');
     }
 
-    const targetModel = mapServerModel(enableThinking ? 'gemini-4-hydrogen' : model);
-    const isExtendedModel = enableThinking || model === 'gemini-4-argon';
+    const targetModel = mapServerModel(model);
+    const isGemini4Model = targetModel.startsWith('gemini-4-');
+    const isExtendedModel =
+      enableThinking ||
+      targetModel === 'gemini-4-argon' ||
+      targetModel === 'gemini-4-carbon' ||
+      targetModel === 'gemini-4-neon';
 
     const baseSystemInstruction = hasImages
       ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect visual attachments and transcribe or analyze with precision.`
@@ -869,8 +1001,10 @@ app.post('/api/gemini/stream', async (req, res) => {
     const systemInstruction = appendServerPersonalization(baseSystemInstruction, personalization);
 
     const config: Record<string, unknown> = { systemInstruction };
-    if (isExtendedModel) config.maxOutputTokens = 8192;
-    if (enableThinking) config.thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH };
+    if (isExtendedModel && !isGemini4Model) config.maxOutputTokens = 8192;
+    if (enableThinking || targetModel === 'gemini-4-argon') {
+      config.thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH };
+    }
 
     const promptWithContext = sourcesContext ? `${sourcesContext}\n\nUser Question:\n${message}` : message;
 
@@ -949,9 +1083,8 @@ async function generateWithModelFallback(
 ) {
   const candidateModels = [
     preferredModel,
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
     'gemini-4-hydrogen',
+    'gemini-3.1-flash-lite',
   ];
   const uniqueModels = Array.from(new Set(candidateModels.filter(Boolean)));
   let lastError: any = null;
@@ -1024,7 +1157,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(
         apiKey,
-        requestedModel || 'gemini-3.5-flash-lite',
+        requestedModel || 'gemini-4-hydrogen',
         `${synthesisPrompt}\n\n${combinedSources}`,
         { systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, insightful markdown documents.' }
       );
@@ -1040,8 +1173,8 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    // Use fallback-enabled generator starting with gemini-3.5-flash-lite or requested model
-    const primaryModel = mapServerModel(requestedModel || 'gemini-3.5-flash-lite');
+    // Use fallback-enabled generator starting with gemini-4-hydrogen or requested model
+    const primaryModel = mapServerModel(requestedModel || 'gemini-4-hydrogen');
     const { response, modelUsed } = await generateWithModelFallback(
       ai,
       primaryModel,
@@ -1146,7 +1279,7 @@ app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
     };
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
-      const vertexResult = await callVertexExpressRest(apiKey, 'gemini-3.5-flash-lite', contents, config);
+      const vertexResult = await callVertexExpressRest(apiKey, 'gemini-4-hydrogen', contents, config);
       const rawVertex = vertexResult.text.trim();
       let parsedVertex: { exams?: Array<Record<string, string>> } = { exams: [] };
       try {
@@ -1163,7 +1296,7 @@ app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
       });
     }
 
-    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
     let response: any = null;
     let modelUsed = candidateModels[0];
     let lastError: any = null;
@@ -1363,7 +1496,7 @@ app.post('/api/gemini/decode-timetable', async (req, res) => {
       });
     }
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
     let response: any = null;
     let modelUsed = candidateModels[0];
     let lastError: any = null;
@@ -1741,7 +1874,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
     };
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
-      const vertexRes = await callVertexExpressRest(apiKey, 'gemini-3.5-flash-lite', extractionPrompt, config);
+      const vertexRes = await callVertexExpressRest(apiKey, 'gemini-4-hydrogen', extractionPrompt, config);
       let parsed: { memories?: Array<{ text: string; category?: string }> } = { memories: [] };
       try {
         parsed = JSON.parse(vertexRes.text.trim());
@@ -1759,7 +1892,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
 
     const { response } = await generateWithModelFallback(
       ai,
-      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
       extractionPrompt,
       config
     );
