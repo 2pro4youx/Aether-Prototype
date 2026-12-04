@@ -45,6 +45,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
+import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
@@ -149,7 +150,7 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className={`flex flex-col min-w-0 w-full ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+      className={`perf-virtual-msg flex flex-col min-w-0 w-full ${m.role === 'user' ? 'items-end' : 'items-start'}`}
     >
       <div
         className={`max-w-[92%] md:max-w-[90%] min-w-0 overflow-hidden p-3 md:p-4 rounded-2xl text-[13.5px] sm:text-sm leading-relaxed shadow-sm ${
@@ -527,6 +528,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     `Welcome${name ? `, ${name}` : ''} to your grounded Aether-Notebook workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **Aether-Note Canvas** arrow on the right sidebar to open your companion workspace.`;
 
   const activeModelObj = AVAILABLE_GEMINI_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_GEMINI_MODELS[0];
+  const [responseLength, setResponseLength] = useAiResponseLength();
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     return chatMessages && chatMessages.length > 0
       ? chatMessages
@@ -1289,17 +1291,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         .filter(Boolean)
         .slice(0, 16);
 
-      const oneNoteGuidance = onUpdateOneNoteNotebooks
-        ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${
-            existingSectionsList.length > 0
-              ? `\nExisting Aether-Note sections: ${existingSectionsList.join(', ')}.`
-              : ''
-          }${
-            existingPagesList.length > 0
-              ? `\nExisting Aether-Note pages (you can append to one using [[APPEND_ONENOTE: Page Title]] if the user asks to add to it): ${existingPagesList.join(', ')}.`
-              : ''
-          }\n\n`
-        : '';
+      const oneNoteGuidance =
+        onUpdateOneNoteNotebooks && isMakeNotesRequest
+          ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${
+              existingSectionsList.length > 0
+                ? `\nExisting Aether-Note sections: ${existingSectionsList.join(', ')}.`
+                : ''
+            }${
+              existingPagesList.length > 0
+                ? `\nExisting Aether-Note pages (you can append to one using [[APPEND_ONENOTE: Page Title]] if the user asks to add to it): ${existingPagesList.join(', ')}.`
+                : ''
+            }\n\n`
+          : '';
 
       const groundingPrefix = unhingedMode
         ? `[Aether-Notebook Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
@@ -1349,6 +1352,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         model: selectedModel,
         enableThinking,
         unhingedMode,
+        responseLength,
+        skipResponseLengthCap: isMakeNotesRequest,
         sources: effectiveGroundingSources,
         attachments: combinedAttachments,
       });
@@ -1358,11 +1363,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const mediaResult = await processAiMediaDirectives(result.reply, combinedAttachments);
       if (ac.signal.aborted) return;
 
-      // Extract [[SAVE_ONENOTE: Title | Section]]...[[/SAVE_ONENOTE]] directives and persist to OneNote
+      // Extract [[SAVE_ONENOTE: Title | Section]]...[[/SAVE_ONENOTE]] directives and persist to OneNote ONLY when directly prompted
       let displayReply = mediaResult.cleanedText;
       let savedOneNotePages: SavedOneNotePageRef[] = [];
 
-      if (onUpdateOneNoteNotebooks) {
+      if (onUpdateOneNoteNotebooks && isMakeNotesRequest) {
         const parsedNotes = extractOneNoteDirectives(displayReply);
         displayReply = parsedNotes.cleanedText;
         let specsToCreate: ParsedOneNoteSpec[] = parsedNotes.notes;
@@ -1420,6 +1425,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             }
           }
         }
+      } else {
+        // Never silently write to Aether-Note unless directly prompted; strip any stray tags from display text
+        displayReply = extractOneNoteDirectives(displayReply).cleanedText;
       }
 
       const assistantMessage: ChatMessage = {
@@ -1821,7 +1829,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               pointerEvents: isSourcesMinimized && !isMobileViewport ? 'none' : 'auto',
             }}
             transition={{ duration: 0.16 }}
-            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0"
+            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0 perf-contain-panel"
           >
             <div className="flex items-center justify-between pb-2 md:pb-3 shrink-0 border-b border-white/5">
               <div className="space-y-0.5">
@@ -2213,7 +2221,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
         {/* ================= CENTER PANEL: Grounded Chat & Synthesizer ================= */}
         <div
-          className={`flex-1 min-w-0 w-full ${
+          className={`flex-1 min-w-0 w-full perf-contain-panel ${
             isMobileViewport ? '' : 'liquid-glass'
           } rounded-none md:rounded-2xl px-3 pt-2 pb-2 md:p-5 border-0 md:border shadow-none md:shadow-xl flex-col h-full overflow-hidden transition-all duration-300 ${
             mobileActivePane === 'chat' ? 'flex' : 'hidden md:flex'
@@ -2261,10 +2269,20 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <span>{unhingedMode ? 'Unhinged ON' : 'Grounded'}</span>
               </button>
 
+              <ResponseLengthDropdown
+                value={responseLength}
+                onChange={setResponseLength}
+                activePalette={activePalette}
+                darkMode={darkMode}
+                compact
+                align="right"
+                direction="down"
+              />
+
               <button
                 type="button"
                 onClick={() => setIsMobileModelSheetOpen(true)}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition active:scale-95 min-w-0 max-w-[60%] ${
+                className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition active:scale-95 min-w-0 max-w-[46%] ${
                   darkMode
                     ? 'bg-white/[0.06] border-white/12 text-slate-100'
                     : 'bg-white border-slate-200 text-slate-800 shadow-xs'
@@ -2304,6 +2322,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 />
                 <span>Unhinged</span>
               </button>
+
+              {/* AI Response Length Selector */}
+              <ResponseLengthDropdown
+                value={responseLength}
+                onChange={setResponseLength}
+                activePalette={activePalette}
+                darkMode={darkMode}
+                align="right"
+                direction="down"
+              />
+
               {/* Portal-Backed Model Selector Dropdown (Desktop >= 768px — never clipped behind chat content) */}
               <ModelSelectorDropdown
                 selectedModel={selectedModel}

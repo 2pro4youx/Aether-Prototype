@@ -81,6 +81,83 @@ export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   },
 ];
 
+export type AiResponseLength = 'brief' | 'concise' | 'balanced' | 'detailed';
+
+export interface ResponseLengthOption {
+  id: AiResponseLength;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  instruction: string;
+}
+
+export const AI_RESPONSE_LENGTH_STORAGE_KEY = 'aether_ai_response_length_v1';
+export const AI_RESPONSE_LENGTH_EVENT = 'aether-ai-response-length-change';
+
+export const RESPONSE_LENGTH_OPTIONS: ResponseLengthOption[] = [
+  {
+    id: 'brief',
+    label: 'Ultra-Brief',
+    shortLabel: 'Brief',
+    subtitle: '1–3 crisp lines, direct answer only',
+    instruction:
+      '[Response Length — ULTRA-BRIEF]: Answer in 1 to 3 crisp sentences (or at most 3 ultra-short bullets). Give ONLY the direct answer. Zero intros, zero filler, zero repetition, zero closing questions.',
+  },
+  {
+    id: 'concise',
+    label: 'Concise',
+    shortLabel: 'Concise',
+    subtitle: 'Short & high-signal, no fluff',
+    instruction:
+      '[Response Length — CONCISE]: Keep your response short, direct, and high-signal (~4–8 lines max unless code or math strictly requires more). Skip filler intros, obvious definitions, and closing sign-off questions.',
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    shortLabel: 'Balanced',
+    subtitle: 'Clear explanation with key details',
+    instruction:
+      '[Response Length — BALANCED]: Provide a well-structured, clear explanation covering key points and a brief example where helpful, without unnecessary padding or rambling.',
+  },
+  {
+    id: 'detailed',
+    label: 'Detailed',
+    shortLabel: 'Detailed',
+    subtitle: 'Comprehensive deep-dive & examples',
+    instruction:
+      '[Response Length — DETAILED]: Provide a thorough, comprehensive deep-dive with full explanations, step-by-step reasoning, relevant formulas/code, edge cases, and concrete examples.',
+  },
+];
+
+export function getStoredResponseLength(): AiResponseLength {
+  if (typeof window === 'undefined') return 'concise';
+  try {
+    const saved = localStorage.getItem(AI_RESPONSE_LENGTH_STORAGE_KEY) as AiResponseLength | null;
+    if (saved && RESPONSE_LENGTH_OPTIONS.some((o) => o.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'concise';
+}
+
+export function setStoredResponseLength(next: AiResponseLength): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(AI_RESPONSE_LENGTH_STORAGE_KEY, next);
+    window.dispatchEvent(new CustomEvent<AiResponseLength>(AI_RESPONSE_LENGTH_EVENT, { detail: next }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function buildResponseLengthDirective(length?: AiResponseLength): string {
+  const effective = length || getStoredResponseLength();
+  const opt = RESPONSE_LENGTH_OPTIONS.find((o) => o.id === effective) || RESPONSE_LENGTH_OPTIONS[1];
+  return opt.instruction;
+}
+
 export interface GeminiRequestOptions {
   message: string;
   rawUserMessage?: string;
@@ -88,6 +165,8 @@ export interface GeminiRequestOptions {
   model?: string;
   enableThinking?: boolean;
   unhingedMode?: boolean;
+  responseLength?: AiResponseLength;
+  skipResponseLengthCap?: boolean;
   sources?: Array<{ title: string; content: string } | NotebookSource>;
   attachments?: ChatAttachment[];
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -814,6 +893,8 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     model = 'gemini-4-hydrogen',
     enableThinking = false,
     unhingedMode = false,
+    responseLength,
+    skipResponseLengthCap = false,
     sources = [],
     attachments = [],
     history = [],
@@ -860,6 +941,11 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
 
   if (hasImages && (!fullMessage || fullMessage.startsWith('Uploaded '))) {
     fullMessage = 'Please examine the attached image in detail. Read any text, transcribe words/phrases, analyze visual elements, colors, and layout.';
+  }
+
+  if (!skipResponseLengthCap) {
+    const lengthDirective = buildResponseLengthDirective(responseLength);
+    fullMessage = `${lengthDirective}\n\n${fullMessage}`;
   }
 
   // Strategy 1: Attempt Server Endpoint (/api/gemini/chat)

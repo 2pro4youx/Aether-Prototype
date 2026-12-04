@@ -58,6 +58,8 @@ import {
   Strikethrough,
   Code,
   RemoveFormatting,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
@@ -84,7 +86,7 @@ import {
 } from '../utils/onenoteRichText';
 import { DiagramBlock, createDefaultDiagramData } from './DiagramBlock';
 import { DrawingCanvasBlock, createDefaultDrawingData } from './DrawingCanvasBlock';
-import { OneNoteFontModal } from './OneNoteFontModal';
+import { OneNoteFontModal, OneNoteTypographySettings } from './OneNoteFontModal';
 import {
   CustomOneNoteFont,
   loadSavedCustomFonts,
@@ -3247,12 +3249,24 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       : '';
 
   const blockTextStyle: React.CSSProperties | undefined =
-    block.textColor || resolvedFontCss
+    block.textColor ||
+    resolvedFontCss ||
+    typeof block.letterSpacingEm === 'number' ||
+    typeof block.wordSpacingEm === 'number'
       ? {
           ...(block.textColor ? { color: ensureReadableTextColor(block.textColor, darkMode) } : {}),
           ...(resolvedFontCss ? { fontFamily: resolvedFontCss } : {}),
+          ...(typeof block.letterSpacingEm === 'number'
+            ? { letterSpacing: `${block.letterSpacingEm}em` }
+            : {}),
+          ...(typeof block.wordSpacingEm === 'number'
+            ? { wordSpacing: `${block.wordSpacingEm}em` }
+            : {}),
         }
       : undefined;
+
+  const hasBlockScale =
+    typeof block.fontSizeScale === 'number' && Math.abs(block.fontSizeScale - 1) > 0.001;
 
   return (
     <Reorder.Item
@@ -3276,8 +3290,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         overflow: 'hidden',
         transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
       }}
-      className="relative flex flex-col"
-      style={{ position: 'relative' }}
+      className={`relative flex flex-col perf-virtual-block${hasBlockScale ? ' onenote-scaled-canvas' : ''}`}
+      style={{
+        position: 'relative',
+        ...(hasBlockScale
+          ? ({ '--onenote-font-scale': String(block.fontSizeScale) } as React.CSSProperties)
+          : {}),
+      }}
       whileDrag={{
         scale: 1.015,
         zIndex: 60,
@@ -6300,8 +6319,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     };
 
+    let lastScrollAt = 0;
     const handleScroll = () => {
       cachedRect = null;
+      const now = performance.now();
+      if (now - lastScrollAt < 48) return;
+      lastScrollAt = now;
       if (scrollRafId !== null) return;
       scrollRafId = requestAnimationFrame(() => {
         scrollRafId = null;
@@ -6436,31 +6459,267 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     return () => window.removeEventListener(ONENOTE_FOCUS_PAGE_EVENT, handleFocusPage);
   }, [workspaceId]);
 
-  // High-performance structural sharing updater for the currently active page (avoids deep JSON cloning)
+  // Keep latest notebooks & active selection in refs so callbacks stay referentially stable across keystrokes
+  const notebooksRef = useRef(notebooks);
+  notebooksRef.current = notebooks;
+  const activeIdsRef = useRef({
+    notebookId: currentNotebook?.id,
+    sectionId: currentSection?.id,
+    pageId: currentPage?.id,
+  });
+  activeIdsRef.current = {
+    notebookId: currentNotebook?.id,
+    sectionId: currentSection?.id,
+    pageId: currentPage?.id,
+  };
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+
+  // Per-page multi-step Undo / Redo history stacks (restores deleted blocks, edits, reorders, formatting, typography)
+  type PageHistorySnapshot = {
+    title: string;
+    blocks: NoteBlock[];
+    fontFamily?: string;
+    fontSizeScale?: number;
+    letterSpacingEm?: number;
+    wordSpacingEm?: number;
+  };
+  const MAX_HISTORY_ENTRIES = 80;
+  const undoStacksRef = useRef<Record<string, PageHistorySnapshot[]>>({});
+  const redoStacksRef = useRef<Record<string, PageHistorySnapshot[]>>({});
+  const lastHistorySnapRef = useRef<{ pageId: string; ts: number; kind: 'typing' | 'structural' } | null>(null);
+  const [historyState, setHistoryState] = useState<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
+
+  const clonePageSnapshot = (page: OneNotePage): PageHistorySnapshot => {
+    const raw: PageHistorySnapshot = {
+      title: page.title,
+      blocks: page.blocks,
+      fontFamily: page.fontFamily,
+      fontSizeScale: page.fontSizeScale,
+      letterSpacingEm: page.letterSpacingEm,
+      wordSpacingEm: page.wordSpacingEm,
+    };
+    try {
+      return typeof structuredClone === 'function'
+        ? structuredClone(raw)
+        : (JSON.parse(JSON.stringify(raw)) as PageHistorySnapshot);
+    } catch {
+      return JSON.parse(JSON.stringify(raw)) as PageHistorySnapshot;
+    }
+  };
+
+  const syncHistoryUi = useCallback((pageId?: string) => {
+    const pid = pageId ?? activeIdsRef.current.pageId;
+    if (!pid) {
+      setHistoryState((prev) => (prev.canUndo || prev.canRedo ? { canUndo: false, canRedo: false } : prev));
+      return;
+    }
+    const nextUndo = (undoStacksRef.current[pid]?.length ?? 0) > 0;
+    const nextRedo = (redoStacksRef.current[pid]?.length ?? 0) > 0;
+    setHistoryState((prev) =>
+      prev.canUndo === nextUndo && prev.canRedo === nextRedo
+        ? prev
+        : { canUndo: nextUndo, canRedo: nextRedo }
+    );
+  }, []);
+
+  useEffect(() => {
+    syncHistoryUi(currentPage?.id);
+  }, [currentPage?.id, syncHistoryUi]);
+
+  // High-performance structural sharing updater with automatic Undo/Redo snapshotting (stable callback identity!)
   const updateCurrentPage = React.useCallback(
-    (updater: (page: OneNotePage) => OneNotePage) => {
-      if (!currentNotebook?.id || !currentSection?.id || !currentPage?.id) return;
-      onUpdateNotebooks(
-        notebooks.map((nb) => {
-          if (nb.id !== currentNotebook?.id) return nb;
+    (
+      updater: (page: OneNotePage) => OneNotePage,
+      options?: { historyKind?: 'typing' | 'structural' | 'skip' }
+    ) => {
+      const { notebookId, sectionId, pageId } = activeIdsRef.current;
+      if (!notebookId || !sectionId || !pageId) return;
+      const historyKind = options?.historyKind ?? 'structural';
+      let didMutate = false;
+      const nextNotebooks = notebooksRef.current.map((nb) => {
+        if (nb.id !== notebookId) return nb;
+        return {
+          ...nb,
+          sections: nb.sections.map((sec) => {
+            if (sec.id !== sectionId) return sec;
+            return {
+              ...sec,
+              pages: sec.pages.map((p) => {
+                if (p.id !== pageId) return p;
+                const nextPage = updater(p);
+                if (nextPage === p) return p;
+                didMutate = true;
+                if (historyKind !== 'skip') {
+                  const now = Date.now();
+                  const effectiveKind: 'typing' | 'structural' =
+                    historyKind === 'structural' || p.blocks.length !== nextPage.blocks.length
+                      ? 'structural'
+                      : 'typing';
+                  const lastSnap = lastHistorySnapRef.current;
+                  const shouldCoalesce =
+                    effectiveKind === 'typing' &&
+                    lastSnap !== null &&
+                    lastSnap.pageId === pageId &&
+                    lastSnap.kind === 'typing' &&
+                    now - lastSnap.ts < 650;
+                  if (!shouldCoalesce) {
+                    const stack = undoStacksRef.current[pageId] ?? [];
+                    stack.push(clonePageSnapshot(p));
+                    if (stack.length > MAX_HISTORY_ENTRIES) {
+                      stack.splice(0, stack.length - MAX_HISTORY_ENTRIES);
+                    }
+                    undoStacksRef.current[pageId] = stack;
+                  }
+                  lastHistorySnapRef.current = { pageId, ts: now, kind: effectiveKind };
+                  redoStacksRef.current[pageId] = [];
+                }
+                return nextPage;
+              }),
+            };
+          }),
+        };
+      });
+      if (!didMutate) return;
+      notebooksRef.current = nextNotebooks;
+      onUpdateNotebooks(nextNotebooks);
+      if (historyKind !== 'skip') {
+        syncHistoryUi(pageId);
+      }
+    },
+    [onUpdateNotebooks, syncHistoryUi]
+  );
+
+  const handleUndo = useCallback(() => {
+    const { notebookId, sectionId, pageId } = activeIdsRef.current;
+    if (!notebookId || !sectionId || !pageId) return;
+    const undoStack = undoStacksRef.current[pageId];
+    if (!undoStack || undoStack.length === 0) return;
+    const snapshot = undoStack.pop()!;
+    let applied = false;
+    const nextNotebooks = notebooksRef.current.map((nb) => {
+      if (nb.id !== notebookId) return nb;
+      return {
+        ...nb,
+        sections: nb.sections.map((sec) => {
+          if (sec.id !== sectionId) return sec;
           return {
-            ...nb,
-            sections: nb.sections.map((sec) => {
-              if (sec.id !== currentSection?.id) return sec;
+            ...sec,
+            pages: sec.pages.map((p) => {
+              if (p.id !== pageId) return p;
+              applied = true;
+              const redoStack = redoStacksRef.current[pageId] ?? [];
+              redoStack.push(clonePageSnapshot(p));
+              if (redoStack.length > MAX_HISTORY_ENTRIES) {
+                redoStack.splice(0, redoStack.length - MAX_HISTORY_ENTRIES);
+              }
+              redoStacksRef.current[pageId] = redoStack;
               return {
-                ...sec,
-                pages: sec.pages.map((p) => {
-                  if (p.id !== currentPage?.id) return p;
-                  return updater(p);
-                }),
+                ...p,
+                title: snapshot.title,
+                blocks: snapshot.blocks,
+                fontFamily: snapshot.fontFamily,
+                fontSizeScale: snapshot.fontSizeScale,
+                letterSpacingEm: snapshot.letterSpacingEm,
+                wordSpacingEm: snapshot.wordSpacingEm,
+                updatedAt: 'Just now',
               };
             }),
           };
-        })
-      );
-    },
-    [notebooks, currentNotebook?.id, currentSection?.id, currentPage?.id, onUpdateNotebooks]
-  );
+        }),
+      };
+    });
+    if (!applied) return;
+    lastHistorySnapRef.current = null;
+    notebooksRef.current = nextNotebooks;
+    onUpdateNotebooks(nextNotebooks);
+    syncHistoryUi(pageId);
+  }, [onUpdateNotebooks, syncHistoryUi]);
+
+  const handleRedo = useCallback(() => {
+    const { notebookId, sectionId, pageId } = activeIdsRef.current;
+    if (!notebookId || !sectionId || !pageId) return;
+    const redoStack = redoStacksRef.current[pageId];
+    if (!redoStack || redoStack.length === 0) return;
+    const snapshot = redoStack.pop()!;
+    let applied = false;
+    const nextNotebooks = notebooksRef.current.map((nb) => {
+      if (nb.id !== notebookId) return nb;
+      return {
+        ...nb,
+        sections: nb.sections.map((sec) => {
+          if (sec.id !== sectionId) return sec;
+          return {
+            ...sec,
+            pages: sec.pages.map((p) => {
+              if (p.id !== pageId) return p;
+              applied = true;
+              const undoStack = undoStacksRef.current[pageId] ?? [];
+              undoStack.push(clonePageSnapshot(p));
+              if (undoStack.length > MAX_HISTORY_ENTRIES) {
+                undoStack.splice(0, undoStack.length - MAX_HISTORY_ENTRIES);
+              }
+              undoStacksRef.current[pageId] = undoStack;
+              return {
+                ...p,
+                title: snapshot.title,
+                blocks: snapshot.blocks,
+                fontFamily: snapshot.fontFamily,
+                fontSizeScale: snapshot.fontSizeScale,
+                letterSpacingEm: snapshot.letterSpacingEm,
+                wordSpacingEm: snapshot.wordSpacingEm,
+                updatedAt: 'Just now',
+              };
+            }),
+          };
+        }),
+      };
+    });
+    if (!applied) return;
+    lastHistorySnapRef.current = null;
+    notebooksRef.current = nextNotebooks;
+    onUpdateNotebooks(nextNotebooks);
+    syncHistoryUi(pageId);
+  }, [onUpdateNotebooks, syncHistoryUi]);
+
+  // Global keyboard shortcuts for Undo (Ctrl/Cmd+Z) & Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y) inside Aether-Note
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      if (isFontModalOpen || editingNotebookId || editingSectionId) return;
+      // Ignore if focused inside floating AI chat, modal dialog, or sidebar search/rename inputs outside the note canvas
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        if (target.closest('[data-eclip5e-chat], [role="dialog"]')) return;
+        const isFormControl =
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target.isContentEditable;
+        if (isFormControl && !target.closest('[data-onenote-canvas="true"]')) return;
+      }
+      const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+      const isUndo = key === 'z' && !e.shiftKey;
+      const pid = activeIdsRef.current.pageId;
+      if (!pid) return;
+      if (isUndo && (undoStacksRef.current[pid]?.length ?? 0) > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleUndo();
+      } else if (isRedo && (redoStacksRef.current[pid]?.length ?? 0) > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, isFontModalOpen, editingNotebookId, editingSectionId, handleUndo, handleRedo]);
 
   // Auto-load any Google or uploaded custom fonts referenced by the active page or its blocks
   useEffect(() => {
@@ -6517,6 +6776,50 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     }
   };
 
+  const handleUpdateTypographyFromModal = (patch: Partial<OneNoteTypographySettings>) => {
+    const mergeTypo = <
+      T extends { fontSizeScale?: number; letterSpacingEm?: number; wordSpacingEm?: number }
+    >(
+      item: T
+    ): T => {
+      const next = { ...item };
+      if (typeof patch.fontSizeScale === 'number') {
+        next.fontSizeScale =
+          Math.abs(patch.fontSizeScale - 1) < 0.005 ? undefined : patch.fontSizeScale;
+      }
+      if (typeof patch.letterSpacingEm === 'number') {
+        next.letterSpacingEm =
+          Math.abs(patch.letterSpacingEm) < 0.002 ? undefined : patch.letterSpacingEm;
+      }
+      if (typeof patch.wordSpacingEm === 'number') {
+        next.wordSpacingEm =
+          Math.abs(patch.wordSpacingEm) < 0.002 ? undefined : patch.wordSpacingEm;
+      }
+      return next;
+    };
+
+    if (fontModalTarget === 'page') {
+      updateCurrentPage(
+        (page) => ({
+          ...mergeTypo(page),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'typing' }
+      );
+    } else {
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: page.blocks.map((b) =>
+            b.id === fontModalTarget.blockId ? mergeTypo(b) : b
+          ),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'typing' }
+      );
+    }
+  };
+
   const activePageFontLabel =
     getAllOneNoteFonts(customFonts).find((f) => f.id === (currentPage?.fontFamily || 'default'))
       ?.label || 'Default Sans';
@@ -6525,7 +6828,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   // Add block to current page (starts with clean empty content and ghost placeholder text)
   const handleAddBlock = React.useCallback(
     (type: BlockType, afterBlockId?: string) => {
-      if (!currentPage) return;
+      if (!activeIdsRef.current.pageId) return;
       const newBlockId = `b-${Date.now()}`;
       const newBlock: NoteBlock = {
         id: newBlockId,
@@ -6584,7 +6887,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           blocks: newBlocks,
           updatedAt: 'Just now',
         };
-      });
+      }, { historyKind: 'structural' });
 
       // Smooth scroll to freshly inserted block and auto-focus so user can immediately type with zero clicking
       const focusInsertedBlock = () => {
@@ -6615,7 +6918,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
       });
     },
-    [currentPage, updateCurrentPage]
+    [updateCurrentPage]
   );
 
   const handleInsertBlockAfter = React.useCallback(
@@ -6643,7 +6946,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           blocks: nextBlocks,
           updatedAt: 'Just now',
         };
-      });
+      }, { historyKind: 'structural' });
     },
     [updateCurrentPage]
   );
@@ -6651,11 +6954,26 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   // Update specific fields on a block with fast shallow map (avoids deep JSON cloning)
   const handleUpdateBlock = React.useCallback(
     (blockId: string, patch: Partial<NoteBlock>) => {
-      updateCurrentPage((page) => ({
-        ...page,
-        blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, ...patch } : b)),
-        updatedAt: 'Just now',
-      }));
+      const keys = Object.keys(patch);
+      const typingOnlyKeys = new Set([
+        'content',
+        'sideCodeContent',
+        'sideContent',
+        'caption',
+        'mathDescription',
+        'sideBlockName',
+        'tableHeaders',
+        'tableRows',
+      ]);
+      const isTextPatch = keys.length > 0 && keys.every((k) => typingOnlyKeys.has(k));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, ...patch } : b)),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: isTextPatch ? 'typing' : 'structural' }
+      );
     },
     [updateCurrentPage]
   );
@@ -6663,75 +6981,93 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   // Smooth reordering of blocks with spring physics
   const handleReorderBlocks = React.useCallback(
     (newBlocks: NoteBlock[]) => {
-      updateCurrentPage((page) => ({
-        ...page,
-        blocks: newBlocks,
-        updatedAt: 'Just now',
-      }));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: newBlocks,
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'structural' }
+      );
     },
     [updateCurrentPage]
   );
 
   const handleMoveBlock = React.useCallback(
     (blockId: string, direction: 'up' | 'down') => {
-      updateCurrentPage((page) => {
-        const idx = page.blocks.findIndex((b) => b.id === blockId);
-        if (idx === -1) return page;
-        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-        if (targetIdx < 0 || targetIdx >= page.blocks.length) return page;
-        const nextBlocks = [...page.blocks];
-        const [moved] = nextBlocks.splice(idx, 1);
-        nextBlocks.splice(targetIdx, 0, moved);
-        return {
-          ...page,
-          blocks: nextBlocks,
-          updatedAt: 'Just now',
-        };
-      });
+      updateCurrentPage(
+        (page) => {
+          const idx = page.blocks.findIndex((b) => b.id === blockId);
+          if (idx === -1) return page;
+          const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+          if (targetIdx < 0 || targetIdx >= page.blocks.length) return page;
+          const nextBlocks = [...page.blocks];
+          const [moved] = nextBlocks.splice(idx, 1);
+          nextBlocks.splice(targetIdx, 0, moved);
+          return {
+            ...page,
+            blocks: nextBlocks,
+            updatedAt: 'Just now',
+          };
+        },
+        { historyKind: 'structural' }
+      );
     },
     [updateCurrentPage]
   );
 
   const handleUpdateBlockContent = React.useCallback(
     (blockId: string, content: string) => {
-      updateCurrentPage((page) => ({
-        ...page,
-        blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, content } : b)),
-        updatedAt: 'Just now',
-      }));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, content } : b)),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'typing' }
+      );
     },
     [updateCurrentPage]
   );
 
   const handleToggleTodo = React.useCallback(
     (blockId: string) => {
-      updateCurrentPage((page) => ({
-        ...page,
-        blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, checked: !b.checked } : b)),
-        updatedAt: 'Just now',
-      }));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, checked: !b.checked } : b)),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'structural' }
+      );
     },
     [updateCurrentPage]
   );
 
   const handleDeleteBlock = React.useCallback(
     (blockId: string) => {
-      updateCurrentPage((page) => ({
-        ...page,
-        blocks: page.blocks.filter((b) => b.id !== blockId),
-        updatedAt: 'Just now',
-      }));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: page.blocks.filter((b) => b.id !== blockId),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'structural' }
+      );
     },
     [updateCurrentPage]
   );
 
   const handleUpdatePageTitle = React.useCallback(
     (newTitle: string) => {
-      updateCurrentPage((page) => ({
-        ...page,
-        title: newTitle,
-        updatedAt: 'Just now',
-      }));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          title: newTitle,
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'typing' }
+      );
     },
     [updateCurrentPage]
   );
@@ -6983,20 +7319,23 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       itemKind?: 'bullet' | 'numbered' | 'todo',
       itemId?: string
     ): { nextStart: number; nextEnd: number } | null => {
-      const targetBlock = currentPage?.blocks.find((b) => b.id === blockId);
+      const targetBlock = currentPageRef.current?.blocks.find((b) => b.id === blockId);
       if (!targetBlock) return null;
       const raw = readBlockTargetText(targetBlock, itemKind, itemId);
       const result = applyInlineFormatToRaw(raw, rawStart, rawEnd, action);
-      updateCurrentPage((page) => ({
-        ...page,
-        blocks: page.blocks.map((b) =>
-          b.id === blockId ? patchBlockTargetText(b, result.text, itemKind, itemId) : b
-        ),
-        updatedAt: 'Just now',
-      }));
+      updateCurrentPage(
+        (page) => ({
+          ...page,
+          blocks: page.blocks.map((b) =>
+            b.id === blockId ? patchBlockTargetText(b, result.text, itemKind, itemId) : b
+          ),
+          updatedAt: 'Just now',
+        }),
+        { historyKind: 'structural' }
+      );
       return { nextStart: result.nextStart, nextEnd: result.nextEnd };
     },
-    [currentPage, readBlockTargetText, patchBlockTargetText, updateCurrentPage]
+    [readBlockTargetText, patchBlockTargetText, updateCurrentPage]
   );
 
   // Commits any active DOM selection across one or more rich-text blocks into a highlight/erase action
@@ -9215,6 +9554,45 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 )}
               </div>
 
+              {/* Undo & Redo Controls */}
+              <div className={`h-5 w-px mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={!historyState.canUndo}
+                  title="Undo (Ctrl+Z)"
+                  className={`p-1.5 rounded-lg md:rounded-xl text-[11px] transition flex items-center justify-center shrink-0 select-none border ${
+                    !historyState.canUndo
+                      ? darkMode
+                        ? 'opacity-35 cursor-not-allowed text-slate-500 border-white/5'
+                        : 'opacity-40 cursor-not-allowed text-slate-400 border-slate-200/70'
+                      : darkMode
+                      ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20 cursor-pointer'
+                      : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs cursor-pointer'
+                  }`}
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={!historyState.canRedo}
+                  title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+                  className={`p-1.5 rounded-lg md:rounded-xl text-[11px] transition flex items-center justify-center shrink-0 select-none border ${
+                    !historyState.canRedo
+                      ? darkMode
+                        ? 'opacity-35 cursor-not-allowed text-slate-500 border-white/5'
+                        : 'opacity-40 cursor-not-allowed text-slate-400 border-slate-200/70'
+                      : darkMode
+                      ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20 cursor-pointer'
+                      : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs cursor-pointer'
+                  }`}
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
               {/* Page Font Selector & Custom Fonts Manager */}
               <div className={`h-5 w-px mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
               <button
@@ -9224,7 +9602,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   setIsFontModalOpen(true);
                 }}
                 className={`px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border cursor-pointer ${
-                  currentPage?.fontFamily
+                  currentPage?.fontFamily ||
+                  typeof currentPage?.fontSizeScale === 'number' ||
+                  typeof currentPage?.letterSpacingEm === 'number' ||
+                  typeof currentPage?.wordSpacingEm === 'number'
                     ? darkMode
                       ? 'bg-violet-500/20 text-violet-200 border-violet-400/45 shadow-xs'
                       : 'bg-violet-50 text-violet-900 border-violet-300 shadow-xs'
@@ -9232,7 +9613,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                 }`}
-                title="Change page font, import Google Fonts, or upload custom font files (.ttf/.otf/.woff2)"
+                title="Change page font, font size, letter/word spacing, import Google Fonts, or upload custom font files"
               >
                 <Type className="w-3.5 h-3.5 text-violet-400 shrink-0" />
                 <span className="max-w-[110px] truncate">{activePageFontLabel}</span>
@@ -9264,8 +9645,23 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       } as React.CSSProperties)
                     : {}),
                   ...(activePageFontCss ? { fontFamily: activePageFontCss } : {}),
+                  ...(typeof currentPage?.fontSizeScale === 'number' &&
+                  Math.abs(currentPage.fontSizeScale - 1) > 0.001
+                    ? ({ '--onenote-font-scale': String(currentPage.fontSizeScale) } as React.CSSProperties)
+                    : {}),
+                  ...(typeof currentPage?.letterSpacingEm === 'number'
+                    ? { letterSpacing: `${currentPage.letterSpacingEm}em` }
+                    : {}),
+                  ...(typeof currentPage?.wordSpacingEm === 'number'
+                    ? { wordSpacing: `${currentPage.wordSpacingEm}em` }
+                    : {}),
                 }}
-                className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 onenote-eclip5e-reactive ${
+                className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 onenote-eclip5e-reactive${
+                  typeof currentPage?.fontSizeScale === 'number' &&
+                  Math.abs(currentPage.fontSizeScale - 1) > 0.001
+                    ? ' onenote-scaled-canvas'
+                    : ''
+                } ${
                   highlighterMode === 'draw'
                     ? 'cursor-crosshair onenote-highlighter-active'
                     : highlighterMode === 'erase'
@@ -9429,7 +9825,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               onUpdateBlock={handleUpdateBlock}
                               onToggleTodo={handleToggleTodo}
                               onDelete={handleDeleteBlock}
-                              onInsertBlockAfter={(afterId, type) => handleAddBlock(type, afterId)}
+                              onInsertBlockAfter={handleInsertBlockAfter}
                               onInsertBlocksAfter={handleInsertBlocksAfter}
                               onContextMenu={handleBlockContextMenu}
                             />
@@ -10228,22 +10624,44 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       )}
 
       {/* Custom Fonts & Google Fonts Manager Modal */}
-      <OneNoteFontModal
-        isOpen={isFontModalOpen}
-        onClose={() => setIsFontModalOpen(false)}
-        activeFontId={
+      {(() => {
+        const liveTargetBlock =
           fontModalTarget === 'page'
-            ? currentPage?.fontFamily || 'default'
-            : fontModalTarget.currentFontId
-        }
-        onSelectFont={handleSelectFontFromModal}
-        customFonts={customFonts}
-        onAddCustomFont={handleAddCustomFont}
-        onDeleteCustomFont={handleDeleteCustomFont}
-        darkMode={darkMode}
-        activePalette={activePalette}
-        scopeLabel={fontModalTarget === 'page' ? 'Current Page' : 'Selected Block'}
-      />
+            ? null
+            : currentPage?.blocks.find((b) => b.id === fontModalTarget.blockId) ?? null;
+        const modalTypography: OneNoteTypographySettings =
+          fontModalTarget === 'page'
+            ? {
+                fontSizeScale: currentPage?.fontSizeScale ?? 1,
+                letterSpacingEm: currentPage?.letterSpacingEm ?? 0,
+                wordSpacingEm: currentPage?.wordSpacingEm ?? 0,
+              }
+            : {
+                fontSizeScale: liveTargetBlock?.fontSizeScale ?? currentPage?.fontSizeScale ?? 1,
+                letterSpacingEm: liveTargetBlock?.letterSpacingEm ?? currentPage?.letterSpacingEm ?? 0,
+                wordSpacingEm: liveTargetBlock?.wordSpacingEm ?? currentPage?.wordSpacingEm ?? 0,
+              };
+        return (
+          <OneNoteFontModal
+            isOpen={isFontModalOpen}
+            onClose={() => setIsFontModalOpen(false)}
+            activeFontId={
+              fontModalTarget === 'page'
+                ? currentPage?.fontFamily || 'default'
+                : liveTargetBlock?.fontFamily || fontModalTarget.currentFontId
+            }
+            onSelectFont={handleSelectFontFromModal}
+            typography={modalTypography}
+            onChangeTypography={handleUpdateTypographyFromModal}
+            customFonts={customFonts}
+            onAddCustomFont={handleAddCustomFont}
+            onDeleteCustomFont={handleDeleteCustomFont}
+            darkMode={darkMode}
+            activePalette={activePalette}
+            scopeLabel={fontModalTarget === 'page' ? 'Current Page' : 'Selected Block'}
+          />
+        );
+      })()}
     </div>
   );
 });

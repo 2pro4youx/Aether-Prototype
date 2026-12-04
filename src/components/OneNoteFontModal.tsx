@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Type, Globe, UploadCloud, Trash2, Check, X, Sparkles, AlertCircle, Plus } from 'lucide-react';
+import { Type, Globe, UploadCloud, Trash2, Check, X, Sparkles, AlertCircle, Plus, RotateCcw, Sliders } from 'lucide-react';
 import { ColorPalette } from '../types';
 import {
   CustomOneNoteFont,
@@ -9,7 +9,14 @@ import {
   createGoogleCustomFont,
   createUploadedCustomFont,
   ensureOneNoteFontLoaded,
+  resolveOneNoteFontCss,
 } from '../utils/onenoteFonts';
+
+export interface OneNoteTypographySettings {
+  fontSizeScale: number; // 0.8 .. 1.5
+  letterSpacingEm: number; // -0.06 .. 0.25
+  wordSpacingEm: number; // -0.15 .. 0.6
+}
 
 interface OneNoteFontModalProps {
   isOpen: boolean;
@@ -19,6 +26,8 @@ interface OneNoteFontModalProps {
   customFonts: CustomOneNoteFont[];
   onAddCustomFont: (font: CustomOneNoteFont) => { ok: boolean; error?: string } | void;
   onDeleteCustomFont: (fontId: string) => void;
+  typography?: OneNoteTypographySettings;
+  onChangeTypography?: (patch: Partial<OneNoteTypographySettings>) => void;
   darkMode: boolean;
   activePalette: ColorPalette;
   scopeLabel?: string;
@@ -43,6 +52,8 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
   customFonts,
   onAddCustomFont,
   onDeleteCustomFont,
+  typography,
+  onChangeTypography,
   darkMode,
   activePalette,
   scopeLabel = 'Current Page',
@@ -56,6 +67,15 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const allFonts: OneNoteFontOption[] = getAllOneNoteFonts(customFonts);
+  const activeFontOption = allFonts.find((f) => f.id === activeFontId) || allFonts[0];
+  const activeFontCss = resolveOneNoteFontCss(activeFontId, customFonts);
+  const fontSizeScale = typography?.fontSizeScale ?? 1;
+  const letterSpacingEm = typography?.letterSpacingEm ?? 0;
+  const wordSpacingEm = typography?.wordSpacingEm ?? 0;
+  const hasTypographyTweaks =
+    Math.abs(fontSizeScale - 1) > 0.005 ||
+    Math.abs(letterSpacingEm) > 0.002 ||
+    Math.abs(wordSpacingEm) > 0.002;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -477,6 +497,132 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
             </form>
           )}
         </div>
+
+        {/* Live Typography Fine-Tuning Dock (Font Size, Character Spacing & Word Spacing) */}
+        {onChangeTypography && (
+          <div
+            className={`px-5 py-3.5 border-t shrink-0 space-y-3 ${
+              darkMode
+                ? 'border-white/10 bg-slate-950/70'
+                : 'border-slate-200 bg-slate-50/90'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sliders className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <span className="text-[11px] font-bold uppercase tracking-wider truncate">
+                  Font Size &amp; Spacing · {activeFontOption?.label || 'Default'}
+                </span>
+              </div>
+              {hasTypographyTweaks && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeTypography({
+                      fontSizeScale: 1,
+                      letterSpacingEm: 0,
+                      wordSpacingEm: 0,
+                    })
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                    darkMode
+                      ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            {/* Live Preview Bar */}
+            <div
+              className={`px-3.5 py-2.5 rounded-xl border truncate ${
+                darkMode
+                  ? 'bg-slate-900/80 border-white/10 text-slate-100'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+              style={{
+                ...(activeFontCss ? { fontFamily: activeFontCss } : {}),
+                fontSize: `${Math.round(14 * fontSizeScale)}px`,
+                letterSpacing: `${letterSpacingEm}em`,
+                wordSpacing: `${wordSpacingEm}em`,
+              }}
+            >
+              The quick brown fox jumps over the lazy dog · 012345
+            </div>
+
+            {/* Three Synchronized Sliders */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Font Size */}
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                  <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>Font Size</span>
+                  <span className="font-mono" style={{ color: activePalette.primary }}>
+                    {Math.round(fontSizeScale * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={1.5}
+                  step={0.02}
+                  value={fontSizeScale}
+                  onChange={(e) =>
+                    onChangeTypography({ fontSizeScale: parseFloat(e.target.value) })
+                  }
+                  className="w-full h-1.5 rounded-lg cursor-pointer accent-amber-400"
+                  style={{ accentColor: activePalette.primary }}
+                />
+              </label>
+
+              {/* Character Spacing */}
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                  <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>Char Spacing</span>
+                  <span className="font-mono" style={{ color: activePalette.primary }}>
+                    {letterSpacingEm >= 0 ? `+${letterSpacingEm.toFixed(2)}` : letterSpacingEm.toFixed(2)}em
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.06}
+                  max={0.25}
+                  step={0.01}
+                  value={letterSpacingEm}
+                  onChange={(e) =>
+                    onChangeTypography({ letterSpacingEm: parseFloat(e.target.value) })
+                  }
+                  className="w-full h-1.5 rounded-lg cursor-pointer accent-amber-400"
+                  style={{ accentColor: activePalette.primary }}
+                />
+              </label>
+
+              {/* Word Spacing */}
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between text-[10.5px] font-semibold">
+                  <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>Word Spacing</span>
+                  <span className="font-mono" style={{ color: activePalette.primary }}>
+                    {wordSpacingEm >= 0 ? `+${wordSpacingEm.toFixed(2)}` : wordSpacingEm.toFixed(2)}em
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.15}
+                  max={0.6}
+                  step={0.02}
+                  value={wordSpacingEm}
+                  onChange={(e) =>
+                    onChangeTypography({ wordSpacingEm: parseFloat(e.target.value) })
+                  }
+                  className="w-full h-1.5 rounded-lg cursor-pointer accent-amber-400"
+                  style={{ accentColor: activePalette.primary }}
+                />
+              </label>
+            </div>
+          </div>
+        )}
       </div>
     </div>,
     document.body

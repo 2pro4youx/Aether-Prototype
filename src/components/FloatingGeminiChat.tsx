@@ -29,6 +29,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ColorPalette, OneNoteNotebook, ChatAttachment } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
+import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import { callGeminiChat } from '../utils/geminiClient';
@@ -145,11 +146,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [responseLength, setResponseLength] = useAiResponseLength();
 
   const notebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   notebooksRef.current = oneNoteNotebooks;
 
-  const isDockedInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible;
+  // Legacy default size (384x520) everywhere, including Aether-Note;
+  // Aether-Note split-shift effects ONLY activate when the user enlarges Eclipse!
+  const isEnlarged =
+    panelSize !== null &&
+    (panelSize.width > DEFAULT_PANEL_WIDTH + 4 || panelSize.height > DEFAULT_PANEL_HEIGHT + 4);
+  const isDockedInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible && isEnlarged;
 
   const toggleTucked = (next: boolean) => {
     setIsTucked(next);
@@ -253,9 +260,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
 
     return {
-      minWidth: 356,
+      minWidth: DEFAULT_PANEL_WIDTH,
       maxWidth,
-      minHeight: isOneNoteVisible ? 420 : DEFAULT_PANEL_HEIGHT,
+      minHeight: DEFAULT_PANEL_HEIGHT,
       maxHeight,
     };
   }, [isOneNoteVisible]);
@@ -272,6 +279,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         const bounds = getResizeBounds();
         const clampedW = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, prev.width));
         const clampedH = Math.max(bounds.minHeight, Math.min(bounds.maxHeight, prev.height));
+        if (clampedW <= DEFAULT_PANEL_WIDTH + 4 && clampedH <= DEFAULT_PANEL_HEIGHT + 4) {
+          return null;
+        }
         return { width: clampedW, height: clampedH };
       });
     };
@@ -279,20 +289,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => window.removeEventListener('resize', handleViewportResize);
   }, [getResizeBounds]);
 
-  const activeWidth = panelSize
-    ? panelSize.width
-    : isDockedInOneNote
-    ? dockedMetrics.defaultWidth
-    : DEFAULT_PANEL_WIDTH;
+  const activeWidth = panelSize ? panelSize.width : DEFAULT_PANEL_WIDTH;
   const activeHeight = panelSize
     ? Math.min(panelSize.height, isDockedInOneNote ? dockedMetrics.height : panelSize.height)
-    : isDockedInOneNote
-    ? dockedMetrics.height
     : DEFAULT_PANEL_HEIGHT;
-  const isResized =
-    panelSize !== null &&
-    (Math.abs(panelSize.width - (isDockedInOneNote ? dockedMetrics.defaultWidth : DEFAULT_PANEL_WIDTH)) > 6 ||
-      Math.abs(panelSize.height - (isDockedInOneNote ? dockedMetrics.height : DEFAULT_PANEL_HEIGHT)) > 6);
+  const isResized = isEnlarged;
   const isWideLayout = isDesktop && activeWidth >= 460;
 
   // Sync live CSS variable & docked attribute so Aether-Note smoothly shifts left and shares the viewport dynamically
@@ -362,10 +363,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         setPanelSize({ width: latestW, height: latestH });
       }
       if (isOneNoteVisible) {
-        document.documentElement.style.setProperty(
-          '--aether-eclip5e-inset',
-          `${Math.round(latestW + DOCKED_EDGE_GAP + 14)}px`
-        );
+        const enlargedNow =
+          latestW > DEFAULT_PANEL_WIDTH + 4 || latestH > DEFAULT_PANEL_HEIGHT + 4;
+        if (enlargedNow) {
+          document.documentElement.setAttribute('data-eclip5e-docked', 'true');
+          document.documentElement.style.setProperty(
+            '--aether-eclip5e-inset',
+            `${Math.round(latestW + DOCKED_EDGE_GAP + 14)}px`
+          );
+        } else {
+          document.documentElement.removeAttribute('data-eclip5e-docked');
+          document.documentElement.style.setProperty('--aether-eclip5e-inset', '0px');
+        }
       }
     };
 
@@ -398,7 +407,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
       setIsResizing(false);
-      setPanelSize({ width: latestW, height: latestH });
+      if (latestW <= DEFAULT_PANEL_WIDTH + 4 && latestH <= DEFAULT_PANEL_HEIGHT + 4) {
+        setPanelSize(null);
+      } else {
+        setPanelSize({ width: latestW, height: latestH });
+      }
     };
 
     window.addEventListener('pointermove', handleMove);
@@ -691,7 +704,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       let promptToSend = `${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
 
-      if (hasNoteWriter) {
+      // ONLY enable Aether-Note writing when the user explicitly prompts to add/create/save notes
+      if (hasNoteWriter && wantsNoteAction) {
         const existingSections = Array.from(
           new Set(
             currentNotebooks.flatMap((nb) => nb.sections.map((s) => s.title.trim())).filter(Boolean)
@@ -729,6 +743,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         rawUserMessage: userText,
         model: selectedModel,
         enableThinking,
+        responseLength,
+        skipResponseLengthCap: wantsNoteAction,
         sources: noteSources.length > 0 ? noteSources : undefined,
         attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
         history: recentHistory,
@@ -736,11 +752,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       if (ac.signal.aborted) return;
 
-      // 1. Extract Aether-Note directives first
+      // 1. Extract Aether-Note directives ONLY when explicitly requested by user
       let workingReply = result.reply || '';
       let savedOneNotePages: SavedOneNotePageRef[] | undefined;
 
-      if (hasNoteWriter && onUpdateOneNoteNotebooks) {
+      if (hasNoteWriter && onUpdateOneNoteNotebooks && wantsNoteAction) {
         const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
           extractOneNoteDirectives(workingReply);
 
@@ -752,7 +768,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         // Safety-net fallback if user explicitly asked to create/save notes and AI replied with Markdown directly
         if (
           specsToSave.length === 0 &&
-          wantsNoteAction &&
           replyWithoutNoteTags.trim().length > 60 &&
           !replyWithoutNoteTags.trim().startsWith('⚠️')
         ) {
@@ -783,6 +798,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             workingReply = `I've saved ${titles} to **Aether-Note** covering strictly what you requested. Would you like me to add any extra information, such as examples, formulas, or practice questions?`;
           }
         }
+      } else {
+        // Never add notes when not explicitly prompted — strip any stray note tags safely
+        workingReply = extractOneNoteDirectives(workingReply).cleanedText;
       }
 
       // 2. Process image/PDF media directives
@@ -1039,10 +1057,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       align="left"
                       title="Switch Gemini model on the go"
                     />
-                    {enableThinking ? (
-                      <span className="text-red-400 font-bold shrink-0">· Thinking High</span>
-                    ) : (
-                      <span className="text-emerald-400 font-medium shrink-0">· Ready</span>
+                    <ResponseLengthDropdown
+                      value={responseLength}
+                      onChange={setResponseLength}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      compact={true}
+                      align="left"
+                      direction="down"
+                    />
+                    {enableThinking && (
+                      <span className="text-red-400 font-bold shrink-0">· High</span>
                     )}
                   </div>
                 </div>

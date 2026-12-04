@@ -1900,7 +1900,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               >
                 <div
                   style={depthVisualStyle}
-                  className={`w-full group/card relative liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-hidden ${
+                  className={`w-full group/card relative liquid-glass perf-contain-panel rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-hidden ${
                     isResizing || activeFreeDragId === card.id ? 'select-none no-tilt' : ''
                   }`}
                 >

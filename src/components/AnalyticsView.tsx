@@ -681,7 +681,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
                 key={item.id}
                 onClick={() => onOpenFolderInLibrary(item.targetFolder)}
                 title={`Open folder "${item.targetFolder === 'all' ? 'All Folders' : item.targetFolder}" in My Library`}
-                className={`relative z-20 p-2.5 md:p-4 rounded-xl border space-y-1.5 md:space-y-2.5 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
+                className={`perf-virtual-card relative z-20 p-2.5 md:p-4 rounded-xl border space-y-1.5 md:space-y-2.5 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
                   darkMode
                     ? 'bg-slate-900/65 border-white/10 hover:border-white/25'
                     : 'bg-white/85 border-slate-200 hover:border-slate-300 shadow-sm'
@@ -882,7 +882,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
                 <div
                   key={log.id}
                   onClick={() => setExpandedAuditId(isExpanded ? null : log.id)}
-                  className={`relative z-20 rounded-xl border transition-colors cursor-pointer ${
+                  className={`perf-contain-panel relative z-20 rounded-xl border transition-colors cursor-pointer ${
                     darkMode
                       ? isExpanded
                         ? 'bg-slate-900/85 border-white/20'

@@ -2265,3 +2265,56 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
     padding-right: 0.75rem !important;
   }
 }
+
+/* =========================================================================
+   Zero-Compromise Browser Rendering Optimizations
+   Preserves 100% of animations, glass textures, shadows & glow while
+   letting the browser skip offscreen layout/paint via content-visibility
+   and isolating subtree invalidations via CSS containment.
+   ========================================================================= */
+.perf-virtual-msg {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 132px;
+  contain: layout style;
+}
+
+.perf-virtual-block {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+  contain: layout style;
+}
+
+.perf-virtual-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+  contain: layout style;
+}
+
+.perf-contain-panel {
+  contain: layout style;
+}
+
+/* Aether-Note Live Font Size Scaling (scales headings, body, lists & markdown cleanly via --onenote-font-scale) */
+.onenote-scaled-canvas [class*="text-3xl"] {
+  font-size: calc(1.875rem * var(--onenote-font-scale, 1)) !important;
+}
+.onenote-scaled-canvas [class*="text-2xl"] {
+  font-size: calc(1.5rem * var(--onenote-font-scale, 1)) !important;
+}
+.onenote-scaled-canvas [class*="text-xl"] {
+  font-size: calc(1.25rem * var(--onenote-font-scale, 1)) !important;
+}
+.onenote-scaled-canvas [class*="text-lg"] {
+  font-size: calc(1.125rem * var(--onenote-font-scale, 1)) !important;
+}
+.onenote-scaled-canvas [class*="text-base"] {
+  font-size: calc(1rem * var(--onenote-font-scale, 1)) !important;
+}
+.onenote-scaled-canvas [class*="text-sm"] {
+  font-size: calc(0.875rem * var(--onenote-font-scale, 1)) !important;
+}
+.onenote-scaled-canvas [class*="text-xs"] {
+  font-size: calc(0.75rem * var(--onenote-font-scale, 1)) !important;
+}
+
+

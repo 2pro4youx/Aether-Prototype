@@ -38,6 +38,7 @@ import {
 import { GeminiConversation, GeminiChatMessage, ChatAttachment, ColorPalette } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
+import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { callGeminiChat, AVAILABLE_GEMINI_MODELS, GeminiModelInfo, mapClientRestModel } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
@@ -149,6 +150,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const [isLoading, setIsLoading] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<GeminiChatMessage | null>(null);
+  const [responseLength, setResponseLength] = useAiResponseLength();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() =>
     typeof initialGeminiMem?.isSidebarCollapsed === 'boolean'
       ? initialGeminiMem.isSidebarCollapsed
@@ -794,6 +796,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         message: promptWithContext,
         model: selectedModel,
         enableThinking,
+        responseLength,
         attachments: currentAttachments,
         history: targetConv.messages.map((m) => ({
           role: m.role,
@@ -1063,10 +1066,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
           {/* ================= LEFT SIDEBAR (CHATS, SEARCH, ACTIONS - Desktop >= 768px) ================= */}
           <aside
-            className={`relative z-20 hidden md:flex flex-col shrink-0 transition-[width] duration-300 border-r liquid-glass-frost-sidebar ${
+            className={`relative z-20 hidden md:flex flex-col shrink-0 transition-[width] duration-300 border-r liquid-glass-frost-sidebar perf-contain-panel ${
               isSidebarCollapsed
                 ? 'w-14 sm:w-16 items-center p-2.5 justify-between h-full'
-                : 'w-full md:w-80 lg:w-96 p-3 sm:p-4'
+                : 'w-full md:w-[236px] lg:w-[252px] p-2.5'
             } ${
               darkMode
                 ? 'border-white/15 bg-slate-950/40 text-slate-100'
@@ -1204,41 +1207,38 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               /* Maximized Sidebar View — Replicating Previous Look with OneNote Page Tile Inspiration */
               <>
                 {/* Sidebar Top: Logo, Total Count & Collapse Toggle Button */}
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2.5">
+                <div className="flex items-center justify-between gap-1.5 mb-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
                     <div
-                      className="w-8 h-8 rounded-xl flex items-center justify-center border shadow-sm"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center border shadow-sm shrink-0"
                       style={{
                         background: `linear-gradient(135deg, ${activePalette.primary}30, ${activePalette.accent}30)`,
                         borderColor: `${activePalette.primary}60`,
                       }}
                     >
-                      <Sparkles className="w-4 h-4 text-slate-100" style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }} />
+                      <Sparkles className="w-3.5 h-3.5 text-slate-100" style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }} />
                     </div>
-                    <div>
-                      <h2 className="text-sm font-bold tracking-tight flex items-center gap-1.5">
-                        Gemini Workspace
+                    <div className="min-w-0">
+                      <h2 className="text-xs font-bold tracking-tight flex items-center gap-1 truncate">
+                        <span className="truncate">Gemini Chats</span>
                         <span
-                          className="text-[10px] font-mono px-1.5 py-0.2 rounded-full border"
+                          className="text-[9px] font-mono px-1 py-0.2 rounded-full border shrink-0"
                           style={{
                             backgroundColor: `${activePalette.primary}15`,
                             borderColor: `${activePalette.primary}40`,
                             color: darkMode ? '#f1f5f9' : activePalette.primary,
                           }}
                         >
-                          AI
+                          {conversations.length}
                         </span>
                       </h2>
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        {conversations.length} total conversations
-                      </p>
                     </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => setIsSidebarCollapsed(true)}
-                    className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                    className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
                       darkMode
                         ? 'border-white/10 hover:bg-white/10 text-slate-300 hover:text-white'
                         : 'border-slate-300/80 hover:bg-white text-slate-600 hover:text-slate-900 shadow-xs'
@@ -1246,7 +1246,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     title="Minimize sidebar"
                     aria-label="Minimize sidebar"
                   >
-                    <PanelLeftClose className="w-4 h-4 text-slate-200" />
+                    <PanelLeftClose className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
@@ -1254,7 +1254,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleCreateNewChat}
-                  className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 select-none border mb-3 shadow-sm cursor-pointer liquid-glass-tile gemini-conv-tile ${
+                  className={`w-full py-2 px-2.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 select-none border mb-2 shadow-sm cursor-pointer liquid-glass-tile gemini-conv-tile ${
                     darkMode
                       ? 'text-white border-white/20 hover:border-white/40 bg-white/5 hover:bg-white/15'
                       : 'text-slate-900 border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 shadow-xs'
@@ -1264,19 +1264,19 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   }}
                   title="Start a new AI conversation"
                 >
-                  <Plus className="w-4 h-4 shrink-0 relative z-10 text-slate-100" style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }} />
-                  <span className="relative z-10 font-bold">New Conversation</span>
+                  <Plus className="w-3.5 h-3.5 shrink-0 relative z-10 text-slate-100" style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }} />
+                  <span className="relative z-10 font-bold">New Chat</span>
                 </button>
 
                 {/* Global Search Bar */}
-                <div className="relative mb-3 shrink-0">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-300 pointer-events-none" />
+                <div className="relative mb-2 shrink-0">
+                  <Search className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Global search chats & messages..."
-                    className={`w-full pl-8 pr-7 py-2 text-xs rounded-xl border focus:outline-none transition placeholder:text-slate-400 ${
+                    placeholder="Search chats..."
+                    className={`w-full pl-7 pr-6 py-1.5 text-[11px] rounded-xl border focus:outline-none transition placeholder:text-slate-400 ${
                       darkMode
                         ? 'bg-slate-900/60 border-white/10 focus:border-cyan-400 text-slate-200'
                         : 'bg-white/80 border-slate-300/80 focus:border-cyan-600 text-slate-800'
@@ -1286,18 +1286,18 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
                     >
                       <X className="w-3 h-3" />
                     </button>
                   )}
                 </div>
 
-                {/* Conversation List Tiles with generous breathing padding to prevent clipping */}
-                <div className="flex-1 overflow-y-auto space-y-2.5 custom-scrollbar min-h-0 -mx-1 px-4 py-3">
+                {/* Compact Conversation List Tiles */}
+                <div className="flex-1 overflow-y-auto space-y-1.5 custom-scrollbar min-h-0 -mx-0.5 px-1 py-1">
                   {filteredConversations.length === 0 ? (
-                    <div className="text-center py-8 text-xs text-slate-500 font-mono">
-                      No conversations match "{searchQuery}"
+                    <div className="text-center py-6 text-[11px] text-slate-500 font-mono">
+                      No chats match "{searchQuery}"
                     </div>
                   ) : (
                     <Reorder.Group
@@ -1305,7 +1305,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       values={conversations}
                       onReorder={onUpdateConversations}
                       layoutScroll
-                      className="space-y-2.5"
+                      className="space-y-1.5"
                     >
                       {filteredConversations.map((conv) => {
                         const isSelected = selectedConvId === conv.id;
@@ -1324,7 +1324,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                               boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)',
                             }}
                             onClick={() => setSelectedConvId(conv.id)}
-                            className={`p-3 rounded-2xl select-none border transition-all duration-200 group relative gemini-conv-tile ${
+                            className={`px-2.5 py-2 rounded-xl select-none border transition-all duration-200 group relative gemini-conv-tile perf-contain-panel ${
                               conv.id === deletingConvId
                                 ? 'opacity-0 scale-90 -translate-x-4 max-h-0 py-0 my-0 overflow-hidden pointer-events-none'
                                 : ''
@@ -1346,14 +1346,13 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                                 ? activePalette.primary
                                 : undefined,
                               boxShadow: isSelected
-                                ? `0 0 10px 0px ${activePalette.primary}45, inset 0 0 8px -1px ${activePalette.primary}25`
+                                ? `0 0 8px 0px ${activePalette.primary}40, inset 0 0 6px -1px ${activePalette.primary}20`
                                 : 'none',
                             }}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              {/* Rounded Square Message Icon matching previous look and OneNote style */}
+                            <div className="flex items-center gap-2 min-w-0">
                               <div
-                                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border transition-all duration-200 group-hover:scale-105 pointer-events-none"
+                                className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-all duration-200 group-hover:scale-105 pointer-events-none"
                                 style={{
                                   background: isSelected
                                     ? `linear-gradient(135deg, ${activePalette.primary}30, ${activePalette.accent}20)`
@@ -1368,7 +1367,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                                 }}
                               >
                                 <MessageSquare
-                                  className={`w-4 h-4 shrink-0 transition-colors ${
+                                  className={`w-3.5 h-3.5 shrink-0 transition-colors ${
                                     isSelected
                                       ? darkMode
                                         ? 'text-slate-100'
@@ -1742,7 +1741,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
                         transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                        className={`flex w-full ${isUser ? 'justify-end' : 'justify-start'}`}
+                        className={`flex w-full perf-virtual-msg ${isUser ? 'justify-end' : 'justify-start'}`}
                       >
                         {/* Message card with natural ergonomic width matching prompt length */}
                         <div
@@ -2226,6 +2225,15 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                         </span>
                       )}
                     </button>
+
+                    <ResponseLengthDropdown
+                      value={responseLength}
+                      onChange={setResponseLength}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      align="left"
+                      direction="up"
+                    />
 
                     <button
                       type="button"

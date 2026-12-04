@@ -2231,9 +2231,13 @@ export default function App() {
       cachedTileRect = null;
     };
 
+    let lastScrollGlowAt = 0;
     const handleScrollGlow = () => {
       cachedTileRect = null;
       if (activeTabRef.current === 'lander') return;
+      const now = performance.now();
+      if (now - lastScrollGlowAt < 48) return;
+      lastScrollGlowAt = now;
       if (scrollGlowRafRef.current) return;
       scrollGlowRafRef.current = requestAnimationFrame(() => {
         scrollGlowRafRef.current = null;
@@ -4377,15 +4381,9 @@ export default function App() {
       ticksSinceStateFlush += 1;
       ticksSinceStorageFlush += 1;
 
-      const isViewingAnalytics = activeTabRef.current === 'analytics';
-      if (isViewingAnalytics) {
-        setWorkspaceSeconds(nextWs);
-      }
       if (ticksSinceStateFlush >= 30) {
         ticksSinceStateFlush = 0;
-        if (!isViewingAnalytics) {
-          setWorkspaceSeconds(nextWs);
-        }
+        setWorkspaceSeconds(nextWs);
         setDailyStudySeconds(nextDaily);
       }
 

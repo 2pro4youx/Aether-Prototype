@@ -86,21 +86,42 @@ export function detectExplicitMakeNotesIntent(userQuery: string): boolean {
   const q = (userQuery || '').trim();
   if (!q) return false;
 
-  // Match explicit note creation/addition verbs paired with note/Aether-Note/OneNote targets
+  // Reject pure read/lookup questions about existing notes (e.g., "what is in my notes?", "explain from my notes")
   if (
-    /\b(make|create|write|generate|prepare|draft|build|compile|take|save|put|add|append|insert|include|update|turn|convert|export|send|sync)\b[^.!?\n]{0,160}\b(my\s+notes?|notes?|aether[\s-]?note|onenote|study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page)\b/i.test(
+    /^(?:what|where|when|why|how|can you explain|explain|check|read|find|search|look up|tell me|show me|quote|summarize)\b[^.!?\n]{0,100}\b(?:in|from|of)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
+      q
+    ) &&
+    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update)\b[^.!?\n]{0,80}\b(?:to|into)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
+      q
+    )
+  ) {
+    return false;
+  }
+
+  // Match explicit write/create/add/save/append verbs directly targeting notes / Aether-Note / OneNote
+  if (
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync)\b[^.!?\n]{0,120}\b(study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
       q
     )
   ) {
     return true;
   }
 
-  // Match phrases like "notes on <topic>", "notes from this pdf/image", "aether-note page for..."
-  if (/^(?:please\s+)?(?:detailed\s+|short\s+|concise\s+|structured\s+|comprehensive\s+)?notes?\s+(?:on|about|for|from)\b/i.test(q)) {
+  // Match explicit "make/create/write/generate/take notes on/about/for/from ..."
+  if (
+    /\b(make|create|write|generate|prepare|draft|take)\s+(?:me\s+)?(?:detailed\s+|short\s+|concise\s+|structured\s+|comprehensive\s+|complete\s+|some\s+)?notes?\b/i.test(
+      q
+    )
+  ) {
     return true;
   }
 
-  if (/\b(?:into|to|in)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(q)) {
+  // Match explicit destination commands like "save/add/put/write/append ... into/to onenote / aether-note / my notes"
+  if (
+    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log)\b[^.!?\n]{0,100}\b(?:into|to|onto)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
+      q
+    )
+  ) {
     return true;
   }
 
