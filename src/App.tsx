@@ -121,6 +121,12 @@ import {
   clearAllWorkspaceViewMemory,
 } from './utils/workspaceViewMemory';
 import {
+  putSourceBinary,
+  getMultipleSourceBinaries,
+  getCachedSourceBinarySync,
+  deleteSourceBinary,
+} from './utils/localFileStore';
+import {
   MANUAL_DELETED_SOURCE_EXCERPT,
   pruneExpiredWorkspaceSources,
   RemovedExpiredSourceInfo,
@@ -1198,6 +1204,42 @@ export default function App() {
     persistWorkspacesToLocalStorage(workspaces);
   }, [workspaces, persistWorkspacesToLocalStorage]);
 
+  // Hydrate any locally cached uploaded PDF/document binaries from IndexedDB on mount
+  const hydratedBinariesRef = useRef(false);
+  useEffect(() => {
+    if (hydratedBinariesRef.current) return;
+    hydratedBinariesRef.current = true;
+    const missingIds: string[] = [];
+    for (const w of workspacesRef.current) {
+      for (const s of w.sources) {
+        if (!s.isExpired && !s.dataUrl && (s.type === 'pdf' || Boolean(s.mimeType) || s.isImage)) {
+          missingIds.push(s.id);
+        }
+      }
+    }
+    if (missingIds.length === 0) return;
+    void getMultipleSourceBinaries(missingIds).then((map) => {
+      if (map.size === 0) return;
+      suppressNextSyncRef.current.workspaces = true;
+      setWorkspaces((prev) =>
+        prev.map((w) => {
+          let changed = false;
+          const nextSources = w.sources.map((s) => {
+            if (!s.dataUrl && !s.isExpired) {
+              const cached = map.get(s.id);
+              if (cached) {
+                changed = true;
+                return { ...s, dataUrl: cached };
+              }
+            }
+            return s;
+          });
+          return changed ? { ...w, sources: nextSources } : w;
+        })
+      );
+    });
+  }, []);
+
   useEffect(() => {
     if (!activeWorkspaceId && workspaces.length > 0) {
       setActiveWorkspaceId(workspaces[0].id);
@@ -2059,8 +2101,8 @@ export default function App() {
         return;
       }
 
-      // 2. High-Performance GPU-Synced Cursor Position Tracking (Zero Layout Thrashing, Zero Scroll Contention)
-      if (activeTabRef.current === 'lander' || isActivelyScrolling) {
+      // 2. High-Performance GPU-Synced Cursor Position Tracking (Zero Layout Thrashing, Live During Scroll)
+      if (activeTabRef.current === 'lander') {
         return;
       }
 
@@ -2074,90 +2116,13 @@ export default function App() {
       if (!pointerRafRef.current) {
         pointerRafRef.current = requestAnimationFrame(() => {
           pointerRafRef.current = null;
-          if (isActivelyScrolling) return;
           const pos = lastPointerPosRef.current;
           if (!pos) return;
 
           const targetEl = resolveTargetElement(pos.target);
           if (!targetEl) return;
 
-          // Skip expensive spotlight updates inside canvases/lists where glow pseudo-elements are disabled
-          const rawTile = targetEl.closest?.(
-            '.liquid-glass-tile, .liquid-glass, .glow-button'
-          ) as HTMLElement | null;
-          const tile =
-            rawTile &&
-            (rawTile.classList.contains('gemini-conv-tile') ||
-              rawTile.classList.contains('onenote-editor-canvas') ||
-              rawTile.classList.contains('gemini-chat-canvas') ||
-              (rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas') &&
-                !rawTile.classList.contains('onenote-page-tile') &&
-                !rawTile.classList.contains('onenote-section-tile') &&
-                !rawTile.classList.contains('gemini-chat-tile') &&
-                !rawTile.classList.contains('gemini-button-tile')))
-              ? null
-              : rawTile;
-
-          if (activeHoverTileRef.current && activeHoverTileRef.current !== tile) {
-            if (isTileTilted) {
-              activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
-              activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
-              isTileTilted = false;
-            }
-            cachedTileRect = null;
-            lastTileX = -9999;
-            lastTileY = -9999;
-          }
-          activeHoverTileRef.current = tile;
-
-          if (tile) {
-            // Reuse cached DOMRect while hovering the same stationary card (zero per-frame layout reads)
-            if (!cachedTileRect || cachedTileEl !== tile) {
-              cachedTileEl = tile;
-              cachedTileRect = tile.getBoundingClientRect();
-              lastTileX = -9999;
-              lastTileY = -9999;
-            }
-            const rect = cachedTileRect;
-            const x = Math.round(pos.clientX - rect.left);
-            const y = Math.round(pos.clientY - rect.top);
-
-            if (Math.abs(x - lastTileX) >= 2 || Math.abs(y - lastTileY) >= 2) {
-              lastTileX = x;
-              lastTileY = y;
-              tile.style.setProperty('--pointer-x', `${x}px`);
-              tile.style.setProperty('--pointer-y', `${y}px`);
-            }
-
-            // 3D Fluent Tilt Displacement: only takes place when the user is HOLDING left click
-            const isLeftClickHeld = Boolean(
-              ((pos.buttons ?? 0) & 1) && tile.classList.contains('card-pressed')
-            );
-
-            if (
-              isLeftClickHeld &&
-              !tile.classList.contains('no-lift') &&
-              !tile.classList.contains('no-tilt') &&
-              !tile.closest('.onenote-editor-canvas, .gemini-chat-canvas')
-            ) {
-              const centerX = rect.width / 2;
-              const centerY = rect.height / 2;
-              const normX = Math.max(-1, Math.min(1, (x - centerX) / (centerX || 1)));
-              const normY = Math.max(-1, Math.min(1, (y - centerY) / (centerY || 1)));
-
-              const maxAngle = 0.5;
-              const tiltX = Math.round(normY * maxAngle * 1000) / 1000;
-              const tiltY = Math.round(-normX * maxAngle * 1000) / 1000;
-
-              tile.style.setProperty('--tilt-x', `${tiltX}deg`);
-              tile.style.setProperty('--tilt-y', `${tiltY}deg`);
-              isTileTilted = true;
-            } else if (isTileTilted) {
-              tile.style.setProperty('--tilt-x', '0deg');
-              tile.style.setProperty('--tilt-y', '0deg');
-              isTileTilted = false;
-            }
-          }
+          updateSpotlightForTarget(targetEl, pos.clientX, pos.clientY, pos.buttons ?? 0, false);
         });
       }
     };
@@ -2167,22 +2132,119 @@ export default function App() {
     let lastTileX = -9999;
     let lastTileY = -9999;
     let isTileTilted = false;
-    let isActivelyScrolling = false;
+
+    const resolveEligibleGlowTile = (targetEl: HTMLElement | null): HTMLElement | null => {
+      if (!targetEl) return null;
+      const rawTile = targetEl.closest?.(
+        '.liquid-glass-tile, .liquid-glass, .glow-button'
+      ) as HTMLElement | null;
+      if (!rawTile) return null;
+      if (
+        rawTile.classList.contains('gemini-conv-tile') ||
+        rawTile.classList.contains('onenote-editor-canvas') ||
+        rawTile.classList.contains('gemini-chat-canvas') ||
+        (rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas') &&
+          !rawTile.classList.contains('onenote-page-tile') &&
+          !rawTile.classList.contains('onenote-section-tile') &&
+          !rawTile.classList.contains('gemini-chat-tile') &&
+          !rawTile.classList.contains('gemini-button-tile'))
+      ) {
+        return null;
+      }
+      return rawTile;
+    };
+
+    const updateSpotlightForTarget = (
+      targetEl: HTMLElement | null,
+      clientX: number,
+      clientY: number,
+      buttons: number,
+      forceFreshRect: boolean
+    ) => {
+      const tile = resolveEligibleGlowTile(targetEl);
+
+      if (activeHoverTileRef.current && activeHoverTileRef.current !== tile) {
+        if (isTileTilted) {
+          activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
+          activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
+          isTileTilted = false;
+        }
+        cachedTileRect = null;
+        lastTileX = -9999;
+        lastTileY = -9999;
+      }
+      activeHoverTileRef.current = tile;
+
+      if (tile) {
+        // Reuse cached DOMRect while hovering the same stationary card; refresh on scroll/resize
+        if (forceFreshRect || !cachedTileRect || cachedTileEl !== tile) {
+          cachedTileEl = tile;
+          cachedTileRect = tile.getBoundingClientRect();
+          if (!forceFreshRect) {
+            lastTileX = -9999;
+            lastTileY = -9999;
+          }
+        }
+        const rect = cachedTileRect;
+        const x = Math.round(clientX - rect.left);
+        const y = Math.round(clientY - rect.top);
+
+        if (forceFreshRect || Math.abs(x - lastTileX) >= 2 || Math.abs(y - lastTileY) >= 2) {
+          lastTileX = x;
+          lastTileY = y;
+          tile.style.setProperty('--pointer-x', `${x}px`);
+          tile.style.setProperty('--pointer-y', `${y}px`);
+        }
+
+        // 3D Fluent Tilt Displacement: only takes place when the user is HOLDING left click
+        const isLeftClickHeld = Boolean(
+          (buttons & 1) && tile.classList.contains('card-pressed')
+        );
+
+        if (
+          isLeftClickHeld &&
+          !tile.classList.contains('no-lift') &&
+          !tile.classList.contains('no-tilt') &&
+          !tile.closest('.onenote-editor-canvas, .gemini-chat-canvas')
+        ) {
+          const centerX = rect.width / 2;
+          const centerY = rect.height / 2;
+          const normX = Math.max(-1, Math.min(1, (x - centerX) / (centerX || 1)));
+          const normY = Math.max(-1, Math.min(1, (y - centerY) / (centerY || 1)));
+
+          const maxAngle = 0.5;
+          const tiltX = Math.round(normY * maxAngle * 1000) / 1000;
+          const tiltY = Math.round(-normX * maxAngle * 1000) / 1000;
+
+          tile.style.setProperty('--tilt-x', `${tiltX}deg`);
+          tile.style.setProperty('--tilt-y', `${tiltY}deg`);
+          isTileTilted = true;
+        } else if (isTileTilted) {
+          tile.style.setProperty('--tilt-x', '0deg');
+          tile.style.setProperty('--tilt-y', '0deg');
+          isTileTilted = false;
+        }
+      }
+    };
 
     const invalidateCachedRects = () => {
       cachedTileRect = null;
     };
 
-    let scrollEndTimer: ReturnType<typeof setTimeout> | null = null;
-
     const handleScrollGlow = () => {
-      // Suspend pointer spotlight mutations while scrolling so compositor stays locked at 120 FPS
       cachedTileRect = null;
-      isActivelyScrolling = true;
-      if (scrollEndTimer) clearTimeout(scrollEndTimer);
-      scrollEndTimer = setTimeout(() => {
-        isActivelyScrolling = false;
-      }, 130);
+      if (activeTabRef.current === 'lander') return;
+      if (scrollGlowRafRef.current) return;
+      scrollGlowRafRef.current = requestAnimationFrame(() => {
+        scrollGlowRafRef.current = null;
+        const pos = lastPointerPosRef.current;
+        if (!pos) return;
+        const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
+        if (hitEl) {
+          pos.target = hitEl;
+          updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
+        }
+      });
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -2319,7 +2381,7 @@ export default function App() {
 
     window.addEventListener('pointerdown', handlePointerDown, { capture: true });
     window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
-    window.addEventListener('scroll', handleScrollGlow, { passive: true });
+    window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
     window.addEventListener('resize', invalidateCachedRects, { passive: true });
     window.addEventListener('pointerup', handlePointerUp, { capture: true });
     window.addEventListener('pointercancel', handlePointerCancel, { capture: true });
@@ -2330,14 +2392,13 @@ export default function App() {
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('pointermove', handlePointerMove, { capture: true });
-      window.removeEventListener('scroll', handleScrollGlow);
+      window.removeEventListener('scroll', handleScrollGlow, { capture: true });
       window.removeEventListener('resize', invalidateCachedRects);
       window.removeEventListener('pointerup', handlePointerUp, { capture: true });
       window.removeEventListener('pointercancel', handlePointerCancel, { capture: true });
       window.removeEventListener('blur', handlePointerCancel);
       document.removeEventListener('mouseleave', handlePointerCancel);
       window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
-      if (scrollEndTimer) clearTimeout(scrollEndTimer);
       if (hideHudTimerRef.current) clearTimeout(hideHudTimerRef.current);
       if (unmountHudTimerRef.current) clearTimeout(unmountHudTimerRef.current);
       if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
@@ -3248,7 +3309,23 @@ export default function App() {
                     }
                     const remoteUpdate = changedMap.get(localWs.id);
                     if (remoteUpdate && !isWorkspaceLocallyBusy(localWs.id)) {
-                      nextList.push(remoteUpdate);
+                      // Preserve locally cached PDF/document dataUrls that Firestore stripped for size limits
+                      const localSourceDataUrls = new Map(
+                        localWs.sources
+                          .filter((s) => Boolean(s.dataUrl))
+                          .map((s) => [s.id, s.dataUrl as string])
+                      );
+                      const mergedSources = remoteUpdate.sources.map((s) => {
+                        if (!s.isExpired && !s.dataUrl) {
+                          const preserved =
+                            localSourceDataUrls.get(s.id) || getCachedSourceBinarySync(s.id);
+                          if (preserved) {
+                            return { ...s, dataUrl: preserved };
+                          }
+                        }
+                        return s;
+                      });
+                      nextList.push({ ...remoteUpdate, sources: mergedSources });
                     } else {
                       nextList.push(localWs);
                     }
@@ -4619,6 +4696,9 @@ export default function App() {
     (id: string, restored: Omit<NotebookSource, 'id' | 'dateAdded'>) => {
       const targetId = activeWorkspace?.id || activeWorkspaceId;
       const now = Date.now();
+      if (restored.dataUrl) {
+        void putSourceBinary(id, restored.dataUrl);
+      }
       setWorkspaces((prev) =>
         prev.map((w) =>
           w.id === targetId
@@ -4657,7 +4737,7 @@ export default function App() {
   );
 
   const handleAddSource = useCallback(
-    (sourceData: Omit<NotebookSource, 'id' | 'dateAdded'>) => {
+    (sourceData: Omit<NotebookSource, 'id' | 'dateAdded'>): string => {
       const targetId = activeWorkspace?.id || activeWorkspaceId;
       const now = Date.now();
       const newSource: NotebookSource = {
@@ -4667,6 +4747,9 @@ export default function App() {
         lastInteractedAt: sourceData.lastInteractedAt ?? now,
         isExpired: false,
       };
+      if (newSource.dataUrl) {
+        void putSourceBinary(newSource.id, newSource.dataUrl);
+      }
       setWorkspaces((prev) =>
         prev.map((w) =>
           w.id === targetId
@@ -4679,8 +4762,29 @@ export default function App() {
         )
       );
       logAudit('Source Indexed', `Added "${newSource.title}" (${newSource.words} words)`, 'source');
+      return newSource.id;
     },
     [activeWorkspace?.id, activeWorkspaceId, logAudit]
+  );
+
+  const handlePatchSource = useCallback(
+    (id: string, patch: Partial<NotebookSource>) => {
+      const targetId = activeWorkspace?.id || activeWorkspaceId;
+      if (patch.dataUrl) {
+        void putSourceBinary(id, patch.dataUrl);
+      }
+      setWorkspaces((prev) =>
+        prev.map((w) =>
+          w.id === targetId
+            ? {
+                ...w,
+                sources: w.sources.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+              }
+            : w
+        )
+      );
+    },
+    [activeWorkspace?.id, activeWorkspaceId]
   );
 
   const handleDeleteSource = useCallback(
@@ -4689,6 +4793,7 @@ export default function App() {
       const s = sources.find((item) => item.id === id);
       const shouldSoftDelete = Boolean(s && !s.isExpired && !permanent);
       const now = Date.now();
+      void deleteSourceBinary(id);
 
       setWorkspaces((prev) =>
         prev.map((w) =>
@@ -5775,6 +5880,7 @@ export default function App() {
                     onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
                     onToggleSource={handleToggleSource}
                     onAddSource={handleAddSource}
+                    onPatchSource={handlePatchSource}
                     onDeleteSource={handleDeleteSource}
                     onReuploadSource={handleReuploadSource}
                     onTouchSources={handleTouchSources}

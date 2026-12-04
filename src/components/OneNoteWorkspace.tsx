@@ -1882,12 +1882,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
     return (
       <div
-        className={`liquid-glass-tile rounded-2xl border shadow-lg backdrop-blur-xl relative flex flex-col ${
+        className={`liquid-glass-tile rounded-2xl border shadow-lg relative flex flex-col ${
           isResizing ? '' : 'transition-all duration-150'
         } ${
           darkMode
-            ? 'bg-slate-900/70 border-cyan-500/30 shadow-cyan-950/20'
-            : 'bg-white/85 border-cyan-400/40 shadow-slate-300/40'
+            ? 'bg-slate-900/80 border-cyan-500/30 shadow-cyan-950/20'
+            : 'bg-white/90 border-cyan-400/40 shadow-slate-300/40'
         }`}
         style={{
           transition: isResizing ? 'none' : undefined,
@@ -2299,7 +2299,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
     return (
       <div
-        className={`liquid-glass-tile rounded-2xl border flex flex-col h-full backdrop-blur-xl transition-all duration-150 overflow-hidden ${containerClasses}`}
+        className={`liquid-glass-tile rounded-2xl border flex flex-col h-full transition-all duration-150 overflow-hidden ${containerClasses}`}
         style={{
           minHeight: `${effectiveHeight}px`,
           transition: isResizing ? 'none' : undefined,
@@ -6222,22 +6222,25 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     }
   }, [isOpen]);
 
-  // Real-time cursor spotlight & shine tracking for OneNote tiles (rAF-throttled + cached rect)
+  // Real-time cursor spotlight & shine tracking for OneNote tiles (rAF-throttled + live during scroll)
   useEffect(() => {
     if (!isOpen) return;
 
     let rafId: number | null = null;
+    let scrollRafId: number | null = null;
     let lastEvent: { clientX: number; clientY: number; target: EventTarget | null } | null = null;
     let cachedTile: HTMLElement | null = null;
     let cachedRect: DOMRect | null = null;
     let lastX = -9999;
     let lastY = -9999;
 
-    const flush = () => {
-      rafId = null;
-      const ev = lastEvent;
-      if (!ev) return;
-      const tile = (ev.target as HTMLElement | null)?.closest?.(
+    const applyTileSpotlight = (
+      target: EventTarget | null,
+      clientX: number,
+      clientY: number,
+      forceFreshRect: boolean
+    ) => {
+      const tile = (target as HTMLElement | null)?.closest?.(
         '.onenote-page-tile, .onenote-section-tile'
       ) as HTMLElement | null;
       if (!tile) {
@@ -6245,15 +6248,17 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         cachedRect = null;
         return;
       }
-      if (!cachedRect || cachedTile !== tile) {
+      if (forceFreshRect || !cachedRect || cachedTile !== tile) {
         cachedTile = tile;
         cachedRect = tile.getBoundingClientRect();
-        lastX = -9999;
-        lastY = -9999;
+        if (!forceFreshRect) {
+          lastX = -9999;
+          lastY = -9999;
+        }
       }
-      const x = Math.round(ev.clientX - cachedRect.left);
-      const y = Math.round(ev.clientY - cachedRect.top);
-      if (Math.abs(x - lastX) < 2 && Math.abs(y - lastY) < 2) return;
+      const x = Math.round(clientX - cachedRect.left);
+      const y = Math.round(clientY - cachedRect.top);
+      if (!forceFreshRect && Math.abs(x - lastX) < 2 && Math.abs(y - lastY) < 2) return;
       lastX = x;
       lastY = y;
       tile.style.setProperty('--pointer-x', `${x}px`);
@@ -6264,6 +6269,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           `${Math.round(Math.max(0, Math.min(1, x / cachedRect.width)) * 100) / 100}`
         );
       }
+    };
+
+    const flush = () => {
+      rafId = null;
+      const ev = lastEvent;
+      if (!ev) return;
+      applyTileSpotlight(ev.target, ev.clientX, ev.clientY, false);
     };
 
     const handlePointerMove = (e: PointerEvent) => {
@@ -6288,19 +6300,35 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     };
 
+    const handleScroll = () => {
+      cachedRect = null;
+      if (scrollRafId !== null) return;
+      scrollRafId = requestAnimationFrame(() => {
+        scrollRafId = null;
+        const ev = lastEvent;
+        if (!ev) return;
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+        if (hit) {
+          ev.target = hit;
+          applyTileSpotlight(hit, ev.clientX, ev.clientY, true);
+        }
+      });
+    };
+
     const invalidateRect = () => {
       cachedRect = null;
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerout', handlePointerOut, { passive: true });
-    window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
+    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
     window.addEventListener('resize', invalidateRect, { passive: true });
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
+      if (scrollRafId !== null) cancelAnimationFrame(scrollRafId);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerout', handlePointerOut);
-      window.removeEventListener('scroll', invalidateRect, true);
+      window.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('resize', invalidateRect);
     };
   }, [isOpen]);

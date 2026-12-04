@@ -60,10 +60,34 @@ interface PdfPageCanvasProps {
 
 const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
   ({ pdfDoc, pageNumber, scale, darkMode }) => {
+    const wrapperRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const [isVisible, setIsVisible] = useState(pageNumber <= 2);
     const [rendering, setRendering] = useState(true);
 
+    // Lazy-activate pages only as they enter the scroll viewport (huge iGPU memory savings)
     useEffect(() => {
+      if (isVisible) return;
+      const node = wrapperRef.current;
+      if (!node || typeof IntersectionObserver === 'undefined') {
+        setIsVisible(true);
+        return;
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setIsVisible(true);
+            observer.disconnect();
+          }
+        },
+        { rootMargin: '420px 0px' }
+      );
+      observer.observe(node);
+      return () => observer.disconnect();
+    }, [isVisible]);
+
+    useEffect(() => {
+      if (!isVisible) return;
       let cancelled = false;
       let renderTask: any = null;
 
@@ -74,10 +98,11 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           const page = await pdfDoc.getPage(pageNumber);
           if (cancelled) return;
           const viewport = page.getViewport({ scale });
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          // Cap DPR at 1.5x for sharp typography with ~44% less iGPU fill-rate
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const canvas = canvasRef.current;
           if (!canvas) return;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { alpha: false });
           if (!ctx) return;
 
           canvas.width = Math.floor(viewport.width * dpr);
@@ -86,6 +111,8 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           canvas.style.height = `${Math.floor(viewport.height)}px`;
 
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, viewport.width, viewport.height);
           renderTask = page.render({ canvasContext: ctx, viewport });
           await renderTask.promise;
         } catch (err: any) {
@@ -106,18 +133,26 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           // ignore
         }
       };
-    }, [pdfDoc, pageNumber, scale]);
+    }, [pdfDoc, pageNumber, scale, isVisible]);
+
+    const estWidth = Math.round(595 * scale);
+    const estHeight = Math.round(842 * scale);
 
     return (
-      <div className="flex flex-col items-center gap-1.5">
+      <div ref={wrapperRef} className="flex flex-col items-center gap-1.5">
         <div
           className={`relative rounded-lg overflow-hidden shadow-xl border ${
             darkMode ? 'border-white/10 bg-white' : 'border-slate-300 bg-white'
           }`}
+          style={
+            !isVisible || rendering
+              ? { minWidth: `${Math.min(estWidth, 680)}px`, minHeight: `${Math.min(estHeight, 760)}px` }
+              : undefined
+          }
         >
           <canvas ref={canvasRef} className="block max-w-full" />
-          {rendering && (
-            <div className="absolute inset-0 flex items-center justify-center bg-slate-900/20">
+          {(!isVisible || rendering) && (
+            <div className="absolute inset-0 flex items-center justify-center bg-slate-900/10">
               <Loader2 className="w-5 h-5 animate-spin text-slate-600" />
             </div>
           )}
@@ -140,7 +175,7 @@ const PdfDocumentViewer: React.FC<{
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
-  const [scale, setScale] = useState(1.15);
+  const [scale, setScale] = useState(1.1);
   const [viewMode, setViewMode] = useState<'scroll' | 'single' | 'native'>('scroll');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +201,10 @@ const PdfDocumentViewer: React.FC<{
         if (!bytes) {
           throw new Error('Could not decode PDF data.');
         }
-        const task = pdfjsLib.getDocument({ data: bytes });
+        const task = pdfjsLib.getDocument({
+          data: bytes.slice(),
+          useSystemFonts: true,
+        });
         loadedPdf = await task.promise;
         if (cancelled) {
           void loadedPdf.destroy?.();
@@ -177,7 +215,9 @@ const PdfDocumentViewer: React.FC<{
         setCurrentPage(1);
       } catch (err: any) {
         if (!cancelled) {
+          // Seamlessly fall back to browser's built-in PDF viewer if pdf.js worker fails
           setError(err?.message || 'Unable to parse PDF with built-in renderer.');
+          setViewMode('native');
         }
       } finally {
         if (!cancelled) setLoading(false);

@@ -67,6 +67,7 @@ import {
   extractUploadedDocumentText,
 } from '../utils/documentParser';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
+import { getSourceBinary } from '../utils/localFileStore';
 import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
@@ -80,7 +81,8 @@ interface NotebookLMViewProps {
   chatMessages?: ChatMessage[];
   onUpdateChatMessages?: (msgs: ChatMessage[]) => void;
   onToggleSource: (id: string) => void;
-  onAddSource: (source: Omit<NotebookSource, 'id' | 'dateAdded'>) => void;
+  onAddSource: (source: Omit<NotebookSource, 'id' | 'dateAdded'>) => string | void;
+  onPatchSource?: (id: string, patch: Partial<NotebookSource>) => void;
   onDeleteSource: (id: string, permanent?: boolean) => void;
   onReuploadSource?: (id: string, restored: Omit<NotebookSource, 'id' | 'dateAdded'>) => void;
   onTouchSources?: (sourceIds: string[]) => void;
@@ -412,6 +414,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   onUpdateChatMessages,
   onToggleSource,
   onAddSource,
+  onPatchSource,
   onDeleteSource,
   onReuploadSource,
   onTouchSources,
@@ -690,6 +693,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   // Preview source & attachment modal state (with UniversalDocumentViewer & reupload support)
   const [previewSource, setPreviewSource] = useState<NotebookSource | null>(null);
+  const [resolvedPreviewDataUrl, setResolvedPreviewDataUrl] = useState<string | undefined>(undefined);
   const [sourceViewMode, setSourceViewMode] = useState<'iframe' | 'markdown'>('iframe');
   const [sourceCopied, setSourceCopied] = useState(false);
   const [reuploadIsDragging, setReuploadIsDragging] = useState(false);
@@ -699,14 +703,41 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
 
   useEffect(() => {
-    if (!previewSource) return;
+    if (!previewSource) {
+      setResolvedPreviewDataUrl(undefined);
+      return;
+    }
     const latest = sources.find((s) => s.id === previewSource.id);
     if (!latest) {
       setPreviewSource(null);
+      setResolvedPreviewDataUrl(undefined);
     } else if (latest !== previewSource) {
       setPreviewSource(latest);
     }
   }, [sources, previewSource]);
+
+  // Hydrate full binary dataUrl from IndexedDB whenever opening a source whose inline blob was compacted
+  useEffect(() => {
+    let cancelled = false;
+    if (!previewSource || previewSource.isExpired) {
+      setResolvedPreviewDataUrl(undefined);
+      return;
+    }
+    if (previewSource.dataUrl) {
+      setResolvedPreviewDataUrl(previewSource.dataUrl);
+      return;
+    }
+    void getSourceBinary(previewSource.id).then((cachedUrl) => {
+      if (!cancelled && cachedUrl) {
+        setResolvedPreviewDataUrl(cachedUrl);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewSource?.id, previewSource?.dataUrl, previewSource?.isExpired]);
+
+  const effectivePreviewDataUrl = previewSource?.dataUrl || resolvedPreviewDataUrl;
 
   const handleReuploadFile = (targetSource: NotebookSource, file: File) => {
     if (!onReuploadSource) return;
@@ -750,29 +781,51 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       };
       reader.readAsText(file);
     } else {
-      reader.onload = async (e) => {
+      reader.onload = (e) => {
         const dataUrl = e.target?.result as string;
-        const extracted = await extractUploadedDocumentText(file.name, mimeType, dataUrl);
-        const extractedText = extracted.text.trim();
-        const wordCount = extractedText
-          ? extractedText.split(/\s+/).filter(Boolean).length
-          : Math.max(25, Math.round(file.size / 120));
+        if (!dataUrl) return;
+        const isPdf =
+          file.name.toLowerCase().endsWith('.pdf') || mimeType === 'application/pdf';
+        const fallbackWordCount = Math.max(25, Math.round(file.size / 120));
+
+        // Restore immediately into Sources tab so PDF/doc is visible & clickable right away
         onReuploadSource(targetSource.id, {
           title: file.name,
-          type: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'text',
-          excerpt: extractedText
-            ? extractedText.slice(0, 180) + (extractedText.length > 180 ? '...' : '')
-            : `Uploaded ${file.name} (${formatFileSize(file.size)}${extracted.summaryNote ? ` · ${extracted.summaryNote}` : ''}) · Click to view`,
-          fullContent:
-            extractedText ||
-            `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
-          words: wordCount,
+          type: isPdf ? 'pdf' : 'text',
+          excerpt: `Uploaded ${file.name} (${formatFileSize(file.size)}) · Click to view`,
+          fullContent: `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
+          words: fallbackWordCount,
           selected: true,
           dataUrl,
           mimeType,
           isImage: false,
           isGenerated: false,
         });
+
+        // Extract text in background for AI grounding without blocking upload visibility
+        void Promise.race([
+          extractUploadedDocumentText(file.name, mimeType, dataUrl),
+          new Promise<{ text: string; summaryNote?: string }>((resolve) =>
+            setTimeout(() => resolve({ text: '' }), 12000)
+          ),
+        ])
+          .then((extracted) => {
+            const extractedText = extracted.text.trim();
+            if (!extractedText && !extracted.summaryNote) return;
+            const wordCount = extractedText
+              ? extractedText.split(/\s+/).filter(Boolean).length
+              : fallbackWordCount;
+            onPatchSource?.(targetSource.id, {
+              excerpt: extractedText
+                ? extractedText.slice(0, 180) + (extractedText.length > 180 ? '...' : '')
+                : `Uploaded ${file.name} (${formatFileSize(file.size)}${extracted.summaryNote ? ` · ${extracted.summaryNote}` : ''}) · Click to view`,
+              ...(extractedText ? { fullContent: extractedText } : {}),
+              words: wordCount,
+            });
+          })
+          .catch(() => {
+            // Keep uploaded document visible even if text extraction fails
+          });
       };
       reader.readAsDataURL(file);
     }
@@ -872,44 +925,75 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         reader.readAsText(file);
       } else {
         // PDF, DOCX, PPTX, XLSX, RTF, ODT, Audio/Video, or other binary documents
-        reader.onload = async (e) => {
+        reader.onload = (e) => {
           const dataUrl = e.target?.result as string;
-          const extracted = await extractUploadedDocumentText(file.name, mimeType, dataUrl);
-          const extractedText = extracted.text.trim();
-          const wordCount = extractedText
-            ? extractedText.split(/\s+/).filter(Boolean).length
-            : Math.max(25, Math.round(file.size / 120));
+          if (!dataUrl) return;
+          const isPdf =
+            file.name.toLowerCase().endsWith('.pdf') || mimeType === 'application/pdf';
+          const fallbackWordCount = Math.max(25, Math.round(file.size / 120));
+          const attId = `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
           if (!addOnlyToSources) {
             const newAttachment: ChatAttachment = {
-              id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+              id: attId,
               name: file.name,
               size: file.size,
               sizeFormatted: formatFileSize(file.size),
               type: mimeType,
               isImage: false,
               dataUrl,
-              textContent: extractedText ? extractedText.slice(0, 45000) : undefined,
             };
             setAttachments((prev) => [...prev, newAttachment]);
           }
 
-          // Automatically ground PDF/Office document into Aether-Notebook sources with dataUrl + extracted text
-          onAddSource({
+          // Immediately register uploaded PDF/Office document in Sources tab (never blocked by async parser)
+          const createdSourceId = onAddSource({
             title: file.name,
-            type: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'text',
-            excerpt: extractedText
-              ? extractedText.slice(0, 180) + (extractedText.length > 180 ? '...' : '')
-              : `Uploaded ${file.name} (${formatFileSize(file.size)}${extracted.summaryNote ? ` · ${extracted.summaryNote}` : ''}) · Click to view`,
-            fullContent:
-              extractedText ||
-              `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
-            words: wordCount,
+            type: isPdf ? 'pdf' : 'text',
+            excerpt: `Uploaded ${file.name} (${formatFileSize(file.size)}) · Click to view`,
+            fullContent: `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
+            words: fallbackWordCount,
             selected: true,
             dataUrl,
             mimeType,
             isImage: false,
           });
+
+          // Extract searchable/grounding text asynchronously with a safe timeout
+          void Promise.race([
+            extractUploadedDocumentText(file.name, mimeType, dataUrl),
+            new Promise<{ text: string; summaryNote?: string }>((resolve) =>
+              setTimeout(() => resolve({ text: '' }), 12000)
+            ),
+          ])
+            .then((extracted) => {
+              const extractedText = extracted.text.trim();
+              if (!extractedText && !extracted.summaryNote) return;
+              const wordCount = extractedText
+                ? extractedText.split(/\s+/).filter(Boolean).length
+                : fallbackWordCount;
+
+              if (extractedText && !addOnlyToSources) {
+                setAttachments((prev) =>
+                  prev.map((a) =>
+                    a.id === attId ? { ...a, textContent: extractedText.slice(0, 45000) } : a
+                  )
+                );
+              }
+
+              if (typeof createdSourceId === 'string' && createdSourceId) {
+                onPatchSource?.(createdSourceId, {
+                  excerpt: extractedText
+                    ? extractedText.slice(0, 180) + (extractedText.length > 180 ? '...' : '')
+                    : `Uploaded ${file.name} (${formatFileSize(file.size)}${extracted.summaryNote ? ` · ${extracted.summaryNote}` : ''}) · Click to view`,
+                  ...(extractedText ? { fullContent: extractedText } : {}),
+                  words: wordCount,
+                });
+              }
+            })
+            .catch(() => {
+              // Keep uploaded source visible and viewable even if text extraction throws
+            });
         };
         reader.readAsDataURL(file);
       }
@@ -1990,7 +2074,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         )}
                         <span>{expiry.label}</span>
                       </span>
-                      {!source.isExpired && (source.dataUrl || source.isGenerated) && (
+                      {!source.isExpired && (source.dataUrl || source.isGenerated || source.type === 'pdf' || Boolean(source.mimeType)) && (
                         <span
                           className="text-[9px] font-semibold px-1.5 py-0.5 rounded border"
                           style={{
@@ -3077,6 +3161,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         handleFiles(e.target.files, true);
                         setShowAddSourceModal(false);
                       }
+                      e.target.value = '';
                     }}
                   />
 
@@ -3306,7 +3391,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <div className="flex items-center gap-2 shrink-0">
                   {!previewSource.isExpired && (
                     <>
-                      {!previewSource.dataUrl && (
+                      {!effectivePreviewDataUrl && (
                         <button
                           type="button"
                           onClick={() => setSourceViewMode((m) => (m === 'iframe' ? 'markdown' : 'iframe'))}
@@ -3352,9 +3437,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         )}
                       </button>
 
-                      {sanitizeSafeDownloadUrl(previewSource.dataUrl) ? (
+                      {sanitizeSafeDownloadUrl(effectivePreviewDataUrl) ? (
                         <a
-                          href={sanitizeSafeDownloadUrl(previewSource.dataUrl)}
+                          href={sanitizeSafeDownloadUrl(effectivePreviewDataUrl)}
                           download={previewSource.title}
                           onClick={() => onTouchSources?.([previewSource.id])}
                           className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
@@ -3616,11 +3701,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       </button>
                     </div>
                   </div>
-                ) : previewSource.dataUrl ? (
+                ) : effectivePreviewDataUrl ? (
                   <UniversalDocumentViewer
                     title={previewSource.title}
                     mimeType={previewSource.mimeType}
-                    dataUrl={previewSource.dataUrl}
+                    dataUrl={effectivePreviewDataUrl}
                     textContent={previewSource.fullContent}
                     isImage={previewSource.isImage}
                     isGenerated={false}

@@ -107,6 +107,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
   const [panelSize, setPanelSize] = useState<{ width: number; height: number } | null>(null);
   const [isResizing, setIsResizing] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedManualIds, setSavedManualIds] = useState<Record<string, boolean>>({});
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
@@ -261,7 +262,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     const flush = () => {
       rafId = null;
-      setPanelSize({ width: latestW, height: latestH });
+      if (panelRef.current) {
+        panelRef.current.style.width = `${latestW}px`;
+        panelRef.current.style.height = `${latestH}px`;
+      } else {
+        setPanelSize({ width: latestW, height: latestH });
+      }
       if (isOneNoteVisible) {
         document.documentElement.style.setProperty(
           '--aether-eclip5e-inset',
@@ -723,8 +729,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </button>
           </motion.div>
         ) : (
-          /* Floating Chat Window (with visible corner + top/left edge drag enlargers on desktop) */
+          /* Floating Chat Window (with Dashboard-matched corner & edge drag enlargers on desktop) */
           <motion.div
+            ref={panelRef}
             key="gemini-chat-window"
             initial={{ scale: 0.9, opacity: 0, y: 14 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
@@ -735,7 +742,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }}
             className={`group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
               isResizing
-                ? ''
+                ? 'select-none'
                 : 'transition-[width,height,box-shadow,border-color,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
             } liquid-glass liquid-glass-tile floating-gemini-tile border rounded-3xl shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
@@ -748,77 +755,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 : {}),
             }}
           >
-            {/* Top-Left Corner Drag-to-Enlarge Handle (always softly hinted, glows brightly on hover/drag) */}
-            <div
-              onPointerDown={(e) => startResize('both', e)}
-              title="Drag corner to enlarge Eclipse (default size is minimum)"
-              aria-label="Drag corner to resize Eclipse assistant"
-              className="hidden md:flex group/resize absolute top-0 left-0 z-50 w-11 h-11 cursor-nwse-resize items-start justify-start p-2 select-none touch-none"
-            >
-              <div
-                className={`relative w-6 h-6 transition-all duration-200 ${
-                  isResizing
-                    ? 'opacity-100 scale-110'
-                    : 'opacity-45 group-hover/eclipse:opacity-80 group-hover/resize:opacity-100 group-hover/resize:scale-110'
-                }`}
-              >
-                <span
-                  className="absolute top-0 left-0 w-5 h-[3.5px] rounded-full"
-                  style={{
-                    backgroundColor: activePalette.primary,
-                    boxShadow: `0 0 10px ${activePalette.primary}aa`,
-                  }}
-                />
-                <span
-                  className="absolute top-0 left-0 w-[3.5px] h-5 rounded-full"
-                  style={{
-                    backgroundColor: activePalette.primary,
-                    boxShadow: `0 0 10px ${activePalette.primary}aa`,
-                  }}
-                />
-                <span
-                  className="absolute top-[6px] left-[6px] w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: activePalette.accent }}
-                />
-              </div>
-            </div>
-
-            {/* Left Edge Horizontal Drag-to-Enlarge Strip (Desktop only) */}
-            <div
-              onPointerDown={(e) => startResize('x', e)}
-              title="Drag left edge to widen Eclipse"
-              aria-label="Drag left edge to widen Eclipse assistant"
-              className="hidden md:flex group/edge-x absolute top-11 bottom-3 left-0 z-40 w-2.5 cursor-ew-resize items-center justify-start select-none touch-none"
-            >
-              <span
-                className={`w-[3px] h-12 rounded-r-full transition-opacity duration-200 ${
-                  isResizing ? 'opacity-90' : 'opacity-0 group-hover/edge-x:opacity-90'
-                }`}
-                style={{
-                  backgroundColor: activePalette.primary,
-                  boxShadow: `0 0 8px ${activePalette.primary}90`,
-                }}
-              />
-            </div>
-
-            {/* Top Edge Vertical Drag-to-Enlarge Strip (Desktop only) */}
-            <div
-              onPointerDown={(e) => startResize('y', e)}
-              title="Drag top edge to make Eclipse taller"
-              aria-label="Drag top edge to heighten Eclipse assistant"
-              className="hidden md:flex group/edge-y absolute top-0 left-11 right-16 z-40 h-2.5 cursor-ns-resize items-start justify-center select-none touch-none"
-            >
-              <span
-                className={`h-[3px] w-14 rounded-b-full transition-opacity duration-200 ${
-                  isResizing ? 'opacity-90' : 'opacity-0 group-hover/edge-y:opacity-90'
-                }`}
-                style={{
-                  backgroundColor: activePalette.primary,
-                  boxShadow: `0 0 8px ${activePalette.primary}90`,
-                }}
-              />
-            </div>
-
             {/* Liquid Glass Chromatic Filter Layer */}
             <div className="liquidglass pointer-events-none" aria-hidden="true" />
 
@@ -1228,6 +1164,69 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </motion.button>
                 )}
               </form>
+            </div>
+
+            {/* Dashboard-Matched Top-Left Corner Drag-to-Enlarge Handle (rendered LAST at z-50 so header/body never block pointer events) */}
+            <div
+              data-resize-corner="true"
+              data-lenis-prevent="true"
+              onPointerDown={(e) => startResize('both', e)}
+              onTouchStart={(e) => e.stopPropagation()}
+              style={{ zIndex: 50 }}
+              title="Drag corner to resize Eclipse"
+              aria-label="Drag corner to resize Eclipse assistant"
+              className="hidden md:flex group/corner absolute top-0 left-0 w-7 h-7 cursor-nwse-resize touch-none select-none items-start justify-start p-2"
+            >
+              <span
+                className={`w-3 h-3 border-t-2 border-l-2 rounded-tl-lg transition-opacity ${
+                  isResizing
+                    ? 'opacity-100'
+                    : 'opacity-50 group-hover/eclipse:opacity-85 group-hover/corner:opacity-100'
+                }`}
+                style={{ borderColor: activePalette.primary }}
+              />
+            </div>
+
+            {/* Dashboard-Matched Top Edge Vertical Drag-to-Enlarge Handle */}
+            <div
+              data-resize-edge="true"
+              data-lenis-prevent="true"
+              onPointerDown={(e) => startResize('y', e)}
+              onTouchStart={(e) => e.stopPropagation()}
+              style={{ zIndex: 45 }}
+              title="Drag top edge vertically"
+              aria-label="Drag top edge to heighten Eclipse assistant"
+              className="hidden md:flex group/edge absolute top-0 left-8 right-20 h-3 cursor-ns-resize touch-none select-none items-start justify-center"
+            >
+              <span
+                className={`mt-0.5 w-10 h-1 rounded-full transition-opacity ${
+                  isResizing
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover/eclipse:opacity-65 group-hover/edge:opacity-100'
+                }`}
+                style={{ backgroundColor: activePalette.primary }}
+              />
+            </div>
+
+            {/* Dashboard-Matched Left Edge Horizontal Drag-to-Enlarge Handle */}
+            <div
+              data-resize-edge="true"
+              data-lenis-prevent="true"
+              onPointerDown={(e) => startResize('x', e)}
+              onTouchStart={(e) => e.stopPropagation()}
+              style={{ zIndex: 45 }}
+              title="Drag left edge horizontally"
+              aria-label="Drag left edge to widen Eclipse assistant"
+              className="hidden md:flex group/edge absolute left-0 top-8 bottom-6 w-3 cursor-ew-resize touch-none select-none items-center justify-start"
+            >
+              <span
+                className={`ml-0.5 h-10 w-1 rounded-full transition-opacity ${
+                  isResizing
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover/eclipse:opacity-65 group-hover/edge:opacity-100'
+                }`}
+                style={{ backgroundColor: activePalette.primary }}
+              />
             </div>
           </motion.div>
         )}

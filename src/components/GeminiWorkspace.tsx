@@ -1142,7 +1142,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
                           {/* Hover Tooltip displaying Chat Title & Index */}
                           <div
-                            className={`absolute left-full ml-2.5 px-2.5 py-1.5 rounded-xl text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover/bubble:opacity-100 transition-all duration-150 z-50 shadow-xl border backdrop-blur-2xl ${
+                            className={`absolute left-full ml-2.5 px-2.5 py-1.5 rounded-xl text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover/bubble:opacity-100 transition-all duration-150 z-50 shadow-xl border backdrop-blur-md ${
                               darkMode
                                 ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
                                 : 'bg-white/95 border-slate-300 text-slate-800 shadow-slate-300/60'
@@ -1481,7 +1481,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             )}
             {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
             <header
-              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 backdrop-blur-2xl relative z-50 ${
+              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 backdrop-blur-md relative z-50 ${
                 darkMode
                   ? 'border-white/10 bg-slate-950/85 text-slate-100'
                   : 'border-slate-200/90 bg-white/92 text-slate-900 shadow-xs'
@@ -2008,8 +2008,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
-                    ? 'bg-slate-950/85 md:bg-slate-950/75 backdrop-blur-2xl'
-                    : 'bg-white/95 md:bg-white/90 backdrop-blur-2xl shadow-slate-300/50'
+                    ? 'bg-slate-950/85 md:bg-slate-950/75 backdrop-blur-md'
+                    : 'bg-white/95 md:bg-white/90 backdrop-blur-md shadow-slate-300/50'
                 }`}
                 style={{
                   borderColor: isDraggingOver
