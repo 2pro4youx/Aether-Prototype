@@ -82,6 +82,16 @@ import {
 } from '../utils/onenoteRichText';
 import { DiagramBlock, createDefaultDiagramData } from './DiagramBlock';
 import { DrawingCanvasBlock, createDefaultDrawingData } from './DrawingCanvasBlock';
+import { OneNoteFontModal } from './OneNoteFontModal';
+import {
+  CustomOneNoteFont,
+  loadSavedCustomFonts,
+  saveCustomFonts,
+  ensureOneNoteFontLoaded,
+  resolveOneNoteFontCss,
+  getAllOneNoteFonts,
+} from '../utils/onenoteFonts';
+import { useSmoothHoverHorizontalScroll } from '../hooks/useSmoothHoverHorizontalScroll';
 import {
   getWorkspaceViewMemory,
   patchOneNoteViewMemory,
@@ -441,7 +451,10 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   const [isHovered, setIsHovered] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const hitAreaRef = useRef<HTMLDivElement>(null);
+  const pickerBarRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
+
+  useSmoothHoverHorizontalScroll(pickerBarRef, { enabled: isOpen });
 
   useEffect(() => {
     return () => {
@@ -661,7 +674,9 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
           >
             <div className="pt-1 pb-2 max-w-full">
               <div
+                ref={pickerBarRef}
                 data-lenis-prevent
+                data-lenis-prevent-wheel
                 className={`liquid-glass no-lift rounded-2xl border px-2 py-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar max-w-full shadow-xl ${
                   darkMode
                     ? 'border-white/12 bg-slate-900/50 shadow-black/40'
@@ -731,6 +746,8 @@ interface NoteBlockItemProps {
   numberedStartOffset?: number;
   highlighterMode?: 'off' | 'draw' | 'erase';
   highlighterColor?: string;
+  customFonts?: CustomOneNoteFont[];
+  pageFontFamily?: string;
   onTextSelect?: (sel: ActiveTextSelection | null) => void;
   onApplyInlineShortcut?: (
     blockId: string,
@@ -761,6 +778,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   numberedStartOffset = 0,
   highlighterMode = 'off',
   highlighterColor = '#fde047',
+  customFonts = [],
+  pageFontFamily,
   onTextSelect,
   onApplyInlineShortcut,
 }) => {
@@ -2360,7 +2379,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             />
 
             <div className="mt-2 pt-2 border-t border-white/5 flex items-center justify-between text-[10px] text-slate-500">
-              <span>OneNote Page Canvas</span>
+              <span>Aether-Note Page Canvas</span>
               <span>{(block.sideContent || '').length} characters</span>
             </div>
           </div>
@@ -3166,7 +3185,21 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       return;
     }
 
-    // 3. Backspace key when empty: un-indents or cancels list mode back to paragraph
+    // 3. Backspace key at start of a bulleted heading removes the heading bullet without deleting text
+    if (
+      e.key === 'Backspace' &&
+      (block.type === 'h1' || block.type === 'h2' || block.type === 'h3') &&
+      block.bulleted
+    ) {
+      const target = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
+      if (target.selectionStart === 0 && target.selectionEnd === 0) {
+        e.preventDefault();
+        onUpdateBlock(block.id, { bulleted: false });
+        return;
+      }
+    }
+
+    // 4. Backspace key when empty: un-indents or cancels list mode back to paragraph
     if (e.key === 'Backspace' && (!block.content || block.content.trim() === '')) {
       if (block.type === 'bullet' || block.type === 'numbered' || block.type === 'todo') {
         if (block.indent && block.indent > 0) {
@@ -3181,17 +3214,37 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     }
   };
 
-  const blockFontClass = block.fontFamily === 'mono'
-    ? 'font-mono'
-    : block.fontFamily === 'serif'
-    ? 'font-serif'
-    : block.fontFamily === 'display'
-    ? 'font-sans tracking-tight'
-    : '';
+  const handleHeadingContentChange = (val: string) => {
+    if (!block.bulleted && /^[-•*]\s+/.test(val)) {
+      const stripped = val.replace(/^[-•*]\s+/, '');
+      onUpdateBlock(block.id, { bulleted: true, content: stripped });
+      return;
+    }
+    onUpdateContent(block.id, val);
+  };
 
-  const blockTextStyle = block.textColor
-    ? { color: ensureReadableTextColor(block.textColor, darkMode) }
-    : undefined;
+  const effectiveFontId =
+    block.fontFamily && block.fontFamily !== 'default'
+      ? block.fontFamily
+      : pageFontFamily || 'default';
+  const resolvedFontCss = resolveOneNoteFontCss(effectiveFontId, customFonts);
+
+  const blockFontClass =
+    effectiveFontId === 'mono'
+      ? 'font-mono'
+      : effectiveFontId === 'serif'
+      ? 'font-serif'
+      : effectiveFontId === 'display'
+      ? 'font-sans tracking-tight'
+      : '';
+
+  const blockTextStyle: React.CSSProperties | undefined =
+    block.textColor || resolvedFontCss
+      ? {
+          ...(block.textColor ? { color: ensureReadableTextColor(block.textColor, darkMode) } : {}),
+          ...(resolvedFontCss ? { fontFamily: resolvedFontCss } : {}),
+        }
+      : undefined;
 
   return (
     <Reorder.Item
@@ -3416,7 +3469,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             {/* Popover Dropdown expanding to the right side of the screen */}
             {isParallelMenuOpen && (
               <div
-                className={`absolute left-full top-0 ml-2 w-64 rounded-xl p-1.5 border shadow-2xl z-50 backdrop-blur-2xl ${
+                className={`absolute left-full top-0 ml-2 w-64 rounded-xl p-1.5 border shadow-2xl z-50 backdrop-blur-md ${
                   darkMode
                     ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
                     : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
@@ -3631,35 +3684,73 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             editingField !== 'h1' &&
             Boolean(block.content.trim()) &&
             (richInfo.hasFormatting || isHighlighterActive);
-          return showRendered ? (
-            <div
-              data-rich-block-id={block.id}
-              onClick={(e) => handleRichDivClick(e, () => setEditingField('h1'))}
-              style={blockTextStyle}
-              className={`w-full text-xl sm:text-2xl font-bold select-text py-0.5 border-b border-transparent ${
-                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
-              } ${blockFontClass} ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
-              dangerouslySetInnerHTML={{ __html: richInfo.html }}
-            />
-          ) : (
-            <LiveMarkdownInput
-              id={`heading-input-${block.id}`}
-              darkMode={darkMode}
-              autoFocus={editingField === 'h1'}
-              value={block.content}
-              onFocus={() => setEditingField('h1')}
-              onBlur={() => setEditingField((prev) => (prev === 'h1' ? null : prev))}
-              onChange={(val) => onUpdateContent(block.id, val)}
-              onSelect={(e) => reportInputSelection(e.currentTarget)}
-              onMouseUp={(e) => reportInputSelection(e.currentTarget)}
-              onKeyUp={(e) => reportInputSelection(e.currentTarget)}
-              onKeyDown={handleKeyDown}
-              placeholder="Heading 1..."
-              style={blockTextStyle}
-              className={`w-full text-xl sm:text-2xl font-bold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
-                darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-              }`}
-            />
+          return (
+            <div className="flex items-start gap-2.5 w-full group/heading">
+              {block.bulleted && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateBlock(block.id, { bulleted: false })}
+                  title="Remove heading bullet"
+                  aria-label="Remove heading bullet"
+                  className="w-2.5 h-2.5 rounded-full shrink-0 mt-[0.58em] transition hover:scale-125 cursor-pointer"
+                  style={{
+                    backgroundColor: effectiveThemeColor,
+                    boxShadow: `0 0 8px ${effectiveThemeColor}65`,
+                  }}
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                {showRendered ? (
+                  <div
+                    data-rich-block-id={block.id}
+                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h1'))}
+                    style={blockTextStyle}
+                    className={`w-full text-xl sm:text-2xl font-bold select-text py-0.5 border-b border-transparent ${
+                      isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                    } ${blockFontClass} ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
+                    dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                  />
+                ) : (
+                  <LiveMarkdownInput
+                    id={`heading-input-${block.id}`}
+                    darkMode={darkMode}
+                    autoFocus={editingField === 'h1'}
+                    value={block.content}
+                    onFocus={() => setEditingField('h1')}
+                    onBlur={() => setEditingField((prev) => (prev === 'h1' ? null : prev))}
+                    onChange={handleHeadingContentChange}
+                    onSelect={(e) => reportInputSelection(e.currentTarget)}
+                    onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Heading 1... (type '- ' to bullet)"
+                    style={blockTextStyle}
+                    className={`w-full text-xl sm:text-2xl font-bold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                      darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
+            </div>
           );
         })()}
 
@@ -3668,35 +3759,73 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             editingField !== 'h2' &&
             Boolean(block.content.trim()) &&
             (richInfo.hasFormatting || isHighlighterActive);
-          return showRendered ? (
-            <div
-              data-rich-block-id={block.id}
-              onClick={(e) => handleRichDivClick(e, () => setEditingField('h2'))}
-              style={blockTextStyle}
-              className={`w-full text-lg sm:text-xl font-semibold select-text py-0.5 border-b border-transparent ${
-                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
-              } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
-              dangerouslySetInnerHTML={{ __html: richInfo.html }}
-            />
-          ) : (
-            <LiveMarkdownInput
-              id={`heading-input-${block.id}`}
-              darkMode={darkMode}
-              autoFocus={editingField === 'h2'}
-              value={block.content}
-              onFocus={() => setEditingField('h2')}
-              onBlur={() => setEditingField((prev) => (prev === 'h2' ? null : prev))}
-              onChange={(val) => onUpdateContent(block.id, val)}
-              onSelect={(e) => reportInputSelection(e.currentTarget)}
-              onMouseUp={(e) => reportInputSelection(e.currentTarget)}
-              onKeyUp={(e) => reportInputSelection(e.currentTarget)}
-              onKeyDown={handleKeyDown}
-              placeholder="Sub-heading 2..."
-              style={blockTextStyle}
-              className={`w-full text-lg sm:text-xl font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
-                darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-              }`}
-            />
+          return (
+            <div className="flex items-start gap-2 w-full group/heading">
+              {block.bulleted && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateBlock(block.id, { bulleted: false })}
+                  title="Remove heading bullet"
+                  aria-label="Remove heading bullet"
+                  className="w-2 h-2 rounded-full shrink-0 mt-[0.58em] transition hover:scale-125 cursor-pointer"
+                  style={{
+                    backgroundColor: effectiveThemeColor,
+                    boxShadow: `0 0 7px ${effectiveThemeColor}60`,
+                  }}
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                {showRendered ? (
+                  <div
+                    data-rich-block-id={block.id}
+                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h2'))}
+                    style={blockTextStyle}
+                    className={`w-full text-lg sm:text-xl font-semibold select-text py-0.5 border-b border-transparent ${
+                      isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                    } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
+                    dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                  />
+                ) : (
+                  <LiveMarkdownInput
+                    id={`heading-input-${block.id}`}
+                    darkMode={darkMode}
+                    autoFocus={editingField === 'h2'}
+                    value={block.content}
+                    onFocus={() => setEditingField('h2')}
+                    onBlur={() => setEditingField((prev) => (prev === 'h2' ? null : prev))}
+                    onChange={handleHeadingContentChange}
+                    onSelect={(e) => reportInputSelection(e.currentTarget)}
+                    onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Sub-heading 2... (type '- ' to bullet)"
+                    style={blockTextStyle}
+                    className={`w-full text-lg sm:text-xl font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                      darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
+            </div>
           );
         })()}
 
@@ -3705,35 +3834,73 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             editingField !== 'h3' &&
             Boolean(block.content.trim()) &&
             (richInfo.hasFormatting || isHighlighterActive);
-          return showRendered ? (
-            <div
-              data-rich-block-id={block.id}
-              onClick={(e) => handleRichDivClick(e, () => setEditingField('h3'))}
-              style={blockTextStyle}
-              className={`w-full text-base sm:text-lg font-semibold select-text py-0.5 border-b border-transparent ${
-                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
-              } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
-              dangerouslySetInnerHTML={{ __html: richInfo.html }}
-            />
-          ) : (
-            <LiveMarkdownInput
-              id={`heading-input-${block.id}`}
-              darkMode={darkMode}
-              autoFocus={editingField === 'h3'}
-              value={block.content}
-              onFocus={() => setEditingField('h3')}
-              onBlur={() => setEditingField((prev) => (prev === 'h3' ? null : prev))}
-              onChange={(val) => onUpdateContent(block.id, val)}
-              onSelect={(e) => reportInputSelection(e.currentTarget)}
-              onMouseUp={(e) => reportInputSelection(e.currentTarget)}
-              onKeyUp={(e) => reportInputSelection(e.currentTarget)}
-              onKeyDown={handleKeyDown}
-              placeholder="Heading 3..."
-              style={blockTextStyle}
-              className={`w-full text-base sm:text-lg font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
-                darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
-              }`}
-            />
+          return (
+            <div className="flex items-start gap-2 w-full group/heading">
+              {block.bulleted && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateBlock(block.id, { bulleted: false })}
+                  title="Remove heading bullet"
+                  aria-label="Remove heading bullet"
+                  className="w-1.5 h-1.5 rounded-full shrink-0 mt-[0.62em] transition hover:scale-125 cursor-pointer"
+                  style={{
+                    backgroundColor: effectiveThemeColor,
+                    boxShadow: `0 0 6px ${effectiveThemeColor}55`,
+                  }}
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                {showRendered ? (
+                  <div
+                    data-rich-block-id={block.id}
+                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h3'))}
+                    style={blockTextStyle}
+                    className={`w-full text-base sm:text-lg font-semibold select-text py-0.5 border-b border-transparent ${
+                      isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                    } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
+                    dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                  />
+                ) : (
+                  <LiveMarkdownInput
+                    id={`heading-input-${block.id}`}
+                    darkMode={darkMode}
+                    autoFocus={editingField === 'h3'}
+                    value={block.content}
+                    onFocus={() => setEditingField('h3')}
+                    onBlur={() => setEditingField((prev) => (prev === 'h3' ? null : prev))}
+                    onChange={handleHeadingContentChange}
+                    onSelect={(e) => reportInputSelection(e.currentTarget)}
+                    onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Heading 3... (type '- ' to bullet)"
+                    style={blockTextStyle}
+                    className={`w-full text-base sm:text-lg font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                      darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
+            </div>
           );
         })()}
 
@@ -3791,6 +3958,27 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   };
 
                   // Live Markdown block shortcuts with instant auto-focus (no extra click needed)
+                  const bulletH3Match = val.match(/^### [-•*] ([\s\S]*)$/);
+                  if (bulletH3Match && !val.includes('\n')) {
+                    setEditingField('h3');
+                    onUpdateBlock(block.id, { type: 'h3', bulleted: true, content: bulletH3Match[1] });
+                    focusElementSoon(`heading-input-${block.id}`, bulletH3Match[1].length);
+                    return;
+                  }
+                  const bulletH2Match = val.match(/^## [-•*] ([\s\S]*)$/);
+                  if (bulletH2Match && !val.includes('\n')) {
+                    setEditingField('h2');
+                    onUpdateBlock(block.id, { type: 'h2', bulleted: true, content: bulletH2Match[1] });
+                    focusElementSoon(`heading-input-${block.id}`, bulletH2Match[1].length);
+                    return;
+                  }
+                  const bulletH1Match = val.match(/^# [-•*] ([\s\S]*)$/);
+                  if (bulletH1Match && !val.includes('\n')) {
+                    setEditingField('h1');
+                    onUpdateBlock(block.id, { type: 'h1', bulleted: true, content: bulletH1Match[1] });
+                    focusElementSoon(`heading-input-${block.id}`, bulletH1Match[1].length);
+                    return;
+                  }
                   const h3Match = val.match(/^### ([\s\S]*)$/);
                   if (h3Match && !val.includes('\n')) {
                     setEditingField('h3');
@@ -5553,7 +5741,7 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
 
       {/* Hover Tooltip displaying Page Title & Index */}
       <div
-        className={`absolute left-full ml-2.5 px-2.5 py-1.5 rounded-xl text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover/bubble:opacity-100 transition-all duration-150 z-50 shadow-xl border backdrop-blur-2xl ${
+        className={`absolute left-full ml-2.5 px-2.5 py-1.5 rounded-xl text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover/bubble:opacity-100 transition-all duration-150 z-50 shadow-xl border backdrop-blur-md ${
           darkMode
             ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
             : 'bg-white/95 border-slate-300 text-slate-800 shadow-slate-300/60'
@@ -5709,6 +5897,7 @@ interface OneNoteWorkspaceProps {
   notebooks: OneNoteNotebook[];
   isOpen: boolean;
   onCloseBack: () => void;
+  onOpenGeminiWorkspace?: () => void;
   onUpdateNotebooks: (notebooks: OneNoteNotebook[]) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
@@ -5742,6 +5931,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   notebooks,
   isOpen,
   onCloseBack,
+  onOpenGeminiWorkspace,
   onUpdateNotebooks,
   activePalette,
   darkMode,
@@ -5757,11 +5947,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const contentInnerRef = useRef<HTMLDivElement>(null);
   const pagesScrollRef = useRef<HTMLDivElement>(null);
   const pagesInnerRef = useRef<HTMLDivElement>(null);
+  const insertBlockBarRef = useRef<HTMLDivElement>(null);
+  const sectionTabsRef = useRef<HTMLDivElement>(null);
   const contentLenisRef = useRef<Lenis | null>(null);
   const pagesLenisRef = useRef<Lenis | null>(null);
   const notebookDropdownRef = useRef<HTMLDivElement>(null);
   const [isNotebookDropdownOpen, setIsNotebookDropdownOpen] = useState(false);
   const [copiedNotification, setCopiedNotification] = useState(false);
+  const [customFonts, setCustomFonts] = useState<CustomOneNoteFont[]>(() => loadSavedCustomFonts());
+  const [isFontModalOpen, setIsFontModalOpen] = useState(false);
+  const [fontModalTarget, setFontModalTarget] = useState<'page' | { blockId: string; currentFontId: string }>('page');
   const [isPagesSidebarCollapsed, setIsPagesSidebarCollapsed] = useState<boolean>(
     () => Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isPagesSidebarCollapsed)
   );
@@ -5779,6 +5974,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+  useSmoothHoverHorizontalScroll(insertBlockBarRef, { enabled: isOpen && !isMobileViewport });
+  useSmoothHoverHorizontalScroll(sectionTabsRef, { enabled: isOpen && !isMobileViewport });
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   const isRestoringScrollRef = useRef(false);
   const activePageIdRef = useRef<string>(selectedPageId);
@@ -6089,6 +6286,66 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     },
     [notebooks, currentNotebook?.id, currentSection?.id, currentPage?.id, onUpdateNotebooks]
   );
+
+  // Auto-load any Google or uploaded custom fonts referenced by the active page or its blocks
+  useEffect(() => {
+    if (!currentPage) return;
+    if (currentPage.fontFamily) {
+      void ensureOneNoteFontLoaded(currentPage.fontFamily, customFonts);
+    }
+    for (const blk of currentPage.blocks) {
+      if (blk.fontFamily) {
+        void ensureOneNoteFontLoaded(blk.fontFamily, customFonts);
+      }
+    }
+  }, [currentPage, customFonts]);
+
+  const handleAddCustomFont = (font: CustomOneNoteFont) => {
+    if (
+      customFonts.some(
+        (f) =>
+          f.id === font.id ||
+          f.label.toLowerCase() === font.label.toLowerCase() ||
+          f.cssFamily.toLowerCase() === font.cssFamily.toLowerCase()
+      )
+    ) {
+      return { ok: false, error: `"${font.label}" is already added.` };
+    }
+    const next = [...customFonts, font];
+    const saved = saveCustomFonts(next);
+    if (!saved.ok) {
+      return { ok: false, error: saved.error || 'Could not save font to local storage.' };
+    }
+    setCustomFonts(next);
+    void ensureOneNoteFontLoaded(font.id, next);
+    return { ok: true };
+  };
+
+  const handleDeleteCustomFont = (fontId: string) => {
+    const next = customFonts.filter((f) => f.id !== fontId);
+    saveCustomFonts(next);
+    setCustomFonts(next);
+  };
+
+  const handleSelectFontFromModal = (fontId: string) => {
+    void ensureOneNoteFontLoaded(fontId, customFonts);
+    if (fontModalTarget === 'page') {
+      updateCurrentPage((page) => ({
+        ...page,
+        fontFamily: fontId === 'default' ? undefined : fontId,
+        updatedAt: 'Just now',
+      }));
+    } else {
+      handleUpdateBlock(fontModalTarget.blockId, {
+        fontFamily: fontId === 'default' ? undefined : fontId,
+      });
+    }
+  };
+
+  const activePageFontLabel =
+    getAllOneNoteFonts(customFonts).find((f) => f.id === (currentPage?.fontFamily || 'default'))
+      ?.label || 'Default Sans';
+  const activePageFontCss = resolveOneNoteFontCss(currentPage?.fontFamily, customFonts);
 
   // Add block to current page (starts with clean empty content and ghost placeholder text)
   const handleAddBlock = React.useCallback(
@@ -7395,7 +7652,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       className={`${
         standalone
           ? 'relative flex-1 min-h-0 w-full h-full flex overflow-hidden'
-          : `fixed inset-0 z-50 h-[100dvh] md:h-auto flex hyprland-slide ${
+          : `fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex hyprland-slide ${
               isOpen
                 ? 'translate-x-0 opacity-100 pointer-events-auto visible frost-edge'
                 : 'translate-x-[100%] opacity-0 pointer-events-none invisible'
@@ -7409,7 +7666,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           <button
             onClick={onCloseBack}
             aria-label="Return to Primary Workspace"
-            className={`h-full w-11 sm:w-12 border-r flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-2xl group ${
+            className={`h-full w-11 sm:w-12 border-r flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
               darkMode
                 ? 'bg-slate-900/40 hover:bg-slate-900/80 border-white/15'
                 : 'bg-white/50 hover:bg-white/90 border-slate-300/80 shadow-slate-300/40'
@@ -7444,7 +7701,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         </div>
       )}
 
-      {/* ONENOTE FULLSCREEN SUITE CONTAINER */}
+      {/* AETHER-NOTE FULLSCREEN SUITE CONTAINER */}
       <div
         className={`flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative onenote-main-workspace ${
           standalone ? '' : 'bg-topo'
@@ -7452,7 +7709,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       >
         {/* MOBILE TOP APP BAR + NATIVE-SCROLL SECTION STRIP (< 768px ONLY) */}
         <div
-          className={`md:hidden shrink-0 border-b backdrop-blur-2xl z-[150] ${
+          className={`md:hidden shrink-0 border-b backdrop-blur-md z-[150] ${
             darkMode
               ? 'bg-slate-950/90 border-white/10'
               : 'bg-white/92 border-slate-200/80'
@@ -7469,7 +7726,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   ? 'bg-white/5 border-white/10 text-slate-200 active:bg-white/15'
                   : 'bg-slate-100/90 border-slate-200 text-slate-700 active:bg-slate-200'
               }`}
-              aria-label="Back from OneNote workspace"
+              aria-label="Back from Aether-Note workspace"
               title="Back"
             >
               <ArrowLeft className="w-4.5 h-4.5" />
@@ -7844,8 +8101,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
             <div className="hidden md:block h-4 w-px bg-white/10 shrink-0" />
 
-            {/* OneNote Color-Coded Section Tabs (Full-width horizontal strip on mobile, inline on desktop) */}
-            <div className="flex items-center gap-1 md:gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-0.5 md:py-1">
+            {/* Aether-Note Color-Coded Section Tabs (Full-width horizontal strip on mobile, inline on desktop) */}
+            <div
+              ref={sectionTabsRef}
+              data-lenis-prevent
+              data-lenis-prevent-wheel
+              className="flex items-center gap-1 md:gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-0.5 md:py-1"
+            >
               <Reorder.Group
                 axis="x"
                 values={currentNotebook?.sections || []}
@@ -8512,6 +8774,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           >
             {/* Desktop Block Insert Toolbar (>= 768px ONLY; mobile uses thumb-zone bottom dock) */}
             <div
+              ref={insertBlockBarRef}
+              data-onenote-insert-bar="true"
+              data-lenis-prevent
+              data-lenis-prevent-wheel
               className={`hidden md:flex mx-3 mt-0 mb-2 rounded-2xl liquid-glass border px-4 py-2 items-center gap-2 overflow-x-auto no-scrollbar shrink-0 relative z-20 shadow-xl ${
                 darkMode
                   ? 'border-white/10 bg-slate-900/50 shadow-black/30'
@@ -8759,9 +9025,32 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   </div>
                 )}
               </div>
+
+              {/* Page Font Selector & Custom Fonts Manager */}
+              <div className={`h-5 w-px mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
+              <button
+                type="button"
+                onClick={() => {
+                  setFontModalTarget('page');
+                  setIsFontModalOpen(true);
+                }}
+                className={`px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border cursor-pointer ${
+                  currentPage?.fontFamily
+                    ? darkMode
+                      ? 'bg-violet-500/20 text-violet-200 border-violet-400/45 shadow-xs'
+                      : 'bg-violet-50 text-violet-900 border-violet-300 shadow-xs'
+                    : darkMode
+                    ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
+                    : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
+                }`}
+                title="Change page font, import Google Fonts, or upload custom font files (.ttf/.otf/.woff2)"
+              >
+                <Type className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                <span className="max-w-[110px] truncate">{activePageFontLabel}</span>
+              </button>
             </div>
 
-            {/* Editable Content Stream (Spacious 16:9 widescreen canvas) */}
+            {/* Editable Content Stream (Spacious 16:9 widescreen canvas — reacts live to Eclip5e resize) */}
             <div className="relative flex-1 min-h-0 overflow-hidden w-full">
               {/* Blur animation on page change (strictly note body, never insert block) */}
               {pageChangeCount > 0 && (
@@ -8773,19 +9062,21 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               )}
               <div
                 ref={contentScrollRef}
+                data-onenote-canvas="true"
                 className="w-full h-full overflow-y-auto overflow-x-hidden [scroll-behavior:auto] overscroll-contain onenote-editor-canvas"
               >
               <div
                 ref={contentInnerRef}
                 onMouseUp={handleCanvasPointerUp}
-                style={
-                  highlighterMode === 'draw'
+                style={{
+                  ...(highlighterMode === 'draw'
                     ? ({
                         '--onenote-active-hl': hexToRgba(highlighterColor, darkMode ? 0.46 : 0.56),
                       } as React.CSSProperties)
-                    : undefined
-                }
-                className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 ${
+                    : {}),
+                  ...(activePageFontCss ? { fontFamily: activePageFontCss } : {}),
+                }}
+                className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 onenote-eclip5e-reactive ${
                   highlighterMode === 'draw'
                     ? 'cursor-crosshair onenote-highlighter-active'
                     : highlighterMode === 'erase'
@@ -8940,6 +9231,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               numberedStartOffset={startOffset}
                               highlighterMode={highlighterMode}
                               highlighterColor={highlighterColor}
+                              customFonts={customFonts}
+                              pageFontFamily={currentPage.fontFamily}
                               onTextSelect={setActiveSelection}
                               onApplyInlineShortcut={handleApplyInlineShortcut}
                               onMoveBlock={handleMoveBlock}
@@ -8971,7 +9264,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div
                   data-onenote-highlighter-ui="true"
                   onMouseDown={(e) => e.preventDefault()}
-                  className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full border backdrop-blur-2xl shadow-2xl text-xs select-none ${
+                  className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full border backdrop-blur-md shadow-2xl text-xs select-none ${
                     darkMode
                       ? 'bg-slate-950/90 border-white/15 text-slate-200 shadow-black/70'
                       : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
@@ -9034,7 +9327,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             {/* MOBILE THUMB-ZONE BOTTOM INSERT BLOCK DOCK (< 768px ONLY) */}
             {currentNotebook && currentPage && (
               <div
-                className={`md:hidden shrink-0 border-t backdrop-blur-2xl px-2.5 pt-2 flex items-center gap-1.5 z-30 ${
+                className={`md:hidden shrink-0 border-t backdrop-blur-md px-2.5 pt-2 flex items-center gap-1.5 z-30 ${
                   darkMode
                     ? 'bg-slate-950/92 border-white/10'
                     : 'bg-white/95 border-slate-200/80'
@@ -9095,6 +9388,48 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           </div>
         </div>
       </div>
+
+      {/* INFINITE-LOOP BAR ON THE RIGHT (CYCLES TO GEMINI WORKSPACE - omitted in standalone mode and mobile <768px) */}
+      {!standalone && onOpenGeminiWorkspace && (
+        <div className="hidden md:block relative group shrink-0 z-50">
+          <button
+            type="button"
+            onClick={onOpenGeminiWorkspace}
+            aria-label="Cycle to Gemini Workspace"
+            className={`h-full w-11 sm:w-12 border-l flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
+              darkMode
+                ? 'bg-slate-900/40 hover:bg-slate-900/80 border-white/15'
+                : 'bg-white/50 hover:bg-white/90 border-slate-300/80 shadow-slate-300/40'
+            }`}
+            style={{ color: activePalette.primary }}
+            title="Cycle directly to Gemini AI Workspace (infinite workspace loop)"
+          >
+            <div
+              className="p-1 rounded-full border group-hover:scale-110 transition-transform duration-300 shadow-sm flex items-center justify-center"
+              style={{
+                backgroundColor: `${activePalette.primary}25`,
+                borderColor: `${activePalette.primary}60`,
+              }}
+            >
+              <ChevronRight className="w-4.5 h-4.5 stroke-[2.5]" />
+            </div>
+            <span
+              className={`[writing-mode:vertical-rl] text-[10px] font-mono tracking-widest uppercase font-bold transition-colors ${
+                darkMode ? 'text-slate-400 group-hover:text-white' : 'text-slate-600 group-hover:text-slate-950'
+              }`}
+            >
+              Gemini Workspace
+            </span>
+            <span
+              className={`text-[9px] font-mono px-1 py-0.5 rounded border [writing-mode:vertical-rl] opacity-60 group-hover:opacity-100 transition ${
+                darkMode ? 'border-white/20 text-slate-400' : 'border-slate-400/30 text-slate-600'
+              }`}
+            >
+              Loop
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* PORTALED MOBILE 2-COLUMN INSERT BLOCK BOTTOM SHEET (< 768px ONLY) */}
       {mobileInsertSheetOpen &&
@@ -9172,7 +9507,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           <div
             data-onenote-selection-toolbar="true"
             onMouseDown={(e) => e.preventDefault()}
-            className={`fixed z-[140] flex items-center gap-1 px-2 py-1.5 rounded-2xl border backdrop-blur-2xl shadow-2xl select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
+            className={`fixed z-[140] flex items-center gap-1 px-2 py-1.5 rounded-2xl border backdrop-blur-md shadow-2xl select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
               darkMode
                 ? 'bg-slate-950/95 border-white/15 text-slate-200 shadow-black/80'
                 : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/35'
@@ -9278,7 +9613,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       {blockContextMenu && (
         <div
           data-onenote-context-menu="true"
-          className={`fixed z-[130] w-64 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-2xl select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
+          className={`fixed z-[130] w-64 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-md select-none text-xs animate-in fade-in zoom-in-95 duration-100 ${
             darkMode
               ? 'bg-slate-950/95 border-white/20 text-slate-200 shadow-black/80'
               : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/40'
@@ -9461,8 +9796,22 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
           {/* Font Family Style Selection */}
           <div className="h-px bg-white/10 my-1" />
-          <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold">
-            Font Style
+          <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-semibold flex items-center justify-between">
+            <span>Font Style</span>
+            <button
+              type="button"
+              onClick={() => {
+                setFontModalTarget({
+                  blockId: blockContextMenu.block.id,
+                  currentFontId: blockContextMenu.block.fontFamily || currentPage?.fontFamily || 'default',
+                });
+                setIsFontModalOpen(true);
+                setBlockContextMenu(null);
+              }}
+              className="text-[9px] text-violet-400 hover:underline cursor-pointer normal-case font-sans font-semibold"
+            >
+              Google / Custom Fonts…
+            </button>
           </div>
           <div className="grid grid-cols-4 gap-1 px-2 py-0.5">
             {[
@@ -9476,7 +9825,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 type="button"
                 onClick={() => {
                   handleUpdateBlock(blockContextMenu.block.id, {
-                    fontFamily: f.id as 'default' | 'mono' | 'serif' | 'display',
+                    fontFamily: f.id,
                   });
                   setBlockContextMenu(null);
                 }}
@@ -9501,6 +9850,33 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             <span className="text-[10px] text-amber-400 font-mono">List Type</span>
           </div>
           <div className="space-y-0.5">
+            {(blockContextMenu.block.type === 'h1' ||
+              blockContextMenu.block.type === 'h2' ||
+              blockContextMenu.block.type === 'h3') && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleUpdateBlock(blockContextMenu.block.id, {
+                    bulleted: !blockContextMenu.block.bulleted,
+                  });
+                  setBlockContextMenu(null);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-left transition cursor-pointer ${
+                  blockContextMenu.block.bulleted ? 'text-amber-400 font-bold bg-amber-400/10' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: activePalette.primary }}
+                  />
+                  <span>
+                    {blockContextMenu.block.bulleted ? 'Remove Heading Bullet' : 'Add Bullet to Heading'}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono opacity-40">• H</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleConvertBlockType(blockContextMenu.block, 'bullet')}
@@ -9592,7 +9968,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       {/* Full-Viewport Modal: Confirm Delete Section */}
       {sectionToDelete && (
         <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-2xl text-slate-100 space-y-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-md text-slate-100 space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
                 <AlertTriangle className="w-6 h-6" />
@@ -9630,7 +10006,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       {/* Full-Viewport Modal: Confirm Delete Page */}
       {pageToDelete && (
         <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-2xl text-slate-100 space-y-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-md text-slate-100 space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
                 <AlertTriangle className="w-6 h-6" />
@@ -9668,7 +10044,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       {/* Full-Viewport Modal: Confirm Delete Notebook */}
       {notebookToDelete && (
         <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-2xl text-slate-100 space-y-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-md text-slate-100 space-y-4">
             <div className="flex items-center gap-3">
               <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
                 <AlertTriangle className="w-6 h-6" />
@@ -9702,6 +10078,24 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           </div>
         </div>
       )}
+
+      {/* Custom Fonts & Google Fonts Manager Modal */}
+      <OneNoteFontModal
+        isOpen={isFontModalOpen}
+        onClose={() => setIsFontModalOpen(false)}
+        activeFontId={
+          fontModalTarget === 'page'
+            ? currentPage?.fontFamily || 'default'
+            : fontModalTarget.currentFontId
+        }
+        onSelectFont={handleSelectFontFromModal}
+        customFonts={customFonts}
+        onAddCustomFont={handleAddCustomFont}
+        onDeleteCustomFont={handleDeleteCustomFont}
+        darkMode={darkMode}
+        activePalette={activePalette}
+        scopeLabel={fontModalTarget === 'page' ? 'Current Page' : 'Selected Block'}
+      />
     </div>
   );
 });

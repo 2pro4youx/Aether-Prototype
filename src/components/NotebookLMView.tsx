@@ -60,12 +60,13 @@ import {
   focusOneNotePage,
 } from '../utils/onenoteNoteWriter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import {
-  dataUrlToBlobUrl,
-  buildImageIframeDoc,
-  buildGeneratedMarkdownIframeDoc,
-  sanitizeSafeDownloadUrl,
-} from '../utils/iframePreview';
+  UNIVERSAL_FILE_ACCEPT,
+  getCleanMimeType as detectCleanMimeType,
+  extractUploadedDocumentText,
+} from '../utils/documentParser';
+import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
@@ -316,7 +317,7 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs font-bold truncate leading-tight">
-                      Saved to OneNote: {pageRef.pageTitle}
+                      Saved to Aether-Note: {pageRef.pageTitle}
                     </p>
                     <p className="text-[10px] opacity-75 font-mono truncate">
                       {pageRef.notebookName} / {pageRef.sectionName} · {pageRef.blockCount} blocks
@@ -371,10 +372,10 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
                   type="button"
                   onClick={() => onSaveMessageToOneNote(m)}
                   className="opacity-75 hover:opacity-100 transition px-1.5 py-0.5 rounded hover:bg-white/10 flex items-center gap-1 text-[10px] cursor-pointer"
-                  title="Convert and save this reply as a OneNote page"
+                  title="Convert and save this reply as an Aether-Note page"
                 >
                   <NotebookPen className="w-3 h-3 text-amber-400" />
-                  <span className="hidden sm:inline">Save to OneNote</span>
+                  <span className="hidden sm:inline">Save to Aether-Note</span>
                 </button>
               )}
             <button
@@ -482,7 +483,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   const firstName = extractFirstName(userName);
   const buildWelcomeText = (name: string) =>
-    `Welcome${name ? `, ${name}` : ''} to your grounded NotebookLM workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **OneNote Canvas** arrow on the right sidebar to open your companion workspace.`;
+    `Welcome${name ? `, ${name}` : ''} to your grounded Aether-Notebook workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **Aether-Note Canvas** arrow on the right sidebar to open your companion workspace.`;
 
   const activeModelObj = AVAILABLE_GEMINI_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_GEMINI_MODELS[0];
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
@@ -687,9 +688,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [modalIsDragging, setModalIsDragging] = useState(false);
   const modalFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  // Preview source & attachment modal state (with Blob iframe URLs & reupload support)
+  // Preview source & attachment modal state (with UniversalDocumentViewer & reupload support)
   const [previewSource, setPreviewSource] = useState<NotebookSource | null>(null);
-  const [sourceIframeUrl, setSourceIframeUrl] = useState<string | null>(null);
   const [sourceViewMode, setSourceViewMode] = useState<'iframe' | 'markdown'>('iframe');
   const [sourceCopied, setSourceCopied] = useState(false);
   const [reuploadIsDragging, setReuploadIsDragging] = useState(false);
@@ -697,7 +697,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [reuploadPasteText, setReuploadPasteText] = useState('');
   const reuploadFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
-  const [attachmentIframeUrl, setAttachmentIframeUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (!previewSource) return;
@@ -751,14 +750,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       };
       reader.readAsText(file);
     } else {
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         const dataUrl = e.target?.result as string;
+        const extracted = await extractUploadedDocumentText(file.name, mimeType, dataUrl);
+        const extractedText = extracted.text.trim();
+        const wordCount = extractedText
+          ? extractedText.split(/\s+/).filter(Boolean).length
+          : Math.max(25, Math.round(file.size / 120));
         onReuploadSource(targetSource.id, {
           title: file.name,
           type: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'text',
-          excerpt: `Uploaded ${file.name} (${formatFileSize(file.size)}) · Click to view in iframe`,
-          fullContent: `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
-          words: Math.max(25, Math.round(file.size / 120)),
+          excerpt: extractedText
+            ? extractedText.slice(0, 180) + (extractedText.length > 180 ? '...' : '')
+            : `Uploaded ${file.name} (${formatFileSize(file.size)}${extracted.summaryNote ? ` · ${extracted.summaryNote}` : ''}) · Click to view`,
+          fullContent:
+            extractedText ||
+            `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
+          words: wordCount,
           selected: true,
           dataUrl,
           mimeType,
@@ -769,34 +777,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       reader.readAsDataURL(file);
     }
   };
-
-  useEffect(() => {
-    if (!previewSource?.dataUrl || previewSource.isImage) {
-      setSourceIframeUrl(null);
-      return;
-    }
-    const blobUrl = dataUrlToBlobUrl(previewSource.dataUrl);
-    setSourceIframeUrl(blobUrl);
-    return () => {
-      if (blobUrl && blobUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(blobUrl);
-      }
-    };
-  }, [previewSource]);
-
-  useEffect(() => {
-    if (!viewingAttachment?.dataUrl || viewingAttachment.isImage) {
-      setAttachmentIframeUrl(null);
-      return;
-    }
-    const blobUrl = dataUrlToBlobUrl(viewingAttachment.dataUrl);
-    setAttachmentIframeUrl(blobUrl);
-    return () => {
-      if (blobUrl && blobUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(blobUrl);
-      }
-    };
-  }, [viewingAttachment]);
 
   // Escape key dismissal for overlays
   useEffect(() => {
@@ -822,24 +802,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const getCleanMimeType = (file: File): string => {
-    if (file.type && file.type.includes('/')) return file.type;
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    switch (ext) {
-      case 'png': return 'image/png';
-      case 'jpg':
-      case 'jpeg': return 'image/jpeg';
-      case 'webp': return 'image/webp';
-      case 'gif': return 'image/gif';
-      case 'svg': return 'image/svg+xml';
-      case 'pdf': return 'application/pdf';
-      case 'txt': return 'text/plain';
-      case 'md': return 'text/markdown';
-      case 'csv': return 'text/csv';
-      case 'json': return 'application/json';
-      default: return file.type || 'application/octet-stream';
-    }
-  };
+  const getCleanMimeType = (file: File): string => detectCleanMimeType(file);
 
   const handleFiles = (files: FileList | File[], addOnlyToSources: boolean = false) => {
     const fileArray = Array.from(files);
@@ -908,9 +871,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         };
         reader.readAsText(file);
       } else {
-        // PDF or binary documents
-        reader.onload = (e) => {
+        // PDF, DOCX, PPTX, XLSX, RTF, ODT, Audio/Video, or other binary documents
+        reader.onload = async (e) => {
           const dataUrl = e.target?.result as string;
+          const extracted = await extractUploadedDocumentText(file.name, mimeType, dataUrl);
+          const extractedText = extracted.text.trim();
+          const wordCount = extractedText
+            ? extractedText.split(/\s+/).filter(Boolean).length
+            : Math.max(25, Math.round(file.size / 120));
+
           if (!addOnlyToSources) {
             const newAttachment: ChatAttachment = {
               id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
@@ -920,17 +889,22 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               type: mimeType,
               isImage: false,
               dataUrl,
+              textContent: extractedText ? extractedText.slice(0, 45000) : undefined,
             };
             setAttachments((prev) => [...prev, newAttachment]);
           }
 
-          // Automatically ground PDF/document into NotebookLM sources with dataUrl for iframe viewing!
+          // Automatically ground PDF/Office document into Aether-Notebook sources with dataUrl + extracted text
           onAddSource({
             title: file.name,
             type: file.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'text',
-            excerpt: `Uploaded ${file.name} (${formatFileSize(file.size)}) · Click to view in iframe`,
-            fullContent: `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
-            words: Math.max(25, Math.round(file.size / 120)),
+            excerpt: extractedText
+              ? extractedText.slice(0, 180) + (extractedText.length > 180 ? '...' : '')
+              : `Uploaded ${file.name} (${formatFileSize(file.size)}${extracted.summaryNote ? ` · ${extracted.summaryNote}` : ''}) · Click to view`,
+            fullContent:
+              extractedText ||
+              `[Document Attached: ${file.name}]\nDocument uploaded to workspace for synthesis and multimodal grounding.\nFile Size: ${formatFileSize(file.size)}`,
+            words: wordCount,
             selected: true,
             dataUrl,
             mimeType,
@@ -1015,14 +989,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const title = inferNoteTitleFromMarkdownOrPrompt(msg.content, '', sourceNames);
       const sourceHint = [
         ...selectedSources.map((s) => s.title),
-        ...(activeOneNoteSources.length > 0 ? ['OneNote Notes'] : []),
+        ...(activeOneNoteSources.length > 0 ? ['Aether-Note Notes'] : []),
       ]
         .slice(0, 6)
         .join(', ');
 
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         oneNoteNotebooks || [],
-        [{ title, markdown: msg.content, sourceHint: sourceHint || 'NotebookLM Chat' }]
+        [{ title, markdown: msg.content, sourceHint: sourceHint || 'Aether-Notebook Chat' }]
       );
       if (savedPages.length === 0) return;
 
@@ -1073,7 +1047,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const guidanceNotice: ChatMessage = {
         id: `notice-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ **No Sources Grounded in NotebookLM**\n\nNotebookLM synthesizes answers directly from your active grounded documents and OneNote Canvas notes.\n\nCurrently, you have 0 active sources or OneNote pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **OneNote Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Ask me to **"Make notes on <any topic>"** to generate structured notes directly into OneNote, or toggle **Unhinged Mode** above.`,
+        content: `⚠️ **No Sources Grounded in Aether-Notebook**\n\nAether-Notebook synthesizes answers directly from your active grounded documents and Aether-Note Canvas notes.\n\nCurrently, you have 0 active sources or Aether-Note pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **Aether-Note Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Ask me to **"Make notes on <any topic>"** to generate structured notes directly into Aether-Note, or toggle **Unhinged Mode** above.`,
         model: selectedModel,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -1155,7 +1129,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       const hasOneNoteContext = activeOneNoteSources.length > 0;
       const sourceKindLabel = hasOneNoteContext
-        ? 'uploaded knowledge sources and OneNote Canvas notes (cite specific OneNote Notebook / Section / Page titles when referencing notes)'
+        ? 'uploaded knowledge sources and Aether-Note Canvas notes (cite specific Aether-Note Notebook / Section / Page titles when referencing notes)'
         : 'provided knowledge sources';
 
       const existingSectionsList = (oneNoteNotebooks || [])
@@ -1173,36 +1147,51 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const oneNoteGuidance = onUpdateOneNoteNotebooks
         ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${
             existingSectionsList.length > 0
-              ? `\nExisting OneNote sections: ${existingSectionsList.join(', ')}.`
+              ? `\nExisting Aether-Note sections: ${existingSectionsList.join(', ')}.`
               : ''
           }${
             existingPagesList.length > 0
-              ? `\nExisting OneNote pages (you can append to one using [[APPEND_ONENOTE: Page Title]] if the user asks to add to it): ${existingPagesList.join(', ')}.`
+              ? `\nExisting Aether-Note pages (you can append to one using [[APPEND_ONENOTE: Page Title]] if the user asks to add to it): ${existingPagesList.join(', ')}.`
               : ''
           }\n\n`
         : '';
 
       const groundingPrefix = unhingedMode
-        ? `[NotebookLM Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
+        ? `[Aether-Notebook Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
             effectiveGroundingSources.length > 0
               ? ` If any of the active ${sourceKindLabel} are relevant to the prompt, feel free to weave them in and cite them.`
               : ''
           }]`
         : effectiveGroundingSources.length > 0
-        ? `[NotebookLM Grounding Protocol: Prioritize and ground your answer in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or OneNote notes, provide a thorough, helpful answer connecting the material to their question and synthesizing relevant insights.${
+        ? `[Aether-Notebook Grounding Protocol: Prioritize and ground your answer in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or Aether-Note notes, provide a thorough, helpful answer connecting the material to their question and synthesizing relevant insights.${
             isMakeNotesRequest
-              ? ' The user is asking you to create structured study notes — synthesize all relevant PDFs, images, sources, and OneNote notes, and supplement with clear explanations if needed.'
-              : ' ONLY if the question is completely unrelated with zero connection to any source or OneNote note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and OneNote notes in your notebook." and summarize what topics are covered.'
+              ? ' The user is asking you to write notes into Aether-Note — write STRICTLY what they asked for without adding unrequested extra sections, quizzes, summaries, or background fluff, and ask in your chat reply if they would like any extra information added.'
+              : ' ONLY if the question is completely unrelated with zero connection to any source or Aether-Note note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and Aether-Note notes in your notebook." and summarize what topics are covered.'
           }]`
         : isMakeNotesRequest
-        ? `[NotebookLM Note Generation Mode: Create comprehensive, crystal-clear, well-structured study notes directly for the user's OneNote Canvas based on their query and any attached files/images.]`
+        ? `[Aether-Notebook Note Generation Mode: Write clean, structured notes directly for the user's Aether-Note Canvas covering STRICTLY what the user requested. Do NOT add unrequested extra sections, summaries, quizzes, or tangents; instead ask in your chat reply if they would like extra information added.]`
         : '';
 
       const finalPrompt = `${oneNoteGuidance}${groundingPrefix ? `${groundingPrefix}\n\n` : ''}${queryWithContext}`;
 
+      const recentHistory = messages
+        .filter(
+          (m) =>
+            m.id !== 'm-welcome' &&
+            !m.id.startsWith('notice-') &&
+            m.content.trim().length > 0 &&
+            !m.content.trim().startsWith('⚠️')
+        )
+        .slice(-16)
+        .map((m) => ({
+          role: m.role as 'user' | 'assistant',
+          content: m.content.slice(0, 4000),
+        }));
+
       const result = await callGeminiChat({
         message: finalPrompt,
         rawUserMessage: textToSend || queryWithContext,
+        history: recentHistory,
         model: selectedModel,
         enableThinking,
         unhingedMode: unhingedMode || isMakeNotesRequest,
@@ -1227,7 +1216,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         const sourceLabels = [
           ...currentAttachments.map((a) => a.name),
           ...selectedSources.map((s) => s.title),
-          ...(activeOneNoteSources.length > 0 ? ['OneNote Canvas Notes'] : []),
+          ...(activeOneNoteSources.length > 0 ? ['Aether-Note Canvas Notes'] : []),
         ].filter((v, i, arr) => arr.indexOf(v) === i);
         const sourceHint =
           sourceLabels.length > 0
@@ -1272,8 +1261,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             if (!displayReply.trim()) {
               displayReply =
                 savedPages.length === 1
-                  ? `I've generated and saved **${savedPages[0].pageTitle}** (${savedPages[0].blockCount} structured blocks) directly into your OneNote window under **${savedPages[0].sectionName}**.`
-                  : `I've generated and saved **${savedPages.length} note pages** directly into your OneNote window.`;
+                  ? `I've saved **${savedPages[0].pageTitle}** (${savedPages[0].blockCount} structured blocks) directly into your Aether-Note window under **${savedPages[0].sectionName}**. Would you like me to add any extra details, examples, or follow-up sections?`
+                  : `I've saved **${savedPages.length} note pages** directly into your Aether-Note window. Would you like me to expand on any of them?`;
             }
           }
         }
@@ -1321,7 +1310,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     if (effectiveGroundingSources.length === 0) {
       setStudioOutput({
         title: '⚠️ Grounding Source Required',
-        content: `Please select at least one active source or enable **OneNote Canvas Notes** in the **Sources Deck** on the left to generate structured syntheses and topic breakdowns.`,
+        content: `Please select at least one active source or enable **Aether-Note Canvas Notes** in the **Sources Deck** on the left to generate structured syntheses and topic breakdowns.`,
       });
       return;
     }
@@ -1393,7 +1382,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     <div className="relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-5 md:pb-6 px-0 md:px-6 lg:px-8 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-3.5 select-none overflow-hidden">
       {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
       <header
-        className={`md:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b backdrop-blur-2xl relative z-30 ${
+        className={`md:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b backdrop-blur-md relative z-30 ${
           darkMode
             ? 'bg-slate-950/85 border-white/10 text-slate-100'
             : 'bg-white/90 border-slate-200/90 text-slate-900 shadow-xs'
@@ -1425,7 +1414,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0">
               <h1 className="text-[14px] font-extrabold tracking-tight truncate">
-                NotebookLM
+                Aether-Notebook
               </h1>
               <span
                 className="w-2 h-2 rounded-full shrink-0"
@@ -1464,7 +1453,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 ? 'bg-white/[0.06] border-white/12 text-slate-100'
                 : 'bg-white border-slate-200 text-slate-800 shadow-xs'
             }`}
-            aria-label="Open OneNote Canvas"
+            aria-label="Open Aether-Note Canvas"
           >
             <FileText className="w-3.5 h-3.5" style={{ color: activePalette.accent }} />
             <span>Notes</span>
@@ -1518,7 +1507,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             <p className={`text-xs mt-0.5 truncate ${darkMode ? 'text-slate-400' : 'text-slate-600 font-medium'}`}>
               {sources.length} sources indexed ({selectedSources.length} checked)
               {oneNoteBundle.totalPages > 0
-                ? ` · ${oneNoteBundle.totalPages} OneNote ${oneNoteBundle.totalPages === 1 ? 'page' : 'pages'} ${
+                ? ` · ${oneNoteBundle.totalPages} Aether-Note ${oneNoteBundle.totalPages === 1 ? 'page' : 'pages'} ${
                     includeOneNoteNotes ? 'linked' : 'unlinked'
                   }`
                 : ''}
@@ -1746,7 +1735,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? `${activePalette.accent}60`
                       : undefined,
                 }}
-                title="Include all pages from your OneNote Canvas window in NotebookLM AI grounding & studio generators"
+                title="Include all pages from your Aether-Note Canvas window in Aether-Notebook AI grounding & studio generators"
               >
                 <div className="flex items-start gap-2.5">
                   <button
@@ -1756,7 +1745,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       setIncludeOneNoteNotes((prev) => !prev);
                     }}
                     className="mt-0.5 shrink-0 cursor-pointer"
-                    aria-label="Toggle OneNote Canvas notes grounding"
+                    aria-label="Toggle Aether-Note Canvas notes grounding"
                   >
                     {includeOneNoteNotes ? (
                       <CheckSquare
@@ -1778,7 +1767,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           className="w-3.5 h-3.5 shrink-0"
                           style={{ color: activePalette.accent }}
                         />
-                        <span className="truncate">OneNote Canvas Notes</span>
+                        <span className="truncate">Aether-Note Canvas Notes</span>
                       </span>
                       <button
                         type="button"
@@ -1791,7 +1780,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             ? 'text-slate-400 hover:text-white hover:bg-white/10'
                             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                         }`}
-                        title="Open OneNote Canvas window"
+                        title="Open Aether-Note Canvas window"
                       >
                         <ExternalLink className="w-3 h-3" />
                       </button>
@@ -1807,7 +1796,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           } · ${oneNoteBundle.totalWords.toLocaleString()} words · ${
                             includeOneNoteNotes ? 'Referenced live' : 'Excluded'
                           }`
-                        : 'No notes yet · Write in OneNote to reference'}
+                        : 'No notes yet · Write in Aether-Note to reference'}
                     </p>
                   </div>
                 </div>
@@ -2190,7 +2179,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? 'Unhinged Mode active — thinking freely across open knowledge & workspace context...'
                       : enableThinking
                       ? 'Gemini 4 Argon running High Thinking deliberation across sources & notes...'
-                      : 'Synthesizing response from active sources & OneNote notes...'}
+                      : 'Synthesizing response from active sources & Aether-Note notes...'}
                   </span>
                 </div>
               )}
@@ -2203,7 +2192,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               <button
                 onClick={() =>
                   handleSendMessage(
-                    'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to OneNote.'
+                    'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to Aether-Note.'
                   )
                 }
                 className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-semibold flex items-center gap-1.5 cursor-pointer ${
@@ -2213,7 +2202,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }`}
               >
                 <NotebookPen className="w-3 h-3" />
-                <span>Make OneNote notes</span>
+                <span>Make Aether-Note notes</span>
               </button>
             )}
             <button
@@ -2259,7 +2248,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/*,.pdf,.txt,.md,.csv,.json,.docx,.py,.js,.ts,.tsx,.jsx,.html,.css,.c,.cpp,.rs,.go,.java,.xml,.yaml,.yml"
+              accept={UNIVERSAL_FILE_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 if (e.target.files && e.target.files.length > 0) {
@@ -2643,8 +2632,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       {/* ================= MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (< 768px ONLY) ================= */}
       <nav
-        aria-label="NotebookLM Workspace Navigation"
-        className={`md:hidden shrink-0 border-t backdrop-blur-2xl px-3 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom,0px))] relative z-30 ${
+        aria-label="Aether-Notebook Workspace Navigation"
+        className={`md:hidden shrink-0 border-t backdrop-blur-md px-3 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom,0px))] relative z-30 ${
           darkMode
             ? 'bg-slate-950/90 border-white/10'
             : 'bg-white/95 border-slate-200/90 shadow-[0_-6px_20px_-8px_rgba(15,23,42,0.08)]'
@@ -2733,7 +2722,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <div>
                   <h3 className="text-sm font-bold">Select Gemini Model</h3>
                   <p className="text-[11px] text-slate-400">
-                    Choose reasoning model for NotebookLM chat &amp; synthesis
+                    Choose reasoning model for Aether-Notebook chat &amp; synthesis
                   </p>
                 </div>
                 <button
@@ -2798,7 +2787,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         <button
           onClick={onOpenGeminiWorkspace}
           aria-label="Open Fullscreen Gemini AI Workspace"
-          className={`h-56 sm:h-64 w-9 sm:w-11 rounded-r-2xl border-r border-y flex flex-col items-center justify-center gap-2.5 opacity-60 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-2xl group hover:translate-x-1 ${
+          className={`h-56 sm:h-64 w-9 sm:w-11 rounded-r-2xl border-r border-y flex flex-col items-center justify-center gap-2.5 opacity-60 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group hover:translate-x-1 ${
             darkMode
               ? 'bg-slate-900/50 hover:bg-slate-900/85 border-white/20'
               : 'bg-white/70 hover:bg-white/95 border-slate-300/80 shadow-slate-300/50'
@@ -2835,19 +2824,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       {/* ================= FAINTED ARROW ON THE RIGHT SIDEBAR (HYPRLAND ONENOTE TRIGGER) ================= */}
       {/* Symmetrical counterpart to OneNote's left back-arrow: slides OneNote in horizontally from right */}
       <aside
-        aria-label="OneNote Canvas Launcher"
+        aria-label="Aether-Note Canvas Launcher"
         className="hidden md:block fixed right-0 top-1/2 -translate-y-1/2 z-40 group pointer-events-auto"
       >
         <button
           onClick={onOpenOneNoteNotes}
-          aria-label="Open Fullscreen OneNote Multi-Tab Workspace"
-          className={`h-56 sm:h-64 w-9 sm:w-11 rounded-l-2xl border-l border-y flex flex-col items-center justify-center gap-2.5 opacity-60 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-2xl group hover:-translate-x-1 ${
+          aria-label="Open Fullscreen Aether-Note Multi-Tab Workspace"
+          className={`h-56 sm:h-64 w-9 sm:w-11 rounded-l-2xl border-l border-y flex flex-col items-center justify-center gap-2.5 opacity-60 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group hover:-translate-x-1 ${
             darkMode
               ? 'bg-slate-900/50 hover:bg-slate-900/85 border-white/20'
               : 'bg-white/70 hover:bg-white/95 border-slate-300/80 shadow-slate-300/50'
           }`}
           style={{ color: activePalette.primary }}
-          title="Click to slide open full OneNote multi-tab notebook (Hyprland window switch)"
+          title="Click to slide open full Aether-Note multi-tab notebook (Hyprland window switch)"
         >
           <div
             className="p-1.5 rounded-full border group-hover:scale-125 group-hover:translate-x-0.5 transition-transform duration-300 shadow-sm"
@@ -2863,7 +2852,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               darkMode ? 'text-slate-400 group-hover:text-white' : 'text-slate-600 group-hover:text-slate-950'
             }`}
           >
-            OneNote Canvas
+            Aether-Note Canvas
           </span>
           <span
             className={`text-[9px] font-mono px-1 py-0.5 rounded border [writing-mode:vertical-rl] opacity-60 group-hover:opacity-100 transition ${
@@ -2934,7 +2923,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             markdown: studioOutput.content,
                             sourceHint:
                               selectedSources.map((s) => s.title).slice(0, 6).join(', ') ||
-                              'NotebookLM Studio',
+                              'Aether-Notebook Studio',
                           },
                         ]
                       );
@@ -2953,12 +2942,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }`}
                     title={
                       savedStudioToOneNote
-                        ? 'Open this note page in OneNote'
-                        : 'Convert and send this Studio document directly into OneNote'
+                        ? 'Open this note page in Aether-Note'
+                        : 'Convert and send this Studio document directly into Aether-Note'
                     }
                   >
                     <NotebookPen className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{savedStudioToOneNote ? 'Open in OneNote →' : 'Send to OneNote'}</span>
+                    <span>{savedStudioToOneNote ? 'Open in Aether-Note →' : 'Send to Aether-Note'}</span>
                   </button>
                 )}
 
@@ -3031,7 +3020,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }`}
                 >
                   <Plus className="w-4 h-4" style={{ color: activePalette.primary }} />
-                  <span>Add Source to NotebookLM</span>
+                  <span>Add Source to Aether-Notebook</span>
                 </h3>
                 <button
                   onClick={() => setShowAddSourceModal(false)}
@@ -3081,7 +3070,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     ref={modalFileInputRef}
                     type="file"
                     multiple
-                    accept=".pdf,.txt,.md,.docx,.json,.csv,.py,.ts,.tsx,.js,.cpp,.java,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp3,.wav"
+                    accept={UNIVERSAL_FILE_ACCEPT}
                     className="hidden"
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0) {
@@ -3306,7 +3295,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       </span>
                     ) : (
                       <>
-                        {previewSource.words} words · Grounded in NotebookLM ·{' '}
+                        {previewSource.words} words · Grounded in Aether-Notebook ·{' '}
                         {formatSourceExpiryBadge(previewSource).label} (auto-clears after 14d idle)
                       </>
                     )}
@@ -3425,7 +3414,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     <input
                       ref={reuploadFileInputRef}
                       type="file"
-                      accept=".pdf,.txt,.md,.docx,.json,.csv,.py,.ts,.tsx,.js,.cpp,.java,.png,.jpg,.jpeg,.webp,.gif,.svg,.mp3,.wav"
+                      accept={UNIVERSAL_FILE_ACCEPT}
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -3627,30 +3616,27 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       </button>
                     </div>
                   </div>
-                ) : previewSource.isImage && previewSource.dataUrl ? (
-                  <iframe
-                    sandbox=""
-                    srcDoc={buildImageIframeDoc(previewSource.dataUrl, previewSource.title, darkMode)}
+                ) : previewSource.dataUrl ? (
+                  <UniversalDocumentViewer
                     title={previewSource.title}
-                    className="w-full h-[66vh] border-0 rounded-xl"
-                  />
-                ) : sourceIframeUrl ? (
-                  <iframe
-                    src={sourceIframeUrl}
-                    title={previewSource.title}
-                    className="w-full h-[66vh] border-0 rounded-xl bg-white"
+                    mimeType={previewSource.mimeType}
+                    dataUrl={previewSource.dataUrl}
+                    textContent={previewSource.fullContent}
+                    isImage={previewSource.isImage}
+                    isGenerated={false}
+                    darkMode={darkMode}
+                    accentHex={activePalette.primary}
+                    heightClassName="h-[66vh]"
                   />
                 ) : (previewSource.isGenerated || sourceViewMode === 'iframe') ? (
-                  <iframe
-                    sandbox=""
-                    srcDoc={buildGeneratedMarkdownIframeDoc(
-                      previewSource.title,
-                      previewSource.fullContent,
-                      darkMode,
-                      activePalette.primary
-                    )}
+                  <UniversalDocumentViewer
                     title={previewSource.title}
-                    className="w-full h-[66vh] border-0 rounded-xl"
+                    mimeType={previewSource.mimeType}
+                    textContent={previewSource.fullContent}
+                    isGenerated={true}
+                    darkMode={darkMode}
+                    accentHex={activePalette.primary}
+                    heightClassName="h-[66vh]"
                   />
                 ) : (
                   <div
@@ -3722,26 +3708,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
 
               <div className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden bg-black/20">
-                {viewingAttachment.isImage && viewingAttachment.dataUrl ? (
-                  <iframe
-                    sandbox=""
-                    srcDoc={buildImageIframeDoc(viewingAttachment.dataUrl, viewingAttachment.name, darkMode)}
-                    title={viewingAttachment.name}
-                    className="w-full h-[65vh] border-0 rounded-xl"
-                  />
-                ) : attachmentIframeUrl ? (
-                  <iframe
-                    src={attachmentIframeUrl}
-                    title={viewingAttachment.name}
-                    className="w-full h-[65vh] border-0 rounded-xl bg-white"
-                  />
-                ) : (
-                  <div className="flex-1 overflow-y-auto p-3 no-scrollbar">
-                    <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap select-text">
-                      {viewingAttachment.textContent || 'No text preview available for this binary file.'}
-                    </pre>
-                  </div>
-                )}
+                <UniversalDocumentViewer
+                  title={viewingAttachment.name}
+                  mimeType={viewingAttachment.type}
+                  dataUrl={viewingAttachment.dataUrl}
+                  textContent={viewingAttachment.textContent}
+                  isImage={viewingAttachment.isImage}
+                  darkMode={darkMode}
+                  accentHex={activePalette.primary}
+                  heightClassName="h-[65vh]"
+                />
               </div>
             </div>
           </div>,

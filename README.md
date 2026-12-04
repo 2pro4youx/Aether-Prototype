@@ -18,7 +18,25 @@
 
 ## 🚀 What's New & Update Notes
 
-> **Latest Update — NotebookLM AI-to-OneNote Live Note Generation, Real-Time Discord Markdown & Inline Bullets, Adaptive Auto-Hide Header & Gemini 4 Multimodal Upgrades**
+> **Latest Update — Aether-Note & Aether-Notebook Rebrand, Eclip5e Note Writing & Resizable Overlay, Gemini Flash Quality Upgrades, Custom Fonts, Diagram Fullscreen, Heading Bullets & Security Hardening**
+
+### ✨ New Features
+* **Aether-Note & Aether-Notebook Rebrand:** Renamed user-facing **OneNote** and **NotebookLM** workspaces across the studio to **Aether-Note** and **Aether-Notebook** while preserving full compatibility with existing local and cloud data.
+* **Eclip5e Neural Assistant Note Writing & Top-Left Drag-to-Resize:** Eclip5e can now create and append structured notes directly into **Aether-Note** with interactive **"Saved to Aether-Note"** jump cards and 1-click **Save Note** buttons. Hovering the top-left corner of Eclip5e reveals a subtle drag-to-resize enlarger that expands up to the full area beneath the Insert Block bar while dynamically shifting Aether-Note notes so they stay completely visible on screen—complete with a 1-click **Reset** button and strict minimum size protection.
+* **Strict AI Note Scope (Ask Before Adding Extras):** Both **Aether-Notebook** and **Eclip5e** now write strictly what you ask for into Aether-Note (no unrequested quizzes, summaries, or provenance banners) and explicitly ask in chat before adding extra details.
+* **Heading Bullets (`H1`, `H2`, `H3`):** Added native bullet markers for headings—type `- `, `• `, or `* ` at the start of any heading (or `# - Heading` in text blocks), press `Backspace` at caret 0 to remove, or toggle from block hover/context actions.
+* **Diagram Block Fullscreen Mode:** Added a portal-backed fullscreen canvas mode (`Esc` to exit) inside Aether-Note **Diagram** blocks for distraction-free diagramming.
+* **Custom & Google Fonts Manager in Aether-Note:** Added curated Google Fonts, instant Google Fonts import by name or stylesheet URL, and custom `.ttf`/`.otf`/`.woff`/`.woff2` font uploads persisted locally per page or block.
+* **Smooth Horizontal Wheel & Hover Scrolling on Insert Block Bar:** Resting the cursor over the **Insert Block** toolbar, `+` block picker, or section tabs and scrolling the mouse wheel smoothly pans horizontally across blocks without scrolling the page.
+* **Upgraded Gemini Flash Models & Reasoning Quality:** Added full support for **Gemini 4 Flash (`gemini-4-hydrogen`)**, **Gemini 2.5 Flash**, **Gemini 2.5 Flash Lite**, and **Gemini 3.1 Flash Lite**, wired real multi-turn conversation history across chat & streaming endpoints, tuned model-specific thinking configs, and upgraded Flash system instructions for deeper, cleaner answers.
+
+### 🛡️ Performance & Security Hardening
+* **Smoother Frame Rates App-Wide:** Replaced heavy `backdrop-blur-2xl` compositor passes across Aether-Note, Aether-Notebook, modals, and HUD overlays with lightweight `backdrop-blur-md` layers.
+* **Security & Privacy Hardening:** Redacted secrets from server error logs, added strict source/payload caps on synthesis and photo-decoder endpoints, bounded client endpoint caches, removed duplicate API key fields from JSON bodies, and added a clear local-storage privacy notice on the API key onboarding screen.
+
+---
+
+> **Previous Release — NotebookLM AI-to-OneNote Live Note Generation, Real-Time Discord Markdown & Inline Bullets, Adaptive Auto-Hide Header & Gemini 4 Multimodal Upgrades**
 
 ### ✨ New Features
 * **NotebookLM AI-to-OneNote Live Note Generation:** Prompting NotebookLM to make, write, or save notes from checked PDFs, images, active sources, existing OneNote notes, or open queries now generates richly structured OneNote pages directly inside your **OneNote Canvas** window. Includes interactive **"Saved to OneNote"** cards with an **Open Note** jump button, 1-click **"Save to OneNote"** on assistant replies, **"Send to OneNote"** inside Studio Outputs, and a **"Make OneNote notes"** quick starter.
@@ -84,9 +102,9 @@
 
 * 🔺 **Interactive WebGL Lander (`PolygonCanvas`):** Real-time GPU-accelerated reactive polygon mesh simulation with customizable color palettes and cursor physics.
 * 🧭 **Topographic Study Dashboard:** Unified study tracking heatmap, daily **Tasks** & **Weekly Timetable** side-by-side workspace, exam schedule photo decoder, planners, and syllabus progress cards.
-* 📚 **Grounded NotebookLM Workspace:** Multi-source grounding for PDFs, images, text files, and generated study guides, briefings, FAQs, and audio overview scripts.
-* 📓 **OneNote Rich Block Canvas:** Structured notebooks, color-coded sections, nested pages, hover-reactive `+` block inserter, interactive shapes & arrows **Diagram** blocks, KaTeX mathematical equation rendering, and VS Code-themed multi-language code blocks with auto language detection and built-in program execution.
-* 🤖 **Standalone Gemini Workspace:** Extended reasoning mode (`ThinkingLevel.HIGH`), file/image attachments, streaming SSE responses, and bring-your-own Gemini API key support.
+* 📚 **Grounded Aether-Notebook Workspace:** Multi-source grounding for PDFs, images, text files, live Aether-Note pages, and generated study guides, briefings, FAQs, and audio overview scripts.
+* 📓 **Aether-Note Rich Block Canvas:** Structured notebooks, color-coded sections, nested pages, custom & Google Fonts, bulleted headings, smooth horizontal-scrolling Insert Block bar, hover-reactive `+` block inserter, fullscreen interactive **Diagram** blocks, KaTeX mathematical equation rendering, and VS Code-themed multi-language code blocks with auto language detection and built-in program execution.
+* 🤖 **Standalone Gemini & Eclip5e Neural Assistant:** Extended reasoning mode (`ThinkingLevel.HIGH`), upgraded Gemini Flash & Pro model lineup, multi-turn history, direct note-writing to Aether-Note, top-left drag-to-resize overlay with reactive notes layout, file/image attachments, streaming SSE responses, and locally stored bring-your-own Gemini API key support.
 * 🎨 **Liquid Glass Customization Engine:** Light/Dark themes, custom primary/accent palette morphing, dynamic pointer glow, smooth momentum scrolling, and custom SVG/physics cursors.
 * ☁️ **Flexible Persistence:** Works locally in Guest Mode (`localStorage`) or syncs across devices with Google Sign-In via Firebase Authentication and Cloud Firestore.
 

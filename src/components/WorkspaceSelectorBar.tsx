@@ -125,7 +125,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const handleOpenCreateModal = () => {
     const nextCount = workspaces.length + 1;
     setNewWsName(`Assorted Workspace ${nextCount}`);
-    setNewWsDesc('Synchronized research workspace with exclusive NotebookLM sources, OneNote canvas, and Gemini AI.');
+    setNewWsDesc('Synchronized research workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.');
     setShowCreateModal(true);
   };
 
@@ -224,7 +224,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   </span>
                 </div>
                 <p className={`hidden md:block text-xs relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                  Select a workspace context. Each workspace stores its own independent sources, OneNote canvas, and AI chat.
+                  Select a workspace context. Each workspace stores its own independent sources, Aether-Note canvas, and AI chat.
                 </p>
               </div>
             </div>
@@ -428,7 +428,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         darkMode ? 'text-slate-400' : 'text-slate-600'
                       }`}
                     >
-                      {ws.description || 'Dedicated workspace with independent sources, OneNote canvas, and AI chats.'}
+                      {ws.description || 'Dedicated workspace with independent sources, Aether-Note canvas, and AI chats.'}
                     </p>
                   </div>
 
@@ -440,7 +440,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   >
                     <div className="flex items-center gap-2 md:gap-3 relative z-20">
                       {ws.mode !== 'onenote-only' ? (
-                        <span className="flex items-center gap-1" title="Exclusive sources in NotebookLM">
+                        <span className="flex items-center gap-1" title="Exclusive sources in Aether-Notebook">
                           <BookOpen className="w-3 h-3" style={{ color: activePalette.primary }} />
                           <span>{ws.sources?.length || 0}</span>
                         </span>
@@ -453,10 +453,10 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                             backgroundColor: `${activePalette.primary}15`,
                           }}
                         >
-                          OneNote Only
+                          Aether-Note Only
                         </span>
                       )}
-                      <span className="flex items-center gap-1" title="Exclusive notebooks in OneNote">
+                      <span className="flex items-center gap-1" title="Exclusive notebooks in Aether-Note">
                         <FileText className="w-3 h-3 text-cyan-400" />
                         <span>{ws.notebooks?.length || 0}</span>
                       </span>
@@ -579,8 +579,8 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                             </span>
                             <span className={`text-xs hidden sm:inline relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
                               {hoveredWorkspace.mode === 'onenote-only'
-                                ? `${hoveredWorkspace.notebooks?.length || 0} OneNote Books · ${hoveredWorkspace.notebooks?.[0]?.sections?.length || 0} Sections`
-                                : `${hoveredWorkspace.sources?.length || 0} Sources · ${hoveredWorkspace.notebooks?.length || 0} OneNote Books · ${hoveredWorkspace.conversations?.length || 0} Gemini Dialogs`}
+                                ? `${hoveredWorkspace.notebooks?.length || 0} Aether-Note Books · ${hoveredWorkspace.notebooks?.[0]?.sections?.length || 0} Sections`
+                                : `${hoveredWorkspace.sources?.length || 0} Sources · ${hoveredWorkspace.notebooks?.length || 0} Aether-Note Books · ${hoveredWorkspace.conversations?.length || 0} Gemini Dialogs`}
                             </span>
                           </div>
 
@@ -595,7 +595,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                               >
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: activePalette.primary }} />
                                 <span className="truncate max-w-[180px]">
-                                  NotebookLM: {hoveredWorkspace.sources?.[0]?.title?.slice(0, 22) || 'No sources added'}
+                                  Aether-Notebook: {hoveredWorkspace.sources?.[0]?.title?.slice(0, 22) || 'No sources added'}
                                 </span>
                               </div>
                             )}
@@ -608,7 +608,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                             >
                               <FileText className="w-3 h-3 text-cyan-400 shrink-0" />
                               <span className="truncate max-w-[180px]">
-                                OneNote: {hoveredWorkspace.notebooks?.[0]?.title?.slice(0, 22) || 'No notebooks added'}
+                                Aether-Note: {hoveredWorkspace.notebooks?.[0]?.title?.slice(0, 22) || 'No notebooks added'}
                               </span>
                             </div>
                           </div>

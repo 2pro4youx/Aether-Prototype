@@ -10,7 +10,18 @@ const SAFE_BLOB_PREVIEW_MIMES = new Set([
   'image/jpg',
   'image/webp',
   'image/gif',
+  'image/bmp',
   'text/plain',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+  'audio/webm',
+  'audio/mp4',
+  'audio/aac',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
 ]);
 
 const SAFE_DOWNLOAD_DATA_MIMES = new Set([
@@ -20,14 +31,34 @@ const SAFE_DOWNLOAD_DATA_MIMES = new Set([
   'image/jpg',
   'image/webp',
   'image/gif',
+  'image/bmp',
   'text/plain',
   'text/markdown',
   'text/csv',
+  'text/tab-separated-values',
   'application/json',
+  'application/rtf',
+  'text/rtf',
   'application/octet-stream',
+  'application/msword',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.presentation',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/ogg',
+  'audio/webm',
+  'audio/mp4',
+  'audio/aac',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
 ]);
 
 function normalizeDataUrlMime(header: string): string {
@@ -65,7 +96,7 @@ function sanitizeImageSrc(rawSrc?: string | null): string {
   const cleaned = rawSrc.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
   if (!cleaned) return '';
 
-  if (/^data:image\/(png|jpeg|jpg|gif|webp);base64,[a-zA-Z0-9+/=\s]+$/i.test(cleaned)) {
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|bmp);base64,[a-zA-Z0-9+/=\s]+$/i.test(cleaned)) {
     return cleaned;
   }
 
@@ -85,7 +116,7 @@ function sanitizeHexColor(rawHex: string, fallback = '#38bdf8'): string {
   return /^#[0-9a-fA-F]{3,8}$/.test(cleaned) ? cleaned : fallback;
 }
 
-export function dataUrlToBlobUrl(dataUrl?: string): string | null {
+export function dataUrlToBlobUrl(dataUrl?: string, fallbackMime?: string): string | null {
   if (!dataUrl || typeof dataUrl !== 'string') return null;
   const cleaned = dataUrl.replace(/[\u0000-\u001F\u007F]+/g, '').trim();
   if (!cleaned) return null;
@@ -104,25 +135,169 @@ export function dataUrlToBlobUrl(dataUrl?: string): string | null {
     const commaIdx = cleaned.indexOf(',');
     if (commaIdx === -1) return null;
     const header = cleaned.slice(0, commaIdx);
-    const base64 = cleaned.slice(commaIdx + 1);
-    const mime = normalizeDataUrlMime(header);
+    const payload = cleaned.slice(commaIdx + 1);
+    const rawMime = normalizeDataUrlMime(header);
+    const resolvedMime =
+      rawMime && rawMime !== 'application/octet-stream'
+        ? rawMime
+        : (fallbackMime || '').toLowerCase().trim();
 
     // Block executable same-origin MIME types such as text/html and image/svg+xml
-    if (!SAFE_BLOB_PREVIEW_MIMES.has(mime)) {
+    if (!SAFE_BLOB_PREVIEW_MIMES.has(resolvedMime)) {
       return null;
     }
 
-    const binaryStr = atob(base64);
-    const len = binaryStr.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      bytes[i] = binaryStr.charCodeAt(i);
+    const isBase64 = /;base64/i.test(header);
+    let bytes: Uint8Array;
+    if (isBase64) {
+      const binaryStr = atob(payload.replace(/\s+/g, ''));
+      const len = binaryStr.length;
+      bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+      }
+    } else {
+      const decoded = decodeURIComponent(payload);
+      bytes = new TextEncoder().encode(decoded);
     }
-    const blob = new Blob([bytes], { type: mime });
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: resolvedMime });
     return URL.createObjectURL(blob);
   } catch {
     return null;
   }
+}
+
+export function buildStyledHtmlIframeDoc(
+  title: string,
+  innerHtml: string,
+  darkMode: boolean,
+  accentHex: string,
+  badgeLabel = 'Document Preview'
+): string {
+  const safeTitle = escapeHtml(title);
+  const safeBadge = escapeHtml(badgeLabel);
+  const safeAccent = sanitizeHexColor(accentHex);
+  // Strip any script/iframe/object/event-handler attributes before placing into sandboxed srcDoc
+  const sanitizedInner = innerHtml
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[^>]*>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\shref\s*=\s*(?:"javascript:[^"]*"|'javascript:[^']*')/gi, ' href="#"');
+
+  const bg = darkMode ? '#0b1120' : '#f1f5f9';
+  const paper = darkMode ? '#111827' : '#ffffff';
+  const text = darkMode ? '#e2e8f0' : '#0f172a';
+  const muted = darkMode ? '#94a3b8' : '#475569';
+  const surface = darkMode ? 'rgba(255,255,255,0.04)' : '#f8fafc';
+  const border = darkMode ? 'rgba(255,255,255,0.12)' : '#e2e8f0';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline';" />
+<title>${safeTitle}</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: ${bg};
+    color: ${text};
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.7;
+    font-size: 14.5px;
+  }
+  .sheet {
+    max-width: 840px;
+    margin: 20px auto 36px;
+    padding: 36px 44px 48px;
+    background: ${paper};
+    border: 1px solid ${border};
+    border-radius: 14px;
+    box-shadow: 0 12px 36px rgba(0,0,0,${darkMode ? '0.35' : '0.08'});
+  }
+  .doc-header {
+    border-bottom: 1px solid ${border};
+    padding-bottom: 14px;
+    margin-bottom: 22px;
+  }
+  .doc-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: ${safeAccent}22;
+    color: ${safeAccent};
+    border: 1px solid ${safeAccent}55;
+    margin-bottom: 8px;
+  }
+  h1.doc-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 800;
+    color: ${text};
+    word-break: break-word;
+  }
+  .doc-body h1, .doc-body h2, .doc-body h3, .doc-body h4 {
+    color: ${text};
+    margin-top: 1.35em;
+    margin-bottom: 0.5em;
+    line-height: 1.3;
+  }
+  .doc-body h1 { font-size: 21px; }
+  .doc-body h2 { font-size: 17.5px; border-bottom: 1px solid ${border}; padding-bottom: 4px; color: ${safeAccent}; }
+  .doc-body h3 { font-size: 15.5px; }
+  .doc-body p { margin: 0.65em 0; }
+  .doc-body ul, .doc-body ol { padding-left: 1.6em; margin: 0.65em 0; }
+  .doc-body li { margin: 0.25em 0; }
+  .doc-body img { max-width: 100%; height: auto; border-radius: 8px; margin: 10px 0; }
+  .doc-body table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 13px;
+  }
+  .doc-body th, .doc-body td {
+    border: 1px solid ${border};
+    padding: 7px 10px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .doc-body th {
+    background: ${surface};
+    font-weight: 700;
+  }
+  .doc-body blockquote {
+    margin: 1em 0;
+    padding: 10px 14px;
+    border-left: 3px solid ${safeAccent};
+    background: ${surface};
+    color: ${muted};
+    border-radius: 0 8px 8px 0;
+  }
+  .doc-body strong { color: ${darkMode ? '#ffffff' : '#020617'}; }
+  .doc-body a { color: ${safeAccent}; text-decoration: underline; }
+  @media (max-width: 640px) {
+    .sheet { margin: 8px; padding: 20px 18px 28px; }
+  }
+</style>
+</head>
+<body>
+  <article class="sheet">
+    <header class="doc-header">
+      <div class="doc-badge">${safeBadge}</div>
+      <h1 class="doc-title">${safeTitle}</h1>
+    </header>
+    <div class="doc-body">${sanitizedInner}</div>
+  </article>
+</body>
+</html>`;
 }
 
 export function buildImageIframeDoc(
@@ -276,7 +451,7 @@ export function buildGeneratedMarkdownIframeDoc(
 <body>
   <article class="page">
     <header class="doc-header">
-      <div class="doc-badge">NotebookLM Generated Document</div>
+      <div class="doc-badge">Aether-Notebook Generated Document</div>
       <h1 class="doc-title">${safeTitle}</h1>
     </header>
     ${bodyHtml}

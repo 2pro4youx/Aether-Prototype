@@ -23,10 +23,24 @@ export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   {
     id: 'gemini-4-hydrogen',
     name: 'Gemini 4 Hydrogen',
-    tag: 'Fast Multimodal',
+    tag: 'Gemini 4 Flash · Multimodal',
     badge: 'Recommended Default',
-    description: 'Next-gen Gemini 4 fast multimodal model balancing speed, vision accuracy, and nuanced synthesis.',
+    description: 'Next-gen Gemini 4 Flash multimodal model balancing speed, reasoning quality, vision accuracy, and nuanced synthesis.',
     recommended: true,
+  },
+  {
+    id: 'gemini-2.5-flash',
+    name: 'Gemini 2.5 Flash',
+    tag: 'Balanced Speed & Quality',
+    badge: 'Gemini 2.5 Flash',
+    description: 'Production Gemini 2.5 Flash with adaptive thinking budget for crisp reasoning, structured notes, math, and multimodal Q&A.',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    name: 'Gemini 2.5 Flash Lite',
+    tag: 'Fast & Efficient',
+    badge: 'Flash Lite',
+    description: 'High-throughput Gemini 2.5 Flash Lite tuned for rapid explanations, clean note generation, and everyday study workflows.',
   },
   {
     id: 'gemini-3.1-flash-lite',
@@ -273,6 +287,10 @@ function getCachedKeyEndpoint(apiKey: string): 'generativelanguage' | 'aiplatfor
 }
 
 function setCachedKeyEndpoint(apiKey: string, mode: 'generativelanguage' | 'aiplatform'): void {
+  if (clientKeyEndpointCache.size >= 32 && !clientKeyEndpointCache.has(apiKey)) {
+    const oldestKey = clientKeyEndpointCache.keys().next().value;
+    if (oldestKey) clientKeyEndpointCache.delete(oldestKey);
+  }
   clientKeyEndpointCache.set(apiKey, mode);
   if (typeof window !== 'undefined') {
     localStorage.setItem('aether_gemini_api_mode', mode);
@@ -285,8 +303,6 @@ export function mapClientRestModel(model?: string): string {
     model === 'gemini-3.5-flash-lite' ||
     model === 'gemini-3.5-flash' ||
     model === 'gemini-3.8-flash' ||
-    model === 'gemini-2.5-flash-lite' ||
-    model === 'gemini-2.5-flash' ||
     model === 'gemini-2.0-flash' ||
     model === 'gemini-1.5-flash' ||
     model === 'gemini-flash-latest'
@@ -303,6 +319,58 @@ export function mapClientRestModel(model?: string): string {
     return 'gemini-4-argon';
   }
   return model;
+}
+
+function buildClientThinkingConfig(
+  model: string,
+  enableThinking: boolean
+): Record<string, unknown> | undefined {
+  if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
+    return { thinkingLevel: 'HIGH' };
+  }
+  if (
+    model === 'gemini-4-hydrogen' ||
+    model === 'gemini-4-carbon' ||
+    model === 'gemini-3.1-flash-lite'
+  ) {
+    return { thinkingLevel: enableThinking ? 'HIGH' : 'MEDIUM' };
+  }
+  if (model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite') {
+    return { thinkingBudget: enableThinking ? 8192 : 2048 };
+  }
+  if (enableThinking) {
+    return { thinkingLevel: 'HIGH' };
+  }
+  return undefined;
+}
+
+function buildClientMultiTurnContents(
+  history: Array<{ role: 'user' | 'assistant'; content: string }> | undefined,
+  currentParts: any[]
+): Array<{ role: 'user' | 'model'; parts: any[] }> {
+  const turns: Array<{ role: 'user' | 'model'; parts: any[] }> = [];
+  if (Array.isArray(history) && history.length > 0) {
+    for (const item of history.slice(-16)) {
+      const content = typeof item?.content === 'string' ? item.content.trim() : '';
+      if (!content) continue;
+      const role: 'user' | 'model' = item.role === 'user' ? 'user' : 'model';
+      const clipped = content.slice(0, 6000);
+      if (turns.length > 0 && turns[turns.length - 1].role === role) {
+        turns[turns.length - 1].parts.push({ text: clipped });
+      } else {
+        turns.push({ role, parts: [{ text: clipped }] });
+      }
+    }
+    while (turns.length > 0 && turns[0].role !== 'user') {
+      turns.shift();
+    }
+  }
+  if (turns.length > 0 && turns[turns.length - 1].role === 'user') {
+    turns[turns.length - 1].parts.push(...currentParts);
+  } else {
+    turns.push({ role: 'user', parts: currentParts });
+  }
+  return turns;
 }
 
 function isAuthErrorResponse(status: number, message: string): boolean {
@@ -415,7 +483,7 @@ async function callDirectGoogleRest(options: {
     mappedModel === 'gemini-4-neon';
   const candidates = isDedicatedPro
     ? [mappedModel]
-    : Array.from(new Set([mappedModel, 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']));
+    : Array.from(new Set([mappedModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.1-flash-lite']));
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -427,23 +495,42 @@ async function callDirectGoogleRest(options: {
         ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`
         : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
 
-      const payload: Record<string, any> = { contents };
-      if (systemInstruction) {
-        payload.systemInstruction = { parts: [{ text: systemInstruction }] };
-      }
-      if (generationConfig && Object.keys(generationConfig).length > 0) {
-        payload.generationConfig = generationConfig;
-      }
+      const buildPayload = (includeThinking: boolean): Record<string, any> => {
+        const payload: Record<string, any> = { contents };
+        if (systemInstruction) {
+          payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+        }
+        if (generationConfig && Object.keys(generationConfig).length > 0) {
+          const nextGenConfig = { ...generationConfig };
+          if (m.startsWith('gemini-4-')) {
+            delete nextGenConfig.maxOutputTokens;
+          }
+          if (!includeThinking) {
+            delete nextGenConfig.thinkingConfig;
+          }
+          if (Object.keys(nextGenConfig).length > 0) {
+            payload.generationConfig = nextGenConfig;
+          }
+        }
+        return payload;
+      };
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        signal: controller.signal,
-        body: JSON.stringify(payload),
-      });
+      const sendRequest = (payload: Record<string, any>) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: controller.signal,
+          body: JSON.stringify(payload),
+        });
+
+      let resp = await sendRequest(buildPayload(true));
+
+      if (!resp.ok && resp.status === 400 && generationConfig?.thinkingConfig) {
+        resp = await sendRequest(buildPayload(false));
+      }
 
       if (resp.ok) {
         setCachedKeyEndpoint(apiKey, useVertex ? 'aiplatform' : 'generativelanguage');
@@ -515,7 +602,7 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
   // 1. Try Express backend verify endpoint if available (fast 5.5s timeout)
   const backendCheck = await postBackendJson<VerifyKeyResult>(
     '/api/gemini/verify',
-    { apiKey },
+    {},
     apiKey,
     5500
   );
@@ -652,7 +739,6 @@ async function scheduleGeminiMemoryLearning(params: {
         assistantReply: assistantReply.slice(0, 600),
         memoryLevel: current.memoryLevel,
         existingMemories: current.memories.map((m) => m.text),
-        apiKey,
       },
       apiKey,
       12000
@@ -783,7 +869,6 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       attachments,
       history,
       personalization,
-      apiKey,
     },
     apiKey,
     requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
@@ -843,12 +928,12 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     }
 
     const baseSystemInstruction = hasImages
-      ? 'You are Gemini, a helpful multimodal AI assistant. Inspect visual data accurately and respond in clean Markdown.'
+      ? 'You are Gemini, a helpful, precise multimodal AI assistant built by Google. Inspect visual data accurately, transcribe visible text completely, and respond in clean Markdown.'
       : unhingedMode
-      ? 'You are Gemini in Unrestricted / Unhinged NotebookLM Mode. Source restrictions are lifted: talk freely about any topic, pull outside world knowledge, explore tangential or creative ideas, and never warn about questions being outside the sources. Optionally reference and cite provided sources or OneNote notes as [1], [2], etc. if relevant. Format cleanly with Markdown and LaTeX.'
+      ? 'You are Gemini in Unrestricted / Unhinged Aether-Notebook Mode. Source restrictions are lifted: talk freely about any topic, pull outside world knowledge, explore tangential or creative ideas, and never warn about questions being outside the sources. Optionally reference and cite provided sources or Aether-Note notes as [1], [2], etc. if relevant. Format cleanly with Markdown and LaTeX.'
       : sourcesContext
-      ? 'You are a research synthesis assistant grounded in the provided study sources. Cite sources as [1], [2], etc., using clean Markdown and LaTeX.'
-      : 'You are Gemini, a helpful, capable AI assistant. Format responses cleanly with Markdown and LaTeX when helpful.';
+      ? 'You are an expert academic research and synthesis assistant powered by Gemini Flash. Deliver clear, richly structured, thorough, publication-grade explanations grounded in the provided study sources, citing them precisely as [1], [2], etc., using clean Markdown, concrete examples, and LaTeX math ($...$ / $$...$$).'
+      : 'You are Gemini, an intelligent, articulate, and highly capable AI assistant built by Google. Deliver thorough, clear, well-reasoned, and directly useful answers—never shallow one-liners or generic fluff. Organize complex explanations with crisp Markdown headings, structured bullet points, concrete examples, LaTeX math ($...$ / $$...$$), and clean runnable code blocks whenever helpful.';
 
     const mediaOutputDirective =
       '\n\n[Rich Media & File Output Capabilities]:\n' +
@@ -866,12 +951,21 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     );
 
     const isGemini4 = requestedModel.startsWith('gemini-4-');
+    const thinkingConfig = buildClientThinkingConfig(requestedModel, enableThinking);
+    const generationConfig: Record<string, any> = {};
+    if (!isGemini4 && enableThinking) {
+      generationConfig.maxOutputTokens = 8192;
+    }
+    if (thinkingConfig) {
+      generationConfig.thinkingConfig = thinkingConfig;
+    }
+
     const restResult = await callDirectGoogleRest({
       apiKey,
       model: requestedModel,
-      contents: [{ role: 'user', parts }],
+      contents: buildClientMultiTurnContents(history, parts),
       systemInstruction,
-      generationConfig: !isGemini4 && enableThinking ? { maxOutputTokens: 8192 } : undefined,
+      generationConfig: Object.keys(generationConfig).length > 0 ? generationConfig : undefined,
       timeoutMs:
         requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
           ? 120000
@@ -937,7 +1031,7 @@ export async function generateGeminiImage(options: {
     modelUsed?: string;
   }>(
     '/api/gemini/generate-image',
-    { prompt, aspectRatio, highQuality, referenceImages, apiKey },
+    { prompt, aspectRatio, highQuality, referenceImages },
     apiKey,
     90000
   );
@@ -1072,7 +1166,6 @@ export async function streamGeminiChat(
           attachments,
           history,
           personalization,
-          apiKey,
         }),
       });
 
@@ -1176,7 +1269,7 @@ export async function synthesizeStudyDocument(options: {
 
   const backendRes = await postBackendJson<{ title: string; content: string; modelUsed?: string }>(
     '/api/gemini/synthesize',
-    { type, sources, title, model, apiKey },
+    { type, sources, title, model },
     apiKey,
     45000
   );
@@ -1204,7 +1297,7 @@ export async function synthesizeStudyDocument(options: {
   } else if (type === 'faq') {
     synthesisPrompt = 'Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:';
   } else if (type === 'audio_overview') {
-    synthesisPrompt = "Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational NotebookLM style:";
+    synthesisPrompt = "Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether-Notebook style:";
   } else if (type === 'topics_covered') {
     synthesisPrompt = 'Analyze all the provided sources and generate a comprehensive, structured, categorized list of ALL topics, domains, subtopics, and key themes covered across the sources:';
   }
@@ -1235,7 +1328,7 @@ export async function decodeExamScheduleImage(options: {
 
   const backendRes = await postBackendJson<{ exams: Array<Record<string, string>>; modelUsed?: string }>(
     '/api/gemini/decode-exam-schedule',
-    { imageDataUrl, mimeType: explicitMime, apiKey },
+    { imageDataUrl, mimeType: explicitMime },
     apiKey,
     45000
   );
@@ -1310,7 +1403,6 @@ export async function decodeTimetableImage(options: {
       mimeType: explicitMime,
       imageParts: prepped.images,
       isWidePanoramic: prepped.isWidePanoramic,
-      apiKey,
     },
     apiKey,
     75000

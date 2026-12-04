@@ -98,8 +98,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           type: 'workspace',
           folder: ws.folder || 'Assorted Workspaces',
           updatedAt: ws.updatedAt,
-          tags: ['Workspace', 'NotebookLM', 'OneNote', 'Gemini'],
-          description: ws.description || 'Synchronized NotebookLM, OneNote & Gemini research suite.',
+          tags: ['Workspace', 'Aether-Notebook', 'Aether-Note', 'Gemini'],
+          description: ws.description || 'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
           star: false,
           workspaceId: ws.id,
         });
@@ -193,7 +193,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             Library
           </h1>
           <p className={`hidden md:block text-sm mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-            Categorized research repositories, synchronized workspaces, OneNote canvases, and planners.
+            Categorized research repositories, synchronized workspaces, Aether-Note canvases, and planners.
           </p>
         </div>
 
@@ -318,7 +318,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {t === 'all' ? 'All' : t === 'workspace' ? 'Workspaces' : t === 'notebook' ? 'NotebookLM' : t}
+                {t === 'all' ? 'All' : t === 'workspace' ? 'Workspaces' : t === 'notebook' ? 'Aether-Notebook' : t}
               </button>
             ))}
           </div>
@@ -533,7 +533,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                             }}
                           >
                             {isWorkspace && <Layers className="w-3 h-3" />}
-                            <span>{item.type === 'notebook' ? 'NotebookLM' : item.type}</span>
+                            <span>{item.type === 'notebook' ? 'Aether-Notebook' : item.type}</span>
                           </span>
 
                           <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -605,11 +605,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                               darkMode ? 'bg-slate-950/40 border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
                             }`}
                           >
-                            <span className="flex items-center gap-1" title="Sources in NotebookLM">
+                            <span className="flex items-center gap-1" title="Sources in Aether-Notebook">
                               <BookOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
                               <span>{wsData.sources?.length || 0} src</span>
                             </span>
-                            <span className="flex items-center gap-1" title="Notebooks in OneNote">
+                            <span className="flex items-center gap-1" title="Notebooks in Aether-Note">
                               <FileText className="w-3.5 h-3.5 text-cyan-400" />
                               <span>{wsData.notebooks?.length || 0} nb</span>
                             </span>
@@ -929,7 +929,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             </div>
 
             <p className="text-xs leading-relaxed text-slate-300">
-              Are you sure you want to permanently delete workspace <span className="font-bold text-white">"{workspaceToDelete.name}"</span>? All associated sources, OneNote canvas blocks, and Gemini dialogs will be deleted.
+              Are you sure you want to permanently delete workspace <span className="font-bold text-white">"{workspaceToDelete.name}"</span>? All associated sources, Aether-Note canvas blocks, and Gemini dialogs will be deleted.
             </p>
 
             <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/10">

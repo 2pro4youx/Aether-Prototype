@@ -2214,3 +2214,20 @@ html:not(.lenis) {
   background-color: rgba(244, 63, 94, 0.34) !important;
   color: inherit !important;
 }
+
+/* Live reactive Aether-Note canvas inset when Eclip5e Neural Assistant is open/resized on desktop */
+.onenote-eclip5e-reactive {
+  padding-right: var(--aether-eclip5e-inset, 0px);
+  transition: padding-right 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
+  transition: none !important;
+}
+
+@media (max-width: 767px) {
+  .onenote-eclip5e-reactive {
+    padding-right: 0px !important;
+  }
+}
+

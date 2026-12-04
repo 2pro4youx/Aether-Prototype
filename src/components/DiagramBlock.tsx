@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Workflow,
@@ -12,6 +13,8 @@ import {
   Eraser,
   ArrowLeftRight,
   Minus,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   DiagramData,
@@ -331,6 +334,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const [arrowMode, setArrowMode] = useState(false);
   const [arrowFromId, setArrowFromId] = useState<string | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [historyPast, setHistoryPast] = useState<DiagramData[]>([]);
   const [historyFuture, setHistoryFuture] = useState<DiagramData[]>([]);
 
@@ -388,7 +392,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     (shape: DiagramShapeType) => {
       const def = SHAPE_DEFS.find((s) => s.type === shape) || SHAPE_DEFS[0];
       const canvasW = canvasRef.current?.clientWidth || 720;
-      const canvasH = safeData.height || 360;
+      const canvasH = canvasRef.current?.clientHeight || safeData.height || 360;
       const count = safeData.nodes.length;
 
       let x = 56 + ((count * 44) % Math.max(180, canvasW - def.defaultW - 96));
@@ -488,7 +492,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       moved = true;
 
       const canvasW = canvasRef.current?.clientWidth || 800;
-      const canvasH = dataRef.current.height || 360;
+      const canvasH = canvasRef.current?.clientHeight || dataRef.current.height || 360;
       const nextX = snap(Math.max(8, Math.min(canvasW - node.w - 8, startX + dx)));
       const nextY = snap(Math.max(8, Math.min(canvasH - node.h - 8, startY + dy)));
 
@@ -791,6 +795,23 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     }
   }, [arrowFromId, safeData.nodes]);
 
+  // Fullscreen Escape shortcut and body scroll lock
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !editingNodeId) {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen, editingNodeId]);
+
   const selectedNode = useMemo(
     () => safeData.nodes.find((n) => n.id === selectedNodeId) || null,
     [safeData.nodes, selectedNodeId]
@@ -818,15 +839,17 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   const defaultEdgeStroke = darkMode ? 'rgba(203, 213, 225, 0.72)' : 'rgba(51, 65, 85, 0.75)';
 
-  return (
+  const diagramCard = (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.34, ease: FLOW_EASE }}
-      className={`liquid-glass-tile rounded-2xl border backdrop-blur-xl relative flex flex-col overflow-hidden select-none transition-colors ${
+      className={`liquid-glass-tile border backdrop-blur-md relative flex flex-col overflow-hidden select-none transition-colors ${
+        isFullscreen ? 'rounded-2xl w-full h-full' : 'rounded-2xl'
+      } ${
         darkMode
-          ? 'bg-slate-950/60 border-white/12 shadow-xl shadow-black/40'
-          : 'bg-white/90 border-slate-200/90 shadow-lg shadow-slate-200/50'
+          ? 'bg-slate-950/90 border-white/12 shadow-xl shadow-black/40'
+          : 'bg-white/95 border-slate-200/90 shadow-lg shadow-slate-200/50'
       }`}
       style={{
         boxShadow: darkMode
@@ -985,6 +1008,36 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           >
             <Eraser className="w-3.5 h-3.5" />
           </button>
+          <div className={`w-px h-4 mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-200'}`} />
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((prev) => !prev)}
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+              isFullscreen
+                ? 'text-white shadow-sm'
+                : darkMode
+                ? 'hover:bg-white/10 text-slate-200'
+                : 'hover:bg-black/5 text-slate-700'
+            }`}
+            style={
+              isFullscreen
+                ? {
+                    backgroundColor: accentColor,
+                    boxShadow: `0 0 12px ${accentColor}45`,
+                  }
+                : undefined
+            }
+            title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Open diagram in fullscreen studio'}
+          >
+            {isFullscreen ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Exit</span>
+              </>
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
         </div>
       </div>
 
@@ -1004,7 +1057,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           arrowMode ? 'cursor-crosshair' : 'cursor-default'
         }`}
         style={{
-          height: `${canvasHeight}px`,
+          height: isFullscreen ? 'calc(100vh - 96px)' : `${canvasHeight}px`,
+          flex: isFullscreen ? '1 1 auto' : undefined,
           backgroundColor: darkMode ? 'rgba(7, 11, 22, 0.62)' : 'rgba(248, 250, 252, 0.85)',
           backgroundImage: snapToGrid
             ? darkMode
@@ -1602,24 +1656,55 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         </AnimatePresence>
       </div>
 
-      {/* Subtle Bottom Canvas Resize Grip */}
-      <div
-        onPointerDown={handleCanvasHeightDrag}
-        title="Drag to resize diagram height"
-        className={`h-2.5 w-full flex items-center justify-center cursor-ns-resize border-t transition-colors ${
-          darkMode
-            ? 'bg-slate-900/40 border-white/5 hover:bg-white/5'
-            : 'bg-slate-50/70 border-slate-200/70 hover:bg-slate-100'
-        }`}
-      >
+      {/* Subtle Bottom Canvas Resize Grip (hidden in fullscreen) */}
+      {!isFullscreen && (
         <div
-          className={`w-10 h-1 rounded-full ${
-            darkMode ? 'bg-white/15' : 'bg-slate-300'
+          onPointerDown={handleCanvasHeightDrag}
+          title="Drag to resize diagram height"
+          className={`h-2.5 w-full flex items-center justify-center cursor-ns-resize border-t transition-colors ${
+            darkMode
+              ? 'bg-slate-900/40 border-white/5 hover:bg-white/5'
+              : 'bg-slate-50/70 border-slate-200/70 hover:bg-slate-100'
           }`}
-        />
-      </div>
+        >
+          <div
+            className={`w-10 h-1 rounded-full ${
+              darkMode ? 'bg-white/15' : 'bg-slate-300'
+            }`}
+          />
+        </div>
+      )}
     </motion.div>
   );
+
+  if (isFullscreen && typeof document !== 'undefined') {
+    return (
+      <>
+        <div
+          className={`rounded-2xl border border-dashed px-4 py-8 text-center text-xs font-medium ${
+            darkMode
+              ? 'border-white/15 bg-slate-900/40 text-slate-400'
+              : 'border-slate-300 bg-slate-50/80 text-slate-500'
+          }`}
+        >
+          Editing "{safeData.title || 'Flow Diagram'}" in Fullscreen Studio…
+        </div>
+        {createPortal(
+          <div
+            className={`fixed inset-0 z-[240] p-3 sm:p-5 flex flex-col backdrop-blur-md ${
+              darkMode ? 'bg-slate-950/85' : 'bg-slate-900/35'
+            }`}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {diagramCard}
+          </div>,
+          document.body
+        )}
+      </>
+    );
+  }
+
+  return diagramCard;
 });
 
 DiagramBlock.displayName = 'DiagramBlock';

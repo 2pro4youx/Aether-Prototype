@@ -103,8 +103,8 @@ function buildThemeSpectrum(primary: string, accent: string): string[] {
 }
 
 const CONTEXT_LABELS: Record<NonNullable<AuditLog['targetContext']>, string> = {
-  notebooklm: 'NotebookLM Studio',
-  onenote: 'OneNote Canvas',
+  notebooklm: 'Aether-Notebook Studio',
+  onenote: 'Aether-Note Canvas',
   gemini: 'Gemini Live Chat',
   library: 'My Library',
   dashboard: 'Dashboard',
@@ -865,7 +865,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
                 : `No "${logFilter}" interaction logs recorded yet`}
             </p>
             <p className="text-xs max-w-md mx-auto">
-              Every workspace switch, AI prompt, OneNote edit, source upload, and task update will be
+              Every workspace switch, AI prompt, Aether-Note edit, source upload, and task update will be
               logged here in real time.
             </p>
           </div>
@@ -876,7 +876,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
               const isExpanded = expandedAuditId === log.id;
               const contextLabel = log.targetContext
                 ? CONTEXT_LABELS[log.targetContext]
-                : 'NotebookLM Studio';
+                : 'Aether-Notebook Studio';
 
               return (
                 <div

@@ -224,7 +224,7 @@ export function extractOneNoteGroundingSources(
         if (!body) continue;
 
         const fullContent = [
-          `OneNote Notebook: ${notebookTitle}`,
+          `Aether-Note Notebook: ${notebookTitle}`,
           `Section: ${sectionTitle}`,
           `Page: ${pageTitle}`,
           page.updatedAt ? `Last Updated: ${page.updatedAt}` : '',
@@ -240,7 +240,7 @@ export function extractOneNoteGroundingSources(
 
         sources.push({
           id: `onenote-${notebook.id}-${section.id}-${page.id}`,
-          title: `OneNote · ${notebookTitle} / ${sectionTitle} / ${pageTitle}`,
+          title: `Aether-Note · ${notebookTitle} / ${sectionTitle} / ${pageTitle}`,
           content: fullContent,
           words,
           notebookTitle,

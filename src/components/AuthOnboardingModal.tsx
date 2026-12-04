@@ -353,7 +353,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
 
       {/* Main Liquid Glass Modal Container */}
       <div
-        className={`relative w-full max-w-xl rounded-3xl border shadow-2xl p-4 md:p-8 max-h-[90dvh] overflow-y-auto md:max-h-none md:overflow-visible backdrop-blur-2xl transition-all duration-300 liquid-glass no-lift my-auto ${
+        className={`relative w-full max-w-xl rounded-3xl border shadow-2xl p-4 md:p-8 max-h-[90dvh] overflow-y-auto md:max-h-none md:overflow-visible backdrop-blur-md transition-all duration-300 liquid-glass no-lift my-auto ${
           darkMode
             ? 'bg-slate-900/90 border-white/20 text-slate-100 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.85)]'
             : 'bg-white/95 border-slate-300 text-slate-900 shadow-[0_24px_64px_-16px_rgba(0,0,0,0.18)]'
@@ -396,7 +396,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                 Welcome to Aether Studio
               </h2>
               <p className={`text-xs sm:text-sm max-w-md mx-auto leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Sign in with your Google account to synchronize your research notebooks, OneNote canvas, Google Calendar events & tasks, and neural synthesis history.
+                Sign in with your Google account to synchronize your research notebooks, Aether-Note canvas, Google Calendar events & tasks, and neural synthesis history.
               </p>
             </div>
 
@@ -618,8 +618,8 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                 {(() => {
                   const firstName = extractFirstName(signedInUser?.displayName || guestNameInput.trim());
                   return firstName
-                    ? `Hi ${firstName}, enter your Google Gemini API key to activate grounded NotebookLM reasoning, mathematical derivations, and multi-source synthesis.`
-                    : 'Enter your Google Gemini API key to activate grounded NotebookLM reasoning, mathematical derivations, and multi-source synthesis.';
+                    ? `Hi ${firstName}, enter your Google Gemini API key to activate grounded Aether-Notebook reasoning, mathematical derivations, and multi-source synthesis.`
+                    : 'Enter your Google Gemini API key to activate grounded Aether-Notebook reasoning, mathematical derivations, and multi-source synthesis.';
                 })()}
               </p>
             </div>
@@ -683,6 +683,12 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                   <span>Get your free Gemini API key from Google AI Studio</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
+              </p>
+              <p className={`text-[11px] pt-0.5 flex items-start gap-1.5 leading-snug ${darkMode ? 'text-emerald-300/90' : 'text-emerald-700'}`}>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Your API key is stored locally in your browser&apos;s storage on this device and is only sent directly when making Gemini requests.
+                </span>
               </p>
             </div>
 

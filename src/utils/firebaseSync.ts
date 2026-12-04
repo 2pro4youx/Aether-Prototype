@@ -47,6 +47,15 @@ export interface FloatingChatMessage {
     dataUrl?: string;
     textContent?: string;
   }>;
+  savedOneNotePages?: Array<{
+    notebookId: string;
+    sectionId: string;
+    pageId: string;
+    notebookName: string;
+    sectionName: string;
+    pageTitle: string;
+    blockCount: number;
+  }>;
 }
 
 export type AppStateKey = 'dashboard' | 'analytics' | 'preferences' | 'floatingChat';

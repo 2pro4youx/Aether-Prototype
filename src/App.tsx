@@ -3114,7 +3114,7 @@ export default function App() {
               });
               logAudit(
                 'Expired Sources Archived',
-                `Auto-cleared stored data for ${cloudPrune.removed.length} NotebookLM source${
+                `Auto-cleared stored data for ${cloudPrune.removed.length} Aether-Notebook source${
                   cloudPrune.removed.length === 1 ? '' : 's'
                 } inactive for over 14 days`,
                 'source'
@@ -4587,7 +4587,7 @@ export default function App() {
       });
       logAudit(
         'Expired Sources Archived',
-        `Auto-cleared stored data for ${removed.length} NotebookLM source${
+        `Auto-cleared stored data for ${removed.length} Aether-Notebook source${
           removed.length === 1 ? '' : 's'
         } inactive for over 14 days`,
         'source'
@@ -4819,7 +4819,7 @@ export default function App() {
           0
         );
         logAudit(
-          'OneNote Canvas Updated',
+          'Aether-Note Canvas Updated',
           `Edited notes across ${nbCount} notebook${nbCount !== 1 ? 's' : ''} (${pageCount} page${pageCount !== 1 ? 's' : ''})`,
           'note',
           {
@@ -4892,7 +4892,7 @@ export default function App() {
         const latest = updated[updated.length - 1];
         if (latest?.content) {
           logAudit(
-            latest.role === 'user' ? 'NotebookLM Prompt Sent' : 'NotebookLM Grounded Synthesis',
+            latest.role === 'user' ? 'Aether-Notebook Prompt Sent' : 'Aether-Notebook Grounded Synthesis',
             `${latest.role === 'user' ? 'Asked' : 'Synthesized'} (${ws?.sources?.filter((s) => s.selected).length || 0} active sources): ${String(latest.content).slice(0, 90)}${String(latest.content).length > 90 ? '…' : ''}`,
             'ai',
             {
@@ -5046,12 +5046,12 @@ export default function App() {
         id: newId,
         name:
           customName ||
-          (isOneNoteOnly ? `OneNote Notebook ${count}` : `Assorted Workspace ${count}`),
+          (isOneNoteOnly ? `Aether-Note Notebook ${count}` : `Assorted Workspace ${count}`),
         description:
           customDesc ||
           (isOneNoteOnly
-            ? 'Standalone multi-tab OneNote notebook workspace with rich block editing.'
-            : 'Synchronized workspace with exclusive NotebookLM sources, OneNote canvas, and Gemini AI.'),
+            ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
+            : 'Synchronized workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.'),
         folder: targetFolder,
         mode,
         createdAt: 'Just now',
@@ -5096,7 +5096,7 @@ export default function App() {
       setActiveTab('notebooklm');
       setIsWorkspaceSelectorOpen(false);
       logAudit(
-        isOneNoteOnly ? 'OneNote Workspace Created' : 'Workspace Created',
+        isOneNoteOnly ? 'Aether-Note Workspace Created' : 'Workspace Created',
         `Created ${newWs.name} in folder "${targetFolder}"`,
         isOneNoteOnly ? 'note' : 'system',
         {
@@ -5516,6 +5516,7 @@ export default function App() {
   const handleOpenCreateModal = useCallback(() => setIsCreateModalOpen(true), []);
   const handleOpenNotebookLMTab = useCallback(() => setActiveTab('notebooklm'), []);
   const handleOpenOneNoteModal = useCallback(() => {
+    setIsGeminiWorkspaceOpen(false);
     setIsOneNoteOpen(true);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
   }, []);
@@ -5524,12 +5525,29 @@ export default function App() {
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
   }, []);
   const handleOpenGeminiModal = useCallback(() => {
+    setIsOneNoteOpen(false);
     setIsGeminiWorkspaceOpen(true);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
   }, []);
   const handleCloseGeminiModal = useCallback(() => {
     setIsGeminiWorkspaceOpen(false);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
+  }, []);
+  const handleCycleToGeminiFromOneNote = useCallback(() => {
+    if (activeTabRef.current !== 'notebooklm') {
+      setActiveTab('notebooklm');
+    }
+    setIsOneNoteOpen(false);
+    setIsGeminiWorkspaceOpen(true);
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
+  }, []);
+  const handleCycleToOneNoteFromGemini = useCallback(() => {
+    if (activeTabRef.current !== 'notebooklm') {
+      setActiveTab('notebooklm');
+    }
+    setIsGeminiWorkspaceOpen(false);
+    setIsOneNoteOpen(true);
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
   }, []);
   const handleBackToLibraryFromOneNote = useCallback(() => setActiveTab('library'), []);
   const handleBackFromNotebookLM = useCallback(() => {
@@ -5916,6 +5934,7 @@ export default function App() {
           notebooks={oneNoteNotebooks}
           isOpen={oneNotePresence.isVisible}
           onCloseBack={handleCloseOneNoteModal}
+          onOpenGeminiWorkspace={handleCycleToGeminiFromOneNote}
           onUpdateNotebooks={handleUpdateActiveNotebooks}
           activePalette={activePalette}
           darkMode={darkMode}
@@ -5929,6 +5948,9 @@ export default function App() {
           workspaceId={activeWorkspace?.id}
           isOpen={geminiPresence.isVisible}
           onCloseBack={handleCloseGeminiModal}
+          onOpenOneNoteWorkspace={
+            activeWorkspace?.mode !== 'onenote-only' ? handleCycleToOneNoteFromGemini : undefined
+          }
           activePalette={activePalette}
           darkMode={darkMode}
           conversations={geminiConversations}
@@ -5953,6 +5975,15 @@ export default function App() {
           messages={floatingChatMessages}
           onUpdateMessages={setFloatingChatMessages}
           userName={activeUserName}
+          workspaceId={activeWorkspace?.id}
+          oneNoteNotebooks={oneNoteNotebooks}
+          onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
+          onOpenOneNoteNotes={handleOpenOneNoteModal}
+          isOneNoteVisible={
+            isOneNoteOpen ||
+            (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
+          }
+          hasRightEdgeBar={isOneNoteOpen && activeWorkspace?.mode !== 'onenote-only'}
         />
       )}
 
@@ -6031,7 +6062,7 @@ export default function App() {
           }}
         >
           <div
-            className={`liquid-glass no-lift px-3.5 py-2.5 md:px-5 md:py-3.5 rounded-2xl shadow-2xl backdrop-blur-2xl flex items-center gap-3 md:gap-4 border border-white/60 dark:border-white/15 bg-white/85 dark:bg-slate-900/90 text-xs shadow-black/20 transition-all duration-200 ease-out ${
+            className={`liquid-glass no-lift px-3.5 py-2.5 md:px-5 md:py-3.5 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3 md:gap-4 border border-white/60 dark:border-white/15 bg-white/85 dark:bg-slate-900/90 text-xs shadow-black/20 transition-all duration-200 ease-out ${
               isAdjustingGlow
                 ? 'scale-[1.05] shadow-2xl shadow-black/40 ring-1 ring-white/30 dark:ring-white/15'
                 : 'scale-100'

@@ -2236,7 +2236,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       What Gemini Has Learned About You ({activePersonalization.memories.length}/40)
                     </h4>
                     <p className="text-[11px] text-slate-400">
-                      Automatically updated as you chat in Gemini Workspace, NotebookLM, and the Floating Assistant.
+                      Automatically updated as you chat in Gemini Workspace, Aether-Notebook, and the Floating Assistant.
                     </p>
                   </div>
 

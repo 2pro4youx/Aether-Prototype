@@ -265,8 +265,9 @@ export interface NoteBlock {
   numberedItems?: Array<{ id: string; text: string; indent?: number }>;
   numberedStart?: number; // Custom 1-based starting index (e.g. 2 for "2.", 2 for "b.", 2 for "ii.")
   numberedStyle?: 'number' | 'alpha' | 'roman'; // Top-level numbering style (default 'number')
+  bulleted?: boolean; // Optional bullet marker on headings (h1, h2, h3)
   textColor?: string;
-  fontFamily?: 'default' | 'mono' | 'serif' | 'display';
+  fontFamily?: string;
   imageUrl?: string;
   caption?: string;
   width?: number; // width percentage (20 to 100)
@@ -288,6 +289,7 @@ export interface OneNotePage {
   id: string;
   title: string;
   updatedAt: string;
+  fontFamily?: string;
   blocks: NoteBlock[];
 }
 

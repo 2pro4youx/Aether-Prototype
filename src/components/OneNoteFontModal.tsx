@@ -1,0 +1,484 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { Type, Globe, UploadCloud, Trash2, Check, X, Sparkles, AlertCircle, Plus } from 'lucide-react';
+import { ColorPalette } from '../types';
+import {
+  CustomOneNoteFont,
+  OneNoteFontOption,
+  getAllOneNoteFonts,
+  createGoogleCustomFont,
+  createUploadedCustomFont,
+  ensureOneNoteFontLoaded,
+} from '../utils/onenoteFonts';
+
+interface OneNoteFontModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  activeFontId: string;
+  onSelectFont: (fontId: string) => void;
+  customFonts: CustomOneNoteFont[];
+  onAddCustomFont: (font: CustomOneNoteFont) => { ok: boolean; error?: string } | void;
+  onDeleteCustomFont: (fontId: string) => void;
+  darkMode: boolean;
+  activePalette: ColorPalette;
+  scopeLabel?: string;
+}
+
+const QUICK_GOOGLE_SUGGESTIONS = [
+  'Poppins',
+  'DM Sans',
+  'Newsreader',
+  'Source Serif 4',
+  'IBM Plex Mono',
+  'Outfit',
+  'Crimson Pro',
+  'Architects Daughter',
+];
+
+export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
+  isOpen,
+  onClose,
+  activeFontId,
+  onSelectFont,
+  customFonts,
+  onAddCustomFont,
+  onDeleteCustomFont,
+  darkMode,
+  activePalette,
+  scopeLabel = 'Current Page',
+}) => {
+  const [tab, setTab] = useState<'all' | 'google' | 'upload'>('all');
+  const [googleInput, setGoogleInput] = useState('');
+  const [uploadLabel, setUploadLabel] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const allFonts: OneNoteFontOption[] = getAllOneNoteFonts(customFonts);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setStatusMsg(null);
+    // Preload curated & custom fonts so previews render accurately
+    allFonts.forEach((f) => ensureOneNoteFontLoaded(f.id, customFonts));
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleAddGoogleFont = (overrideName?: string) => {
+    const query = (overrideName ?? googleInput).trim();
+    if (!query) {
+      setStatusMsg({ type: 'error', text: 'Enter a Google Font name or paste a Google Fonts URL.' });
+      return;
+    }
+
+    const { font, error } = createGoogleCustomFont(query);
+    if (error || !font) {
+      setStatusMsg({ type: 'error', text: error || 'Could not import Google Font.' });
+      return;
+    }
+
+    // Avoid duplicate family labels
+    const existing = allFonts.find(
+      (f) => f.label.toLowerCase() === font.label.toLowerCase()
+    );
+    if (existing) {
+      ensureOneNoteFontLoaded(existing.id, customFonts);
+      onSelectFont(existing.id);
+      setStatusMsg({ type: 'success', text: `Applied "${existing.label}" to ${scopeLabel}.` });
+      return;
+    }
+
+    const saveRes = onAddCustomFont(font);
+    if (saveRes && !saveRes.ok) {
+      setStatusMsg({ type: 'error', text: saveRes.error || 'Could not save font.' });
+      return;
+    }
+    onSelectFont(font.id);
+    setGoogleInput('');
+    setStatusMsg({ type: 'success', text: `Imported & applied "${font.label}" from Google Fonts!` });
+    setTab('all');
+  };
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      setStatusMsg({ type: 'error', text: 'Please select a .ttf, .otf, .woff, or .woff2 font file.' });
+      return;
+    }
+    setIsUploading(true);
+    setStatusMsg(null);
+    try {
+      const { font, error } = await createUploadedCustomFont(selectedFile, uploadLabel);
+      if (error || !font) {
+        setStatusMsg({ type: 'error', text: error || 'Failed to load uploaded font.' });
+        return;
+      }
+      const saveRes = onAddCustomFont(font);
+      if (saveRes && !saveRes.ok) {
+        setStatusMsg({ type: 'error', text: saveRes.error || 'Could not save uploaded font.' });
+        return;
+      }
+      onSelectFont(font.id);
+      setSelectedFile(null);
+      setUploadLabel('');
+      setStatusMsg({ type: 'success', text: `Uploaded & applied "${font.label}"!` });
+      setTab('all');
+    } catch (err) {
+      setStatusMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not process font file.',
+      });
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[260] flex items-center justify-center p-3 sm:p-6 bg-slate-950/70 backdrop-blur-md"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Aether-Note Font Manager"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[86dvh] ${
+          darkMode
+            ? 'bg-slate-900/95 border-white/15 text-slate-100'
+            : 'bg-white border-slate-200 text-slate-900'
+        }`}
+        style={{ borderColor: `${activePalette.primary}45` }}
+      >
+        {/* Header */}
+        <div
+          className={`flex items-center justify-between px-5 py-4 border-b shrink-0 ${
+            darkMode ? 'border-white/10' : 'border-slate-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: `${activePalette.primary}20`,
+                color: activePalette.primary,
+              }}
+            >
+              <Type className="w-4.5 h-4.5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold truncate">
+                Aether-Note Typography &amp; Custom Fonts
+              </h3>
+              <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                Applying to: <span className="font-semibold">{scopeLabel}</span> · Curated, Google Fonts &amp; local uploads
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className={`p-1.5 rounded-lg transition cursor-pointer ${
+              darkMode
+                ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+            aria-label="Close Font Manager"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tab Strip */}
+        <div
+          className={`flex items-center gap-1.5 px-5 py-2.5 border-b shrink-0 ${
+            darkMode ? 'border-white/10 bg-slate-950/40' : 'border-slate-200 bg-slate-50/80'
+          }`}
+        >
+          {(
+            [
+              { id: 'all', label: `All Fonts (${allFonts.length})`, icon: Type },
+              { id: 'google', label: 'Import Google Font', icon: Globe },
+              { id: 'upload', label: 'Upload Font File', icon: UploadCloud },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTab(item.id);
+                  setStatusMsg(null);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                  active
+                    ? 'text-slate-950 shadow-sm'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-white hover:bg-white/5'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                }`}
+                style={
+                  active
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      }
+                    : undefined
+                }
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Status Message */}
+        {statusMsg && (
+          <div
+            className={`mx-5 mt-3 px-3 py-2 rounded-xl border text-xs flex items-center gap-2 shrink-0 ${
+              statusMsg.type === 'error'
+                ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+            }`}
+          >
+            {statusMsg.type === 'error' ? (
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Check className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{statusMsg.text}</span>
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
+          {tab === 'all' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {allFonts.map((font) => {
+                const isSelected = activeFontId === font.id;
+                const isCustom = font.category === 'google' || font.category === 'upload';
+                return (
+                  <div
+                    key={font.id}
+                    onClick={() => {
+                      ensureOneNoteFontLoaded(font.id, customFonts);
+                      onSelectFont(font.id);
+                    }}
+                    className={`group relative rounded-xl border p-3 cursor-pointer transition flex flex-col justify-between gap-2 ${
+                      isSelected
+                        ? darkMode
+                          ? 'bg-white/10 border-white/30'
+                          : 'bg-slate-100 border-slate-400'
+                        : darkMode
+                        ? 'bg-slate-950/50 border-white/10 hover:border-white/25 hover:bg-white/[0.04]'
+                        : 'bg-slate-50/70 border-slate-200 hover:border-slate-300 hover:bg-white'
+                    }`}
+                    style={
+                      isSelected ? { borderColor: activePalette.primary } : undefined
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold truncate">{font.label}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span
+                          className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${
+                            darkMode
+                              ? 'border-white/10 bg-white/5 text-slate-400'
+                              : 'border-slate-200 bg-white text-slate-500'
+                          }`}
+                        >
+                          {font.category === 'upload'
+                            ? 'Uploaded'
+                            : font.category === 'google'
+                            ? 'Google'
+                            : font.category === 'curated-google'
+                            ? 'Curated'
+                            : 'System'}
+                        </span>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteCustomFont(font.id);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                            title="Remove custom font"
+                            aria-label={`Remove ${font.label}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                        {isSelected && (
+                          <Check
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: activePalette.primary }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    <p
+                      className={`text-sm truncate ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}
+                      style={font.cssFamily ? { fontFamily: font.cssFamily } : undefined}
+                    >
+                      The quick brown fox jumps · 012345
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'google' && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold">
+                  Google Font Name or Official Google Fonts URL
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={googleInput}
+                    onChange={(e) => setGoogleInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddGoogleFont();
+                      }
+                    }}
+                    placeholder='e.g. "Roboto Slab" or https://fonts.google.com/specimen/Newsreader'
+                    className={`flex-1 px-3.5 py-2.5 rounded-xl border text-xs focus:outline-none ${
+                      darkMode
+                        ? 'bg-slate-950/80 border-white/15 text-slate-100 placeholder-slate-500'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddGoogleFont()}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-950 flex items-center justify-center gap-1.5 cursor-pointer shrink-0 hover:opacity-90 transition"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Import &amp; Apply</span>
+                  </button>
+                </div>
+                <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Only official Google Fonts (<code className="font-mono">fonts.google.com</code> /{' '}
+                  <code className="font-mono">fonts.googleapis.com</code>) are loaded and saved locally in your browser.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Sparkles className="w-3 h-3" style={{ color: activePalette.primary }} />
+                  <span>Quick 1-Click Google Fonts</span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {QUICK_GOOGLE_SUGGESTIONS.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => handleAddGoogleFont(name)}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer ${
+                        darkMode
+                          ? 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                          : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200'
+                      }`}
+                    >
+                      + {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'upload' && (
+            <form onSubmit={handleUploadSubmit} className="space-y-4">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".ttf,.otf,.woff,.woff2"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setSelectedFile(file);
+                  if (file && !uploadLabel.trim()) {
+                    setUploadLabel(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+                  }
+                  setStatusMsg(null);
+                }}
+              />
+
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition space-y-2 ${
+                  darkMode
+                    ? 'border-white/20 bg-slate-950/50 hover:border-white/40'
+                    : 'border-slate-300 bg-slate-50 hover:border-slate-400'
+                }`}
+              >
+                <UploadCloud
+                  className="w-8 h-8 mx-auto"
+                  style={{ color: activePalette.primary }}
+                />
+                <p className="text-xs font-bold">
+                  {selectedFile
+                    ? `Selected: ${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`
+                    : 'Click to choose a font file (.ttf, .otf, .woff, .woff2)'}
+                </p>
+                <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Stored locally in your browser (max 4 MB per font file)
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold">Font Display Name</label>
+                <input
+                  type="text"
+                  value={uploadLabel}
+                  onChange={(e) => setUploadLabel(e.target.value)}
+                  placeholder="e.g. My Custom Mono"
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-xs focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950/80 border-white/15 text-slate-100 placeholder-slate-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                  }`}
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={!selectedFile || isUploading}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-950 flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition"
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  <span>{isUploading ? 'Loading Font...' : 'Upload & Apply Font'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+};

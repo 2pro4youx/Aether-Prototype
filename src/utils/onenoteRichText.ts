@@ -1475,22 +1475,30 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
-    // 2. Headings (#, ##, ###)
+    // 2. Headings (#, ##, ###) with optional bullet prefix (e.g. "## - Topic" or "# • Title")
+    const parseHeadingText = (raw: string): { content: string; bulleted?: boolean } => {
+      const m = raw.trim().match(/^([-•*])\s+(.+)$/);
+      if (m) return { content: m[2].trim(), bulleted: true };
+      return { content: raw.trim() };
+    };
     const h3Match = line.match(/^###\s+(.+)$/);
     if (h3Match) {
-      blocks.push({ id: nextId('b'), type: 'h3', content: h3Match[1].trim() });
+      const { content, bulleted } = parseHeadingText(h3Match[1]);
+      blocks.push({ id: nextId('b'), type: 'h3', content, ...(bulleted ? { bulleted: true } : {}) });
       i++;
       continue;
     }
     const h2Match = line.match(/^##\s+(.+)$/);
     if (h2Match) {
-      blocks.push({ id: nextId('b'), type: 'h2', content: h2Match[1].trim() });
+      const { content, bulleted } = parseHeadingText(h2Match[1]);
+      blocks.push({ id: nextId('b'), type: 'h2', content, ...(bulleted ? { bulleted: true } : {}) });
       i++;
       continue;
     }
     const h1Match = line.match(/^#\s+(.+)$/);
     if (h1Match) {
-      blocks.push({ id: nextId('b'), type: 'h1', content: h1Match[1].trim() });
+      const { content, bulleted } = parseHeadingText(h1Match[1]);
+      blocks.push({ id: nextId('b'), type: 'h1', content, ...(bulleted ? { bulleted: true } : {}) });
       i++;
       continue;
     }

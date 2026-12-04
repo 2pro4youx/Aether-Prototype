@@ -158,8 +158,6 @@ function mapServerModel(model?: string): string {
     model === 'gemini-3.5-flash-lite' ||
     model === 'gemini-3.5-flash' ||
     model === 'gemini-3.8-flash' ||
-    model === 'gemini-2.5-flash-lite' ||
-    model === 'gemini-2.5-flash' ||
     model === 'gemini-2.0-flash' ||
     model === 'gemini-1.5-flash' ||
     model === 'gemini-flash-latest'
@@ -176,6 +174,75 @@ function mapServerModel(model?: string): string {
     return 'gemini-4-argon';
   }
   return model;
+}
+
+function buildThinkingConfigForModel(
+  model: string,
+  enableThinking: boolean
+): Record<string, unknown> | undefined {
+  if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
+    return { thinkingLevel: ThinkingLevel.HIGH };
+  }
+  if (
+    model === 'gemini-4-hydrogen' ||
+    model === 'gemini-4-carbon' ||
+    model === 'gemini-3.1-flash-lite'
+  ) {
+    return {
+      thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
+    };
+  }
+  if (model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite') {
+    return {
+      thinkingBudget: enableThinking ? 8192 : 2048,
+    };
+  }
+  if (enableThinking) {
+    return { thinkingLevel: ThinkingLevel.HIGH };
+  }
+  return undefined;
+}
+
+function buildMultiTurnContents(
+  history: unknown,
+  currentParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>
+): any {
+  const turns: Array<{ role: 'user' | 'model'; parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> }> = [];
+
+  if (Array.isArray(history) && history.length > 0) {
+    const recent = history.slice(-16);
+    for (const item of recent) {
+      if (!item || typeof item !== 'object') continue;
+      const rawRole = String((item as any).role || '').toLowerCase();
+      const rawContent = typeof (item as any).content === 'string' ? (item as any).content.trim() : '';
+      if (!rawContent) continue;
+      const role: 'user' | 'model' = rawRole === 'user' ? 'user' : 'model';
+      const clipped = rawContent.slice(0, 6000);
+      // Merge consecutive turns of the same role to preserve strict user/model alternation
+      if (turns.length > 0 && turns[turns.length - 1].role === role) {
+        turns[turns.length - 1].parts.push({ text: clipped });
+      } else {
+        turns.push({ role, parts: [{ text: clipped }] });
+      }
+    }
+    // Ensure history starts with a user turn
+    while (turns.length > 0 && turns[0].role !== 'user') {
+      turns.shift();
+    }
+  }
+
+  if (turns.length === 0) {
+    return currentParts.length === 1 && 'text' in currentParts[0]
+      ? currentParts[0].text
+      : currentParts;
+  }
+
+  if (turns[turns.length - 1].role === 'user') {
+    turns[turns.length - 1].parts.push(...currentParts);
+  } else {
+    turns.push({ role: 'user', parts: currentParts });
+  }
+  return turns;
 }
 
 const AI_MEDIA_OUTPUT_DIRECTIVE =
@@ -293,13 +360,23 @@ async function callVertexExpressRest(
     mapped === 'gemini-4-argon' || mapped === 'gemini-4-carbon' || mapped === 'gemini-4-neon';
   const models = isDedicatedPro
     ? [mapped]
-    : Array.from(new Set([mapped, 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']));
+    : Array.from(new Set([mapped, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.1-flash-lite']));
   let lastError: any = null;
 
   for (const m of models) {
+    const isStructuredTurns =
+      Array.isArray(contents) &&
+      contents.length > 0 &&
+      typeof contents[0] === 'object' &&
+      contents[0] !== null &&
+      'role' in contents[0] &&
+      'parts' in contents[0];
+
     const normalizedContents =
       typeof contents === 'string'
         ? [{ role: 'user', parts: [{ text: contents }] }]
+        : isStructuredTurns
+        ? contents
         : contents?.parts
         ? [{ role: 'user', parts: contents.parts }]
         : Array.isArray(contents)
@@ -316,6 +393,7 @@ async function callVertexExpressRest(
     if (config?.maxOutputTokens) generationConfig.maxOutputTokens = config.maxOutputTokens;
     if (config?.responseMimeType) generationConfig.responseMimeType = config.responseMimeType;
     if (config?.responseSchema) generationConfig.responseSchema = config.responseSchema;
+    if (config?.thinkingConfig) generationConfig.thinkingConfig = config.thinkingConfig;
     if (Object.keys(generationConfig).length > 0) {
       body.generationConfig = generationConfig;
     }
@@ -627,9 +705,9 @@ app.post('/api/gemini/chat', async (req, res) => {
     const baseSystemInstruction = hasImages
       ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect the visual data provided in the attached image parts. Carefully describe what you see, transcribe any visible text, words, and labels with complete accuracy, and format your response in clean Markdown.`
       : unhingedMode
-      ? `You are Gemini running in Unrestricted / Unhinged NotebookLM Mode. ` +
-        `Source restrictions are completely lifted: you may freely talk about ANY topic, draw on broad world knowledge, brainstorm wild or tangential ideas, challenge assumptions, riff creatively, and answer questions completely outside the uploaded sources or OneNote notes. ` +
-        `If any workspace sources or OneNote notes are provided and happen to be relevant, you may optionally weave them in and cite them as [1], [2], etc., otherwise never refuse or warn about a question being outside the sources. ` +
+      ? `You are Gemini running in Unrestricted / Unhinged Aether-Notebook Mode. ` +
+        `Source restrictions are completely lifted: you may freely talk about ANY topic, draw on broad world knowledge, brainstorm wild or tangential ideas, challenge assumptions, riff creatively, and answer questions completely outside the uploaded sources or Aether-Note notes. ` +
+        `If any workspace sources or Aether-Note notes are provided and happen to be relevant, you may optionally weave them in and cite them as [1], [2], etc., otherwise never refuse or warn about a question being outside the sources. ` +
         `Format your responses cleanly with Markdown, bullet points, and LaTeX math formulas when applicable.`
       : isExtendedModel
       ? (sourcesContext
@@ -640,12 +718,12 @@ app.post('/api/gemini/chat', async (req, res) => {
             `Generate comprehensive, in-depth, thorough, and exhaustive long-form responses by default. ` +
             `Break down topics methodically with rich conceptual detail, step-by-step logical reasoning, complete mathematical proofs and derivations with full intermediate steps in LaTeX, practical code implementations, and multi-perspective analysis. Avoid superficial summaries or brief answers; provide expansive, complete, and thoroughly articulated explanations. Format with clean Markdown, clear section headings, structured bullet points, and KaTeX math formulas.`)
       : (sourcesContext
-          ? `You are a research synthesis assistant grounded in the provided study sources. ` +
-            `Strictly ground your answers in the provided knowledge sources, citing sources as [1], [2], etc. ` +
-            `Format your responses using clean Markdown, bullet points, and LaTeX math formulas when applicable.`
-          : `You are Gemini, a helpful, capable, and thoughtful AI assistant built by Google. ` +
-            `Respond naturally, directly, intelligently, and conversationally without being subservient. ` +
-            `Format your responses using clean Markdown, bullet points, and LaTeX math formulas when applicable.`);
+          ? `You are an expert academic research and synthesis assistant powered by Gemini Flash. ` +
+            `Provide clear, accurate, richly structured, publication-grade explanations grounded in the provided study sources, citing them precisely as [1], [2], etc. ` +
+            `Explain concepts thoroughly with logical progression, concrete examples, step-by-step reasoning, and clean LaTeX math ($...$ / $$...$$) or code blocks whenever helpful. Never give shallow, generic, or overly terse filler—deliver genuinely insightful, complete answers tailored directly to the user's question.`
+          : `You are Gemini, an intelligent, articulate, and highly capable AI assistant built by Google. ` +
+            `Deliver thorough, clear, well-reasoned, and directly useful answers—never shallow one-liners or generic fluff. ` +
+            `Organize complex explanations with crisp Markdown headings, structured bullet points, concrete examples, step-by-step derivations in LaTeX ($...$ / $$...$$), and clean runnable code blocks whenever relevant. Match the depth to the question while maintaining high technical rigor and natural, direct clarity.`);
 
     const systemInstruction = appendServerPersonalization(
       `${baseSystemInstruction}${AI_MEDIA_OUTPUT_DIRECTIVE}`,
@@ -661,11 +739,10 @@ app.post('/api/gemini/chat', async (req, res) => {
       config.maxOutputTokens = 8192;
     }
 
-    // Configure high thinking level when explicitly toggled ON or using Gemini 4 Argon
-    if (enableThinking || targetModel === 'gemini-4-argon') {
-      config.thinkingConfig = {
-        thinkingLevel: ThinkingLevel.HIGH,
-      };
+    // Apply model-specific thinkingConfig (Gemini 4 & 3.1 use thinkingLevel; Gemini 2.5 uses thinkingBudget)
+    const thinkingConfig = buildThinkingConfigForModel(targetModel, Boolean(enableThinking));
+    if (thinkingConfig) {
+      config.thinkingConfig = thinkingConfig;
     }
 
     // Construct prompt with history & grounding
@@ -716,10 +793,7 @@ app.post('/api/gemini/chat', async (req, res) => {
       }
     }
 
-    const finalContents =
-      contentsParts.length === 1 && 'text' in contentsParts[0]
-        ? (contentsParts[0] as any).text
-        : (contentsParts as any);
+    const finalContents = buildMultiTurnContents(history, contentsParts);
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(apiKey, targetModel, finalContents, config);
@@ -731,10 +805,10 @@ app.post('/api/gemini/chat', async (req, res) => {
     }
 
     // Respect explicit Gemini 4 Pro/Reasoning selection (Argon/Carbon/Neon) without silently downgrading it;
-    // only fall back across fast default models when using Hydrogen or Flash Lite.
+    // only fall back across supported Flash models when using Flash variants.
     const candidateModels = isDedicatedPro
       ? [targetModel]
-      : [targetModel, 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'].filter(
+      : [targetModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.1-flash-lite'].filter(
           (v, i, a) => a.indexOf(v) === i
         );
 
@@ -743,11 +817,19 @@ app.post('/api/gemini/chat', async (req, res) => {
     let lastError: any = null;
 
     for (const m of candidateModels) {
+      const modelThinkingConfig = buildThinkingConfigForModel(m, Boolean(enableThinking));
+      const candidateConfig: Record<string, unknown> = {
+        ...config,
+        ...(modelThinkingConfig ? { thinkingConfig: modelThinkingConfig } : {}),
+      };
+      if (m.startsWith('gemini-4-')) {
+        delete candidateConfig.maxOutputTokens;
+      }
       try {
         const attempt = await ai.models.generateContent({
           model: m,
           contents: finalContents,
-          config,
+          config: candidateConfig,
         });
         response = attempt;
         successfulModel = m;
@@ -938,6 +1020,7 @@ app.post('/api/gemini/stream', async (req, res) => {
       enableThinking = false,
       sources = [],
       attachments = [],
+      history = [],
       personalization,
     } = req.body;
 
@@ -989,21 +1072,22 @@ app.post('/api/gemini/stream', async (req, res) => {
       targetModel === 'gemini-4-neon';
 
     const baseSystemInstruction = hasImages
-      ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect visual attachments and transcribe or analyze with precision.`
+      ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect visual attachments and transcribe or analyze with precision in clean Markdown.`
       : isExtendedModel
       ? (sourcesContext
           ? `You are an expert research and academic synthesis assistant using Gemini extended reasoning mode. Strictly cite sources as [1], [2], provide full mathematical derivations in LaTeX, and expansive deep analysis.`
           : `You are Gemini in extended reasoning mode, built by Google. Generate comprehensive, in-depth responses with clean Markdown and LaTeX formulas.`)
       : (sourcesContext
-          ? `You are a research synthesis assistant grounded in the provided study sources. Cite sources as [1], [2].`
-          : `You are Gemini, a helpful, capable, and thoughtful AI assistant built by Google.`);
+          ? `You are an expert academic research assistant powered by Gemini Flash. Deliver clear, richly structured, thorough answers grounded in the provided study sources, citing them precisely as [1], [2], etc., using clean Markdown and LaTeX math.`
+          : `You are Gemini, an intelligent, articulate, and highly capable AI assistant built by Google. Deliver thorough, well-structured, directly useful answers using crisp Markdown headings, clear bullet points, concrete examples, LaTeX math ($...$ / $$...$$), and runnable code blocks when helpful.`);
 
     const systemInstruction = appendServerPersonalization(baseSystemInstruction, personalization);
 
     const config: Record<string, unknown> = { systemInstruction };
     if (isExtendedModel && !isGemini4Model) config.maxOutputTokens = 8192;
-    if (enableThinking || targetModel === 'gemini-4-argon') {
-      config.thinkingConfig = { thinkingLevel: ThinkingLevel.HIGH };
+    const streamThinkingConfig = buildThinkingConfigForModel(targetModel, Boolean(enableThinking));
+    if (streamThinkingConfig) {
+      config.thinkingConfig = streamThinkingConfig;
     }
 
     const promptWithContext = sourcesContext ? `${sourcesContext}\n\nUser Question:\n${message}` : message;
@@ -1031,9 +1115,7 @@ app.post('/api/gemini/stream', async (req, res) => {
       }
     }
 
-    const finalContents = contentsParts.length === 1 && 'text' in contentsParts[0]
-      ? (contentsParts[0] as any).text
-      : (contentsParts as any);
+    const finalContents = buildMultiTurnContents(history, contentsParts);
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -1047,11 +1129,26 @@ app.post('/api/gemini/stream', async (req, res) => {
       return;
     }
 
-    const stream = await ai.models.generateContentStream({
-      model: targetModel,
-      contents: finalContents,
-      config,
-    });
+    let stream: any;
+    try {
+      stream = await ai.models.generateContentStream({
+        model: targetModel,
+        contents: finalContents,
+        config,
+      });
+    } catch (streamErr: any) {
+      if (config.thinkingConfig) {
+        const fallbackConfig = { ...config };
+        delete fallbackConfig.thinkingConfig;
+        stream = await ai.models.generateContentStream({
+          model: targetModel,
+          contents: finalContents,
+          config: fallbackConfig,
+        });
+      } else {
+        throw streamErr;
+      }
+    }
 
     for await (const chunk of stream) {
       const text = chunk.text;
@@ -1103,7 +1200,7 @@ async function generateWithModelFallback(
       } catch (err: any) {
         lastError = err;
         const msg = String(err?.message || err);
-        console.warn(`[Gemini Fallback] Model ${model} (attempt ${attempt + 1}) encountered: ${msg}`);
+        console.warn(`[Gemini Fallback] Model ${model} (attempt ${attempt + 1}) encountered: ${redactSecrets(msg)}`);
         if (msg.includes('503') || msg.includes('429') || msg.includes('high demand') || msg.includes('UNAVAILABLE')) {
           await new Promise((resolve) => setTimeout(resolve, 350));
         } else {
@@ -1118,15 +1215,28 @@ async function generateWithModelFallback(
 // Quick Study Synthesis Generator (Study Guide, FAQ, Briefing, Audio Overview script)
 app.post('/api/gemini/synthesize', async (req, res) => {
   try {
-    const { type, sources = [], title = 'Research Synthesis', model: requestedModel } = req.body;
-    
-    if (!sources || sources.length === 0) {
+    const { type: rawType, sources = [], title: rawTitle = 'Research Synthesis', model: requestedModel } = req.body;
+    const ALLOWED_SYNTHESIS_TYPES = new Set(['study_guide', 'briefing_doc', 'faq', 'audio_overview', 'topics_covered']);
+    const type = typeof rawType === 'string' && ALLOWED_SYNTHESIS_TYPES.has(rawType) ? rawType : 'study_guide';
+    const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 120) || 'Research Synthesis' : 'Research Synthesis';
+
+    if (!Array.isArray(sources) || sources.length === 0) {
       return res.status(400).json({ error: 'At least one source is required for synthesis' });
     }
 
-    const combinedSources = sources
-      .map((s: { title: string; content: string }, idx: number) => `[Source ${idx + 1}: ${s.title}]\n${s.content}`)
-      .join('\n\n');
+    const boundedSources = sources.slice(0, 24);
+    let totalChars = 0;
+    const sourceChunks: string[] = [];
+    for (let idx = 0; idx < boundedSources.length; idx++) {
+      const s = boundedSources[idx] as { title?: unknown; content?: unknown };
+      const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 180);
+      const remaining = Math.max(0, 120_000 - totalChars);
+      if (remaining === 0) break;
+      const sContent = String(s?.content || '').slice(0, remaining);
+      totalChars += sContent.length;
+      sourceChunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}`);
+    }
+    const combinedSources = sourceChunks.join('\n\n');
 
     let synthesisPrompt = '';
     switch (type) {
@@ -1140,7 +1250,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
         synthesisPrompt = `Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:`;
         break;
       case 'audio_overview':
-        synthesisPrompt = `Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational NotebookLM style:`;
+        synthesisPrompt = `Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether-Notebook style:`;
         break;
       case 'topics_covered':
         synthesisPrompt = `Analyze all the provided sources and generate a comprehensive, structured, categorized list of ALL topics, domains, subtopics, and key themes covered across the sources. Group them systematically with clear headers, bullet points, and concise explanatory summaries for each:`;
@@ -1206,6 +1316,9 @@ app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
 
     if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.includes('base64,')) {
       return res.status(400).json({ error: 'A valid base64 imageDataUrl of the exam schedule is required.' });
+    }
+    if (imageDataUrl.length > 20_000_000) {
+      return res.status(413).json({ error: 'Exam schedule image exceeds the maximum supported size.' });
     }
 
     const apiKey = resolveApiKey(req);
@@ -1363,6 +1476,10 @@ app.post('/api/gemini/decode-timetable', async (req, res) => {
 
     if (rawInputs.length === 0) {
       return res.status(400).json({ error: 'A valid base64 imageDataUrl of the timetable is required.' });
+    }
+    const totalPayloadChars = rawInputs.reduce((sum, item) => sum + String(item?.dataUrl || '').length, 0);
+    if (totalPayloadChars > 24_000_000) {
+      return res.status(413).json({ error: 'Timetable image payload exceeds the maximum supported size.' });
     }
 
     const apiKey = resolveApiKey(req);
@@ -1575,6 +1692,9 @@ app.post('/api/gemini/decode-syllabus-stream', async (req, res) => {
 
     if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.includes('base64,')) {
       return res.status(400).json({ error: 'A valid base64 image or PDF of the syllabus is required.' });
+    }
+    if (imageDataUrl.length > 20_000_000) {
+      return res.status(413).json({ error: 'Syllabus file exceeds the maximum supported size.' });
     }
 
     const apiKey = resolveApiKey(req);

@@ -7,6 +7,7 @@ import {
   Search,
   Trash2,
   X,
+  ChevronLeft,
   ChevronRight,
   ChevronDown,
   ArrowUp,
@@ -41,7 +42,13 @@ import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
-import { dataUrlToBlobUrl, buildImageIframeDoc, sanitizeSafeDownloadUrl } from '../utils/iframePreview';
+import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
+import {
+  UNIVERSAL_FILE_ACCEPT,
+  getCleanMimeType as detectCleanMimeType,
+  extractUploadedDocumentText,
+} from '../utils/documentParser';
+import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import {
   getWorkspaceViewMemory,
   patchGeminiViewMemory,
@@ -52,6 +59,7 @@ interface GeminiWorkspaceProps {
   workspaceId?: string;
   isOpen: boolean;
   onCloseBack: () => void;
+  onOpenOneNoteWorkspace?: () => void;
   activePalette: ColorPalette;
   darkMode: boolean;
   conversations: GeminiConversation[];
@@ -99,6 +107,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   workspaceId,
   isOpen,
   onCloseBack,
+  onOpenOneNoteWorkspace,
   activePalette,
   darkMode,
   conversations,
@@ -166,26 +175,11 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Attached files state (images, pdfs, txt, md, csv, code)
+  // Attached files state (images, pdfs, office docs, txt, md, csv, code)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
-  const [attachmentIframeUrl, setAttachmentIframeUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!viewingAttachment?.dataUrl || viewingAttachment.isImage) {
-      setAttachmentIframeUrl(null);
-      return;
-    }
-    const blobUrl = dataUrlToBlobUrl(viewingAttachment.dataUrl);
-    setAttachmentIframeUrl(blobUrl);
-    return () => {
-      if (blobUrl && blobUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(blobUrl);
-      }
-    };
-  }, [viewingAttachment]);
 
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
@@ -208,24 +202,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const getCleanMimeType = (file: File): string => {
-    if (file.type && file.type.includes('/')) return file.type;
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    switch (ext) {
-      case 'png': return 'image/png';
-      case 'jpg':
-      case 'jpeg': return 'image/jpeg';
-      case 'webp': return 'image/webp';
-      case 'gif': return 'image/gif';
-      case 'svg': return 'image/svg+xml';
-      case 'pdf': return 'application/pdf';
-      case 'txt': return 'text/plain';
-      case 'md': return 'text/markdown';
-      case 'csv': return 'text/csv';
-      case 'json': return 'application/json';
-      default: return file.type || 'application/octet-stream';
-    }
-  };
+  const getCleanMimeType = (file: File): string => detectCleanMimeType(file);
 
   const handleFiles = (files: FileList | File[]) => {
     const fileArray = Array.from(files);
@@ -265,8 +242,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         };
         reader.readAsText(file);
       } else {
-        // PDF or other binary document types
-        reader.onload = (e) => {
+        // PDF, DOCX, PPTX, XLSX, RTF, ODT, Audio/Video, or other binary document types
+        reader.onload = async (e) => {
+          const dataUrl = e.target?.result as string;
+          const extracted = await extractUploadedDocumentText(file.name, mimeType, dataUrl);
           const newAttachment: ChatAttachment = {
             id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
             name: file.name,
@@ -274,7 +253,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             sizeFormatted: formatFileSize(file.size),
             type: mimeType,
             isImage: false,
-            dataUrl: e.target?.result as string,
+            dataUrl,
+            textContent: extracted.text ? extracted.text.slice(0, 45000) : undefined,
           };
           setAttachments((prev) => [...prev, newAttachment]);
         };
@@ -903,7 +883,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   return (
     <div
       aria-hidden={!isOpen}
-      className={`fixed inset-0 z-50 h-[100dvh] md:h-auto flex hyprland-slide overflow-hidden ${
+      className={`fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex hyprland-slide overflow-hidden ${
         isOpen
           ? 'translate-x-0 opacity-100 pointer-events-auto visible frost-edge'
           : '-translate-x-[100%] opacity-0 pointer-events-none invisible'
@@ -912,6 +892,48 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     >
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
+
+      {/* ================= INFINITE-LOOP BAR ON THE LEFT (CYCLES TO AETHER-NOTE - Desktop >= 768px) ================= */}
+      {onOpenOneNoteWorkspace && (
+        <div className="hidden md:block relative group shrink-0 z-50">
+          <button
+            type="button"
+            onClick={onOpenOneNoteWorkspace}
+            aria-label="Cycle to Aether-Note Workspace"
+            className={`h-full w-11 sm:w-12 border-r flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
+              darkMode
+                ? 'bg-slate-900/40 hover:bg-slate-900/80 border-white/15'
+                : 'bg-white/50 hover:bg-white/90 border-slate-300/80 shadow-slate-300/40'
+            }`}
+            style={{ color: activePalette.primary }}
+            title="Cycle directly to Aether-Note Canvas (infinite workspace loop)"
+          >
+            <div
+              className="p-1 rounded-full border group-hover:scale-110 transition-transform duration-300 shadow-sm flex items-center justify-center"
+              style={{
+                backgroundColor: `${activePalette.primary}25`,
+                borderColor: `${activePalette.primary}60`,
+              }}
+            >
+              <ChevronLeft className="w-4.5 h-4.5 stroke-[2.5]" />
+            </div>
+            <span
+              className={`[writing-mode:vertical-rl] rotate-180 text-[10px] font-mono tracking-widest uppercase font-bold transition-colors ${
+                darkMode ? 'text-slate-400 group-hover:text-white' : 'text-slate-600 group-hover:text-slate-950'
+              }`}
+            >
+              Aether-Note
+            </span>
+            <span
+              className={`text-[9px] font-mono px-1 py-0.5 rounded border [writing-mode:vertical-rl] rotate-180 opacity-60 group-hover:opacity-100 transition ${
+                darkMode ? 'border-white/20 text-slate-400' : 'border-slate-400/30 text-slate-600'
+              }`}
+            >
+              Loop
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* ================= MOBILE CHATS SLIDE-OVER DRAWER (< 768px ONLY) ================= */}
       <AnimatePresence>
@@ -2036,7 +2058,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/*,.pdf,.txt,.md,.csv,.json,.docx,.py,.js,.ts,.tsx,.jsx,.html,.css,.c,.cpp,.rs,.go,.java,.xml,.yaml,.yml"
+                accept={UNIVERSAL_FILE_ACCEPT}
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
@@ -2398,7 +2420,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         <button
           onClick={onCloseBack}
           aria-label="Return to Primary Workspace"
-          className={`h-full w-11 sm:w-12 border-l flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-2xl group ${
+          className={`h-full w-11 sm:w-12 border-l flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
             darkMode
               ? 'bg-slate-900/40 hover:bg-slate-900/80 border-white/15'
               : 'bg-white/50 hover:bg-white/90 border-slate-300/80 shadow-slate-300/40'
@@ -2541,26 +2563,16 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
 
               <div className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden bg-black/20">
-                {viewingAttachment.isImage && viewingAttachment.dataUrl ? (
-                  <iframe
-                    sandbox=""
-                    srcDoc={buildImageIframeDoc(viewingAttachment.dataUrl, viewingAttachment.name, darkMode)}
-                    title={viewingAttachment.name}
-                    className="w-full h-[65vh] border-0 rounded-xl"
-                  />
-                ) : attachmentIframeUrl ? (
-                  <iframe
-                    src={attachmentIframeUrl}
-                    title={viewingAttachment.name}
-                    className="w-full h-[65vh] border-0 rounded-xl bg-white"
-                  />
-                ) : (
-                  <div className="flex-1 overflow-y-auto p-3 custom-scrollbar">
-                    <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap select-text">
-                      {viewingAttachment.textContent || 'No text preview available for this binary file.'}
-                    </pre>
-                  </div>
-                )}
+                <UniversalDocumentViewer
+                  title={viewingAttachment.name}
+                  mimeType={viewingAttachment.type}
+                  dataUrl={viewingAttachment.dataUrl}
+                  textContent={viewingAttachment.textContent}
+                  isImage={viewingAttachment.isImage}
+                  darkMode={darkMode}
+                  accentHex={activePalette.primary}
+                  heightClassName="h-[65vh]"
+                />
               </div>
             </div>
           </div>,

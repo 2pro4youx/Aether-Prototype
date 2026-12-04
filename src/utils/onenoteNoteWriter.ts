@@ -17,26 +17,26 @@ export interface ParsedOneNoteSpec {
   sectionName?: string;
   markdown: string;
   sourceHint?: string;
+  includeSourceBanner?: boolean;
   mode?: 'create' | 'append';
 }
 
 export const ONENOTE_FOCUS_PAGE_EVENT = 'aether-onenote-focus-page';
 
-export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[OneNote Live Note-Generation Capability]:
-You are directly connected to the user's OneNote Canvas window.
-Whenever the user asks you to make/create/write/generate/take/save/add notes, study sheets, definitions, or explanations into their notes or OneNote (using PDFs, uploaded images, active sources, existing OneNote notes, or any query):
-- To create a NEW OneNote page, wrap the complete structured Markdown body in:
+export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generation Capability]:
+You are directly connected to the user's Aether-Note Canvas window.
+Whenever the user asks you to make/create/write/generate/take/save/add notes, study sheets, definitions, or explanations into their notes or Aether-Note (using PDFs, uploaded images, active sources, existing Aether-Note notes, or any query):
+- STRICT SCOPE RULE (CRITICAL): Write ONLY what the user explicitly asked for inside the note tag. Do NOT add unrequested extra sections, background trivia, practice quizzes, key takeaways, summaries, "further reading", or extra topics that the user did not ask for.
+- ASK BEFORE ADDING EXTRAS (CRITICAL): Outside the note tag in your short chat reply (1-2 sentences), confirm what you wrote to Aether-Note and explicitly ask the user if they would like you to add any extra information (such as examples, formulas, analogies, practice questions, or deeper details). Only add extra information if the user says yes.
+- To create a NEW Aether-Note page, wrap the structured Markdown body in:
   [[SAVE_ONENOTE: Concise Descriptive Page Title | Optional Section Name]]
-  ## Key Concepts
-  ...complete well-organized Markdown notes using ## / ### headings, **bold** key terms, bullet lists, numbered lists, Markdown tables, code blocks, callout quotes (> ...), and $LaTeX$ math where appropriate...
+  ...clean Markdown covering strictly what the user requested (use ## / ### headings, bulleted headings like ## - Topic when appropriate, **bold** terms, bullet/numbered lists, tables, code blocks, or $LaTeX$ math only when relevant to the request)...
   [[/SAVE_ONENOTE]]
-- To APPEND new blocks onto an EXISTING OneNote page (when the user explicitly asks to add/append a topic, definition, or explanation to their existing notes or a named page), wrap the Markdown blocks to append in:
+- To APPEND new blocks onto an EXISTING Aether-Note page (when the user asks to add/append a topic, definition, or explanation to their existing notes or a named page), wrap the Markdown blocks to append in:
   [[APPEND_ONENOTE: Exact Existing Page Title | Optional Section Name]]
-  ## Topic Name
-  ...well-structured Markdown content to append...
+  ...structured Markdown content covering strictly what the user asked to append...
   [[/APPEND_ONENOTE]]
-- Keep a brief 1-3 sentence summary outside the tag in chat explaining what you created or added to OneNote.
-- Do NOT output [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] unless the user asks to make/create/write/generate/add/append/save something to their notes or OneNote.`;
+- Do NOT output [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] unless the user asks to make/create/write/generate/add/append/save something to their notes or Aether-Note.`;
 
 const SAVE_ONENOTE_RE = /\[\[(SAVE_ONENOTE|APPEND_ONENOTE):\s*([^\]]+?)\]\]([\s\S]*?)\[\[\/(?:SAVE_ONENOTE|APPEND_ONENOTE)\]\]/gi;
 
@@ -85,21 +85,21 @@ export function detectExplicitMakeNotesIntent(userQuery: string): boolean {
   const q = (userQuery || '').trim();
   if (!q) return false;
 
-  // Match explicit note creation/addition verbs paired with note/OneNote targets (supports long natural prompts)
+  // Match explicit note creation/addition verbs paired with note/Aether-Note/OneNote targets
   if (
-    /\b(make|create|write|generate|prepare|draft|build|compile|take|save|put|add|append|insert|include|update|turn|convert|export|send|sync)\b[^.!?\n]{0,160}\b(my\s+notes?|notes?|onenote|study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|build|compile|take|save|put|add|append|insert|include|update|turn|convert|export|send|sync)\b[^.!?\n]{0,160}\b(my\s+notes?|notes?|aether[\s-]?note|onenote|study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page)\b/i.test(
       q
     )
   ) {
     return true;
   }
 
-  // Match phrases like "notes on <topic>", "notes from this pdf/image", "onenote page for..."
+  // Match phrases like "notes on <topic>", "notes from this pdf/image", "aether-note page for..."
   if (/^(?:please\s+)?(?:detailed\s+|short\s+|concise\s+|structured\s+|comprehensive\s+)?notes?\s+(?:on|about|for|from)\b/i.test(q)) {
     return true;
   }
 
-  if (/\b(?:into|to|in)\s+(?:my\s+)?(?:notes?|onenote)\b/i.test(q)) {
+  if (/\b(?:into|to|in)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(q)) {
     return true;
   }
 
@@ -130,10 +130,10 @@ export function inferNoteTitleFromMarkdownOrPrompt(
 
   const strippedPrompt = userPrompt
     .replace(
-      /^(?:please\s+)?(?:can\s+you\s+)?(?:make|create|write|generate|prepare|draft|build|compile|take|give\s+me)\s+(?:me\s+)?(?:detailed\s+|concise\s+|short\s+|structured\s+|comprehensive\s+|complete\s+|some\s+)?(?:study\s+|revision\s+|lecture\s+|onenote\s+)?notes?\s*(?:on|about|for|from|of)?\s*/i,
+      /^(?:please\s+)?(?:can\s+you\s+)?(?:make|create|write|generate|prepare|draft|build|compile|take|give\s+me)\s+(?:me\s+)?(?:detailed\s+|concise\s+|short\s+|structured\s+|comprehensive\s+|complete\s+|some\s+)?(?:study\s+|revision\s+|lecture\s+|aether[\s-]?note\s+|onenote\s+)?notes?\s*(?:on|about|for|from|of)?\s*/i,
       ''
     )
-    .replace(/\s*(?:and\s+)?(?:save|put|add|sync|reflect)\s+(?:it|them)?\s*(?:in|into|to)\s+onenote\.?$/i, '')
+    .replace(/\s*(?:and\s+)?(?:save|put|add|sync|reflect)\s+(?:it|them)?\s*(?:in|into|to)\s+(?:aether[\s-]?note|onenote|my\s+notes?)\.?$/i, '')
     .replace(/[.?!]+$/, '')
     .trim();
 
@@ -154,12 +154,12 @@ function buildBlocksForNote(spec: ParsedOneNoteSpec): NoteBlock[] {
   const parsedBlocks = parseMarkdownToNoteBlocks(spec.markdown);
   const blocks: NoteBlock[] = [];
 
-  // Optional provenance callout listing source PDFs / images / notes used
-  if (spec.sourceHint && spec.sourceHint.trim()) {
+  // Only insert provenance callout if explicitly requested (never inject unrequested banners)
+  if (spec.includeSourceBanner && spec.sourceHint && spec.sourceHint.trim()) {
     blocks.push({
       id: `b-src-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: 'callout',
-      content: `**Synthesized by NotebookLM AI** · Sources: ${spec.sourceHint.trim()}`,
+      content: `**Synthesized by Aether-Notebook AI** · Sources: ${spec.sourceHint.trim()}`,
     });
   }
 
@@ -214,8 +214,8 @@ export function createOneNotePagesFromSpecs(
       : [
           {
             id: `nb-ai-${Date.now()}`,
-            title: 'NotebookLM Notes',
-            description: 'Notes generated and synced from NotebookLM AI.',
+            title: 'Aether-Notebook Notes',
+            description: 'Notes generated and synced from Aether AI.',
             icon: '📓',
             sections: [
               {
