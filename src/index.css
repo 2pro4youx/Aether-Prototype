@@ -106,7 +106,7 @@ body {
   }
 }
 
-/* Primary Apple Liquid Frost Glass Container (iGPU-optimized luminous glass without redundant full-page readback blurs) */
+/* Primary Apple Liquid Frost Glass Container */
 .liquid-glass {
   position: relative;
   isolation: isolate;
@@ -116,12 +116,15 @@ body {
   --tilt-scale: 1;
   --tilt-y-offset: 0px;
   transform-style: flat;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(248, 250, 252, 0.72) 55%, rgba(255, 255, 255, 0.78) 100%);
-  contain: layout style;
-  border: 1px solid rgba(255, 255, 255, 0.62);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.28) 55%, rgba(255, 255, 255, 0.36) 100%);
+  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+  backdrop-filter: blur(18px) saturate(1.45);
+  border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.55),
-    0 8px 22px -6px rgba(0, 0, 0, 0.08);
+    inset 0 1px 1px rgba(255, 255, 255, 0.72),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.22),
+    0 12px 32px -8px rgba(15, 23, 42, 0.12),
+    0 2px 8px -2px rgba(15, 23, 42, 0.06);
   transition:
     transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
@@ -130,30 +133,34 @@ body {
 }
 
 .dark .liquid-glass {
-  background: linear-gradient(135deg, rgba(26, 36, 58, 0.78) 0%, rgba(13, 20, 36, 0.86) 50%, rgba(9, 14, 26, 0.92) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(135deg, rgba(30, 41, 66, 0.38) 0%, rgba(15, 23, 42, 0.44) 50%, rgba(9, 14, 28, 0.56) 100%);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 10px 26px -8px rgba(0, 0, 0, 0.48);
+    inset 0 1px 1px rgba(255, 255, 255, 0.2),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.35),
+    0 16px 40px -10px rgba(0, 0, 0, 0.58),
+    0 4px 12px -4px rgba(0, 0, 0, 0.36);
 }
 
-/* Sub-tiles & Interactive Chips (overflow: clip enables zero-repaint GPU translate3d spotlight disc on every tile) */
+/* Sub-tiles & Interactive Chips */
 .liquid-glass-tile {
   position: relative;
   isolation: isolate;
-  overflow: clip;
   --tilt-x: 0deg;
   --tilt-y: 0deg;
   --tilt-z: 0px;
   --tilt-scale: 1;
   --tilt-y-offset: 0px;
   transform-style: flat;
-  contain: layout style;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.76) 0%, rgba(248, 250, 252, 0.58) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.32) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  backdrop-filter: blur(12px) saturate(1.35);
+  border: 1px solid rgba(255, 255, 255, 0.58);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    0 4px 12px -4px rgba(0, 0, 0, 0.05);
+    inset 0 1px 1px rgba(255, 255, 255, 0.62),
+    0 6px 18px -6px rgba(15, 23, 42, 0.08);
   transition:
     transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1),
@@ -161,22 +168,11 @@ body {
     background-color 0.24s ease;
 }
 
-/* Real frosted backdrop-filter reserved for true floating chrome overlays (Header, Floating Eclipse, Workspace Drawer) */
+/* Floating overlays get deep frosted glass refraction */
 .floating-gemini-tile,
 .workspace-studio-panel {
-  -webkit-backdrop-filter: blur(10px) saturate(1.22);
-  backdrop-filter: blur(10px) saturate(1.22);
-}
-
-/* Avoid expensive double-pass nested backdrop-filter inside already-frosted containers */
-.liquid-glass .liquid-glass-tile,
-.liquid-glass .liquidglass,
-.acrylic-glass-panel .liquidglass,
-.floating-gemini-tile .liquidglass,
-.onenote-editor-canvas .liquid-glass-tile,
-.liquid-glass-frost-sidebar .gemini-conv-tile {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  backdrop-filter: blur(22px) saturate(1.55);
 }
 
 /* Elements that must not tilt in 3D */
@@ -192,33 +188,40 @@ nav.liquid-glass,
 }
 
 .dark .liquid-glass-tile {
-  background: linear-gradient(135deg, rgba(24, 34, 56, 0.58) 0%, rgba(10, 16, 28, 0.72) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(135deg, rgba(30, 41, 66, 0.34) 0%, rgba(12, 19, 34, 0.48) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 4px 12px -4px rgba(0, 0, 0, 0.28);
+    inset 0 1px 1px rgba(255, 255, 255, 0.15),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.25),
+    0 8px 20px -6px rgba(0, 0, 0, 0.38);
 }
 
-/* Standalone Liquid Glass Frost Component (lightweight single-pass blur + crisp rim) */
+/* Standalone Liquid Glass Frost Component */
 .liquidglass {
   position: relative;
-  background: hsl(0 0% 0% / var(--glass-frost, 0.08));
-  -webkit-backdrop-filter: blur(10px) saturate(var(--glass-saturation, 1.2));
-  backdrop-filter: blur(10px) saturate(var(--glass-saturation, 1.2));
+  background: hsl(0 0% 100% / var(--glass-frost, 0.12));
+  -webkit-backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.5));
+  backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.5));
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.35),
-    0 10px 26px -6px rgba(0, 0, 0, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.4);
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.16),
+    0 14px 34px -8px rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 1.5rem;
   transition: border-radius 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.3s ease;
 }
 
 .dark .liquidglass {
-  background: rgba(15, 23, 42, calc(var(--glass-frost, 0.08) * 2));
+  background: rgba(15, 23, 42, calc(var(--glass-frost, 0.12) * 2.1));
+  -webkit-backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.55));
+  backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.55));
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.2),
-    0 12px 28px -8px rgba(0, 0, 0, 0.48);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.35),
+    0 18px 40px -10px rgba(0, 0, 0, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .glass-surface__filter {
@@ -231,7 +234,7 @@ nav.liquid-glass,
   inset: 0;
 }
 
-/* Interactive Pointer Spotlight Glow (Zero-repaint pre-rasterized GPU translate3d disc on clipped surfaces; on-demand will-change only while hovered) */
+/* Interactive Pointer Spotlight Glow */
 .liquid-glass::before,
 .liquid-glass-tile::before {
   content: '';
@@ -241,18 +244,17 @@ nav.liquid-glass,
   pointer-events: none;
   z-index: 0;
   background: radial-gradient(
-    300px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    320px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
     var(--button-glow-start, var(--palette-primary)) 0%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 36%, transparent) 34%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 38%, transparent) 36%,
     transparent 74%
   );
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.2s ease;
 }
 
-/* Zero-repaint GPU compositor spotlight disc for overflow-clipped panels, ALL liquid-glass-tiles, header, floating tiles & studio panes */
+/* Pre-rasterized GPU spotlight disc for clipped capsules & studio tiles */
 .liquid-glass.overflow-hidden::before,
-.liquid-glass-tile::before,
 nav.liquid-glass::before,
 .floating-gemini-tile::before,
 .gemini-workspace-bubble::before,
@@ -275,42 +277,42 @@ nav.liquid-glass::before,
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
 
-/* Promote GPU layer ONLY during active hover/press (saves ~35MB+ iGPU texture memory on idle tiles) */
 .liquid-glass:hover::before,
 .liquid-glass-tile:hover::before {
   opacity: var(--tile-glow-opacity, 0.35);
-  will-change: transform, opacity;
 }
 
 .dark .liquid-glass:hover::before,
 .dark .liquid-glass-tile:hover::before {
   opacity: var(--tile-glow-opacity, 0.45);
-  will-change: transform, opacity;
 }
 
-/* Zero-Repaint Illuminated Border Ring (Pure GPU opacity fade — eliminates per-frame CPU/iGPU XOR mask re-rasterization!) */
+/* Pointer-Tracking Specular Border Beam Ring */
 .liquid-glass::after,
 .liquid-glass-tile::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 1.5px solid color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 72%, transparent);
-  box-shadow: inset 0 0 12px -4px color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 32%, transparent);
+  padding: 1.5px;
+  background: radial-gradient(
+    240px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 55%, transparent) 42%,
+    transparent 76%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
   pointer-events: none;
   z-index: 1;
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.2s ease;
 }
 
-/* Large full-height studio panels rely on zero-repaint GPU spotlight ::before + crisp border highlight */
-.gemini-workspace-bubble::after,
-.workspace-studio-panel::after,
-.liquid-glass.overflow-hidden.h-full::after {
-  display: none !important;
-}
-
-/* Pause hover glow transitions during Hyprland window slide for locked 60–120 FPS */
+/* Pause hover glow transitions during Hyprland window slide */
 html[data-window-transitioning="true"] .liquid-glass::before,
 html[data-window-transitioning="true"] .liquid-glass-tile::before,
 html[data-window-transitioning="true"] .liquid-glass::after,
@@ -334,44 +336,45 @@ html[data-window-transitioning="true"] .gemini-stage-glow::before {
   z-index: 2;
 }
 
-/* Rounded-full & Nav Capsule Edge Smoothing + Dedicated Frosted Glass Header Pill */
+/* Rounded-full & Nav Capsule Edge Smoothing + Deep Frosted Glass Header Pill */
 .liquid-glass.rounded-full,
 nav.liquid-glass {
   border-radius: 9999px !important;
   overflow: hidden;
   box-shadow:
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.52),
-    0 12px 30px -6px rgba(0, 0, 0, 0.18);
+    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 2px 0 rgba(255, 255, 255, 0.18),
+    0 16px 38px -8px rgba(0, 0, 0, 0.22);
 }
 
-/* Uniform frosted blur surface on the desktop floating header bar (10px single-pass for iGPU smoothness) */
 nav.liquid-glass {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.74) 0%,
-    rgba(248, 250, 252, 0.62) 100%
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(248, 250, 252, 0.44) 100%
   );
-  -webkit-backdrop-filter: blur(10px) saturate(1.35);
-  backdrop-filter: blur(10px) saturate(1.35);
-  border: 1px solid rgba(255, 255, 255, 0.62);
+  -webkit-backdrop-filter: blur(22px) saturate(1.65);
+  backdrop-filter: blur(22px) saturate(1.65);
+  border: 1px solid rgba(255, 255, 255, 0.68);
 }
 
 .dark .liquid-glass.rounded-full,
 .dark nav.liquid-glass {
   box-shadow:
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.2),
-    0 14px 36px -8px rgba(0, 0, 0, 0.6);
+    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 2px 0 rgba(0, 0, 0, 0.42),
+    0 18px 44px -8px rgba(0, 0, 0, 0.65);
 }
 
 .dark nav.liquid-glass {
   background: linear-gradient(
     180deg,
-    rgba(15, 23, 42, 0.72) 0%,
-    rgba(9, 14, 26, 0.82) 100%
+    rgba(15, 23, 42, 0.56) 0%,
+    rgba(9, 14, 26, 0.68) 100%
   );
-  -webkit-backdrop-filter: blur(10px) saturate(1.35);
-  backdrop-filter: blur(10px) saturate(1.35);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(22px) saturate(1.65);
+  backdrop-filter: blur(22px) saturate(1.65);
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .liquid-glass.rounded-full::before,
@@ -2050,19 +2053,19 @@ html:not(.lenis) {
   );
 }
 
-/* Optimized Frosted Liquid Glass Sidebar Deck for Gemini Workspace (iGPU-friendly 8px blur, no layout will-change) */
+/* Frosted Liquid Glass Sidebar Deck for Gemini Workspace */
 .liquid-glass-frost-sidebar {
-  backdrop-filter: blur(8px) saturate(1.2);
-  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.45);
+  -webkit-backdrop-filter: blur(20px) saturate(1.45);
   box-shadow:
     inset -1px 0 0 rgba(0, 0, 0, 0.06),
-    4px 0 18px rgba(0, 0, 0, 0.04);
+    6px 0 24px rgba(0, 0, 0, 0.06);
 }
 
 .dark .liquid-glass-frost-sidebar {
   box-shadow:
-    inset -1px 0 0 rgba(255, 255, 255, 0.08),
-    4px 0 20px rgba(0, 0, 0, 0.25);
+    inset -1px 0 0 rgba(255, 255, 255, 0.09),
+    6px 0 28px rgba(0, 0, 0, 0.34);
 }
 
 /* Conversation list tiles in both minimized and maximized views (no nested backdrop-filter — sidebar already blurs) */
@@ -2234,10 +2237,23 @@ html:not(.lenis) {
   color: inherit !important;
 }
 
-/* Live reactive Aether-Note canvas inset when Eclip5e Neural Assistant is open/resized on desktop */
-.onenote-eclip5e-reactive {
-  padding-right: var(--aether-eclip5e-inset, 0px);
-  transition: padding-right 180ms cubic-bezier(0.22, 1, 0.36, 1);
+/* Live reactive Aether-Note canvas split when Eclipse Assistant docks on the right (desktop) */
+@media (min-width: 768px) {
+  .onenote-eclip5e-reactive {
+    max-width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding-left: max(2.5rem, calc((100% - 70rem) / 2));
+    padding-right: max(2.5rem, calc((100% - 70rem) / 2));
+    transition:
+      padding-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding-right 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html[data-eclip5e-docked="true"] .onenote-eclip5e-reactive {
+    padding-left: clamp(1rem, 2vw, 1.75rem);
+    padding-right: var(--aether-eclip5e-inset, 432px);
+  }
 }
 
 html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
@@ -2246,7 +2262,6 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
 
 @media (max-width: 767px) {
   .onenote-eclip5e-reactive {
-    padding-right: 0px !important;
+    padding-right: 0.75rem !important;
   }
 }
-

@@ -17,6 +17,12 @@ import {
   ExternalLink,
   RotateCcw,
   Check,
+  Plus,
+  Image as ImageIcon,
+  FileSpreadsheet,
+  FileCode,
+  Reply,
+  Paperclip,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -32,6 +38,11 @@ import { extractFirstName } from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 import type { FloatingChatMessage } from '../utils/firebaseSync';
 import {
+  UNIVERSAL_FILE_ACCEPT,
+  getCleanMimeType,
+  extractUploadedDocumentText,
+} from '../utils/documentParser';
+import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   extractOneNoteDirectives,
   detectExplicitMakeNotesIntent,
@@ -45,8 +56,15 @@ import { extractOneNoteGroundingSources } from '../utils/onenoteContext';
 
 const DEFAULT_PANEL_WIDTH = 384; // matches md:w-96 — strict minimum width
 const DEFAULT_PANEL_HEIGHT = 520; // matches md:h-[520px] — strict minimum height
-const MIN_NOTES_VISIBLE_WIDTH = 360;
+const MIN_NOTES_VISIBLE_WIDTH = 380;
 const PANEL_EDGE_GAP = 24; // matches md:right-6 / md:bottom-6
+const DOCKED_EDGE_GAP = 14;
+
+function formatFileBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface FloatingGeminiChatProps {
   selectedModel: string;
@@ -107,13 +125,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
   const [panelSize, setPanelSize] = useState<{ width: number; height: number } | null>(null);
   const [isResizing, setIsResizing] = useState(false);
+  const [dockedMetrics, setDockedMetrics] = useState<{ top: number; height: number; defaultWidth: number }>({
+    top: 128,
+    height: 600,
+    defaultWidth: 416,
+  });
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedManualIds, setSavedManualIds] = useState<Record<string, boolean>>({});
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [isProcessingFiles, setIsProcessingFiles] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
 
   const notebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   notebooksRef.current = oneNoteNotebooks;
+
+  const isDockedInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible;
 
   const toggleTucked = (next: boolean) => {
     setIsTucked(next);
@@ -127,7 +163,54 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  // Compute dynamic resize bounds so Eclip5e stays beneath the Insert Block bar
+  // Close attachment dropdown on outside click
+  useEffect(() => {
+    if (!showAttachMenu) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(ev.target as Node)) {
+        setShowAttachMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showAttachMenu]);
+
+  // Measure live Aether-Note Insert Block bar ceiling so Eclipse docks dynamically underneath it
+  const measureDockedMetrics = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let topCeiling = 128;
+    const insertBar = document.querySelector<HTMLElement>('[data-onenote-insert-bar="true"]');
+    if (insertBar) {
+      const barRect = insertBar.getBoundingClientRect();
+      if (barRect.bottom > 40) {
+        topCeiling = Math.max(88, Math.round(barRect.bottom + 10));
+      }
+    }
+    const availableH = Math.max(420, vh - topCeiling - DOCKED_EDGE_GAP);
+    const dynamicDefaultW = Math.round(Math.max(384, Math.min(468, vw * 0.31)));
+    setDockedMetrics({
+      top: topCeiling,
+      height: availableH,
+      defaultWidth: dynamicDefaultW,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isDockedInOneNote) return;
+    measureDockedMetrics();
+    const raf = requestAnimationFrame(measureDockedMetrics);
+    const t = window.setTimeout(measureDockedMetrics, 220);
+    window.addEventListener('resize', measureDockedMetrics);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+      window.removeEventListener('resize', measureDockedMetrics);
+    };
+  }, [isDockedInOneNote, measureDockedMetrics]);
+
+  // Compute dynamic resize bounds so Eclipse stays beneath the Insert Block bar
   // and always leaves enough room for Aether-Note notes to remain fully visible.
   const getResizeBounds = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -141,17 +224,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const rightEdgeOffset = PANEL_EDGE_GAP;
+    const rightEdgeOffset = isOneNoteVisible ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP;
     let maxWidth = Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - PANEL_EDGE_GAP);
-    let maxHeight = Math.max(DEFAULT_PANEL_HEIGHT, vh - PANEL_EDGE_GAP - 84);
+    let maxHeight = Math.max(DEFAULT_PANEL_HEIGHT, vh - rightEdgeOffset - 84);
 
     if (isOneNoteVisible) {
       const insertBar = document.querySelector<HTMLElement>('[data-onenote-insert-bar="true"]');
       if (insertBar) {
         const barRect = insertBar.getBoundingClientRect();
         if (barRect.bottom > 0) {
-          const topCeiling = Math.max(88, Math.round(barRect.bottom + 8));
-          maxHeight = Math.max(DEFAULT_PANEL_HEIGHT, vh - PANEL_EDGE_GAP - topCeiling);
+          const topCeiling = Math.max(88, Math.round(barRect.bottom + 10));
+          maxHeight = Math.max(420, vh - DOCKED_EDGE_GAP - topCeiling);
         }
       }
 
@@ -159,8 +242,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (notesCanvas) {
         const canvasRect = notesCanvas.getBoundingClientRect();
         const reservedNotesWidth = Math.min(
-          MIN_NOTES_VISIBLE_WIDTH,
-          Math.max(280, Math.round(canvasRect.width * 0.38))
+          Math.max(MIN_NOTES_VISIBLE_WIDTH, Math.round(canvasRect.width * 0.42)),
+          560
         );
         const minLeftEdge = Math.max(16, Math.round(canvasRect.left + reservedNotesWidth));
         maxWidth = Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - minLeftEdge);
@@ -170,9 +253,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
 
     return {
-      minWidth: DEFAULT_PANEL_WIDTH,
+      minWidth: 356,
       maxWidth,
-      minHeight: DEFAULT_PANEL_HEIGHT,
+      minHeight: isOneNoteVisible ? 420 : DEFAULT_PANEL_HEIGHT,
       maxHeight,
     };
   }, [isOneNoteVisible]);
@@ -189,9 +272,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         const bounds = getResizeBounds();
         const clampedW = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, prev.width));
         const clampedH = Math.max(bounds.minHeight, Math.min(bounds.maxHeight, prev.height));
-        if (clampedW <= DEFAULT_PANEL_WIDTH + 1 && clampedH <= DEFAULT_PANEL_HEIGHT + 1) {
-          return null;
-        }
         return { width: clampedW, height: clampedH };
       });
     };
@@ -199,27 +279,40 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => window.removeEventListener('resize', handleViewportResize);
   }, [getResizeBounds]);
 
-  const activeWidth = panelSize ? panelSize.width : DEFAULT_PANEL_WIDTH;
-  const activeHeight = panelSize ? panelSize.height : DEFAULT_PANEL_HEIGHT;
+  const activeWidth = panelSize
+    ? panelSize.width
+    : isDockedInOneNote
+    ? dockedMetrics.defaultWidth
+    : DEFAULT_PANEL_WIDTH;
+  const activeHeight = panelSize
+    ? Math.min(panelSize.height, isDockedInOneNote ? dockedMetrics.height : panelSize.height)
+    : isDockedInOneNote
+    ? dockedMetrics.height
+    : DEFAULT_PANEL_HEIGHT;
   const isResized =
     panelSize !== null &&
-    (panelSize.width > DEFAULT_PANEL_WIDTH + 2 || panelSize.height > DEFAULT_PANEL_HEIGHT + 2);
+    (Math.abs(panelSize.width - (isDockedInOneNote ? dockedMetrics.defaultWidth : DEFAULT_PANEL_WIDTH)) > 6 ||
+      Math.abs(panelSize.height - (isDockedInOneNote ? dockedMetrics.height : DEFAULT_PANEL_HEIGHT)) > 6);
+  const isWideLayout = isDesktop && activeWidth >= 460;
 
-  // Sync live CSS variable so Aether-Note notes react smoothly and remain fully visible
+  // Sync live CSS variable & docked attribute so Aether-Note smoothly shifts left and shares the viewport dynamically
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    if (isOpen && !hidden && isDesktop && isOneNoteVisible) {
-      const insetPx = Math.round(activeWidth + PANEL_EDGE_GAP + 12);
+    if (isDockedInOneNote) {
+      const insetPx = Math.round(activeWidth + DOCKED_EDGE_GAP + 14);
       root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
+      root.setAttribute('data-eclip5e-docked', 'true');
     } else {
       root.style.setProperty('--aether-eclip5e-inset', '0px');
+      root.removeAttribute('data-eclip5e-docked');
     }
     return () => {
       root.style.setProperty('--aether-eclip5e-inset', '0px');
+      root.removeAttribute('data-eclip5e-docked');
       root.removeAttribute('data-eclip5e-resizing');
     };
-  }, [isOpen, hidden, isDesktop, isOneNoteVisible, activeWidth]);
+  }, [isDockedInOneNote, activeWidth]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -271,7 +364,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (isOneNoteVisible) {
         document.documentElement.style.setProperty(
           '--aether-eclip5e-inset',
-          `${Math.round(latestW + PANEL_EDGE_GAP + 12)}px`
+          `${Math.round(latestW + DOCKED_EDGE_GAP + 14)}px`
         );
       }
     };
@@ -305,11 +398,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
       setIsResizing(false);
-      if (latestW <= DEFAULT_PANEL_WIDTH + 2 && latestH <= DEFAULT_PANEL_HEIGHT + 2) {
-        setPanelSize(null);
-      } else {
-        setPanelSize({ width: latestW, height: latestH });
-      }
+      setPanelSize({ width: latestW, height: latestH });
     };
 
     window.addEventListener('pointermove', handleMove);
@@ -452,16 +541,118 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     onOpenOneNoteNotes?.();
   };
 
+  const processFiles = useCallback(async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    setIsProcessingFiles(true);
+    try {
+      const parsed: ChatAttachment[] = [];
+      for (const file of files.slice(0, 6)) {
+        const mimeType = getCleanMimeType(file);
+        const isImage = mimeType.startsWith('image/');
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+
+        let textContent: string | undefined;
+        if (!isImage) {
+          const isPlainText =
+            mimeType.startsWith('text/') ||
+            mimeType === 'application/json' ||
+            /\.(txt|md|markdown|json|csv|tsv|xml|yaml|yml|html|css|js|ts|tsx|jsx|py|c|cpp|h|hpp|java|rs|go|sql|sh|log)$/i.test(
+              file.name
+            );
+          if (isPlainText) {
+            try {
+              textContent = (await file.text()).slice(0, 45000);
+            } catch {
+              // ignore
+            }
+          } else if (dataUrl) {
+            const extracted = await extractUploadedDocumentText(file.name, mimeType, dataUrl);
+            if (extracted.text.trim()) {
+              textContent = extracted.text.trim();
+            }
+          }
+        }
+
+        parsed.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name,
+          size: file.size,
+          sizeFormatted: formatFileBytes(file.size),
+          type: mimeType || 'application/octet-stream',
+          isImage,
+          dataUrl: dataUrl || undefined,
+          textContent,
+        });
+      }
+
+      if (parsed.length > 0) {
+        setAttachments((prev) => [...prev, ...parsed].slice(0, 8));
+        setTimeout(() => inputRef.current?.focus(), 40);
+      }
+    } finally {
+      setIsProcessingFiles(false);
+    }
+  }, []);
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      void processFiles(e.target.files);
+    }
+    e.target.value = '';
+    setShowAttachMenu(false);
+  };
+
+  const handleInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void processFiles(pastedFiles);
+    }
+  };
+
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!input.trim() || isLoading) return;
+    if ((!input.trim() && attachments.length === 0) || isLoading || isProcessingFiles) return;
 
-    const userText = input.trim();
+    const currentAttachments = [...attachments];
+    const activeReply = replyingTo;
+    const rawTyped = input.trim();
+    const userText =
+      rawTyped ||
+      (currentAttachments.length === 1
+        ? `Analyze this attached ${currentAttachments[0].isImage ? 'image' : 'document'}: ${currentAttachments[0].name}`
+        : `Analyze these ${currentAttachments.length} attached files.`);
+
+    const replyMeta = activeReply
+      ? {
+          id: activeReply.id,
+          role: activeReply.role,
+          excerpt: activeReply.text.replace(/\s+/g, ' ').trim().slice(0, 140),
+          fullContent: activeReply.text.slice(0, 1800),
+        }
+      : undefined;
+
     const userMsg: Message = {
       id: `u-${Date.now()}`,
       role: 'user',
       text: userText,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+      replyTo: replyMeta,
     };
 
     // Snapshot recent conversation history before appending current turn
@@ -476,6 +667,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     pendingPromptIdRef.current = userMsg.id;
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
+    setAttachments([]);
+    setReplyingTo(null);
+    setShowAttachMenu(false);
     setIsLoading(true);
 
     const ac = new AbortController();
@@ -487,8 +681,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText);
       const referencesNotes = wantsNoteAction || detectReferencesExistingNotes(userText);
 
-      // Build concise Aether-Note directory so Eclip5e can append to or create pages accurately
-      let promptToSend = userText;
+      const replyContextPrefix = replyMeta
+        ? `[User is specifically replying to this earlier ${
+            replyMeta.role === 'assistant' ? 'Eclipse' : 'user'
+          } message:\n"""\n${replyMeta.fullContent || replyMeta.excerpt}\n"""]\n\n`
+        : '';
+
+      // Build concise Aether-Note directory so Eclipse can append to or create pages accurately
+      let promptToSend = `${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
 
       if (hasNoteWriter) {
@@ -513,7 +713,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             ? `\nExisting Aether-Note pages: ${existingPages.join('; ')}.`
             : '');
 
-        promptToSend = `${ONENOTE_AUTO_GENERATION_PROTOCOL}${directoryHint}\n\nUser Message:\n${userText}`;
+        promptToSend = `${ONENOTE_AUTO_GENERATION_PROTOCOL}${directoryHint}\n\n${replyContextPrefix}User Message:\n${userText}`;
       }
 
       if (referencesNotes && currentNotebooks.length > 0) {
@@ -530,6 +730,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         model: selectedModel,
         enableThinking,
         sources: noteSources.length > 0 ? noteSources : undefined,
+        attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
         history: recentHistory,
       });
 
@@ -585,7 +786,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
 
       // 2. Process image/PDF media directives
-      const mediaResult = await processAiMediaDirectives(workingReply);
+      const mediaResult = await processAiMediaDirectives(workingReply, currentAttachments);
       if (ac.signal.aborted) return;
 
       const botMsg: Message = {
@@ -622,12 +823,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       className={`fixed ${
         isTucked && !isOpen
           ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
+          : isDockedInOneNote
+          ? 'top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 md:top-auto md:bottom-[14px] md:right-[14px]'
           : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
               isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
             }`
       } z-[60] ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end pointer-events-none transition-[transform,opacity,right,bottom] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      } flex-col items-end pointer-events-none transition-[transform,opacity,right,bottom] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         hidden ? '-translate-y-24 md:translate-y-28 opacity-0 pointer-events-none select-none invisible' : 'opacity-100'
       }`}
     >
@@ -729,24 +932,45 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </button>
           </motion.div>
         ) : (
-          /* Floating Chat Window (with Dashboard-matched corner & edge drag enlargers on desktop) */
+          /* Floating / Split-Docked Chat Window (with drag-and-drop file upload + dynamic Aether-Note right dock) */
           <motion.div
             ref={panelRef}
             key="gemini-chat-window"
-            initial={{ scale: 0.9, opacity: 0, y: 14 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.9, opacity: 0, y: 14 }}
+            initial={isDockedInOneNote ? { x: 40, opacity: 0, scale: 0.97 } : { scale: 0.9, opacity: 0, y: 14 }}
+            animate={isDockedInOneNote ? { x: 0, opacity: 1, scale: 1 } : { scale: 1, opacity: 1, y: 0 }}
+            exit={isDockedInOneNote ? { x: 40, opacity: 0, scale: 0.97 } : { scale: 0.9, opacity: 0, y: 14 }}
             transition={{
-              scale: { type: 'spring', stiffness: 420, damping: 28 },
-              opacity: { duration: 0.18 },
+              type: 'spring',
+              stiffness: 380,
+              damping: 30,
+              opacity: { duration: 0.2 },
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isDragOver) setIsDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              if (e.currentTarget === e.target) setIsDragOver(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDragOver(false);
+              if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                void processFiles(e.dataTransfer.files);
+              }
             }}
             className={`group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
               isResizing
                 ? 'select-none'
-                : 'transition-[width,height,box-shadow,border-color,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
-            } liquid-glass liquid-glass-tile floating-gemini-tile border rounded-3xl shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
+                : 'transition-[width,height,box-shadow,border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+            } liquid-glass liquid-glass-tile floating-gemini-tile border ${
+              isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
+            } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
-              borderColor: isResizing ? activePalette.primary : `${activePalette.primary}50`,
+              borderColor: isDragOver || isResizing ? activePalette.primary : `${activePalette.primary}50`,
               ...(isDesktop
                 ? {
                     width: `${activeWidth}px`,
@@ -757,6 +981,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           >
             {/* Liquid Glass Chromatic Filter Layer */}
             <div className="liquidglass pointer-events-none" aria-hidden="true" />
+
+            {/* Drag-and-Drop Overlay */}
+            <AnimatePresence>
+              {isDragOver && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className="absolute inset-0 z-[70] flex flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed backdrop-blur-md bg-slate-950/75 text-white pointer-events-none"
+                  style={{ borderColor: activePalette.primary }}
+                >
+                  <Paperclip className="w-7 h-7" style={{ color: activePalette.primary }} />
+                  <p className="text-xs font-bold">Drop images, PDF, DOCX, PPTX or files</p>
+                  <p className="text-[10px] text-slate-300">Eclipse will analyze and respond to your files</p>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Header */}
             <div
@@ -896,7 +1137,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
                       >
                         <div
-                          className={`max-w-[88%] p-3.5 rounded-2xl shadow-sm ${
+                          className={`${isWideLayout ? 'max-w-[92%] p-4' : 'max-w-[88%] p-3.5'} rounded-2xl shadow-sm ${
                             m.role === 'user'
                               ? 'text-slate-950 font-semibold rounded-tr-none shadow-md'
                               : darkMode
@@ -912,6 +1153,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               : {}
                           }
                         >
+                          {/* Quoted Reply Context Chip */}
+                          {m.replyTo && (
+                            <div
+                              className={`mb-2 px-2.5 py-1.5 rounded-xl border-l-2 text-[10px] leading-snug ${
+                                m.role === 'user'
+                                  ? 'bg-slate-950/15 border-slate-950/60 text-slate-950/90'
+                                  : darkMode
+                                  ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
+                                  : 'bg-slate-100 border-amber-500 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1 font-bold uppercase tracking-wider text-[9px] opacity-80 mb-0.5">
+                                <Reply className="w-2.5 h-2.5" />
+                                <span>Replying to {m.replyTo.role === 'assistant' ? 'Eclipse' : 'You'}</span>
+                              </div>
+                              <p className="line-clamp-2 opacity-90">{m.replyTo.excerpt}</p>
+                            </div>
+                          )}
+
                           {m.attachments && m.attachments.length > 0 && (
                             <div className="space-y-2 mb-2">
                               {m.attachments.map((att) => {
@@ -1074,11 +1334,33 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setReplyingTo(m);
+                                  setTimeout(() => inputRef.current?.focus(), 30);
+                                }}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                                  m.role === 'user'
+                                    ? 'text-slate-950/75 hover:text-slate-950 hover:bg-black/10'
+                                    : darkMode
+                                    ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                                }`}
+                                title="Reply to this message"
+                              >
+                                <Reply className="w-2.5 h-2.5" />
+                                {isWideLayout && <span>Reply</span>}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
                                   navigator.clipboard.writeText(m.text);
                                   setCopiedId(m.id);
                                   window.setTimeout(() => setCopiedId((curr) => (curr === m.id ? null : curr)), 1200);
                                 }}
-                                className="p-0.5 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                                className={`p-0.5 rounded cursor-pointer ${
+                                  m.role === 'user'
+                                    ? 'hover:bg-black/10 text-slate-950/75 hover:text-slate-950'
+                                    : 'hover:bg-white/10 text-slate-400 hover:text-white'
+                                }`}
                                 title="Copy text"
                               >
                                 {copiedId === m.id ? (
@@ -1090,7 +1372,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               <button
                                 type="button"
                                 onClick={() => setMessages((prev) => prev.filter((item) => item.id !== m.id))}
-                                className="p-0.5 rounded hover:bg-rose-500/10 text-slate-400 hover:text-rose-400 cursor-pointer"
+                                className={`p-0.5 rounded cursor-pointer ${
+                                  m.role === 'user'
+                                    ? 'hover:bg-black/10 text-slate-950/75 hover:text-rose-900'
+                                    : 'hover:bg-rose-500/10 text-slate-400 hover:text-rose-400'
+                                }`}
                                 title="Delete message"
                               >
                                 <Trash2 className="w-2.5 h-2.5" />
@@ -1116,21 +1402,247 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Translucent Frosted Acrylic Input Bar */}
+              {/* Hidden File Inputs for Eclipse Attachment Dropdown */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleFileInputChange}
+                className="hidden"
+              />
+              <input
+                ref={pdfInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                onChange={handleFileInputChange}
+                className="hidden"
+              />
+              <input
+                ref={docInputRef}
+                type="file"
+                accept={UNIVERSAL_FILE_ACCEPT}
+                multiple
+                onChange={handleFileInputChange}
+                className="hidden"
+              />
+
+              {/* Active Reply Context Banner */}
+              <AnimatePresence>
+                {replyingTo && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 6 }}
+                    className={`mx-3 mb-1.5 px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] relative z-10 ${
+                      darkMode
+                        ? 'bg-slate-950/75 border-white/15 text-slate-200'
+                        : 'bg-white/90 border-slate-300 text-slate-800'
+                    }`}
+                    style={{ borderLeftWidth: '3px', borderLeftColor: activePalette.primary }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider"
+                        style={{ color: activePalette.primary }}
+                      >
+                        <Reply className="w-2.5 h-2.5" />
+                        <span>Replying to {replyingTo.role === 'assistant' ? 'Eclipse' : 'Your message'}</span>
+                      </div>
+                      <p className="truncate opacity-80 text-[10px] mt-0.5">
+                        {replyingTo.text.replace(/\s+/g, ' ').trim()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyingTo(null)}
+                      className={`p-1 rounded-lg transition cursor-pointer shrink-0 ${
+                        darkMode ? 'hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-500'
+                      }`}
+                      title="Cancel reply"
+                      aria-label="Cancel reply"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Staged Attachment Preview Strip */}
+              {(attachments.length > 0 || isProcessingFiles) && (
+                <div className="px-3 pb-1.5 flex items-center gap-1.5 flex-wrap relative z-10">
+                  {attachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className={`flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg border text-[10px] max-w-[180px] ${
+                        darkMode
+                          ? 'bg-slate-900/80 border-white/15 text-slate-100'
+                          : 'bg-white/90 border-slate-300 text-slate-800'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setViewingAttachment(att)}
+                        className="flex items-center gap-1.5 min-w-0 cursor-pointer text-left"
+                        title="Preview attachment"
+                      >
+                        {att.isImage && att.dataUrl ? (
+                          <img src={att.dataUrl} alt={att.name} className="w-5 h-5 rounded object-cover shrink-0" />
+                        ) : (
+                          <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                        )}
+                        <span className="truncate font-semibold">{att.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                        className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
+                        title="Remove attachment"
+                        aria-label={`Remove ${att.name}`}
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {isProcessingFiles && (
+                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/10 text-[10px] text-amber-300">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Reading file...</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Translucent Frosted Acrylic Input Bar with Attachment Dropdown */}
               <form
                 onSubmit={handleSend}
-                className={`p-3 border-t flex items-center gap-2 shrink-0 relative z-10 ${
+                className={`p-3 border-t flex items-center gap-2 shrink-0 relative z-20 ${
                   darkMode
                     ? 'border-white/10 bg-white/[0.04]'
                     : 'border-slate-200/60 bg-white/40'
                 }`}
               >
+                {/* Attachment Dropdown Trigger & Menu */}
+                <div ref={attachMenuRef} className="relative shrink-0">
+                  <motion.button
+                    whileHover={{ scale: 1.06 }}
+                    whileTap={{ scale: 0.94 }}
+                    type="button"
+                    onClick={() => setShowAttachMenu((v) => !v)}
+                    className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-center ${
+                      showAttachMenu
+                        ? 'text-slate-950 border-transparent shadow-md'
+                        : darkMode
+                        ? 'bg-slate-950/60 border-white/14 text-slate-200 hover:text-white hover:bg-white/10'
+                        : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                    style={
+                      showAttachMenu
+                        ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                        : undefined
+                    }
+                    title="Attach Image, PDF, DOCX, PPTX or Document"
+                    aria-label="Attach files to Eclipse"
+                  >
+                    <Plus className={`w-3.5 h-3.5 transition-transform duration-200 ${showAttachMenu ? 'rotate-45' : ''}`} />
+                  </motion.button>
+
+                  <AnimatePresence>
+                    {showAttachMenu && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className={`absolute left-0 bottom-full mb-2 w-56 rounded-2xl p-1.5 border shadow-2xl backdrop-blur-2xl z-50 ${
+                          darkMode
+                            ? 'bg-slate-950/92 border-white/15 text-slate-100'
+                            : 'bg-white/95 border-slate-200 text-slate-900'
+                        }`}
+                      >
+                        <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
+                          Attach to Eclipse
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => imageInputRef.current?.click()}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0">
+                            <ImageIcon className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold leading-tight">Upload Image</p>
+                            <p className="text-[10px] opacity-65 truncate">PNG, JPG, WebP, screenshots</p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => pdfInputRef.current?.click()}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                            <FileText className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold leading-tight">Upload PDF</p>
+                            <p className="text-[10px] opacity-65 truncate">Papers, slides & textbooks</p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => docInputRef.current?.click()}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold leading-tight">DOCX, PPTX & Office</p>
+                            <p className="text-[10px] opacity-65 truncate">Word, PowerPoint, Excel, ODT</p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => docInputRef.current?.click()}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                            <FileCode className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold leading-tight">Code, Markdown & Text</p>
+                            <p className="text-[10px] opacity-65 truncate">TXT, MD, JSON, CSV, source</p>
+                          </div>
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
                 <input
+                  ref={inputRef}
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask Eclipse or say 'add notes to Aether-Note'..."
-                  className={`flex-1 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 transition ${
+                  onPaste={handleInputPaste}
+                  placeholder={
+                    replyingTo
+                      ? 'Ask a follow-up about the selected message...'
+                      : attachments.length > 0
+                      ? 'Ask about attached files or press Enter...'
+                      : "Ask Eclipse or attach images / PDF / DOCX..."
+                  }
+                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 transition ${
                     darkMode
                       ? 'bg-slate-950/50 border-white/14 text-slate-100 placeholder-slate-400 focus:border-amber-400/80 focus:ring-amber-400/20'
                       : 'bg-white/90 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500/20 shadow-inner'
@@ -1142,7 +1654,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     whileTap={{ scale: 0.95 }}
                     type="button"
                     onClick={handleStop}
-                    className="p-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white transition font-bold shadow-md cursor-pointer flex items-center justify-center animate-pulse"
+                    className="p-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white transition font-bold shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0"
                     title="Stop response"
                     aria-label="Stop response"
                   >
@@ -1153,8 +1665,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                     type="submit"
-                    disabled={!input.trim()}
-                    className="p-2 rounded-xl text-slate-950 disabled:opacity-40 transition font-bold shadow-md cursor-pointer disabled:cursor-not-allowed"
+                    disabled={(!input.trim() && attachments.length === 0) || isProcessingFiles}
+                    className="p-2 rounded-xl text-slate-950 disabled:opacity-40 transition font-bold shadow-md cursor-pointer disabled:cursor-not-allowed shrink-0"
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                     }}

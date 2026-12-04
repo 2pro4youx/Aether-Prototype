@@ -8,7 +8,8 @@ import {
   Settings,
   Layers,
   ArrowLeft,
-  ChevronsDown,
+  ChevronUp,
+  ChevronDown,
   Bot,
   BookOpen,
   FileText,
@@ -62,86 +63,56 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const [showLegacyBar, setShowLegacyBar] = useState(false);
   const [isDraggingExit, setIsDraggingExit] = useState(false);
   const [isDragExitReady, setIsDragExitReady] = useState(false);
-  const [showDragHintNudge, setShowDragHintNudge] = useState(false);
+  const [isMobileNotesDockRevealed, setIsMobileNotesDockRevealed] = useState(false);
   const navHoveredRef = useRef(false);
   const draggingExitRef = useRef(false);
   const suppressNextClickRef = useRef(false);
+  const mobileSwipeStartYRef = useRef<number | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const dragContainerRef = useRef<HTMLDivElement | null>(null);
-  const dragProgressRef = useRef<HTMLDivElement | null>(null);
   const prevHiddenRef = useRef(false);
   const prevStudioModeRef = useRef(false);
   const popOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const DRAG_EXIT_THRESHOLD = 48;
+  const DRAG_EXIT_THRESHOLD = 44;
+  const isInMobileAetherNotes = isStudioMode && activeStudioSurface === 'onenote';
 
   // Reset to Workspace Header whenever entering or leaving a Studio workspace context
   useEffect(() => {
     if (isStudioMode && !prevStudioModeRef.current) {
       setShowLegacyBar(false);
-      setShowDragHintNudge(false);
     } else if (!isStudioMode && prevStudioModeRef.current) {
       setShowLegacyBar(false);
-      setShowDragHintNudge(false);
     }
     prevStudioModeRef.current = isStudioMode;
   }, [isStudioMode]);
 
+  // Auto-hide mobile bottom dock whenever entering Aether-Notes UI
   useEffect(() => {
-    return () => {
-      if (dragHintTimerRef.current) clearTimeout(dragHintTimerRef.current);
-    };
-  }, []);
-
-  const triggerDragHintNudge = useCallback(() => {
-    setShowDragHintNudge(true);
-    if (dragHintTimerRef.current) clearTimeout(dragHintTimerRef.current);
-    const el = dragContainerRef.current;
-    if (el) {
-      el.style.transition = 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)';
-      el.style.transform = 'translate3d(0, 18px, 0)';
-      window.setTimeout(() => {
-        if (!draggingExitRef.current && dragContainerRef.current) {
-          dragContainerRef.current.style.transition = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
-          dragContainerRef.current.style.transform = 'translate3d(0, 0px, 0)';
-        }
-      }, 170);
+    if (isInMobileAetherNotes) {
+      setIsMobileNotesDockRevealed(false);
     }
-    dragHintTimerRef.current = setTimeout(() => {
-      setShowDragHintNudge(false);
-      dragHintTimerRef.current = null;
-    }, 2200);
-  }, []);
+  }, [isInMobileAetherNotes]);
 
   const startHeaderExitDrag = useCallback(
-    (e: React.PointerEvent, fromTopHandle: boolean) => {
+    (e: React.PointerEvent) => {
       if (e.button !== 0) return;
-      if (fromTopHandle) {
-        e.preventDefault();
-      }
       const startY = e.clientY;
       const startX = e.clientX;
-      let dragActivated = fromTopHandle;
-      let lastDampenedY = 0;
+      let dragActivated = false;
       let readyState = false;
 
       const applyVisualOffset = (rawDy: number) => {
         const clampedPositive = Math.max(0, rawDy);
-        // Rubber-band damping past threshold so pull feels tactile and responsive
         const dampened =
           clampedPositive <= DRAG_EXIT_THRESHOLD
             ? clampedPositive
             : DRAG_EXIT_THRESHOLD + (clampedPositive - DRAG_EXIT_THRESHOLD) * 0.35;
-        lastDampenedY = Math.min(82, dampened);
+        const offset = Math.min(76, dampened);
 
         if (dragContainerRef.current) {
           dragContainerRef.current.style.transition = 'none';
-          dragContainerRef.current.style.transform = `translate3d(0, ${lastDampenedY.toFixed(1)}px, 0)`;
-        }
-        if (dragProgressRef.current) {
-          const progress = Math.min(1, clampedPositive / DRAG_EXIT_THRESHOLD);
-          dragProgressRef.current.style.transform = `scaleX(${progress.toFixed(3)})`;
+          dragContainerRef.current.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
         }
 
         const nowReady = clampedPositive >= DRAG_EXIT_THRESHOLD;
@@ -150,12 +121,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           setIsDragExitReady(nowReady);
         }
       };
-
-      if (fromTopHandle) {
-        draggingExitRef.current = true;
-        setIsDraggingExit(true);
-        setShowDragHintNudge(false);
-      }
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
         const dy = moveEvent.clientY - startY;
@@ -167,7 +132,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             draggingExitRef.current = true;
             suppressNextClickRef.current = true;
             setIsDraggingExit(true);
-            setShowDragHintNudge(false);
           } else {
             return;
           }
@@ -188,10 +152,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         setIsDraggingExit(false);
         setIsDragExitReady(false);
 
-        if (dragProgressRef.current) {
-          dragProgressRef.current.style.transform = 'scaleX(0)';
-        }
-
         if (dragContainerRef.current) {
           dragContainerRef.current.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
           dragContainerRef.current.style.transform = 'translate3d(0, 0px, 0)';
@@ -199,14 +159,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
         if (didExit) {
           suppressNextClickRef.current = true;
-          setIsEdgeRevealed(true);
-          setShowLegacyBar(true);
+          setShowLegacyBar(false);
+          onSelectTab('dashboard');
           window.setTimeout(() => {
             suppressNextClickRef.current = false;
           }, 120);
-        } else if (fromTopHandle && Math.abs(finalDy) < 10) {
-          // User clicked the top Back handle without dragging -> nudge downward & highlight drag cue
-          triggerDragHintNudge();
         } else if (suppressNextClickRef.current) {
           window.setTimeout(() => {
             suppressNextClickRef.current = false;
@@ -221,7 +178,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       window.addEventListener('pointerup', handlePointerUp);
       window.addEventListener('pointercancel', handlePointerCancel);
     },
-    [triggerDragHintNudge]
+    [onSelectTab]
   );
 
   // Trigger blur spinning animation on '+' icon when theme palette changes via lander/home interactions
@@ -381,16 +338,99 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               />
             </button>
 
-            {/* Sticky Bottom Navigation Dock (hidden on mobile when Settings view is active) */}
+            {/* Sticky Bottom Navigation Dock (auto-hides in Aether-Notes on mobile until user reveals it) */}
             {activeTab !== 'settings' && (
+              <>
+                {/* Sleek bottom reveal pill when hidden in mobile Aether-Notes */}
+                {isInMobileAetherNotes && !isMobileNotesDockRevealed && (
+                  <button
+                    type="button"
+                    onClick={() => setIsMobileNotesDockRevealed(true)}
+                    onTouchStart={(e) => {
+                      mobileSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+                    }}
+                    onTouchMove={(e) => {
+                      const startY = mobileSwipeStartYRef.current;
+                      const currentY = e.touches[0]?.clientY;
+                      if (startY !== null && currentY !== undefined && startY - currentY > 18) {
+                        mobileSwipeStartYRef.current = null;
+                        setIsMobileNotesDockRevealed(true);
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      mobileSwipeStartYRef.current = null;
+                    }}
+                    style={{
+                      borderColor: `${activePalette.primary}55`,
+                      boxShadow: darkMode
+                        ? `0 6px 20px rgba(0,0,0,0.6), 0 0 14px -3px ${activePalette.primary}40`
+                        : `0 6px 18px rgba(15,23,42,0.14), 0 0 12px -3px ${activePalette.primary}30`,
+                    }}
+                    className={`md:hidden fixed bottom-[calc(0.45rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-40 px-4 py-1.5 rounded-full border backdrop-blur-xl flex items-center gap-1.5 text-[11px] font-semibold active:scale-95 transition-all cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-950/88 text-slate-200'
+                        : 'bg-white/92 text-slate-700'
+                    }`}
+                    aria-label="Show navigation bar"
+                  >
+                    <span
+                      className="w-6 h-1 rounded-full"
+                      style={{ backgroundColor: activePalette.primary }}
+                    />
+                    <ChevronUp className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                  </button>
+                )}
+
+                {/* Dismiss backdrop when mobile dock is revealed over Aether-Notes */}
+                {isInMobileAetherNotes && isMobileNotesDockRevealed && (
+                  <div
+                    onClick={() => setIsMobileNotesDockRevealed(false)}
+                    className="md:hidden fixed inset-0 z-[39] bg-black/20 backdrop-blur-[1px]"
+                    aria-hidden="true"
+                  />
+                )}
+
+                {(!isInMobileAetherNotes || isMobileNotesDockRevealed) && (
             <nav
               aria-label="Mobile Bottom Navigation"
-              className={`md:hidden fixed bottom-0 inset-x-0 z-40 pb-[env(safe-area-inset-bottom,0px)] border-t backdrop-blur-2xl shadow-2xl transition-colors duration-300 ${
+              onTouchStart={(e) => {
+                if (isInMobileAetherNotes) {
+                  mobileSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+                }
+              }}
+              onTouchMove={(e) => {
+                if (!isInMobileAetherNotes) return;
+                const startY = mobileSwipeStartYRef.current;
+                const currentY = e.touches[0]?.clientY;
+                if (startY !== null && currentY !== undefined && currentY - startY > 24) {
+                  mobileSwipeStartYRef.current = null;
+                  setIsMobileNotesDockRevealed(false);
+                }
+              }}
+              onTouchEnd={() => {
+                mobileSwipeStartYRef.current = null;
+              }}
+              className={`md:hidden fixed bottom-0 inset-x-0 z-40 pb-[env(safe-area-inset-bottom,0px)] border-t backdrop-blur-2xl shadow-2xl transition-all duration-300 ${
                 darkMode
                   ? 'bg-slate-950/92 border-white/10 text-slate-300 shadow-black/60'
                   : 'bg-white/92 border-slate-200/90 text-slate-600 shadow-slate-400/25'
               }`}
             >
+              {isInMobileAetherNotes && (
+                <button
+                  type="button"
+                  onClick={() => setIsMobileNotesDockRevealed(false)}
+                  className={`w-full py-1 flex items-center justify-center gap-1 text-[10px] font-medium border-b ${
+                    darkMode
+                      ? 'border-white/5 text-slate-400 hover:text-white'
+                      : 'border-slate-200/70 text-slate-500 hover:text-slate-900'
+                  }`}
+                  aria-label="Hide navigation bar"
+                >
+                  <ChevronDown className="w-3 h-3" />
+                  <span>Hide Dock</span>
+                </button>
+              )}
               <div className="h-16 px-1.5 grid grid-cols-5 items-center max-w-lg mx-auto">
                 {/* 1. Home / Dashboard */}
                 <button
@@ -536,6 +576,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 </button>
               </div>
             </nav>
+                )}
+              </>
             )}
           </>,
           document.body
@@ -564,9 +606,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
             {/* Animate pure Y translation (no opacity/scale reduction) so frosted backdrop-filter stays live on every frame */}
             <motion.header
-              initial={{ y: isHeaderHidden ? -120 : 0 }}
+              initial={{ y: isHeaderHidden ? -104 : 0 }}
               animate={{
-                y: isHeaderHidden ? -120 : 0,
+                y: isHeaderHidden ? -104 : 0,
               }}
               onAnimationComplete={() => {
                 if (!isHeaderHidden && isPoppingOut) {
@@ -579,9 +621,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 damping: 32,
                 mass: 0.65,
               }}
-              className={`fixed ${
-                isWorkspaceHeader ? 'top-1.5' : 'top-4'
-              } inset-x-0 z-[350] hidden md:flex justify-center items-start pointer-events-none px-4`}
+              className="fixed top-4 inset-x-0 z-[350] hidden md:flex justify-center items-start pointer-events-none px-4"
             >
               <div
                 ref={dragContainerRef}
@@ -605,105 +645,13 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 }}
                 className="flex flex-col items-center pointer-events-none select-none"
               >
-                {/* Top Back Icon Handle — Drag Header Down to Exit Workspace Bar */}
-                {isWorkspaceHeader && (
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    aria-label="Drag header down to exit back to main navigation bar"
-                    title="Drag downward to return to the original Aether header bar"
-                    onPointerDown={(e) => startHeaderExitDrag(e, true)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setIsEdgeRevealed(true);
-                        setShowLegacyBar(true);
-                      }
-                    }}
-                    style={{
-                      borderColor:
-                        isDragExitReady || showDragHintNudge
-                          ? `${activePalette.primary}90`
-                          : isDraggingExit
-                          ? `${activePalette.primary}60`
-                          : darkMode
-                          ? 'rgba(255,255,255,0.18)'
-                          : 'rgba(15,23,42,0.14)',
-                      backgroundColor: isDragExitReady
-                        ? `${activePalette.primary}34`
-                        : showDragHintNudge
-                        ? `${activePalette.primary}26`
-                        : darkMode
-                        ? 'rgba(15,23,42,0.82)'
-                        : 'rgba(255,255,255,0.9)',
-                      boxShadow:
-                        isDragExitReady || showDragHintNudge
-                          ? `0 4px 18px -2px ${activePalette.primary}55`
-                          : darkMode
-                          ? '0 4px 14px rgba(0,0,0,0.45)'
-                          : '0 4px 12px rgba(15,23,42,0.1)',
-                    }}
-                    className={`${
-                      isHeaderHidden ? 'pointer-events-none' : 'pointer-events-auto'
-                    } relative overflow-hidden mb-1 px-3 py-1 rounded-full border backdrop-blur-md flex items-center gap-1.5 text-[10px] font-semibold tracking-wide transition-[border-color,background-color,box-shadow,color] duration-150 ${
-                      isDraggingExit ? 'cursor-grabbing' : 'cursor-grab'
-                    } ${
-                      isDragExitReady || showDragHintNudge
-                        ? darkMode
-                          ? 'text-white'
-                          : 'text-slate-950'
-                        : darkMode
-                        ? 'text-slate-200 hover:text-white'
-                        : 'text-slate-700 hover:text-slate-950'
-                    }`}
-                  >
-                    <ArrowLeft
-                      className="w-3 h-3 shrink-0"
-                      style={{ color: activePalette.primary }}
-                    />
-                    <span className="whitespace-nowrap">
-                      {isDragExitReady
-                        ? 'Release to exit'
-                        : isDraggingExit
-                        ? 'Keep dragging down...'
-                        : showDragHintNudge
-                        ? 'Drag header down to exit'
-                        : 'Drag down to exit'}
-                    </span>
-                    <ChevronsDown
-                      className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
-                        isDragExitReady
-                          ? 'translate-y-0.5'
-                          : showDragHintNudge
-                          ? 'animate-bounce'
-                          : 'opacity-75'
-                      }`}
-                      style={
-                        isDragExitReady || showDragHintNudge
-                          ? { color: activePalette.primary }
-                          : undefined
-                      }
-                    />
-                    {/* Live pull-to-exit progress fill along bottom edge (zero React re-renders) */}
-                    <div
-                      ref={dragProgressRef}
-                      style={{
-                        backgroundColor: activePalette.primary,
-                        transform: 'scaleX(0)',
-                        transformOrigin: 'left center',
-                      }}
-                      className="absolute bottom-0 inset-x-0 h-[2px] pointer-events-none"
-                    />
-                  </div>
-                )}
-
               {/* Floating Pill Container with Frosted Liquid Glass - exact same dimensions & style for both main and workspace headers */}
               <nav
                 ref={navRef}
                 aria-label={isWorkspaceHeader ? 'Workspace Navigation' : 'Main Navigation'}
                 onPointerDown={
                   isWorkspaceHeader
-                    ? (e) => startHeaderExitDrag(e, false)
+                    ? (e) => startHeaderExitDrag(e)
                     : undefined
                 }
                 onFocusCapture={() => {
@@ -718,6 +666,18 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                     if (autoHideOnTopEdge && !draggingExitRef.current) setIsEdgeRevealed(false);
                   }
                 }}
+                style={
+                  isWorkspaceHeader && isDraggingExit
+                    ? {
+                        borderColor: isDragExitReady
+                          ? `${activePalette.primary}95`
+                          : `${activePalette.primary}55`,
+                        boxShadow: isDragExitReady
+                          ? `0 18px 42px -6px ${activePalette.primary}45`
+                          : undefined,
+                      }
+                    : undefined
+                }
                 className={`${
                   isHeaderHidden ? 'pointer-events-none' : 'pointer-events-auto'
                 } ${
@@ -730,12 +690,27 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               >
                 {isWorkspaceHeader ? (
                   <>
+                    {/* Back arrow button to the left of Workspace button (click returns to main bar; drag header down exits to Dashboard) */}
+                    <button
+                      type="button"
+                      onClick={() => setShowLegacyBar(true)}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center transition shrink-0 cursor-pointer border border-transparent ${
+                        darkMode
+                          ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                          : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/8'
+                      }`}
+                      title="Show main navigation bar (or drag header down to return to Dashboard)"
+                      aria-label="Back to main navigation bar"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+
                     {/* Workspace anchor (in place of Aether Lander anchor) */}
                     <button
                       type="button"
                       onClick={onOpenNotebookLM}
                       className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
-                      title="View & switch active workspaces"
+                      title="View & switch active workspaces (drag header down to exit to Dashboard)"
                     >
                       <div
                         className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform"

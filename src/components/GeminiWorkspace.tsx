@@ -33,6 +33,7 @@ import {
   Pin,
   Download,
   Eye,
+  Reply,
 } from 'lucide-react';
 import { GeminiConversation, GeminiChatMessage, ChatAttachment, ColorPalette } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -147,6 +148,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   );
   const [isLoading, setIsLoading] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<GeminiChatMessage | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() =>
     typeof initialGeminiMem?.isSidebarCollapsed === 'boolean'
       ? initialGeminiMem.isSidebarCollapsed
@@ -703,7 +705,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     }
 
     const currentAttachments = [...attachments];
+    const activeReply = replyingTo;
     setAttachments([]);
+    setReplyingTo(null);
     setInputMessage('');
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
@@ -718,12 +722,22 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           }: ${currentAttachments.map((a) => a.name).join(', ')}`
         : '');
 
+    const replyMeta = activeReply
+      ? {
+          id: activeReply.id,
+          role: activeReply.role,
+          excerpt: activeReply.content.replace(/\s+/g, ' ').trim().slice(0, 160),
+          fullContent: activeReply.content.slice(0, 2000),
+        }
+      : undefined;
+
     const userMessage: GeminiChatMessage = {
       id: userMessageId,
       role: 'user',
       content: displayContent,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+      replyTo: replyMeta,
     };
 
     // If it's a new conversation or generic title, auto-title from prompt
@@ -767,6 +781,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       } else {
         promptWithContext = displayContent;
       }
+    }
+
+    if (replyMeta) {
+      promptWithContext = `[User is specifically replying to this earlier ${
+        replyMeta.role === 'assistant' ? 'Gemini' : 'user'
+      } message:\n"""\n${replyMeta.fullContent || replyMeta.excerpt}\n"""]\n\n${promptWithContext}`;
     }
 
     try {
@@ -1481,7 +1501,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             )}
             {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
             <header
-              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 backdrop-blur-md relative z-50 ${
+              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 backdrop-blur-xl relative z-50 ${
                 darkMode
                   ? 'border-white/10 bg-slate-950/85 text-slate-100'
                   : 'border-slate-200/90 bg-white/92 text-slate-900 shadow-xs'
@@ -1547,7 +1567,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
             {/* ================= DESKTOP TOP WORKSPACE BAR (>= 768px ONLY) ================= */}
             <header
-              className={`hidden md:flex px-6 py-2.5 border-b items-center justify-between gap-3 shrink-0 backdrop-blur-md relative z-50 ${
+              className={`hidden md:flex px-6 py-2.5 border-b items-center justify-between gap-3 shrink-0 backdrop-blur-xl relative z-50 ${
                 darkMode ? 'border-white/10 bg-slate-950/40' : 'border-slate-200/80 bg-white/60'
               }`}
             >
@@ -1757,6 +1777,27 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                                 }
                           }
                         >
+                          {/* Quoted Reply Context Chip */}
+                          {msg.replyTo && (
+                            <div
+                              className={`mb-2.5 px-3 py-1.5 rounded-xl border-l-2 text-[11px] leading-snug ${
+                                isUser
+                                  ? darkMode
+                                    ? 'bg-black/25 border-amber-400/80 text-slate-200'
+                                    : 'bg-amber-950/10 border-amber-700/70 text-amber-950'
+                                  : darkMode
+                                  ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
+                                  : 'bg-slate-100 border-amber-500 text-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider opacity-80 mb-0.5">
+                                <Reply className="w-2.5 h-2.5" />
+                                <span>Replying to {msg.replyTo.role === 'assistant' ? 'Gemini' : 'You'}</span>
+                              </div>
+                              <p className="line-clamp-2 opacity-90">{msg.replyTo.excerpt}</p>
+                            </div>
+                          )}
+
                           {/* Attachments preview if present in message (User uploads + AI-generated Images & PDFs) */}
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="flex flex-col gap-2 mb-2.5">
@@ -1907,11 +1948,23 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                             }`}
                           >
                             <span>{msg.timestamp}</span>
-                            <div className="flex items-center gap-1.5 opacity-80 md:opacity-0 md:group-hover/msg:opacity-100 transition">
+                            <div className="flex items-center gap-2 opacity-80 md:opacity-0 md:group-hover/msg:opacity-100 transition">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplyingTo(msg);
+                                  setTimeout(() => textareaRef.current?.focus(), 30);
+                                }}
+                                className="flex items-center gap-1 hover:text-white transition cursor-pointer"
+                                title="Reply to this message"
+                              >
+                                <Reply className="w-3 h-3" />
+                                <span>Reply</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => handleCopy(msg.id, msg.content)}
-                                className="flex items-center gap-1 hover:text-white transition"
+                                className="flex items-center gap-1 hover:text-white transition cursor-pointer"
                                 title="Copy message text"
                               >
                                 {copiedMsgId === msg.id ? (
@@ -1929,7 +1982,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteMessage(msg.id)}
-                                className="p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400 transition"
+                                className="p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400 transition cursor-pointer"
                                 title="Delete message"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -2008,8 +2061,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
-                    ? 'bg-slate-950/85 md:bg-slate-950/75 backdrop-blur-md'
-                    : 'bg-white/95 md:bg-white/90 backdrop-blur-md shadow-slate-300/50'
+                    ? 'bg-slate-950/85 md:bg-slate-950/75 backdrop-blur-2xl'
+                    : 'bg-white/95 md:bg-white/90 backdrop-blur-2xl shadow-slate-300/50'
                 }`}
                 style={{
                   borderColor: isDraggingOver
@@ -2020,6 +2073,42 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     : `0 0 16px -2px ${activePalette.primary}30, inset 0 0 12px ${activePalette.primary}10`,
                 }}
               >
+                {/* Active Reply Context Banner */}
+                {replyingTo && (
+                  <div
+                    className={`mb-2 px-3 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                      darkMode
+                        ? 'bg-white/[0.06] border-white/12 text-slate-200'
+                        : 'bg-slate-100/90 border-slate-200 text-slate-800'
+                    }`}
+                    style={{ borderLeftWidth: '3px', borderLeftColor: activePalette.primary }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider"
+                        style={{ color: activePalette.primary }}
+                      >
+                        <Reply className="w-3 h-3" />
+                        <span>Replying to {replyingTo.role === 'assistant' ? 'Gemini' : 'Your message'}</span>
+                      </div>
+                      <p className="truncate opacity-80 text-[11px] mt-0.5">
+                        {replyingTo.content.replace(/\s+/g, ' ').trim()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyingTo(null)}
+                      className={`p-1 rounded-lg transition cursor-pointer shrink-0 ${
+                        darkMode ? 'hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-500'
+                      }`}
+                      title="Cancel reply"
+                      aria-label="Cancel reply"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Pending Attachments Preview Tray */}
                 {attachments.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 mb-2 pb-1.5 border-b border-white/10 dark:border-white/10 border-slate-200">
@@ -2097,7 +2186,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }
                   }}
                   placeholder={
-                    attachments.length > 0
+                    replyingTo
+                      ? 'Ask a follow-up about the selected message...'
+                      : attachments.length > 0
                       ? `Ask about ${attachments.length} file${attachments.length > 1 ? 's' : ''}...`
                       : 'Ask Gemini anything...'
                   }

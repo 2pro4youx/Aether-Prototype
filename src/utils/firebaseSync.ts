@@ -56,6 +56,12 @@ export interface FloatingChatMessage {
     pageTitle: string;
     blockCount: number;
   }>;
+  replyTo?: {
+    id: string;
+    role: 'user' | 'assistant';
+    excerpt: string;
+    fullContent?: string;
+  };
 }
 
 export type AppStateKey = 'dashboard' | 'analytics' | 'preferences' | 'floatingChat';

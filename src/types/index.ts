@@ -19,6 +19,12 @@ export interface GeminiChatMessage {
   model?: string;
   thinking?: string;
   attachments?: ChatAttachment[];
+  replyTo?: {
+    id: string;
+    role: 'user' | 'assistant';
+    excerpt: string;
+    fullContent?: string;
+  };
 }
 
 export interface GeminiConversation {

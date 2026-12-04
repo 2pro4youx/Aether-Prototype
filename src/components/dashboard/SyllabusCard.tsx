@@ -374,10 +374,27 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   coursesRef.current = courses;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const courseChipsScrollRef = useRef<HTMLDivElement | null>(null);
   const scanModeOverrideRef = useRef<LiveFeedMode | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const highlightTimersRef = useRef<number[]>([]);
   const seqRef = useRef(0);
+
+  // Convert mouse wheel vertical scroll to horizontal scroll over the course chips strip
+  useEffect(() => {
+    const el = courseChipsScrollRef.current;
+    if (!el) return;
+    const handleWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (primaryDelta === 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.scrollLeft += primaryDelta;
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [courses.length]);
 
   const applyCoursesUpdate = useCallback(
     (updater: (prev: SyllabusCourse[]) => SyllabusCourse[]) => {
@@ -1991,7 +2008,11 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       {/* Course Selector Chips & Active Course Body */}
       {courses.length > 0 && (
         <>
-          <div className="flex items-center gap-1.5 relative overflow-x-auto pb-1 shrink-0">
+          <div
+            ref={courseChipsScrollRef}
+            data-lenis-prevent="true"
+            className="flex items-center gap-1.5 relative overflow-x-auto no-scrollbar pb-0.5 shrink-0"
+          >
             <AnimatePresence mode="popLayout" initial={false}>
               {courses.map((c) => {
                 const active = activeCourse?.id === c.id;

@@ -457,8 +457,29 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
       return { totalCols: cols, monthLabelsByCol: labels };
     }, [studyDays]);
 
+    const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+      const el = heatmapScrollRef.current;
+      if (!el) return;
+      const handleWheel = (e: WheelEvent) => {
+        if (el.scrollWidth <= el.clientWidth + 1) return;
+        const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (primaryDelta === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        el.scrollLeft += primaryDelta;
+      };
+      el.addEventListener('wheel', handleWheel, { passive: false });
+      return () => el.removeEventListener('wheel', handleWheel);
+    }, [studyDays.length]);
+
     return (
-      <div className="overflow-x-auto pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center">
+      <div
+        ref={heatmapScrollRef}
+        data-lenis-prevent="true"
+        className="overflow-x-auto no-scrollbar pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center"
+      >
         <div className="min-w-[640px] md:min-w-[760px]">
           {/* GitHub-style Month Labels Row aligned to exact week columns */}
           <div
