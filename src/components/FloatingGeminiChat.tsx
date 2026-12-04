@@ -45,6 +45,7 @@ import {
 } from '../utils/documentParser';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
+  ONENOTE_PROPOSAL_PROTOCOL,
   extractOneNoteDirectives,
   detectExplicitMakeNotesIntent,
   inferNoteTitleFromMarkdownOrPrompt,
@@ -554,6 +555,34 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     onOpenOneNoteNotes?.();
   };
 
+  const handleApprovePendingNotes = (msgId: string, specs: ParsedOneNoteSpec[]) => {
+    if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
+    const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+      notebooksRef.current || [],
+      specs
+    );
+    if (savedPages.length === 0) return;
+    onUpdateOneNoteNotebooks(updatedNotebooks);
+    focusOneNotePage(workspaceId, savedPages[0]);
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              pendingOneNoteSpecs: undefined,
+              savedOneNotePages: [...(m.savedOneNotePages || []), ...savedPages],
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDismissPendingNotes = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, pendingOneNoteSpecs: undefined } : m))
+    );
+  };
+
   const processFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
@@ -704,8 +733,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       let promptToSend = `${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
 
-      // ONLY enable Aether-Note writing when the user explicitly prompts to add/create/save notes
-      if (hasNoteWriter && wantsNoteAction) {
+      // Preserve rich structured note generation:
+      // - Auto-save when explicitly prompted
+      // - Propose (ask permission) when not explicitly prompted
+      if (hasNoteWriter) {
         const existingSections = Array.from(
           new Set(
             currentNotebooks.flatMap((nb) => nb.sections.map((s) => s.title.trim())).filter(Boolean)
@@ -727,7 +758,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             ? `\nExisting Aether-Note pages: ${existingPages.join('; ')}.`
             : '');
 
-        promptToSend = `${ONENOTE_AUTO_GENERATION_PROTOCOL}${directoryHint}\n\n${replyContextPrefix}User Message:\n${userText}`;
+        const activeNoteProtocol = wantsNoteAction
+          ? ONENOTE_AUTO_GENERATION_PROTOCOL
+          : ONENOTE_PROPOSAL_PROTOCOL;
+
+        promptToSend = `${activeNoteProtocol}${directoryHint}\n\n${replyContextPrefix}User Message:\n${userText}`;
       }
 
       if (referencesNotes && currentNotebooks.length > 0) {
@@ -752,54 +787,61 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       if (ac.signal.aborted) return;
 
-      // 1. Extract Aether-Note directives ONLY when explicitly requested by user
+      // 1. Extract Aether-Note directives:
+      // - Auto-save immediately when explicitly requested by user
+      // - Otherwise hold in pendingOneNoteSpecs and ask user permission!
       let workingReply = result.reply || '';
       let savedOneNotePages: SavedOneNotePageRef[] | undefined;
+      let pendingOneNoteSpecs: ParsedOneNoteSpec[] | undefined;
 
-      if (hasNoteWriter && onUpdateOneNoteNotebooks && wantsNoteAction) {
+      if (hasNoteWriter && onUpdateOneNoteNotebooks) {
         const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
           extractOneNoteDirectives(workingReply);
 
-        let specsToSave: ParsedOneNoteSpec[] = directiveSpecs.map((spec) => ({
+        let extractedSpecs: ParsedOneNoteSpec[] = directiveSpecs.map((spec) => ({
           ...spec,
           includeSourceBanner: false,
         }));
 
-        // Safety-net fallback if user explicitly asked to create/save notes and AI replied with Markdown directly
-        if (
-          specsToSave.length === 0 &&
-          replyWithoutNoteTags.trim().length > 60 &&
-          !replyWithoutNoteTags.trim().startsWith('⚠️')
-        ) {
-          specsToSave = [
-            {
-              title: inferNoteTitleFromMarkdownOrPrompt(replyWithoutNoteTags, userText),
-              markdown: replyWithoutNoteTags.trim(),
-              includeSourceBanner: false,
-              mode: 'create',
-            },
-          ];
-        }
-
-        if (specsToSave.length > 0) {
-          const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-            notebooksRef.current || [],
-            specsToSave
-          );
-          if (savedPages.length > 0) {
-            onUpdateOneNoteNotebooks(updatedNotebooks);
-            focusOneNotePage(workspaceId, savedPages[0]);
-            savedOneNotePages = savedPages;
+        if (wantsNoteAction) {
+          // Safety-net fallback if user explicitly asked to create/save notes and AI replied with Markdown directly
+          if (
+            extractedSpecs.length === 0 &&
+            replyWithoutNoteTags.trim().length > 60 &&
+            !replyWithoutNoteTags.trim().startsWith('⚠️')
+          ) {
+            extractedSpecs = [
+              {
+                title: inferNoteTitleFromMarkdownOrPrompt(replyWithoutNoteTags, userText),
+                markdown: replyWithoutNoteTags.trim(),
+                includeSourceBanner: false,
+                mode: 'create',
+              },
+            ];
           }
 
-          workingReply = replyWithoutNoteTags.trim();
-          if (!workingReply && savedPages.length > 0) {
-            const titles = savedPages.map((p) => `**${p.pageTitle}**`).join(', ');
-            workingReply = `I've saved ${titles} to **Aether-Note** covering strictly what you requested. Would you like me to add any extra information, such as examples, formulas, or practice questions?`;
+          if (extractedSpecs.length > 0) {
+            const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+              notebooksRef.current || [],
+              extractedSpecs
+            );
+            if (savedPages.length > 0) {
+              onUpdateOneNoteNotebooks(updatedNotebooks);
+              focusOneNotePage(workspaceId, savedPages[0]);
+              savedOneNotePages = savedPages;
+            }
+
+            workingReply = replyWithoutNoteTags.trim();
+            if (!workingReply && savedPages.length > 0) {
+              const titles = savedPages.map((p) => `**${p.pageTitle}**`).join(', ');
+              workingReply = `I've saved ${titles} to **Aether-Note** covering strictly what you requested. Would you like me to add any extra information, such as examples, formulas, or practice questions?`;
+            }
           }
+        } else if (extractedSpecs.length > 0) {
+          pendingOneNoteSpecs = extractedSpecs;
+          workingReply = replyWithoutNoteTags.trim() || extractedSpecs[0].markdown;
         }
       } else {
-        // Never add notes when not explicitly prompted — strip any stray note tags safely
         workingReply = extractOneNoteDirectives(workingReply).cleanedText;
       }
 
@@ -814,6 +856,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
         savedOneNotePages,
+        pendingOneNoteSpecs,
       };
 
       setMessages((prev) => [...prev, botMsg]);
@@ -1315,6 +1358,56 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               ))}
                             </div>
                           )}
+
+                          {/* Proposed Aether-Note Permission Banner (asks user before adding!) */}
+                          {m.role === 'assistant' &&
+                            m.pendingOneNoteSpecs &&
+                            m.pendingOneNoteSpecs.length > 0 &&
+                            onUpdateOneNoteNotebooks && (
+                              <div
+                                className={`mt-2 p-2.5 rounded-xl border space-y-2 ${
+                                  darkMode
+                                    ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                                    : 'bg-amber-50 border-amber-300 text-amber-950'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <NotebookPen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] font-bold leading-snug">
+                                      Add {m.pendingOneNoteSpecs.length === 1 ? 'note' : `${m.pendingOneNoteSpecs.length} notes`} to Aether-Note?
+                                    </p>
+                                    <p className="text-[10px] opacity-80 truncate">
+                                      {m.pendingOneNoteSpecs.map((s) => s.title).join(' · ')}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApprovePendingNotes(m.id, m.pendingOneNoteSpecs!)}
+                                    style={{
+                                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    <span>Add to Notes</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDismissPendingNotes(m.id)}
+                                    className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                                      darkMode
+                                        ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    Dismiss
+                                  </button>
+                                </div>
+                              </div>
+                            )}
 
                           <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-white/10 text-[9px] font-mono">
                             <span

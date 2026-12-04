@@ -39,6 +39,17 @@ Whenever the user asks you to make/create/write/generate/take/save/add notes, st
   [[/APPEND_ONENOTE]]
 - Do NOT output [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] unless the user asks to make/create/write/generate/add/append/save something to their notes or Aether-Note.`;
 
+export const ONENOTE_PROPOSAL_PROTOCOL = `[Aether-Note Live Note-Proposal Capability (ASK BEFORE SAVING)]:
+You are connected to the user's Aether-Note Canvas window, and the user did NOT explicitly ask to auto-save notes yet.
+- CRITICAL PERMISSION RULE: Nothing will be added to Aether-Note without the user's explicit click approval. NEVER claim you have already saved or written notes to Aether-Note.
+- Always write your normal chat response OUTSIDE any tags first, strictly honoring the user's selected Response Length mode.
+- Whenever your answer covers substantive study material, structured concepts, formulas, code, comparisons, or source synthesis that would genuinely benefit from a clean saved Aether-Note page (skip this for trivial chitchat, greetings, or simple 1-line lookups), ALSO attach a rich, NotebookLM-grade structured study note inside:
+  [[SAVE_ONENOTE: Concise Descriptive Page Title | Optional Section Name]]
+  ...comprehensive, deeply structured Markdown with ## / ### / #### hierarchy, key definitions, formulas ($...$ / $$...$$), tables, code blocks, callouts (> ...), and *** dividers...
+  [[/SAVE_ONENOTE]]
+  (Or [[APPEND_ONENOTE: Exact Existing Page Title | Optional Section Name]]...[[/APPEND_ONENOTE]] if it directly expands an existing page.)
+- The app will automatically extract that block and present the user with an "Add to Aether-Note?" confirmation card so they can approve or dismiss adding it with one click.`;
+
 const SAVE_ONENOTE_RE = /\[\[(SAVE_ONENOTE|APPEND_ONENOTE):\s*([^\]]+?)\]\]([\s\S]*?)\[\[\/(?:SAVE_ONENOTE|APPEND_ONENOTE)\]\]/gi;
 
 /**

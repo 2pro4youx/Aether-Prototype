@@ -1473,21 +1473,16 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         }`}
       >
         {/* Title & Undo/Redo */}
-        <div className="flex items-center gap-2 min-w-0">
-          <div
-            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-            style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
-          >
-            <PenTool className="w-3.5 h-3.5" />
-          </div>
+        <div className="flex items-center gap-2 min-w-0 font-mono">
+          <PenTool className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
           <input
             type="text"
             value={safeData.title || ''}
             onChange={(e) => onChange({ ...safeData, title: e.target.value })}
-            placeholder="Sketch title..."
-            className={`text-xs font-semibold bg-transparent border-none outline-none w-32 sm:w-44 truncate ${
-              darkMode ? 'text-slate-100 placeholder-slate-500' : 'text-slate-900 placeholder-slate-400'
-            }`}
+            placeholder="Handwritten Sketch"
+            title="Click to edit sketch name"
+            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 w-32 sm:w-44 truncate placeholder:opacity-50"
+            style={{ color: accentColor }}
           />
           <div className={`h-4 w-px ${darkMode ? 'bg-white/10' : 'bg-slate-200'}`} />
           <div className="flex items-center gap-0.5">

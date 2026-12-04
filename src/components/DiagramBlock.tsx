@@ -866,18 +866,16 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         }`}
       >
         {/* Left: Editable Diagram Title */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 font-mono">
           <Workflow className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
           <input
             type="text"
             value={safeData.title ?? 'Flow Diagram'}
             onChange={(e) => onChange({ ...safeData, title: e.target.value })}
-            placeholder="Diagram title..."
-            className={`bg-transparent text-xs font-semibold focus:outline-none focus:ring-1 rounded px-1.5 py-0.5 w-24 sm:w-36 truncate transition ${
-              darkMode
-                ? 'text-slate-100 placeholder:text-slate-500 focus:ring-white/25 hover:bg-white/5'
-                : 'text-slate-800 placeholder:text-slate-400 focus:ring-slate-300 hover:bg-black/5'
-            }`}
+            placeholder="Flow Diagram"
+            title="Click to edit diagram name"
+            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 w-28 sm:w-44 truncate placeholder:opacity-50"
+            style={{ color: accentColor }}
           />
           <span
             className={`hidden md:inline text-[11px] font-mono tabular-nums ${

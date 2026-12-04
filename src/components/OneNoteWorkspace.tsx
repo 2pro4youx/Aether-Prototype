@@ -79,6 +79,8 @@ import {
   applyInlineFormatToPlainRange,
   eraseHighlightAtPlainOffset,
   getPlainOffsetInElement,
+  mapPlainOffsetToRaw,
+  getCaretPlainOffsetFromClick,
   parseNumberedListPrefix,
   computeGoogleNumberedLabels,
   shouldParsePastedMarkdown,
@@ -1913,16 +1915,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               : 'bg-cyan-50/70 border-cyan-200/60 text-slate-700'
           }`}
         >
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <ImageIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+          <div className="flex items-center gap-2 flex-1 min-w-0 font-mono">
+            <ImageIcon className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
             <input
               type="text"
               value={block.caption || ''}
               onChange={(e) => onUpdateBlock(block.id, { caption: e.target.value })}
-              placeholder="Add image title or architectural description..."
-              className={`bg-transparent text-xs font-medium focus:outline-none focus:ring-1 focus:ring-cyan-400/40 rounded px-1.5 py-0.5 w-full max-w-md transition ${
-                darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
-              }`}
+              placeholder="Image / Diagram Title"
+              title="Click to edit block name"
+              className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 w-full max-w-md placeholder:opacity-50"
+              style={{ color: effectiveThemeColor }}
             />
           </div>
 
@@ -2329,15 +2331,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'paragraph' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-1.5 text-blue-400 text-xs font-medium">
-                <Type className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <Type className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Document Note'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Document Note"
                   title="Click to edit block name"
-                  className="bg-transparent font-medium text-xs text-blue-400 focus:text-blue-300 focus:outline-none focus:ring-1 focus:ring-blue-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
               {renderCompanionControls()}
@@ -2364,15 +2367,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'h1' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-1.5 text-amber-400 text-xs font-semibold uppercase tracking-wider">
-                <Heading1 className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <Heading1 className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Heading 1'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Heading 1"
                   title="Click to edit block name"
-                  className="bg-transparent font-semibold uppercase tracking-wider text-xs text-amber-400 focus:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
               {renderCompanionControls()}
@@ -2406,15 +2410,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'h2' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-1.5 text-amber-400 text-xs font-semibold uppercase tracking-wider">
-                <Heading2 className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <Heading2 className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Heading 2'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Heading 2"
                   title="Click to edit block name"
-                  className="bg-transparent font-semibold uppercase tracking-wider text-xs text-amber-400 focus:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
               {renderCompanionControls()}
@@ -2448,15 +2453,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'todo' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <CheckSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <CheckSquare className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'To-Do Checklist'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="To-Do Checklist"
                   title="Click to edit block name"
-                  className="bg-transparent font-semibold text-xs text-emerald-400 focus:text-emerald-300 focus:outline-none focus:ring-1 focus:ring-emerald-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
+                  style={{ color: effectiveThemeColor }}
                 />
                 {todoItems.length > 0 && todoItems[0].text && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/20 font-mono">
@@ -2530,15 +2536,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'callout' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-1.5 text-amber-400 text-xs font-semibold tracking-wide">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Callout Note'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Callout Note"
                   title="Click to edit block name"
-                  className="bg-transparent font-semibold text-xs text-amber-400 focus:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
               {renderCompanionControls()}
@@ -2578,15 +2585,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             </span>
 
             <div className="flex items-center justify-between mb-3 relative z-10">
-              <div className="flex items-center gap-1.5 text-rose-400 text-xs font-semibold tracking-wide">
-                <Quote className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <Quote className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Quote & Citation'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Quote & Citation"
                   title="Click to edit block name"
-                  className="bg-transparent font-semibold text-xs text-rose-400 focus:text-rose-300 focus:outline-none focus:ring-1 focus:ring-rose-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
               {renderCompanionControls()}
@@ -2639,8 +2647,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   : 'bg-cyan-50/70 border-cyan-200/60 text-slate-700'
               }`}
             >
-              <div className="flex items-center gap-2 flex-1 min-w-0">
-                <ImageIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+              <div className="flex items-center gap-2 flex-1 min-w-0 font-mono">
+                <ImageIcon className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideCaption || block.sideBlockName || ''}
@@ -2650,12 +2658,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       sideBlockName: e.target.value,
                     })
                   }
-                  placeholder="Add companion diagram description..."
-                  className={`bg-transparent text-xs font-medium focus:outline-none focus:ring-1 focus:ring-cyan-400/40 rounded px-1.5 py-0.5 w-full max-w-md transition ${
-                    darkMode
-                      ? 'text-slate-200 placeholder:text-slate-500'
-                      : 'text-slate-800 placeholder:text-slate-400'
-                  }`}
+                  placeholder="Companion Image Title"
+                  title="Click to edit block name"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 w-full max-w-md placeholder:opacity-50"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
 
@@ -2842,15 +2848,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         {companionType === 'math' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-1.5 text-violet-400 text-xs font-semibold uppercase tracking-wider">
-                <Sigma className="w-3.5 h-3.5 shrink-0" />
+              <div className="flex items-center gap-2 font-mono">
+                <Sigma className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Mathematical Formulation'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Mathematical Formulation"
                   title="Click to edit block name"
-                  className="bg-transparent font-semibold uppercase tracking-wider text-xs text-violet-400 focus:text-violet-300 focus:outline-none focus:ring-1 focus:ring-violet-400/50 rounded px-1.5 py-0.5 hover:bg-white/5 transition truncate max-w-[140px] sm:max-w-[200px]"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[180px] sm:max-w-[240px]"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
               {renderCompanionControls()}
@@ -2956,7 +2963,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     return true;
   };
 
-  const handleRichDivClick = (e: React.MouseEvent, onEnterEdit: () => void) => {
+  const handleRichDivClick = (
+    e: React.MouseEvent,
+    onEnterEdit: () => void,
+    rawText?: string,
+    targetInputId?: string
+  ) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('a[data-onenote-link="true"]')) {
       e.stopPropagation();
@@ -2969,8 +2981,37 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
       return;
     }
+    const rootEl = e.currentTarget as HTMLElement;
+    const plainOffset = getCaretPlainOffsetFromClick(rootEl, e.clientX, e.clientY);
+    const desiredRawOffset =
+      plainOffset !== null && typeof rawText === 'string'
+        ? mapPlainOffsetToRaw(rawText, plainOffset)
+        : null;
+
     onTextSelect?.(null);
     onEnterEdit();
+
+    if (desiredRawOffset !== null) {
+      const applyCaret = (retriesLeft: number) => {
+        const el = (targetInputId
+          ? document.getElementById(targetInputId)
+          : document.activeElement) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+          try {
+            el.focus({ preventScroll: true });
+            const clamped = Math.max(0, Math.min(desiredRawOffset, el.value.length));
+            el.setSelectionRange(clamped, clamped);
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        if (retriesLeft > 0) {
+          requestAnimationFrame(() => applyCaret(retriesLeft - 1));
+        }
+      };
+      requestAnimationFrame(() => applyCaret(3));
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -3736,7 +3777,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
-                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h1'))}
+                    onClick={(e) =>
+                      handleRichDivClick(e, () => setEditingField('h1'), block.content, `heading-input-${block.id}`)
+                    }
                     style={blockTextStyle}
                     className={`w-full text-xl sm:text-2xl font-bold select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -3811,7 +3854,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
-                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h2'))}
+                    onClick={(e) =>
+                      handleRichDivClick(e, () => setEditingField('h2'), block.content, `heading-input-${block.id}`)
+                    }
                     style={blockTextStyle}
                     className={`w-full text-lg sm:text-xl font-semibold select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -3886,7 +3931,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
-                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h3'))}
+                    onClick={(e) =>
+                      handleRichDivClick(e, () => setEditingField('h3'), block.content, `heading-input-${block.id}`)
+                    }
                     style={blockTextStyle}
                     className={`w-full text-base sm:text-lg font-semibold select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -3961,7 +4008,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
-                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h4'))}
+                    onClick={(e) =>
+                      handleRichDivClick(e, () => setEditingField('h4'), block.content, `heading-input-${block.id}`)
+                    }
                     style={blockTextStyle}
                     className={`w-full text-[15px] sm:text-base font-semibold tracking-tight select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -4068,12 +4117,20 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                 } ${blockFontClass} ${darkMode ? 'text-slate-300' : 'text-slate-800'}`}
                 style={{ ...blockTextStyle, tabSize: 4 }}
-                onClick={(e) => handleRichDivClick(e, () => setIsEditingParagraphMath(true))}
+                onClick={(e) =>
+                  handleRichDivClick(
+                    e,
+                    () => setIsEditingParagraphMath(true),
+                    block.content,
+                    `para-input-${block.id}`
+                  )
+                }
                 dangerouslySetInnerHTML={{ __html: richInfo.html }}
                 title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit Markdown or text'}
               />
             ) : (
               <AutoExpandingTextarea
+                id={`para-input-${block.id}`}
                 darkMode={darkMode}
                 value={block.content}
                 autoFocus={isEditingParagraphMath}
@@ -4285,7 +4342,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         data-rich-block-id={block.id}
                         data-rich-item-kind="bullet"
                         data-rich-item-id={item.id}
-                        onClick={(e) => handleRichDivClick(e, () => setEditingField(fieldKey))}
+                        onClick={(e) =>
+                          handleRichDivClick(
+                            e,
+                            () => setEditingField(fieldKey),
+                            item.text,
+                            `bullet-input-${block.id}-${item.id}`
+                          )
+                        }
                         style={blockTextStyle}
                         className={`flex-1 text-sm leading-relaxed select-text break-words ${
                           isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -4523,7 +4587,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         data-rich-block-id={block.id}
                         data-rich-item-kind="numbered"
                         data-rich-item-id={item.id}
-                        onClick={(e) => handleRichDivClick(e, () => setEditingField(fieldKey))}
+                        onClick={(e) =>
+                          handleRichDivClick(
+                            e,
+                            () => setEditingField(fieldKey),
+                            item.text,
+                            `numbered-input-${block.id}-${item.id}`
+                          )
+                        }
                         style={blockTextStyle}
                         className={`flex-1 text-sm leading-relaxed select-text break-words ${
                           isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -4704,7 +4775,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         data-rich-block-id={block.id}
                         data-rich-item-kind="todo"
                         data-rich-item-id={item.id}
-                        onClick={(e) => handleRichDivClick(e, () => setEditingField(fieldKey))}
+                        onClick={(e) =>
+                          handleRichDivClick(
+                            e,
+                            () => setEditingField(fieldKey),
+                            item.text,
+                            `todo-input-${block.id}-${item.id}`
+                          )
+                        }
                         style={blockTextStyle}
                         className={`flex-1 text-sm leading-relaxed select-text break-words ${
                           isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
@@ -4812,12 +4890,20 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                   } ${blockFontClass}`}
                   style={blockTextStyle}
-                  onClick={(e) => handleRichDivClick(e, () => setIsEditingCalloutMath(true))}
+                  onClick={(e) =>
+                    handleRichDivClick(
+                      e,
+                      () => setIsEditingCalloutMath(true),
+                      block.content,
+                      `callout-input-${block.id}`
+                    )
+                  }
                   dangerouslySetInnerHTML={{ __html: richInfo.html }}
                   title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit text or formula'}
                 />
               ) : (
                 <AutoExpandingTextarea
+                  id={`callout-input-${block.id}`}
                   darkMode={darkMode}
                   value={block.content}
                   autoFocus={isEditingCalloutMath}
@@ -4875,7 +4961,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                 } ${blockFontClass}`}
                 style={blockTextStyle}
-                onClick={(e) => handleRichDivClick(e, () => setIsEditingQuoteMath(true))}
+                onClick={(e) =>
+                  handleRichDivClick(
+                    e,
+                    () => setIsEditingQuoteMath(true),
+                    block.content,
+                    `quote-input-${block.id}`
+                  )
+                }
                 dangerouslySetInnerHTML={{ __html: richInfo.html }}
                 title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit text or formula'}
               />
@@ -4961,16 +5054,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 darkMode ? 'bg-[#141722] border-violet-500/20 text-slate-300' : 'bg-violet-50/70 border-violet-200 text-slate-700'
               }`}
             >
-              <div className="flex items-center gap-2">
-                <div className="p-1 rounded-md bg-violet-500/15 text-violet-400">
-                  <Sigma className="w-3.5 h-3.5" />
-                </div>
+              <div className="flex items-center gap-2 font-mono">
+                <Sigma className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
                 <input
                   type="text"
                   value={block.sideBlockName ?? 'Mathematical Formulation'}
                   onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
                   placeholder="Mathematical Formulation"
-                  className="font-semibold text-xs bg-transparent focus:outline-none focus:ring-1 focus:ring-violet-400 rounded px-1 -ml-1 text-violet-400"
+                  title="Click to edit block name"
+                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 max-w-[180px] sm:max-w-none"
+                  style={{ color: effectiveThemeColor }}
                 />
               </div>
 

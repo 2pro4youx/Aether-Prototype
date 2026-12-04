@@ -56,6 +56,14 @@ export interface FloatingChatMessage {
     pageTitle: string;
     blockCount: number;
   }>;
+  pendingOneNoteSpecs?: Array<{
+    title: string;
+    sectionName?: string;
+    markdown: string;
+    sourceHint?: string;
+    includeSourceBanner?: boolean;
+    mode?: 'create' | 'append';
+  }>;
   replyTo?: {
     id: string;
     role: 'user' | 'assistant';

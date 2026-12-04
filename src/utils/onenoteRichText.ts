@@ -1294,6 +1294,71 @@ export function getPlainOffsetInElement(rootEl: HTMLElement, targetNode: Node, t
   return count;
 }
 
+/**
+ * Maps a plain-text character offset (e.g. from a rendered rich-text element) back to the
+ * corresponding character offset in the raw Markdown / rich-text source string.
+ */
+export function mapPlainOffsetToRaw(raw: string, plainOffset: number): number {
+  if (!raw) return 0;
+  if (plainOffset <= 0) return 0;
+  const { plain, rawIdxForChar } = buildPlainToRawIndices(raw);
+  if (plainOffset >= plain.length || plainOffset >= rawIdxForChar.length) {
+    return raw.length;
+  }
+  return rawIdxForChar[plainOffset] ?? raw.length;
+}
+
+/**
+ * Resolves the exact plain-text character offset inside `rootEl` at viewport coordinates
+ * `(clientX, clientY)` so clicking a rendered rich-text block places the editor caret
+ * directly where the user clicked instead of jumping to index 0.
+ */
+export function getCaretPlainOffsetFromClick(
+  rootEl: HTMLElement,
+  clientX: number,
+  clientY: number
+): number | null {
+  try {
+    let hitNode: Node | null = null;
+    let hitOffset = 0;
+
+    const docAny = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (
+        x: number,
+        y: number
+      ) => { offsetNode: Node; offset: number } | null;
+    };
+
+    if (typeof docAny.caretRangeFromPoint === 'function') {
+      const range = docAny.caretRangeFromPoint(clientX, clientY);
+      if (range) {
+        hitNode = range.startContainer;
+        hitOffset = range.startOffset;
+      }
+    } else if (typeof docAny.caretPositionFromPoint === 'function') {
+      const pos = docAny.caretPositionFromPoint(clientX, clientY);
+      if (pos) {
+        hitNode = pos.offsetNode;
+        hitOffset = pos.offset;
+      }
+    }
+
+    if (hitNode && (hitNode === rootEl || rootEl.contains(hitNode))) {
+      return getPlainOffsetInElement(rootEl, hitNode, hitOffset);
+    }
+
+    // Fallback when user clicked in trailing horizontal whitespace to the right of the text
+    const rect = rootEl.getBoundingClientRect();
+    if (clientX >= rect.left && clientY >= rect.top && clientY <= rect.bottom) {
+      return getPlainOffsetInElement(rootEl, rootEl, rootEl.childNodes.length);
+    }
+  } catch {
+    // ignore DOM range errors
+  }
+  return null;
+}
+
 // ============================================================================
 // Google Docs / Google Notes Hierarchical Numbered List Engine
 // Level 0: 1. 2. 3.
