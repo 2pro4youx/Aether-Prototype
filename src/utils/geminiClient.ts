@@ -15,59 +15,68 @@ export interface GeminiModelInfo {
   name: string;
   tag: string;
   badge: string;
+  limitTier?: string;
   description: string;
   recommended?: boolean;
 }
 
+// Ordered from highest available quota / RPM limits (Flash Lite -> Flash -> Pro -> Deep Thinking)
 export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   {
-    id: 'gemini-4-hydrogen',
-    name: 'Gemini 4 Hydrogen',
-    tag: 'Gemini 4 Flash · Multimodal',
-    badge: 'Recommended Default',
-    description: 'Next-gen Gemini 4 Flash multimodal model balancing speed, reasoning quality, vision accuracy, and nuanced synthesis.',
-    recommended: true,
-  },
-  {
-    id: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    tag: 'Balanced Speed & Quality',
-    badge: 'Gemini 2.5 Flash',
-    description: 'Production Gemini 2.5 Flash with adaptive thinking budget for crisp reasoning, structured notes, math, and multimodal Q&A.',
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash Lite',
+    tag: 'Highest Limit · Ultra-Low Latency',
+    badge: 'Max Quota',
+    limitTier: 'Highest Limit',
+    description: 'Highest-quota lightweight Gemini 3.1 Flash Lite model for rapid Q&A, quick edits, and real-time study notes.',
   },
   {
     id: 'gemini-2.5-flash-lite',
     name: 'Gemini 2.5 Flash Lite',
-    tag: 'Fast & Efficient',
+    tag: 'Very High Limit · Fast & Efficient',
     badge: 'Flash Lite',
+    limitTier: 'Very High Limit',
     description: 'High-throughput Gemini 2.5 Flash Lite tuned for rapid explanations, clean note generation, and everyday study workflows.',
   },
   {
-    id: 'gemini-3.1-flash-lite',
-    name: 'Gemini 3.1 Flash Lite',
-    tag: 'Ultra-Low Latency',
-    badge: 'Lightning Fast',
-    description: 'Lightweight latency-optimized vision model for rapid document Q&A, quick edits, and real-time notes.',
+    id: 'gemini-2.5-flash',
+    name: 'Gemini 2.5 Flash',
+    tag: 'High Limit · Adaptive Thinking',
+    badge: 'Gemini 2.5 Flash',
+    limitTier: 'High Limit',
+    description: 'Production Gemini 2.5 Flash with adaptive thinking budget for crisp reasoning, structured notes, math, and multimodal Q&A.',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    tag: 'High Limit · Gemini 4 Flash',
+    badge: 'Recommended Default',
+    limitTier: 'High Limit',
+    description: 'Next-gen Gemini 4 Flash multimodal model balancing speed, reasoning quality, vision accuracy, and nuanced synthesis.',
+    recommended: true,
   },
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',
-    tag: 'Balanced Pro · Coding',
+    tag: 'Pro Limit · Balanced Pro & Coding',
     badge: 'Gemini 4 Pro',
+    limitTier: 'Pro Limit',
     description: 'High-capability Gemini 4 balanced model engineered for software architecture, research synthesis, and STEM reasoning.',
   },
   {
     id: 'gemini-4-neon',
     name: 'Gemini 4 Neon',
-    tag: 'Frontier Reasoning',
+    tag: 'Pro Limit · Frontier STEM Reasoning',
     badge: 'Frontier STEM',
+    limitTier: 'Pro STEM',
     description: 'Frontier Gemini 4 intelligence designed for multi-step scientific derivations, complex proofs, and deep code analysis.',
   },
   {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
-    tag: 'Deepest Thinking & Proofs',
+    tag: 'Deep Limit · Extended Thinking & Proofs',
     badge: 'Extended Thinking',
+    limitTier: 'Deep Limit',
     description: 'Maximum-depth Gemini 4 reasoning engine configured for exhaustive mathematical proofs, multi-source synthesis, and complex architectures.',
   },
 ];
@@ -483,7 +492,7 @@ async function callDirectGoogleRest(options: {
     mappedModel === 'gemini-4-neon';
   const candidates = isDedicatedPro
     ? [mappedModel]
-    : Array.from(new Set([mappedModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.1-flash-lite']));
+    : Array.from(new Set([mappedModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite']));
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);

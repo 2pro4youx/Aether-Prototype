@@ -59,7 +59,6 @@ interface GeminiWorkspaceProps {
   workspaceId?: string;
   isOpen: boolean;
   onCloseBack: () => void;
-  onOpenOneNoteWorkspace?: () => void;
   activePalette: ColorPalette;
   darkMode: boolean;
   conversations: GeminiConversation[];
@@ -107,7 +106,6 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   workspaceId,
   isOpen,
   onCloseBack,
-  onOpenOneNoteWorkspace,
   activePalette,
   darkMode,
   conversations,
@@ -325,9 +323,14 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     return () => window.removeEventListener('pointerdown', handleClickOutside);
   }, [isModelDropdownOpen]);
 
-  // High-performance 120 FPS cursor tracking for the main chat stage (zero per-frame layout reads)
+  // High-performance 120 FPS GPU translate3d cursor tracking for the main chat stage (zero per-frame layout reads)
   const stageRafRef = useRef<number | null>(null);
-  const stageRectCacheRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null }>({ el: null, rect: null });
+  const stageRectCacheRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null; lastX: number; lastY: number }>({
+    el: null,
+    rect: null,
+    lastX: -9999,
+    lastY: -9999,
+  });
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const el = e.currentTarget;
@@ -338,15 +341,17 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       stageRafRef.current = requestAnimationFrame(() => {
         stageRafRef.current = null;
         if (stageRectCacheRef.current.el !== el || !stageRectCacheRef.current.rect) {
-          stageRectCacheRef.current = { el, rect: el.getBoundingClientRect() };
+          stageRectCacheRef.current = { el, rect: el.getBoundingClientRect(), lastX: -9999, lastY: -9999 };
         }
         const rect = stageRectCacheRef.current.rect!;
-        const x = clientX - rect.left;
-        const y = clientY - rect.top;
-        const ratio = Math.max(0, Math.min(1, x / (rect.width || 1)));
-        el.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-        el.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-        el.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
+        const x = Math.round(clientX - rect.left);
+        const y = Math.round(clientY - rect.top);
+        if (Math.abs(x - stageRectCacheRef.current.lastX) >= 2 || Math.abs(y - stageRectCacheRef.current.lastY) >= 2) {
+          stageRectCacheRef.current.lastX = x;
+          stageRectCacheRef.current.lastY = y;
+          el.style.setProperty('--pointer-x', `${x}px`);
+          el.style.setProperty('--pointer-y', `${y}px`);
+        }
       });
     }
   };
@@ -356,53 +361,15 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       cancelAnimationFrame(stageRafRef.current);
       stageRafRef.current = null;
     }
-    stageRectCacheRef.current = { el: null, rect: null };
+    stageRectCacheRef.current = { el: null, rect: null, lastX: -9999, lastY: -9999 };
     const el = e.currentTarget;
-    el.style.setProperty('--pointer-x', '-999px');
-    el.style.setProperty('--pointer-y', '-999px');
-  };
-
-  // High-performance 120 FPS liquid glass tracking for conversation items (zero per-frame layout reads)
-  const itemRafRef = useRef<number | null>(null);
-  const itemRectCacheRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null }>({ el: null, rect: null });
-
-  const handleItemPointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    const el = e.currentTarget;
-    const clientX = e.clientX;
-    const clientY = e.clientY;
-
-    if (!itemRafRef.current) {
-      itemRafRef.current = requestAnimationFrame(() => {
-        itemRafRef.current = null;
-        if (itemRectCacheRef.current.el !== el || !itemRectCacheRef.current.rect) {
-          itemRectCacheRef.current = { el, rect: el.getBoundingClientRect() };
-        }
-        const rect = itemRectCacheRef.current.rect!;
-        const x = clientX - rect.left;
-        const y = clientY - rect.top;
-        const ratio = Math.max(0, Math.min(1, x / (rect.width || 1)));
-        el.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-        el.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-        el.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
-      });
-    }
-  };
-
-  const handleItemPointerLeave = (e: React.PointerEvent<HTMLElement>) => {
-    if (itemRafRef.current) {
-      cancelAnimationFrame(itemRafRef.current);
-      itemRafRef.current = null;
-    }
-    itemRectCacheRef.current = { el: null, rect: null };
-    const el = e.currentTarget;
-    el.style.setProperty('--pointer-x', '-999px');
-    el.style.setProperty('--pointer-y', '-999px');
+    el.style.setProperty('--pointer-x', '-9999px');
+    el.style.setProperty('--pointer-y', '-9999px');
   };
 
   useEffect(() => {
     return () => {
       if (stageRafRef.current) cancelAnimationFrame(stageRafRef.current);
-      if (itemRafRef.current) cancelAnimationFrame(itemRafRef.current);
     };
   }, []);
 
@@ -893,48 +860,6 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
 
-      {/* ================= INFINITE-LOOP BAR ON THE LEFT (CYCLES TO AETHER-NOTE - Desktop >= 768px) ================= */}
-      {onOpenOneNoteWorkspace && (
-        <div className="hidden md:block relative group shrink-0 z-50">
-          <button
-            type="button"
-            onClick={onOpenOneNoteWorkspace}
-            aria-label="Cycle to Aether-Note Workspace"
-            className={`h-full w-11 sm:w-12 border-r flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
-              darkMode
-                ? 'bg-slate-900/40 hover:bg-slate-900/80 border-white/15'
-                : 'bg-white/50 hover:bg-white/90 border-slate-300/80 shadow-slate-300/40'
-            }`}
-            style={{ color: activePalette.primary }}
-            title="Cycle directly to Aether-Note Canvas (infinite workspace loop)"
-          >
-            <div
-              className="p-1 rounded-full border group-hover:scale-110 transition-transform duration-300 shadow-sm flex items-center justify-center"
-              style={{
-                backgroundColor: `${activePalette.primary}25`,
-                borderColor: `${activePalette.primary}60`,
-              }}
-            >
-              <ChevronLeft className="w-4.5 h-4.5 stroke-[2.5]" />
-            </div>
-            <span
-              className={`[writing-mode:vertical-rl] rotate-180 text-[10px] font-mono tracking-widest uppercase font-bold transition-colors ${
-                darkMode ? 'text-slate-400 group-hover:text-white' : 'text-slate-600 group-hover:text-slate-950'
-              }`}
-            >
-              Aether-Note
-            </span>
-            <span
-              className={`text-[9px] font-mono px-1 py-0.5 rounded border [writing-mode:vertical-rl] rotate-180 opacity-60 group-hover:opacity-100 transition ${
-                darkMode ? 'border-white/20 text-slate-400' : 'border-slate-400/30 text-slate-600'
-              }`}
-            >
-              Loop
-            </span>
-          </button>
-        </div>
-      )}
-
       {/* ================= MOBILE CHATS SLIDE-OVER DRAWER (< 768px ONLY) ================= */}
       <AnimatePresence>
         {isMobileDrawerOpen && (
@@ -1309,8 +1234,6 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleCreateNewChat}
-                  onPointerMove={handleItemPointerMove}
-                  onPointerLeave={handleItemPointerLeave}
                   className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 select-none border mb-3 shadow-sm cursor-pointer liquid-glass-tile gemini-conv-tile ${
                     darkMode
                       ? 'text-white border-white/20 hover:border-white/40 bg-white/5 hover:bg-white/15'

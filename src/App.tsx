@@ -1838,6 +1838,18 @@ export default function App() {
     }
   }, [activePaletteId, activePalette, darkMode]);
 
+  // Pause hover spotlight overlays briefly during Hyprland window slides for locked 120 FPS compositing
+  useEffect(() => {
+    document.documentElement.setAttribute('data-window-transitioning', 'true');
+    const timer = setTimeout(() => {
+      document.documentElement.removeAttribute('data-window-transitioning');
+    }, 360);
+    return () => {
+      clearTimeout(timer);
+      document.documentElement.removeAttribute('data-window-transitioning');
+    };
+  }, [isOneNoteOpen, isGeminiWorkspaceOpen, activeTab]);
+
   // Interactive Pointer Spotlight Glow, Right-Click Drag Opacity Calibrator & Windows Start Menu Hit Animation
   useEffect(() => {
     const handlePointerDown = (e: MouseEvent | PointerEvent) => {
@@ -2047,8 +2059,8 @@ export default function App() {
         return;
       }
 
-      // 2. High-Performance GPU-Synced Cursor Position Tracking (Quantized, Zero Layout Thrashing)
-      if (activeTabRef.current === 'lander') {
+      // 2. High-Performance GPU-Synced Cursor Position Tracking (Zero Layout Thrashing, Zero Scroll Contention)
+      if (activeTabRef.current === 'lander' || isActivelyScrolling) {
         return;
       }
 
@@ -2062,6 +2074,7 @@ export default function App() {
       if (!pointerRafRef.current) {
         pointerRafRef.current = requestAnimationFrame(() => {
           pointerRafRef.current = null;
+          if (isActivelyScrolling) return;
           const pos = lastPointerPosRef.current;
           if (!pos) return;
 
@@ -2112,10 +2125,8 @@ export default function App() {
             if (Math.abs(x - lastTileX) >= 2 || Math.abs(y - lastTileY) >= 2) {
               lastTileX = x;
               lastTileY = y;
-              const ratio = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0.5;
               tile.style.setProperty('--pointer-x', `${x}px`);
               tile.style.setProperty('--pointer-y', `${y}px`);
-              tile.style.setProperty('--pointer-ratio', `${Math.round(ratio * 100) / 100}`);
             }
 
             // 3D Fluent Tilt Displacement: only takes place when the user is HOLDING left click
@@ -2146,46 +2157,6 @@ export default function App() {
               tile.style.setProperty('--tilt-y', '0deg');
               isTileTilted = false;
             }
-
-            // Propagate to outer card if hovering inside an inner sub-tile
-            const parentCard = tile.parentElement?.closest?.('.liquid-glass') as HTMLElement | null;
-            const nextParent =
-              parentCard &&
-              parentCard !== tile &&
-              !parentCard.classList.contains('onenote-editor-canvas') &&
-              !parentCard.classList.contains('gemini-chat-canvas')
-                ? parentCard
-                : null;
-            if (activeParentCardRef.current && activeParentCardRef.current !== nextParent) {
-              cachedParentRect = null;
-              lastParentX = -9999;
-              lastParentY = -9999;
-            }
-            activeParentCardRef.current = nextParent;
-            if (activeParentCardRef.current) {
-              if (!cachedParentRect || cachedParentEl !== activeParentCardRef.current) {
-                cachedParentEl = activeParentCardRef.current;
-                cachedParentRect = activeParentCardRef.current.getBoundingClientRect();
-                lastParentX = -9999;
-                lastParentY = -9999;
-              }
-              const pRect = cachedParentRect;
-              const px = Math.round(pos.clientX - pRect.left);
-              const py = Math.round(pos.clientY - pRect.top);
-              if (Math.abs(px - lastParentX) >= 2 || Math.abs(py - lastParentY) >= 2) {
-                lastParentX = px;
-                lastParentY = py;
-                const pRatio = pRect.width > 0 ? Math.max(0, Math.min(1, px / pRect.width)) : 0.5;
-                activeParentCardRef.current.style.setProperty('--pointer-x', `${px}px`);
-                activeParentCardRef.current.style.setProperty('--pointer-y', `${py}px`);
-                activeParentCardRef.current.style.setProperty('--pointer-ratio', `${Math.round(pRatio * 100) / 100}`);
-              }
-            }
-          } else if (activeParentCardRef.current) {
-            activeParentCardRef.current = null;
-            cachedParentRect = null;
-            lastParentX = -9999;
-            lastParentY = -9999;
           }
         });
       }
@@ -2193,53 +2164,25 @@ export default function App() {
 
     let cachedTileEl: HTMLElement | null = null;
     let cachedTileRect: DOMRect | null = null;
-    let cachedParentEl: HTMLElement | null = null;
-    let cachedParentRect: DOMRect | null = null;
     let lastTileX = -9999;
     let lastTileY = -9999;
-    let lastParentX = -9999;
-    let lastParentY = -9999;
     let isTileTilted = false;
+    let isActivelyScrolling = false;
 
     const invalidateCachedRects = () => {
       cachedTileRect = null;
-      cachedParentRect = null;
     };
 
     let scrollEndTimer: ReturnType<typeof setTimeout> | null = null;
 
     const handleScrollGlow = () => {
-      // Invalidate cached hover rects on scroll without forcing per-frame synchronous layout reads
+      // Suspend pointer spotlight mutations while scrolling so compositor stays locked at 120 FPS
       cachedTileRect = null;
-      cachedParentRect = null;
-
-      // Single settle hit-test once scrolling comes to rest (zero per-frame getBoundingClientRect reflows)
+      isActivelyScrolling = true;
       if (scrollEndTimer) clearTimeout(scrollEndTimer);
       scrollEndTimer = setTimeout(() => {
-        if (activeTabRef.current === 'lander') return;
-        const pos = lastPointerPosRef.current;
-        if (!pos) return;
-        const currentTarget = document.elementFromPoint(pos.clientX, pos.clientY);
-        const tile = currentTarget?.closest?.(
-          '.liquid-glass-tile, .liquid-glass, .glow-button'
-        ) as HTMLElement | null;
-
-        activeHoverTileRef.current = tile;
-        if (tile) {
-          const rect = tile.getBoundingClientRect();
-          cachedTileEl = tile;
-          cachedTileRect = rect;
-          const x = Math.round(pos.clientX - rect.left);
-          const y = Math.round(pos.clientY - rect.top);
-          lastTileX = x;
-          lastTileY = y;
-          const ratio = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0.5;
-
-          tile.style.setProperty('--pointer-x', `${x}px`);
-          tile.style.setProperty('--pointer-y', `${y}px`);
-          tile.style.setProperty('--pointer-ratio', `${Math.round(ratio * 100) / 100}`);
-        }
-      }, 95);
+        isActivelyScrolling = false;
+      }, 130);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -5533,21 +5476,28 @@ export default function App() {
     setIsGeminiWorkspaceOpen(false);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
   }, []);
-  const handleCycleToGeminiFromOneNote = useCallback(() => {
+  const handleSelectStudioSurface = useCallback((surface: 'gemini' | 'notebooklm' | 'onenote') => {
+    const activeWs = workspacesRef.current.find((w) => w.id === activeWorkspaceIdRef.current);
     if (activeTabRef.current !== 'notebooklm') {
       setActiveTab('notebooklm');
     }
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(true);
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
-  }, []);
-  const handleCycleToOneNoteFromGemini = useCallback(() => {
-    if (activeTabRef.current !== 'notebooklm') {
-      setActiveTab('notebooklm');
+    if (activeWs?.mode === 'onenote-only') {
+      setIsOneNoteOpen(false);
+      setIsGeminiWorkspaceOpen(false);
+      patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
+      return;
     }
-    setIsGeminiWorkspaceOpen(false);
-    setIsOneNoteOpen(true);
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
+    if (surface === 'gemini') {
+      setIsOneNoteOpen(false);
+      setIsGeminiWorkspaceOpen(true);
+    } else if (surface === 'onenote') {
+      setIsGeminiWorkspaceOpen(false);
+      setIsOneNoteOpen(true);
+    } else {
+      setIsOneNoteOpen(false);
+      setIsGeminiWorkspaceOpen(false);
+    }
+    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: surface });
   }, []);
   const handleBackToLibraryFromOneNote = useCallback(() => setActiveTab('library'), []);
   const handleBackFromNotebookLM = useCallback(() => {
@@ -5732,6 +5682,18 @@ export default function App() {
           isWorkspaceSelectorOpen={isWorkspaceSelectorOpen}
           isStageHidden={isOneNoteOpen || isGeminiWorkspaceOpen || isMetaverseEdit || activeTab === 'notebooklm'}
           autoHideOnTopEdge={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
+          isStudioMode={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
+          workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}
+          activeStudioSurface={
+            activeWorkspace?.mode === 'onenote-only'
+              ? 'onenote'
+              : isGeminiWorkspaceOpen
+              ? 'gemini'
+              : isOneNoteOpen
+              ? 'onenote'
+              : 'notebooklm'
+          }
+          onSelectStudioSurface={handleSelectStudioSurface}
         />
 
         {/* Main Tab View Switcher — content fades in after frost peak for a seamless reveal */}
@@ -5934,7 +5896,6 @@ export default function App() {
           notebooks={oneNoteNotebooks}
           isOpen={oneNotePresence.isVisible}
           onCloseBack={handleCloseOneNoteModal}
-          onOpenGeminiWorkspace={handleCycleToGeminiFromOneNote}
           onUpdateNotebooks={handleUpdateActiveNotebooks}
           activePalette={activePalette}
           darkMode={darkMode}
@@ -5948,9 +5909,6 @@ export default function App() {
           workspaceId={activeWorkspace?.id}
           isOpen={geminiPresence.isVisible}
           onCloseBack={handleCloseGeminiModal}
-          onOpenOneNoteWorkspace={
-            activeWorkspace?.mode !== 'onenote-only' ? handleCycleToOneNoteFromGemini : undefined
-          }
           activePalette={activePalette}
           darkMode={darkMode}
           conversations={geminiConversations}
@@ -5983,7 +5941,6 @@ export default function App() {
             isOneNoteOpen ||
             (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
           }
-          hasRightEdgeBar={isOneNoteOpen && activeWorkspace?.mode !== 'onenote-only'}
         />
       )}
 

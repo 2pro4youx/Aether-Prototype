@@ -1163,13 +1163,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               : ''
           }]`
         : effectiveGroundingSources.length > 0
-        ? `[Aether-Notebook Grounding Protocol: Prioritize and ground your answer in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or Aether-Note notes, provide a thorough, helpful answer connecting the material to their question and synthesizing relevant insights.${
+        ? `[Aether-Notebook Grounding Protocol: Prioritize and ground your answer deeply in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or Aether-Note notes, provide a thorough, comprehensive answer connecting the material to their question and synthesizing every relevant detail.${
             isMakeNotesRequest
-              ? ' The user is asking you to write notes into Aether-Note — write STRICTLY what they asked for without adding unrequested extra sections, quizzes, summaries, or background fluff, and ask in your chat reply if they would like any extra information added.'
+              ? ' The user is asking you to generate notes into Aether-Note — produce deeply detailed, thorough, Google NotebookLM-grade multi-section structured notes extracting every key concept, definition, mechanism, formula, comparison, and concrete detail from the active sources on the requested topic (never a short 5-block summary). Stay focused on the requested topic without inventing unrequested off-topic quizzes, and ask in your brief chat reply if they want any follow-up additions.'
               : ' ONLY if the question is completely unrelated with zero connection to any source or Aether-Note note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and Aether-Note notes in your notebook." and summarize what topics are covered.'
           }]`
         : isMakeNotesRequest
-        ? `[Aether-Notebook Note Generation Mode: Write clean, structured notes directly for the user's Aether-Note Canvas covering STRICTLY what the user requested. Do NOT add unrequested extra sections, summaries, quizzes, or tangents; instead ask in your chat reply if they would like extra information added.]`
+        ? `[Aether-Notebook Note Generation Mode: Generate deeply detailed, comprehensive, Google NotebookLM-grade multi-section structured notes for the user's Aether-Note Canvas covering the requested topic thoroughly (definitions, underlying mechanisms, structured ##/###/#### hierarchy, key terms, comparisons, formulas, and concrete examples — never a brief 5-block stub). Stay focused on the requested topic without unrelated tangents or unrequested quizzes, and ask in your brief chat reply if they want any follow-up additions.]`
         : '';
 
       const finalPrompt = `${oneNoteGuidance}${groundingPrefix ? `${groundingPrefix}\n\n` : ''}${queryWithContext}`;
@@ -1194,7 +1194,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         history: recentHistory,
         model: selectedModel,
         enableThinking,
-        unhingedMode: unhingedMode || isMakeNotesRequest,
+        unhingedMode,
         sources: effectiveGroundingSources,
         attachments: combinedAttachments,
       });

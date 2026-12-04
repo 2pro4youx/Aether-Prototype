@@ -808,7 +808,7 @@ app.post('/api/gemini/chat', async (req, res) => {
     // only fall back across supported Flash models when using Flash variants.
     const candidateModels = isDedicatedPro
       ? [targetModel]
-      : [targetModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.1-flash-lite'].filter(
+      : [targetModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite'].filter(
           (v, i, a) => a.indexOf(v) === i
         );
 
@@ -1181,6 +1181,8 @@ async function generateWithModelFallback(
   const candidateModels = [
     preferredModel,
     'gemini-4-hydrogen',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
     'gemini-3.1-flash-lite',
   ];
   const uniqueModels = Array.from(new Set(candidateModels.filter(Boolean)));
@@ -1241,22 +1243,22 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     let synthesisPrompt = '';
     switch (type) {
       case 'study_guide':
-        synthesisPrompt = `Generate a comprehensive, structured Study Guide based on these sources. Include key concepts, core principles, vocabulary terms, and 3 review quiz questions with answers:`;
+        synthesisPrompt = `Generate an exhaustive, Google NotebookLM-grade Comprehensive Study Guide grounded deeply in ALL provided sources. Structure it cleanly with multi-level Markdown headings (##, ###, ####), detailed explanations of every core concept and underlying mechanism, exact terminology/glossary definitions, comparison tables where useful, LaTeX formulas ($...$/$$...$$) for any quantitative relationships, concrete examples directly from the sources, and a short-answer & essay review section with detailed model answers. Do NOT produce a brief high-level outline—be thorough and exam-ready:`;
         break;
       case 'briefing_doc':
-        synthesisPrompt = `Generate an Executive Briefing Document synthesizing the primary findings, key quotes, and critical takeaways from these sources:`;
+        synthesisPrompt = `Generate a deeply detailed, Google NotebookLM-grade Executive Briefing Document synthesizing EVERY major finding, argument, methodology, key evidence/quotes, nuances, trade-offs, and actionable takeaways across these sources using structured ##/###/#### headings, bulleted breakdowns, and comparison tables where helpful:`;
         break;
       case 'faq':
-        synthesisPrompt = `Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:`;
+        synthesisPrompt = `Generate an exhaustive, deeply explained Frequently Asked Questions (FAQ) guide (8-12 high-value questions) thoroughly answering every critical conceptual, technical, and practical question raised by these sources, with rich multi-paragraph answers, definitions, examples, and source-grounded citations:`;
         break;
       case 'audio_overview':
-        synthesisPrompt = `Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether-Notebook style:`;
+        synthesisPrompt = `Generate an engaging, deeply insightful dual-host podcast discussion script ('Host Alex' and 'Host Morgan') dissecting ALL major concepts, mechanisms, surprising connections, and concrete examples across these sources in authentic Google NotebookLM Audio Overview style:`;
         break;
       case 'topics_covered':
-        synthesisPrompt = `Analyze all the provided sources and generate a comprehensive, structured, categorized list of ALL topics, domains, subtopics, and key themes covered across the sources. Group them systematically with clear headers, bullet points, and concise explanatory summaries for each:`;
+        synthesisPrompt = `Perform an exhaustive content audit of all provided sources and generate a richly detailed, hierarchically organized breakdown (##, ###, ####) of ALL domains, chapters, subtopics, technical mechanisms, formulas, and key themes covered across the sources, with thorough explanatory notes under each topic:`;
         break;
       default:
-        synthesisPrompt = `Summarize and organize key insights from these sources:`;
+        synthesisPrompt = `Produce a thorough, multi-section, NotebookLM-grade synthesis organizing every key concept, mechanism, definition, and insight from these sources:`;
     }
 
     const apiKey = resolveApiKey(req);
@@ -1264,12 +1266,15 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       return res.status(401).json({ error: 'Gemini API key is missing.' });
     }
 
+    const synthesisSystemInstruction =
+      'You are an elite Google NotebookLM-caliber academic research synthesizer. Produce exhaustive, deeply informative, publication-grade Markdown study documents grounded faithfully in the provided sources. Never return thin 5-bullet summaries—extract exact mechanisms, terminology, structured hierarchy (##, ###, ####), tables, formulas, and concrete source details.';
+
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(
         apiKey,
         requestedModel || 'gemini-4-hydrogen',
         `${synthesisPrompt}\n\n${combinedSources}`,
-        { systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, insightful markdown documents.' }
+        { systemInstruction: synthesisSystemInstruction }
       );
       return res.json({
         title: `${title} - ${type.replace('_', ' ').toUpperCase()}`,
@@ -1290,7 +1295,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       primaryModel,
       `${synthesisPrompt}\n\n${combinedSources}`,
       {
-        systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, insightful markdown documents.',
+        systemInstruction: synthesisSystemInstruction,
       }
     );
 

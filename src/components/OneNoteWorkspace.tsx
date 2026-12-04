@@ -49,6 +49,8 @@ import {
   PenTool,
   Workflow,
   Heading3,
+  Heading4,
+  Minus,
   Highlighter,
   ListOrdered,
   Bold,
@@ -186,62 +188,44 @@ const AutoExpandingTextarea: React.FC<{
     : undefined;
   const caretColor = safeStyleColor || (darkMode ? '#f8fafc' : '#0f172a');
 
-  if (!showLiveOverlay) {
-    return (
-      <textarea
-        id={id}
-        ref={ref}
-        autoFocus={autoFocus}
-        value={value}
-        placeholder={placeholder}
-        className={`block ${isFlex ? 'flex-1 min-w-0' : 'w-full'} bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
-        style={{ ...resolvedStyle, caretColor }}
-        rows={1}
-        onFocus={onFocus}
-        onBlur={onBlur}
-        onSelect={onSelect}
-        onMouseUp={onMouseUp}
-        onKeyUp={onKeyUp}
-        onPaste={onPaste}
-        onContextMenu={onContextMenu}
-        onChange={(e) => {
-          onChange(e.target.value);
-          e.target.style.height = '0px';
-          e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
-        }}
-        onKeyDown={onKeyDown}
-      />
-    );
-  }
+  const backdropClass = showLiveOverlay
+    ? cleanClass
+        .replace(/\b(?:focus:[^\s]+|placeholder:[^\s]+|bg-transparent|w-full)\b/g, '')
+        .trim()
+    : '';
 
-  const backdropClass = cleanClass
-    .replace(/\b(?:focus:[^\s]+|placeholder:[^\s]+|bg-transparent|w-full)\b/g, '')
-    .trim();
-
+  // Keep a single invariant wrapper + <textarea> mount so toggling live Markdown syntax
+  // (e.g. closing **bold**, *italic*, `code`) NEVER unmounts the textarea or resets the caret to 0.
   return (
     <div className={`relative ${isFlex ? 'flex-1 min-w-0' : 'w-full'}`}>
-      <div
-        aria-hidden="true"
-        className={`onenote-live-md-backdrop absolute inset-0 z-0 pointer-events-none select-none overflow-hidden whitespace-pre-wrap break-words ${backdropClass}`}
-        style={{
-          ...resolvedStyle,
-          WebkitTextFillColor: safeStyleColor || 'currentColor',
-        }}
-        dangerouslySetInnerHTML={{ __html: liveHtml }}
-      />
+      {showLiveOverlay && (
+        <div
+          aria-hidden="true"
+          className={`onenote-live-md-backdrop absolute inset-0 z-0 pointer-events-none select-none overflow-hidden whitespace-pre-wrap break-words ${backdropClass}`}
+          style={{
+            ...resolvedStyle,
+            WebkitTextFillColor: safeStyleColor || 'currentColor',
+          }}
+          dangerouslySetInnerHTML={{ __html: liveHtml }}
+        />
+      )}
       <textarea
         id={id}
         ref={ref}
         autoFocus={autoFocus}
         value={value}
         placeholder={placeholder}
-        className={`onenote-live-md-input relative z-10 block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
-        style={{
-          ...resolvedStyle,
-          color: 'transparent',
-          WebkitTextFillColor: 'transparent',
-          caretColor,
-        }}
+        className={`${showLiveOverlay ? 'onenote-live-md-input relative z-10' : ''} block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
+        style={
+          showLiveOverlay
+            ? {
+                ...resolvedStyle,
+                color: 'transparent',
+                WebkitTextFillColor: 'transparent',
+                caretColor,
+              }
+            : { ...resolvedStyle, caretColor }
+        }
         rows={1}
         onFocus={onFocus}
         onBlur={onBlur}
@@ -318,45 +302,28 @@ const LiveMarkdownInput: React.FC<{
     : undefined;
   const caretColor = safeStyleColor || (darkMode ? '#f8fafc' : '#0f172a');
 
-  if (!showLiveOverlay) {
-    return (
-      <input
-        id={id}
-        ref={inputRef}
-        type="text"
-        autoFocus={autoFocus}
-        value={value}
-        placeholder={placeholder}
-        onFocus={onFocus}
-        onBlur={onBlur}
-        onChange={(e) => onChange(e.target.value)}
-        onSelect={onSelect}
-        onMouseUp={onMouseUp}
-        onKeyUp={onKeyUp}
-        onKeyDown={onKeyDown}
-        onContextMenu={onContextMenu}
-        style={{ ...resolvedStyle, caretColor }}
-        className={className || ''}
-      />
-    );
-  }
+  const backdropClass = showLiveOverlay
+    ? (className || '')
+        .replace(/\b(?:focus:[^\s]+|placeholder:[^\s]+|bg-transparent|w-full)\b/g, '')
+        .trim()
+    : '';
 
-  const backdropClass = (className || '')
-    .replace(/\b(?:focus:[^\s]+|placeholder:[^\s]+|bg-transparent|w-full)\b/g, '')
-    .trim();
-
+  // Keep a single invariant wrapper + <input> mount so live Markdown transitions
+  // NEVER unmount the heading/table input or reset the cursor to index 0.
   return (
     <div className="relative w-full min-w-0">
-      <div
-        ref={backdropRef}
-        aria-hidden="true"
-        className={`onenote-live-md-backdrop absolute inset-0 z-0 pointer-events-none select-none overflow-hidden whitespace-pre border-b border-transparent ${backdropClass}`}
-        style={{
-          ...resolvedStyle,
-          WebkitTextFillColor: safeStyleColor || 'currentColor',
-        }}
-        dangerouslySetInnerHTML={{ __html: liveHtml }}
-      />
+      {showLiveOverlay && (
+        <div
+          ref={backdropRef}
+          aria-hidden="true"
+          className={`onenote-live-md-backdrop absolute inset-0 z-0 pointer-events-none select-none overflow-hidden whitespace-pre border-b border-transparent ${backdropClass}`}
+          style={{
+            ...resolvedStyle,
+            WebkitTextFillColor: safeStyleColor || 'currentColor',
+          }}
+          dangerouslySetInnerHTML={{ __html: liveHtml }}
+        />
+      )}
       <input
         id={id}
         ref={inputRef}
@@ -366,32 +333,36 @@ const LiveMarkdownInput: React.FC<{
         placeholder={placeholder}
         onFocus={onFocus}
         onBlur={onBlur}
-        onScroll={syncScroll}
+        onScroll={showLiveOverlay ? syncScroll : undefined}
         onChange={(e) => {
           onChange(e.target.value);
-          requestAnimationFrame(syncScroll);
+          if (showLiveOverlay) requestAnimationFrame(syncScroll);
         }}
         onSelect={(e) => {
-          syncScroll();
+          if (showLiveOverlay) syncScroll();
           onSelect?.(e);
         }}
         onMouseUp={(e) => {
-          syncScroll();
+          if (showLiveOverlay) syncScroll();
           onMouseUp?.(e);
         }}
         onKeyUp={(e) => {
-          syncScroll();
+          if (showLiveOverlay) syncScroll();
           onKeyUp?.(e);
         }}
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
-        style={{
-          ...resolvedStyle,
-          color: 'transparent',
-          WebkitTextFillColor: 'transparent',
-          caretColor,
-        }}
-        className={`onenote-live-md-input relative z-10 ${className || ''}`}
+        style={
+          showLiveOverlay
+            ? {
+                ...resolvedStyle,
+                color: 'transparent',
+                WebkitTextFillColor: 'transparent',
+                caretColor,
+              }
+            : { ...resolvedStyle, caretColor }
+        }
+        className={`${showLiveOverlay ? 'onenote-live-md-input relative z-10 ' : ''}${className || ''}`}
       />
     </div>
   );
@@ -412,6 +383,7 @@ const INLINE_BLOCK_OPTIONS: Array<{
   { type: 'h1', label: 'H1', accentClass: 'text-amber-400', renderIcon: () => <Heading1 className="w-3.5 h-3.5" /> },
   { type: 'h2', label: 'H2', accentClass: 'text-amber-300', renderIcon: () => <Heading2 className="w-3.5 h-3.5" /> },
   { type: 'h3', label: 'H3', accentClass: 'text-amber-200', renderIcon: () => <Heading3 className="w-3.5 h-3.5" /> },
+  { type: 'h4', label: 'H4', accentClass: 'text-amber-100', renderIcon: () => <Heading4 className="w-3.5 h-3.5" /> },
   { type: 'todo', label: 'To-Do', accentClass: 'text-emerald-400', renderIcon: () => <CheckSquare className="w-3.5 h-3.5" /> },
   {
     type: 'bullet',
@@ -420,6 +392,7 @@ const INLINE_BLOCK_OPTIONS: Array<{
     renderIcon: () => <span className="font-mono font-black text-sm leading-none">•</span>,
   },
   { type: 'numbered', label: 'Numbered', accentClass: 'text-amber-400', renderIcon: () => <ListOrdered className="w-3.5 h-3.5" /> },
+  { type: 'divider', label: 'Divider', accentClass: 'text-slate-300', renderIcon: () => <Minus className="w-3.5 h-3.5" /> },
   { type: 'code', label: 'Code', accentClass: 'text-purple-400', renderIcon: () => <Code2 className="w-3.5 h-3.5" /> },
   { type: 'drawing', label: 'Drawing', accentClass: 'text-pink-400', renderIcon: () => <PenTool className="w-3.5 h-3.5" /> },
   { type: 'diagram', label: 'Diagram', accentClass: 'text-sky-400', renderIcon: () => <Workflow className="w-3.5 h-3.5" /> },
@@ -3041,6 +3014,30 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           const currentLine = val.slice(lineStart, lineEnd);
           const beforeCaret = val.slice(lineStart, start);
 
+          // Typing *** (or --- / ___) and pressing Enter converts into a non-editable divider block + fresh paragraph below
+          if (/^\s*(?:\*{3,}|-{3,}|_{3,})\s*$/.test(currentLine)) {
+            e.preventDefault();
+            const beforeText = val.slice(0, lineStart).replace(/\n$/, '');
+            const afterText = val.slice(lineEnd).replace(/^\n/, '');
+            if (!beforeText.trim() && !afterText.trim()) {
+              onUpdateBlock(block.id, { type: 'divider', content: '' });
+              onInsertBlockAfter?.(block.id, 'paragraph');
+            } else if (onInsertBlocksAfter) {
+              const ts = Date.now();
+              const replacementBlocks: NoteBlock[] = [];
+              if (beforeText.trim()) {
+                replacementBlocks.push({ id: `b-${ts}-pre`, type: 'paragraph', content: beforeText });
+              }
+              replacementBlocks.push({ id: `b-${ts}-div`, type: 'divider', content: '' });
+              replacementBlocks.push({ id: `b-${ts}-post`, type: 'paragraph', content: afterText });
+              onInsertBlocksAfter(block.id, replacementBlocks, true);
+            } else {
+              onUpdateBlock(block.id, { type: 'divider', content: '' });
+              onInsertBlockAfter?.(block.id, 'paragraph');
+            }
+            return;
+          }
+
           const bulletLineMatch = beforeCaret.match(/^([ \t]*)([-*•]) ([\s\S]*)$/);
           if (bulletLineMatch) {
             e.preventDefault();
@@ -3188,7 +3185,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     // 3. Backspace key at start of a bulleted heading removes the heading bullet without deleting text
     if (
       e.key === 'Backspace' &&
-      (block.type === 'h1' || block.type === 'h2' || block.type === 'h3') &&
+      (block.type === 'h1' || block.type === 'h2' || block.type === 'h3' || block.type === 'h4') &&
       block.bulleted
     ) {
       const target = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
@@ -3218,6 +3215,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     if (!block.bulleted && /^[-•*]\s+/.test(val)) {
       const stripped = val.replace(/^[-•*]\s+/, '');
       onUpdateBlock(block.id, { bulleted: true, content: stripped });
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`heading-input-${block.id}`) as HTMLInputElement | null;
+        if (el) {
+          el.focus();
+          try {
+            el.setSelectionRange(0, 0);
+          } catch {
+            // ignore
+          }
+        }
+      });
       return;
     }
     onUpdateContent(block.id, val);
@@ -3298,6 +3306,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             ? 'H1'
             : block.type === 'h2'
             ? 'H2'
+            : block.type === 'h3'
+            ? 'H3'
+            : block.type === 'h4'
+            ? 'H4'
+            : block.type === 'divider'
+            ? 'Divider'
             : block.type}
         </span>
         <div
@@ -3904,6 +3918,127 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           );
         })()}
 
+        {block.type === 'h4' && (() => {
+          const showRendered =
+            editingField !== 'h4' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
+          return (
+            <div className="flex items-start gap-2 w-full group/heading">
+              {block.bulleted && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateBlock(block.id, { bulleted: false })}
+                  title="Remove heading bullet"
+                  aria-label="Remove heading bullet"
+                  className="w-1.5 h-1.5 rounded-full shrink-0 mt-[0.58em] transition hover:scale-125 cursor-pointer"
+                  style={{
+                    backgroundColor: effectiveThemeColor,
+                    boxShadow: `0 0 6px ${effectiveThemeColor}55`,
+                  }}
+                />
+              )}
+              <div className="flex-1 min-w-0">
+                {showRendered ? (
+                  <div
+                    data-rich-block-id={block.id}
+                    onClick={(e) => handleRichDivClick(e, () => setEditingField('h4'))}
+                    style={blockTextStyle}
+                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight select-text py-0.5 border-b border-transparent ${
+                      isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                    } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
+                    dangerouslySetInnerHTML={{ __html: richInfo.html }}
+                  />
+                ) : (
+                  <LiveMarkdownInput
+                    id={`heading-input-${block.id}`}
+                    darkMode={darkMode}
+                    autoFocus={editingField === 'h4'}
+                    value={block.content}
+                    onFocus={() => setEditingField('h4')}
+                    onBlur={() => setEditingField((prev) => (prev === 'h4' ? null : prev))}
+                    onChange={handleHeadingContentChange}
+                    onSelect={(e) => reportInputSelection(e.currentTarget)}
+                    onMouseUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyUp={(e) => reportInputSelection(e.currentTarget)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Heading 4... (type '- ' to bullet)"
+                    style={blockTextStyle}
+                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                      darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
+            </div>
+          );
+        })()}
+
+        {block.type === 'divider' && (
+          <div
+            tabIndex={0}
+            contentEditable={false}
+            role="separator"
+            aria-label="Section divider (press Delete or Backspace to remove)"
+            onKeyDown={(e) => {
+              if (e.key === 'Backspace' || e.key === 'Delete') {
+                e.preventDefault();
+                onDelete(block.id);
+              }
+            }}
+            className={`group/divider relative w-full py-3.5 px-1 flex items-center select-none rounded-lg focus:outline-none transition-colors ${
+              darkMode
+                ? 'focus:bg-white/[0.04] hover:bg-white/[0.02]'
+                : 'focus:bg-slate-200/50 hover:bg-slate-100/70'
+            }`}
+          >
+            <div
+              className="w-full h-[1.5px] rounded-full"
+              style={{
+                background: darkMode
+                  ? `linear-gradient(90deg, transparent 0%, ${effectiveThemeColor}66 15%, rgba(255,255,255,0.22) 50%, ${effectiveThemeColor}66 85%, transparent 100%)`
+                  : `linear-gradient(90deg, transparent 0%, ${effectiveThemeColor}77 15%, rgba(15,23,42,0.18) 50%, ${effectiveThemeColor}77 85%, transparent 100%)`,
+              }}
+            />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(block.id);
+              }}
+              title="Delete divider"
+              aria-label="Delete divider"
+              className={`opacity-0 group-hover/divider:opacity-100 focus:opacity-100 absolute right-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                darkMode
+                  ? 'bg-slate-900/90 border-rose-500/30 text-rose-300 hover:bg-rose-500/20'
+                  : 'bg-white/95 border-rose-300 text-rose-600 hover:bg-rose-50'
+              }`}
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Delete</span>
+            </button>
+          </div>
+        )}
+
         {block.type === 'paragraph' && (
           <div className="relative group/para w-full">
             {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
@@ -3958,46 +4093,32 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   };
 
                   // Live Markdown block shortcuts with instant auto-focus (no extra click needed)
-                  const bulletH3Match = val.match(/^### [-•*] ([\s\S]*)$/);
-                  if (bulletH3Match && !val.includes('\n')) {
-                    setEditingField('h3');
-                    onUpdateBlock(block.id, { type: 'h3', bulleted: true, content: bulletH3Match[1] });
-                    focusElementSoon(`heading-input-${block.id}`, bulletH3Match[1].length);
+                  // Support both "#..###### - Title" AND "- #..###### Title" heading bullet orders + H4..H6
+                  const bulletBeforeHeading = val.match(/^[-•*] (#{1,6}) ([\s\S]*)$/);
+                  if (bulletBeforeHeading && !val.includes('\n')) {
+                    const lvl = bulletBeforeHeading[1].length;
+                    const hType = lvl === 1 ? 'h1' : lvl === 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+                    setEditingField(hType);
+                    onUpdateBlock(block.id, { type: hType, bulleted: true, content: bulletBeforeHeading[2] });
+                    focusElementSoon(`heading-input-${block.id}`, bulletBeforeHeading[2].length);
                     return;
                   }
-                  const bulletH2Match = val.match(/^## [-•*] ([\s\S]*)$/);
-                  if (bulletH2Match && !val.includes('\n')) {
-                    setEditingField('h2');
-                    onUpdateBlock(block.id, { type: 'h2', bulleted: true, content: bulletH2Match[1] });
-                    focusElementSoon(`heading-input-${block.id}`, bulletH2Match[1].length);
+                  const headingWithBullet = val.match(/^(#{1,6}) [-•*] ([\s\S]*)$/);
+                  if (headingWithBullet && !val.includes('\n')) {
+                    const lvl = headingWithBullet[1].length;
+                    const hType = lvl === 1 ? 'h1' : lvl === 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+                    setEditingField(hType);
+                    onUpdateBlock(block.id, { type: hType, bulleted: true, content: headingWithBullet[2] });
+                    focusElementSoon(`heading-input-${block.id}`, headingWithBullet[2].length);
                     return;
                   }
-                  const bulletH1Match = val.match(/^# [-•*] ([\s\S]*)$/);
-                  if (bulletH1Match && !val.includes('\n')) {
-                    setEditingField('h1');
-                    onUpdateBlock(block.id, { type: 'h1', bulleted: true, content: bulletH1Match[1] });
-                    focusElementSoon(`heading-input-${block.id}`, bulletH1Match[1].length);
-                    return;
-                  }
-                  const h3Match = val.match(/^### ([\s\S]*)$/);
-                  if (h3Match && !val.includes('\n')) {
-                    setEditingField('h3');
-                    onUpdateBlock(block.id, { type: 'h3', content: h3Match[1] });
-                    focusElementSoon(`heading-input-${block.id}`, h3Match[1].length);
-                    return;
-                  }
-                  const h2Match = val.match(/^## ([\s\S]*)$/);
-                  if (h2Match && !val.includes('\n')) {
-                    setEditingField('h2');
-                    onUpdateBlock(block.id, { type: 'h2', content: h2Match[1] });
-                    focusElementSoon(`heading-input-${block.id}`, h2Match[1].length);
-                    return;
-                  }
-                  const h1Match = val.match(/^# ([\s\S]*)$/);
-                  if (h1Match && !val.includes('\n')) {
-                    setEditingField('h1');
-                    onUpdateBlock(block.id, { type: 'h1', content: h1Match[1] });
-                    focusElementSoon(`heading-input-${block.id}`, h1Match[1].length);
+                  const headingMatch = val.match(/^(#{1,6}) ([\s\S]*)$/);
+                  if (headingMatch && !val.includes('\n')) {
+                    const lvl = headingMatch[1].length;
+                    const hType = lvl === 1 ? 'h1' : lvl === 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+                    setEditingField(hType);
+                    onUpdateBlock(block.id, { type: hType, content: headingMatch[2] });
+                    focusElementSoon(`heading-input-${block.id}`, headingMatch[2].length);
                     return;
                   }
                   const todoMatch = val.match(/^(?:\[\] |\[ \] |- \[ \] )([\s\S]*)$/);
@@ -4166,6 +4287,34 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         onKeyUp={(e) => reportInputSelection(e.currentTarget, 'bullet', item.id)}
                         value={item.text}
                         onChange={(val) => {
+                          // Typing "# ", "## ", "### ", "#### " inside a single-item bullet turns it directly into a bulleted heading
+                          if (items.length === 1 && !val.includes('\n')) {
+                            const hInBullet = val.match(/^(#{1,6}) ([\s\S]*)$/);
+                            if (hInBullet) {
+                              const lvl = hInBullet[1].length;
+                              const hType = lvl === 1 ? 'h1' : lvl === 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+                              const rest = hInBullet[2];
+                              setEditingField(hType);
+                              onUpdateBlock(block.id, {
+                                type: hType,
+                                bulleted: true,
+                                content: rest,
+                                bulletItems: undefined,
+                              });
+                              requestAnimationFrame(() => {
+                                const el = document.getElementById(`heading-input-${block.id}`) as HTMLInputElement | null;
+                                if (el) {
+                                  el.focus();
+                                  try {
+                                    el.setSelectionRange(rest.length, rest.length);
+                                  } catch {
+                                    // ignore
+                                  }
+                                }
+                              });
+                              return;
+                            }
+                          }
                           const next = [...items];
                           next[idx] = { ...item, text: val };
                           updateItems(next);
@@ -5897,7 +6046,6 @@ interface OneNoteWorkspaceProps {
   notebooks: OneNoteNotebook[];
   isOpen: boolean;
   onCloseBack: () => void;
-  onOpenGeminiWorkspace?: () => void;
   onUpdateNotebooks: (notebooks: OneNoteNotebook[]) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
@@ -5931,7 +6079,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   notebooks,
   isOpen,
   onCloseBack,
-  onOpenGeminiWorkspace,
   onUpdateNotebooks,
   activePalette,
   darkMode,
@@ -6420,6 +6567,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         } else {
           blockEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
+        if (type === 'divider') return true;
         const inputEl = blockEl.querySelector<HTMLInputElement | HTMLTextAreaElement>(
           'textarea, input:not([type="checkbox"]):not([type="file"])'
         );
@@ -8957,6 +9105,19 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <PenTool className="w-3.5 h-3.5 text-pink-400 shrink-0" />
                 <span className={darkMode ? 'text-white' : 'text-slate-800'}>Drawing</span>
               </button>
+              <button
+                type="button"
+                onClick={() => handleAddBlock('divider')}
+                className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border ${
+                  darkMode
+                    ? 'text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
+                    : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
+                }`}
+                title="Insert non-editable divider line (or type *** and press Enter)"
+              >
+                <Minus className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>Divider</span>
+              </button>
 
               {/* Continuous Highlighter Pen Tool */}
               <div className={`h-5 w-px mx-0.5 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
@@ -9389,48 +9550,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         </div>
       </div>
 
-      {/* INFINITE-LOOP BAR ON THE RIGHT (CYCLES TO GEMINI WORKSPACE - omitted in standalone mode and mobile <768px) */}
-      {!standalone && onOpenGeminiWorkspace && (
-        <div className="hidden md:block relative group shrink-0 z-50">
-          <button
-            type="button"
-            onClick={onOpenGeminiWorkspace}
-            aria-label="Cycle to Gemini Workspace"
-            className={`h-full w-11 sm:w-12 border-l flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
-              darkMode
-                ? 'bg-slate-900/40 hover:bg-slate-900/80 border-white/15'
-                : 'bg-white/50 hover:bg-white/90 border-slate-300/80 shadow-slate-300/40'
-            }`}
-            style={{ color: activePalette.primary }}
-            title="Cycle directly to Gemini AI Workspace (infinite workspace loop)"
-          >
-            <div
-              className="p-1 rounded-full border group-hover:scale-110 transition-transform duration-300 shadow-sm flex items-center justify-center"
-              style={{
-                backgroundColor: `${activePalette.primary}25`,
-                borderColor: `${activePalette.primary}60`,
-              }}
-            >
-              <ChevronRight className="w-4.5 h-4.5 stroke-[2.5]" />
-            </div>
-            <span
-              className={`[writing-mode:vertical-rl] text-[10px] font-mono tracking-widest uppercase font-bold transition-colors ${
-                darkMode ? 'text-slate-400 group-hover:text-white' : 'text-slate-600 group-hover:text-slate-950'
-              }`}
-            >
-              Gemini Workspace
-            </span>
-            <span
-              className={`text-[9px] font-mono px-1 py-0.5 rounded border [writing-mode:vertical-rl] opacity-60 group-hover:opacity-100 transition ${
-                darkMode ? 'border-white/20 text-slate-400' : 'border-slate-400/30 text-slate-600'
-              }`}
-            >
-              Loop
-            </span>
-          </button>
-        </div>
-      )}
-
       {/* PORTALED MOBILE 2-COLUMN INSERT BLOCK BOTTOM SHEET (< 768px ONLY) */}
       {mobileInsertSheetOpen &&
         typeof document !== 'undefined' &&
@@ -9852,7 +9971,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           <div className="space-y-0.5">
             {(blockContextMenu.block.type === 'h1' ||
               blockContextMenu.block.type === 'h2' ||
-              blockContextMenu.block.type === 'h3') && (
+              blockContextMenu.block.type === 'h3' ||
+              blockContextMenu.block.type === 'h4') && (
               <button
                 type="button"
                 onClick={() => {

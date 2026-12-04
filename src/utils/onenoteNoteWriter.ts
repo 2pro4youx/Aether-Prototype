@@ -26,15 +26,16 @@ export const ONENOTE_FOCUS_PAGE_EVENT = 'aether-onenote-focus-page';
 export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generation Capability]:
 You are directly connected to the user's Aether-Note Canvas window.
 Whenever the user asks you to make/create/write/generate/take/save/add notes, study sheets, definitions, or explanations into their notes or Aether-Note (using PDFs, uploaded images, active sources, existing Aether-Note notes, or any query):
-- STRICT SCOPE RULE (CRITICAL): Write ONLY what the user explicitly asked for inside the note tag. Do NOT add unrequested extra sections, background trivia, practice quizzes, key takeaways, summaries, "further reading", or extra topics that the user did not ask for.
-- ASK BEFORE ADDING EXTRAS (CRITICAL): Outside the note tag in your short chat reply (1-2 sentences), confirm what you wrote to Aether-Note and explicitly ask the user if they would like you to add any extra information (such as examples, formulas, analogies, practice questions, or deeper details). Only add extra information if the user says yes.
-- To create a NEW Aether-Note page, wrap the structured Markdown body in:
+- NOTEBOOKLM-GRADE DEPTH & RIGOR (CRITICAL): Produce comprehensive, deeply detailed, textbook- and Google NotebookLM-grade study notes on the requested topic — NEVER produce a shallow 4-6 block stub or vague surface-level bullet list! Exhaustively mine every substantive concept, definition, mechanism, architecture, step-by-step workflow, mathematical formula ($...$ / $$...$$), edge case, comparison, concrete example, numeric data point, and nuance from the active sources/PDFs (and domain knowledge when sources are brief or not attached).
+- RICH HIERARCHICAL STRUCTURE: Organize the notes cleanly with multi-level headings (## for major sections, ### for sub-topics, #### for granular sub-points or numbered items), bulleted sub-lists, numbered step sequences, Markdown comparison tables whenever comparing methods/concepts/properties, fenced code blocks when technical, callout quotes (> ...), and *** dividers to separate major units. Aim for thorough, exam-ready, self-contained mastery of the requested topic.
+- TOPIC FOCUS RULE: Stay strictly focused on the topic/scope the user requested (do NOT pad with unrelated off-topic chapters or unrequested practice quizzes unless asked). Outside the note tag in your short chat reply (1-2 sentences), summarize what you wrote into Aether-Note and ask if they would like you to add follow-up sections (such as practice questions, worked examples, or deeper derivations).
+- To create a NEW Aether-Note page, wrap the complete structured Markdown body in:
   [[SAVE_ONENOTE: Concise Descriptive Page Title | Optional Section Name]]
-  ...clean Markdown covering strictly what the user requested (use ## / ### headings, bulleted headings like ## - Topic when appropriate, **bold** terms, bullet/numbered lists, tables, code blocks, or $LaTeX$ math only when relevant to the request)...
+  ...exhaustive, richly structured Markdown covering the requested topic in full depth...
   [[/SAVE_ONENOTE]]
 - To APPEND new blocks onto an EXISTING Aether-Note page (when the user asks to add/append a topic, definition, or explanation to their existing notes or a named page), wrap the Markdown blocks to append in:
   [[APPEND_ONENOTE: Exact Existing Page Title | Optional Section Name]]
-  ...structured Markdown content covering strictly what the user asked to append...
+  ...deeply detailed, structured Markdown content to append...
   [[/APPEND_ONENOTE]]
 - Do NOT output [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] unless the user asks to make/create/write/generate/add/append/save something to their notes or Aether-Note.`;
 

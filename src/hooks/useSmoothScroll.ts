@@ -135,9 +135,9 @@ export function useSmoothScroll(enabled: boolean = true) {
       autoRaf: false,
       smoothWheel: true,
       syncTouch: false,
-      wheelMultiplier: 0.95,
+      wheelMultiplier: 1.0,
       touchMultiplier: 1.0,
-      lerp: 0.085,
+      lerp: 0.14,
       naiveDimensions: true,
       orientation: 'vertical',
       gestureOrientation: 'vertical',
@@ -229,9 +229,9 @@ export function useChatSmoothScroll<
       autoRaf: false,
       smoothWheel: true,
       syncTouch: false,
-      wheelMultiplier: 0.95,
+      wheelMultiplier: 1.0,
       touchMultiplier: 1.0,
-      lerp: 0.085,
+      lerp: 0.14,
       infinite: false,
       autoResize: true,
       prevent: (node: HTMLElement) => {
@@ -257,11 +257,13 @@ export function useChatSmoothScroll<
     };
   }, [enabled]);
 
-  // Recalculate dimensions on content or message change
+  // Debounced dimension recalculation on content or message change (prevents layout thrashing during streaming)
   useEffect(() => {
-    if (lenisRef.current) {
-      lenisRef.current.resize();
-    }
+    if (!lenisRef.current) return;
+    const timer = setTimeout(() => {
+      lenisRef.current?.resize();
+    }, 90);
+    return () => clearTimeout(timer);
   }, deps);
 
   const scrollToBottom = useCallback((immediate: boolean = false) => {

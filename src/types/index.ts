@@ -151,7 +151,7 @@ export interface NotebookSource {
   isGenerated?: boolean;
 }
 
-export type BlockType = 'h1' | 'h2' | 'h3' | 'paragraph' | 'todo' | 'bullet' | 'numbered' | 'code' | 'callout' | 'quote' | 'image' | 'table' | 'math' | 'diagram' | 'drawing';
+export type BlockType = 'h1' | 'h2' | 'h3' | 'h4' | 'paragraph' | 'todo' | 'bullet' | 'numbered' | 'code' | 'callout' | 'quote' | 'image' | 'table' | 'math' | 'diagram' | 'drawing' | 'divider';
 
 export type DiagramShapeType = 'rect' | 'rounded' | 'diamond' | 'ellipse' | 'pill';
 export type DiagramPortSide = 'top' | 'right' | 'bottom' | 'left';

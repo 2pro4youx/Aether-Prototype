@@ -207,7 +207,7 @@ export function hasRichFormatting(raw: string): boolean {
   if (/`[^`\n]+?`/.test(raw)) return true;
   if (/\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)/i.test(raw)) return true;
   if (containsMarkdownTable(raw)) return true;
-  if (/(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(raw)) return true;
+  if (/(^|\n)(?:#{1,6} \S|> \S|(?:-{3,}|\*{3,}|_{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(raw)) return true;
   // Auto-detected formula line (matching parseAndRenderMath behavior)
   if (!raw.includes('\n') && raw.length < 140 && raw.includes('=')) {
     if (
@@ -229,7 +229,7 @@ export function hasRichFormatting(raw: string): boolean {
 export function hasLiveMarkdownSyntax(raw: string): boolean {
   if (!raw) return false;
   if (hasRichFormatting(raw)) return true;
-  if (/(^|\n)(?:#{1,3} |-# |> |[ \t]*[-*•] |[ \t]*\d+[\.\)] )/.test(raw)) return true;
+  if (/(^|\n)(?:#{1,6} |-# |> |[ \t]*[-*•] |[ \t]*\d+[\.\)] )/.test(raw)) return true;
   return false;
 }
 
@@ -451,7 +451,7 @@ export function renderOneNoteRichText(
   const normalized = raw.replace(/\r\n/g, '\n');
   const hasBlockStructures =
     containsMarkdownTable(normalized) ||
-    /(^|\n)(?:#{1,3} \S|> \S|(?:-{3,}|\*{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(normalized);
+    /(^|\n)(?:#{1,6} \S|> \S|(?:-{3,}|\*{3,}|_{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(normalized);
 
   if (!hasBlockStructures) {
     return renderOneNoteInlineRichText(normalized, darkMode);
@@ -548,8 +548,8 @@ export function renderOneNoteRichText(
       }
     }
 
-    // 2. Horizontal Rule (--- or ***)
-    if (/^(?:-{3,}|\*{3,})\s*$/.test(trimmed)) {
+    // 2. Horizontal Rule (---, ***, or ___)
+    if (/^(?:-{3,}|\*{3,}|_{3,})\s*$/.test(trimmed)) {
       flushInlineLines(plainBuffer);
       plainBuffer = [];
       hasFormatting = true;
@@ -558,8 +558,8 @@ export function renderOneNoteRichText(
       continue;
     }
 
-    // 3. Headings (#, ##, ###)
-    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    // 3. Headings (#, ##, ###, ####, #####, ######)
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       flushInlineLines(plainBuffer);
       plainBuffer = [];
@@ -572,7 +572,9 @@ export function renderOneNoteRichText(
           ? 'text-xl font-bold tracking-tight mt-1.5 mb-0.5'
           : level === 2
           ? 'text-lg font-bold tracking-tight mt-1 mb-0.5'
-          : 'text-base font-semibold mt-1 mb-0.5';
+          : level === 3
+          ? 'text-base font-semibold mt-1 mb-0.5'
+          : 'text-[15px] font-semibold tracking-tight mt-1 mb-0.5';
       htmlParts.push(`<div class="${hCls}">${rendered.html}</div>`);
       i++;
       continue;
@@ -795,7 +797,7 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
   // 13. Discord line-level live accents (headings, subtext, quotes, inline bullets, inline numbered items)
   const accentMarkerColor = darkMode ? '#fbbf24' : '#d97706';
   html = html.replace(
-    /(^|\n)(#{1,3} )([^\n]*)/g,
+    /(^|\n)(#{1,6} )([^\n]*)/g,
     (_, br: string, hashes: string, rest: string) =>
       `${br}${marker(hashes)}<span style="${boldShadow}">${rest}</span>`
   );
@@ -1429,7 +1431,9 @@ export function shouldParsePastedMarkdown(text: string): boolean {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   return lines.some(
     (line) =>
-      /^#{1,3}\s+\S/.test(line) ||
+      /^#{1,6}\s+\S/.test(line) ||
+      /^\s*[-*•]\s+#{1,6}\s+\S/.test(line) ||
+      /^\s*(?:\*{3,}|-{3,}|_{3,})\s*$/.test(line) ||
       /^\s*[-*+]\s+\[[ xX]\]\s+/.test(line) ||
       /^\s*[-*+]\s+\S/.test(line) ||
       /^\s*(?:\d{1,3}|[a-z]|[ivxlcdm]{2,7})[\.\)]\s+\S/.test(line) ||
@@ -1475,30 +1479,33 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
-    // 2. Headings (#, ##, ###) with optional bullet prefix (e.g. "## - Topic" or "# • Title")
+    // 1.5. Standalone Horizontal Divider (***, ---, or ___)
+    if (/^(?:\*{3,}|-{3,}|_{3,})$/.test(trimmed)) {
+      blocks.push({ id: nextId('b'), type: 'divider', content: '' });
+      i++;
+      continue;
+    }
+
+    // 2. Headings (#..######) with optional bullet prefix before OR after hashes (e.g. "## - Topic", "- ### Topic", "#### 1. AI")
     const parseHeadingText = (raw: string): { content: string; bulleted?: boolean } => {
       const m = raw.trim().match(/^([-•*])\s+(.+)$/);
       if (m) return { content: m[2].trim(), bulleted: true };
       return { content: raw.trim() };
     };
-    const h3Match = line.match(/^###\s+(.+)$/);
-    if (h3Match) {
-      const { content, bulleted } = parseHeadingText(h3Match[1]);
-      blocks.push({ id: nextId('b'), type: 'h3', content, ...(bulleted ? { bulleted: true } : {}) });
+    const bulletBeforeHeadingMatch = line.match(/^\s*[-•*]\s+(#{1,6})\s+(.+)$/);
+    if (bulletBeforeHeadingMatch) {
+      const lvl = bulletBeforeHeadingMatch[1].length;
+      const hType = lvl === 1 ? 'h1' : lvl === 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+      blocks.push({ id: nextId('b'), type: hType, content: bulletBeforeHeadingMatch[2].trim(), bulleted: true });
       i++;
       continue;
     }
-    const h2Match = line.match(/^##\s+(.+)$/);
-    if (h2Match) {
-      const { content, bulleted } = parseHeadingText(h2Match[1]);
-      blocks.push({ id: nextId('b'), type: 'h2', content, ...(bulleted ? { bulleted: true } : {}) });
-      i++;
-      continue;
-    }
-    const h1Match = line.match(/^#\s+(.+)$/);
-    if (h1Match) {
-      const { content, bulleted } = parseHeadingText(h1Match[1]);
-      blocks.push({ id: nextId('b'), type: 'h1', content, ...(bulleted ? { bulleted: true } : {}) });
+    const genericHeadingMatch = line.match(/^(#{1,6})\s+(.+)$/);
+    if (genericHeadingMatch) {
+      const lvl = genericHeadingMatch[1].length;
+      const hType = lvl === 1 ? 'h1' : lvl === 2 ? 'h2' : lvl === 3 ? 'h3' : 'h4';
+      const { content, bulleted } = parseHeadingText(genericHeadingMatch[2]);
+      blocks.push({ id: nextId('b'), type: hType, content, ...(bulleted ? { bulleted: true } : {}) });
       i++;
       continue;
     }
@@ -1625,7 +1632,8 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
-      !/^#{1,3}\s+/.test(lines[i]) &&
+      !/^#{1,6}\s+/.test(lines[i]) &&
+      !/^\s*(?:\*{3,}|-{3,}|_{3,})\s*$/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+[\.\)]\s+/.test(lines[i]) &&
       !/^>\s?/.test(lines[i].trim()) &&

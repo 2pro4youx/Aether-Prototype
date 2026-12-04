@@ -65,7 +65,6 @@ interface FloatingGeminiChatProps {
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
   onOpenOneNoteNotes?: () => void;
   isOneNoteVisible?: boolean;
-  hasRightEdgeBar?: boolean;
 }
 
 type Message = FloatingChatMessage;
@@ -93,7 +92,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   onUpdateOneNoteNotebooks,
   onOpenOneNoteNotes,
   isOneNoteVisible = false,
-  hasRightEdgeBar = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isTucked, setIsTucked] = useState<boolean>(() => {
@@ -142,7 +140,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const rightEdgeOffset = hasRightEdgeBar ? 64 : PANEL_EDGE_GAP;
+    const rightEdgeOffset = PANEL_EDGE_GAP;
     let maxWidth = Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - PANEL_EDGE_GAP);
     let maxHeight = Math.max(DEFAULT_PANEL_HEIGHT, vh - PANEL_EDGE_GAP - 84);
 
@@ -176,7 +174,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       minHeight: DEFAULT_PANEL_HEIGHT,
       maxHeight,
     };
-  }, [isOneNoteVisible, hasRightEdgeBar]);
+  }, [isOneNoteVisible]);
 
   // Keep desktop breakpoint and clamped panel size synced with viewport resizing
   useEffect(() => {
@@ -231,10 +229,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   }, [isResizing]);
 
-  const handleTopLeftResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const startResize = (axis: 'both' | 'x' | 'y', e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDesktop) return;
     e.preventDefault();
     e.stopPropagation();
+
+    const handleEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      handleEl.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic pointer capture errors
+    }
 
     const startClientX = e.clientX;
     const startClientY = e.clientY;
@@ -246,7 +252,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const prevUserSelect = document.body.style.userSelect;
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'nwse-resize';
+    document.body.style.cursor =
+      axis === 'x' ? 'ew-resize' : axis === 'y' ? 'ns-resize' : 'nwse-resize';
 
     let rafId: number | null = null;
     let latestW = startW;
@@ -264,9 +271,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
 
     const handleMove = (ev: PointerEvent) => {
-      // Top-left corner drag: moving left increases width, moving up increases height
-      const dx = startClientX - ev.clientX;
-      const dy = startClientY - ev.clientY;
+      // Anchored bottom-right: dragging left expands width, dragging up expands height
+      const dx = axis === 'y' ? 0 : startClientX - ev.clientX;
+      const dy = axis === 'x' ? 0 : startClientY - ev.clientY;
       latestW = Math.round(Math.max(bounds.minWidth, Math.min(bounds.maxWidth, startW + dx)));
       latestH = Math.round(Math.max(bounds.minHeight, Math.min(bounds.maxHeight, startH + dy)));
       if (rafId === null) {
@@ -277,6 +284,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const handleUp = () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      try {
+        if (handleEl.hasPointerCapture(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore
+      }
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -293,6 +308,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   const handleResetResize = () => {
@@ -327,7 +343,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const tileRafRef = useRef<number | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const pendingPromptIdRef = useRef<string | null>(null);
@@ -354,49 +369,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       },
     ]);
   };
-
-  // High-performance 120 FPS cursor tracking for the floating liquid glass tile (zero per-frame layout reads)
-  const tileRectCacheRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null }>({ el: null, rect: null });
-
-  const handleTilePointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (isResizing) return;
-    const el = e.currentTarget;
-    const clientX = e.clientX;
-    const clientY = e.clientY;
-
-    if (!tileRafRef.current) {
-      tileRafRef.current = requestAnimationFrame(() => {
-        tileRafRef.current = null;
-        if (tileRectCacheRef.current.el !== el || !tileRectCacheRef.current.rect) {
-          tileRectCacheRef.current = { el, rect: el.getBoundingClientRect() };
-        }
-        const rect = tileRectCacheRef.current.rect!;
-        const x = clientX - rect.left;
-        const y = clientY - rect.top;
-        const ratio = Math.max(0, Math.min(1, x / (rect.width || 1)));
-        el.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-        el.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-        el.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
-      });
-    }
-  };
-
-  const handleTilePointerLeave = (e: React.PointerEvent<HTMLElement>) => {
-    if (tileRafRef.current) {
-      cancelAnimationFrame(tileRafRef.current);
-      tileRafRef.current = null;
-    }
-    tileRectCacheRef.current = { el: null, rect: null };
-    const el = e.currentTarget;
-    el.style.setProperty('--pointer-x', '-999px');
-    el.style.setProperty('--pointer-y', '-999px');
-  };
-
-  useEffect(() => {
-    return () => {
-      if (tileRafRef.current) cancelAnimationFrame(tileRafRef.current);
-    };
-  }, []);
 
   // Auto-scroll: glide to bottom while waiting on prompt, then align top of answered prompt when response completes
   useEffect(() => {
@@ -643,12 +615,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       aria-label="Floating Eclipse Assistant"
       className={`fixed ${
         isTucked && !isOpen
-          ? `top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 ${
-              hasRightEdgeBar ? 'md:right-12' : 'md:right-0'
-            }`
-          : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 ${
-              hasRightEdgeBar ? 'md:right-16' : 'md:right-6'
-            } ${
+          ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
+          : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
               isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
             }`
       } z-[60] ${
@@ -694,18 +662,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           /* Floating Trigger Pill with integrated Hide Arrow (when closed & visible) */
           <motion.div
             key="gemini-trigger-btn"
-            initial={{ scale: 0.85, opacity: 0, x: 20, filter: 'blur(10px)' }}
-            animate={{
-              scale: 1,
-              opacity: 1,
-              x: 0,
-              filter: 'blur(0px)',
-              transitionEnd: { filter: 'none' },
-            }}
-            exit={{ scale: 0.85, opacity: 0, x: 24, filter: 'blur(10px)' }}
-            transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-            onPointerMove={handleTilePointerMove}
-            onPointerLeave={handleTilePointerLeave}
+            initial={{ scale: 0.88, opacity: 0, x: 18 }}
+            animate={{ scale: 1, opacity: 1, x: 0 }}
+            exit={{ scale: 0.88, opacity: 0, x: 20 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
             style={{
               borderColor: `${activePalette.primary}60`,
               boxShadow: `0 8px 32px ${activePalette.primary}25`,
@@ -763,26 +723,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </button>
           </motion.div>
         ) : (
-          /* Floating Chat Window (with hidden-until-hovered top-left drag-to-resize bar on desktop) */
+          /* Floating Chat Window (with visible corner + top/left edge drag enlargers on desktop) */
           <motion.div
             key="gemini-chat-window"
-            initial={{ scale: 0.88, opacity: 0, y: 16, filter: 'blur(16px)' }}
-            animate={{
-              scale: 1,
-              opacity: 1,
-              y: 0,
-              filter: 'blur(0px)',
-              transitionEnd: { filter: 'none' },
-            }}
-            exit={{ scale: 0.88, opacity: 0, y: 16, filter: 'blur(16px)' }}
+            initial={{ scale: 0.9, opacity: 0, y: 14 }}
+            animate={{ scale: 1, opacity: 1, y: 0 }}
+            exit={{ scale: 0.9, opacity: 0, y: 14 }}
             transition={{
-              scale: { type: 'spring', stiffness: 400, damping: 26 },
-              opacity: { duration: 0.22 },
-              filter: { duration: 0.22 },
+              scale: { type: 'spring', stiffness: 420, damping: 28 },
+              opacity: { duration: 0.18 },
             }}
-            onPointerMove={handleTilePointerMove}
-            onPointerLeave={handleTilePointerLeave}
-            className={`pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
+            className={`group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
               isResizing
                 ? ''
                 : 'transition-[width,height,box-shadow,border-color,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
@@ -797,38 +748,75 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 : {}),
             }}
           >
-            {/* Hidden-Until-Hovered Top-Left Corner Drag-to-Resize Enlarger Bar (Desktop only) */}
+            {/* Top-Left Corner Drag-to-Enlarge Handle (always softly hinted, glows brightly on hover/drag) */}
             <div
-              onPointerDown={handleTopLeftResizePointerDown}
-              title="Drag top-left corner to resize Eclipse (min size is default)"
-              aria-label="Drag to resize Eclipse assistant"
-              className="hidden md:flex group/resize absolute top-0 left-0 z-40 w-10 h-10 cursor-nwse-resize items-start justify-start p-1.5 select-none touch-none"
+              onPointerDown={(e) => startResize('both', e)}
+              title="Drag corner to enlarge Eclipse (default size is minimum)"
+              aria-label="Drag corner to resize Eclipse assistant"
+              className="hidden md:flex group/resize absolute top-0 left-0 z-50 w-11 h-11 cursor-nwse-resize items-start justify-start p-2 select-none touch-none"
             >
               <div
-                className={`relative w-6 h-6 transition-opacity duration-200 ${
-                  isResizing ? 'opacity-100' : 'opacity-0 group-hover/resize:opacity-100'
+                className={`relative w-6 h-6 transition-all duration-200 ${
+                  isResizing
+                    ? 'opacity-100 scale-110'
+                    : 'opacity-45 group-hover/eclipse:opacity-80 group-hover/resize:opacity-100 group-hover/resize:scale-110'
                 }`}
               >
-                {/* Glowing L-shaped corner enlarger bar */}
                 <span
-                  className="absolute top-0 left-0 w-5 h-[3.5px] rounded-full shadow-sm"
+                  className="absolute top-0 left-0 w-5 h-[3.5px] rounded-full"
                   style={{
                     backgroundColor: activePalette.primary,
-                    boxShadow: `0 0 10px ${activePalette.primary}90`,
+                    boxShadow: `0 0 10px ${activePalette.primary}aa`,
                   }}
                 />
                 <span
-                  className="absolute top-0 left-0 w-[3.5px] h-5 rounded-full shadow-sm"
+                  className="absolute top-0 left-0 w-[3.5px] h-5 rounded-full"
                   style={{
                     backgroundColor: activePalette.primary,
-                    boxShadow: `0 0 10px ${activePalette.primary}90`,
+                    boxShadow: `0 0 10px ${activePalette.primary}aa`,
                   }}
                 />
                 <span
-                  className="absolute top-[5px] left-[5px] w-1.5 h-1.5 rounded-full"
+                  className="absolute top-[6px] left-[6px] w-1.5 h-1.5 rounded-full"
                   style={{ backgroundColor: activePalette.accent }}
                 />
               </div>
+            </div>
+
+            {/* Left Edge Horizontal Drag-to-Enlarge Strip (Desktop only) */}
+            <div
+              onPointerDown={(e) => startResize('x', e)}
+              title="Drag left edge to widen Eclipse"
+              aria-label="Drag left edge to widen Eclipse assistant"
+              className="hidden md:flex group/edge-x absolute top-11 bottom-3 left-0 z-40 w-2.5 cursor-ew-resize items-center justify-start select-none touch-none"
+            >
+              <span
+                className={`w-[3px] h-12 rounded-r-full transition-opacity duration-200 ${
+                  isResizing ? 'opacity-90' : 'opacity-0 group-hover/edge-x:opacity-90'
+                }`}
+                style={{
+                  backgroundColor: activePalette.primary,
+                  boxShadow: `0 0 8px ${activePalette.primary}90`,
+                }}
+              />
+            </div>
+
+            {/* Top Edge Vertical Drag-to-Enlarge Strip (Desktop only) */}
+            <div
+              onPointerDown={(e) => startResize('y', e)}
+              title="Drag top edge to make Eclipse taller"
+              aria-label="Drag top edge to heighten Eclipse assistant"
+              className="hidden md:flex group/edge-y absolute top-0 left-11 right-16 z-40 h-2.5 cursor-ns-resize items-start justify-center select-none touch-none"
+            >
+              <span
+                className={`h-[3px] w-14 rounded-b-full transition-opacity duration-200 ${
+                  isResizing ? 'opacity-90' : 'opacity-0 group-hover/edge-y:opacity-90'
+                }`}
+                style={{
+                  backgroundColor: activePalette.primary,
+                  boxShadow: `0 0 8px ${activePalette.primary}90`,
+                }}
+              />
             </div>
 
             {/* Liquid Glass Chromatic Filter Layer */}

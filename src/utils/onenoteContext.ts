@@ -31,6 +31,12 @@ function serializeBlock(block: NoteBlock): string {
     case 'h3':
       if (raw) parts.push(`### ${raw}`);
       break;
+    case 'h4':
+      if (raw) parts.push(`#### ${raw}`);
+      break;
+    case 'divider':
+      parts.push('---');
+      break;
     case 'paragraph':
       if (raw) parts.push(raw);
       break;

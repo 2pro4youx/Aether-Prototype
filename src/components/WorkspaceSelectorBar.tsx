@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Layers,
   Plus,
@@ -57,48 +58,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [newWsName, setNewWsName] = useState('');
   const [newWsDesc, setNewWsDesc] = useState('');
 
-  const tileRafRef = useRef<number | null>(null);
-  const tileRectCacheRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null }>({ el: null, rect: null });
-
-  const handleTilePointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    const el = e.currentTarget;
-    const clientX = e.clientX;
-    const clientY = e.clientY;
-
-    if (!tileRafRef.current) {
-      tileRafRef.current = requestAnimationFrame(() => {
-        tileRafRef.current = null;
-        if (tileRectCacheRef.current.el !== el || !tileRectCacheRef.current.rect) {
-          tileRectCacheRef.current = { el, rect: el.getBoundingClientRect() };
-        }
-        const rect = tileRectCacheRef.current.rect!;
-        const x = clientX - rect.left;
-        const y = clientY - rect.top;
-        const ratio = Math.max(0, Math.min(1, x / (rect.width || 1)));
-        el.style.setProperty('--pointer-x', `${Math.round(x)}px`);
-        el.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-        el.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
-      });
-    }
-  };
-
-  const handleTilePointerLeave = (e: React.PointerEvent<HTMLElement>) => {
-    if (tileRafRef.current) {
-      cancelAnimationFrame(tileRafRef.current);
-      tileRafRef.current = null;
-    }
-    tileRectCacheRef.current = { el: null, rect: null };
-    const el = e.currentTarget;
-    el.style.setProperty('--pointer-x', '-999px');
-    el.style.setProperty('--pointer-y', '-999px');
-  };
-
-  useEffect(() => {
-    return () => {
-      if (tileRafRef.current) cancelAnimationFrame(tileRafRef.current);
-    };
-  }, []);
-
   const openWorkspaces = React.useMemo(() => {
     return workspaces.filter((w) => !w.isClosed);
   }, [workspaces]);
@@ -149,10 +108,10 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     }
   };
 
-  return (
+  const content = (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden">
+        <div className="fixed inset-0 z-[370] pointer-events-none overflow-hidden">
           {/* Background Dim Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -179,8 +138,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
           >
             {/* Workspace Selector Top Bar — Matching the Workspace Card (liquid-glass, pointer glow, and specular aura) */}
             <div
-              onPointerMove={handleTilePointerMove}
-              onPointerLeave={handleTilePointerLeave}
               className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift workspace-studio-panel ${
                 darkMode
                   ? 'bg-slate-950/90 text-slate-100'
@@ -332,9 +289,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         onMouseLeave={() => setHoveredWorkspaceId(null)}
                       >
                         <div
-                          onPointerMove={handleTilePointerMove}
-                          onPointerLeave={(e) => {
-                            handleTilePointerLeave(e);
+                          onPointerLeave={() => {
                             setHoveredWorkspaceId(null);
                           }}
                     style={{
@@ -532,8 +487,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       style={{ willChange: 'transform, opacity' }}
                     >
                       <div
-                        onPointerMove={handleTilePointerMove}
-                        onPointerLeave={handleTilePointerLeave}
                         className={`py-3.5 relative liquid-glass liquid-glass-tile floating-gemini-tile no-lift workspace-studio-panel border-t ${
                           darkMode
                             ? 'bg-slate-950/90 text-slate-100'
@@ -839,4 +792,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
       )}
     </AnimatePresence>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 });

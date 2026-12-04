@@ -180,7 +180,7 @@ export const ModelSelectorDropdown: React.FC<ModelSelectorDropdownProps> = ({
               }`}
             >
               <span>{headerLabel}</span>
-              <span className="text-[9px] text-cyan-400 font-bold">{models.length} Active</span>
+              <span className="text-[9px] text-cyan-400 font-bold">{models.length} Active · By Limit</span>
             </div>
             <div className="max-h-72 overflow-y-auto space-y-1 custom-scrollbar pr-0.5">
               {models.map((m) => {
@@ -193,7 +193,7 @@ export const ModelSelectorDropdown: React.FC<ModelSelectorDropdownProps> = ({
                       onSelectModel(m.id);
                       setIsOpen(false);
                     }}
-                    className={`w-full text-left p-2.5 rounded-xl text-xs flex items-center justify-between cursor-pointer transition select-none border ${
+                    className={`w-full text-left p-2.5 rounded-xl text-xs flex items-center justify-between gap-2 cursor-pointer transition select-none border ${
                       isSelected
                         ? darkMode
                           ? 'bg-slate-800/95 border-white/25 text-white font-semibold shadow-xs'
@@ -214,9 +214,22 @@ export const ModelSelectorDropdown: React.FC<ModelSelectorDropdownProps> = ({
                             : 'rgba(15,23,42,0.2)',
                         }}
                       />
-                      <div className="truncate">
-                        <p className="font-semibold truncate">{m.name}</p>
-                        <p className="text-[10px] text-slate-400 font-mono truncate">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="font-semibold truncate">{m.name}</p>
+                          {m.limitTier && (
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold border ${
+                                darkMode
+                                  ? 'bg-white/5 border-white/10 text-slate-300'
+                                  : 'bg-slate-200/70 border-slate-300 text-slate-700'
+                              }`}
+                            >
+                              {m.limitTier}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10px] text-slate-400 font-mono truncate mt-0.5">
                           {m.tag || m.badge}
                         </p>
                       </div>

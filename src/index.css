@@ -116,9 +116,9 @@ body {
   --tilt-scale: 1;
   --tilt-y-offset: 0px;
   transform-style: flat;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0.45) 50%, rgba(255, 255, 255, 0.60) 100%);
-  -webkit-backdrop-filter: blur(16px) saturate(var(--glass-saturation, 1.25));
-  backdrop-filter: blur(16px) saturate(var(--glass-saturation, 1.25));
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.48) 50%, rgba(255, 255, 255, 0.62) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.25));
+  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.25));
   contain: layout style;
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: 
@@ -127,14 +127,14 @@ body {
     0 8px 24px -4px rgba(0, 0, 0, 0.05),
     0 2px 8px -1px rgba(0, 0, 0, 0.02);
   transition: 
-    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.32s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.32s cubic-bezier(0.16, 1, 0.3, 1),
-    background 0.35s ease;
+    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.28s ease;
 }
 
 .dark .liquid-glass {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(13, 20, 36, 0.68) 45%, rgba(10, 16, 28, 0.82) 100%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(13, 20, 36, 0.72) 45%, rgba(10, 16, 28, 0.84) 100%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.24),
@@ -154,9 +154,9 @@ body {
   --tilt-y-offset: 0px;
   transform-style: flat;
   contain: layout style;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.30) 100%);
-  -webkit-backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.2));
-  backdrop-filter: blur(12px) saturate(var(--glass-saturation, 1.2));
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.32) 100%);
+  -webkit-backdrop-filter: blur(8px) saturate(var(--glass-saturation, 1.2));
+  backdrop-filter: blur(8px) saturate(var(--glass-saturation, 1.2));
   border: 1px solid rgba(255, 255, 255, 0.5);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.4),
@@ -164,14 +164,17 @@ body {
     0 4px 12px -2px rgba(0, 0, 0, 0.03),
     0 1px 4px -1px rgba(0, 0, 0, 0.01);
   transition: 
-    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-    background 0.3s ease;
+    transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.24s ease;
 }
 
-/* Avoid expensive double-pass nested backdrop-filter inside already-frosted .liquid-glass containers */
+/* Avoid expensive double-pass nested backdrop-filter inside already-frosted containers */
 .liquid-glass .liquid-glass-tile,
+.liquid-glass .liquidglass,
+.acrylic-glass-panel .liquidglass,
+.floating-gemini-tile .liquidglass,
 .onenote-editor-canvas .liquid-glass-tile,
 .liquid-glass-frost-sidebar .gemini-conv-tile {
   -webkit-backdrop-filter: none !important;
@@ -191,7 +194,7 @@ nav.liquid-glass,
 }
 
 .dark .liquid-glass-tile {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0%, rgba(10, 16, 28, 0.55) 100%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0%, rgba(10, 16, 28, 0.58) 100%);
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.18),
@@ -204,8 +207,8 @@ nav.liquid-glass,
 .liquidglass {
   position: relative;
   background: hsl(0 0% 0% / var(--glass-frost, 0.08));
-  -webkit-backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.3)) brightness(1.03);
-  backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.3)) brightness(1.03);
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.3)) brightness(1.03);
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.3)) brightness(1.03);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.35),
     inset 0 0 10px 4px rgba(255, 255, 255, 0.15),
@@ -240,7 +243,7 @@ nav.liquid-glass,
   inset: 0;
 }
 
-/* Aaron Iker Interactive Pointer Spotlight Glow (Follows cursor smoothly) */
+/* Interactive Pointer Spotlight Glow (Fast simplified gradient on unclipped cards, zero-repaint GPU translate3d disc on clipped glass panels & tiles) */
 .liquid-glass::before,
 .liquid-glass-tile::before {
   content: '';
@@ -250,19 +253,43 @@ nav.liquid-glass,
   pointer-events: none;
   z-index: 0;
   background: radial-gradient(
-    340px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc((1 - var(--pointer-ratio, 0.5)) * 100%), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc((1 - var(--pointer-ratio, 0.5)) * 100%), var(--button-glow-end, var(--palette-accent))) 46%, transparent) 28%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc((1 - var(--pointer-ratio, 0.5)) * 100%), var(--button-glow-end, var(--palette-accent))) 14%, transparent) 54%,
-    transparent 76%
+    320px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 36%, transparent) 34%,
+    transparent 74%
   );
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.2s ease;
+}
+
+/* Zero-repaint GPU compositor spotlight disc for overflow-clipped panels, header, floating tiles & studio panes */
+.liquid-glass.overflow-hidden::before,
+.liquid-glass-tile.overflow-hidden::before,
+nav.liquid-glass::before,
+.floating-gemini-tile::before,
+.gemini-workspace-bubble::before,
+.onenote-page-tile::before,
+.onenote-section-tile::before,
+.gemini-chat-tile::before,
+.gemini-button-tile::before {
+  inset: auto;
+  top: -210px;
+  left: -210px;
+  width: 420px;
+  height: 420px;
+  border-radius: 50% !important;
+  background: radial-gradient(
+    circle at center,
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 42%, transparent) 34%,
+    transparent 72%
+  );
+  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
+  will-change: transform, opacity;
 }
 
 .liquid-glass:hover::before,
 .liquid-glass-tile:hover::before {
-  will-change: opacity;
   opacity: var(--tile-glow-opacity, 0.35);
 }
 
@@ -271,7 +298,7 @@ nav.liquid-glass,
   opacity: var(--tile-glow-opacity, 0.45);
 }
 
-/* Aaron Iker Dynamic Border Ring Highlight (Light beam follows cursor along the tile border) */
+/* Dynamic Border Ring Highlight (Simplified single-pass gradient — no per-frame nested color-mix recalculations) */
 .liquid-glass::after,
 .liquid-glass-tile::after {
   content: '';
@@ -280,9 +307,9 @@ nav.liquid-glass,
   border-radius: inherit;
   padding: 1.5px;
   background: radial-gradient(
-    280px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc((1 - var(--pointer-ratio, 0.5)) * 100%), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc((1 - var(--pointer-ratio, 0.5)) * 100%), var(--button-glow-end, var(--palette-accent))) 42%, transparent) 35%,
+    260px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 45%, transparent) 36%,
     transparent 72%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -291,12 +318,28 @@ nav.liquid-glass,
   pointer-events: none;
   z-index: 1;
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.2s ease;
+}
+
+/* Large full-height studio panels rely on zero-repaint GPU spotlight ::before + crisp border highlight instead of full-viewport XOR mask repaints */
+.gemini-workspace-bubble::after,
+.workspace-studio-panel::after,
+.liquid-glass.overflow-hidden.h-full::after {
+  display: none !important;
+}
+
+/* Pause hover glow transitions during rapid scroll or Hyprland window slide for locked 120 FPS */
+html[data-window-transitioning="true"] .liquid-glass::before,
+html[data-window-transitioning="true"] .liquid-glass-tile::before,
+html[data-window-transitioning="true"] .liquid-glass::after,
+html[data-window-transitioning="true"] .liquid-glass-tile::after,
+html[data-window-transitioning="true"] .gemini-stage-glow::before {
+  opacity: 0 !important;
+  transition: none !important;
 }
 
 .liquid-glass:hover::after,
 .liquid-glass-tile:hover::after {
-  will-change: opacity;
   opacity: var(--tile-border-glow-opacity, 0.85);
 }
 
@@ -322,15 +365,15 @@ nav.liquid-glass {
     0 2px 8px -1px rgba(0, 0, 0, 0.06);
 }
 
-/* Uniform frosted blur surface on the desktop floating header bar (eliminates uneven left-side bright gradient) */
+/* Uniform frosted blur surface on the desktop floating header bar */
 nav.liquid-glass {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.62) 0%,
-    rgba(248, 250, 252, 0.48) 100%
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(248, 250, 252, 0.54) 100%
   );
-  -webkit-backdrop-filter: blur(32px) saturate(1.7) brightness(1.03);
-  backdrop-filter: blur(32px) saturate(1.7) brightness(1.03);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5) brightness(1.03);
+  backdrop-filter: blur(16px) saturate(1.5) brightness(1.03);
   border: 1px solid rgba(255, 255, 255, 0.62);
 }
 
@@ -347,11 +390,11 @@ nav.liquid-glass {
 .dark nav.liquid-glass {
   background: linear-gradient(
     180deg,
-    rgba(15, 23, 42, 0.58) 0%,
-    rgba(9, 14, 26, 0.68) 100%
+    rgba(15, 23, 42, 0.64) 0%,
+    rgba(9, 14, 26, 0.74) 100%
   );
-  -webkit-backdrop-filter: blur(32px) saturate(1.65) brightness(1.05);
-  backdrop-filter: blur(32px) saturate(1.65) brightness(1.05);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5) brightness(1.04);
+  backdrop-filter: blur(16px) saturate(1.5) brightness(1.04);
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
@@ -1180,22 +1223,20 @@ body.glow-tuning-active .liquid-glass-tile::after {
   }
 }
 
-/* Tab content reveal — flowy blur-in + gentle settle synced with frost dissolve */
+/* Tab content reveal — pure GPU opacity + translate3d settle (zero full-page filter:blur offscreen rasterization) */
 @keyframes tabContentReveal {
   0% {
     opacity: 0;
-    filter: blur(9px);
-    transform: translate3d(0, 10px, 0) scale(0.992);
+    transform: translate3d(0, 10px, 0) scale(0.994);
   }
   100% {
     opacity: 1;
-    filter: blur(0px);
-    transform: none;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .tab-content-reveal {
-  animation: tabContentReveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tabContentReveal 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .fullscreen-frost-sweep {
@@ -1475,13 +1516,13 @@ body.glow-tuning-active .liquid-glass-tile::after {
   );
 }
 
-/* Windows 11 Fluent & Apple macOS Studio High-Readability Translucent Acrylic Blur */
+/* Windows 11 Fluent & Apple macOS Studio High-Readability Translucent Acrylic Blur (GPU-tuned radius) */
 .acrylic-glass-panel {
   position: relative;
   isolation: isolate;
-  background-color: rgba(255, 255, 255, 0.72);
-  -webkit-backdrop-filter: blur(28px) saturate(var(--glass-saturation, 1.25)) contrast(102%);
-  backdrop-filter: blur(28px) saturate(var(--glass-saturation, 1.25)) contrast(102%);
+  background-color: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.25));
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.25));
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.45),
@@ -1495,13 +1536,13 @@ body.glow-tuning-active .liquid-glass-tile::after {
 .dark .acrylic-glass-panel {
   position: relative;
   isolation: isolate;
-  background-color: rgba(10, 16, 28, 0.68);
+  background-color: rgba(10, 16, 28, 0.74);
   background-image: 
     radial-gradient(ellipse at 20% 0%, rgba(255, 255, 255, 0.12) 0%, transparent 65%),
     radial-gradient(ellipse at 85% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 12%, transparent) 0%, transparent 65%),
-    linear-gradient(145deg, rgba(255, 255, 255, 0.06) 0%, rgba(15, 23, 42, 0.52) 35%, rgba(8, 14, 26, 0.72) 100%);
-  -webkit-backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.35)) contrast(106%);
-  backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.35)) contrast(106%);
+    linear-gradient(145deg, rgba(255, 255, 255, 0.06) 0%, rgba(15, 23, 42, 0.56) 35%, rgba(8, 14, 26, 0.78) 100%);
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.35));
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.35));
   border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.35),
@@ -1527,9 +1568,9 @@ body.glow-tuning-active .liquid-glass-tile::after {
 .acrylic-glass-panel-minimized {
   position: relative;
   isolation: isolate;
-  background-color: rgba(255, 255, 255, 0.75);
-  -webkit-backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.25));
-  backdrop-filter: blur(20px) saturate(var(--glass-saturation, 1.25));
+  background-color: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.25));
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.25));
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.45),
@@ -1542,13 +1583,13 @@ body.glow-tuning-active .liquid-glass-tile::after {
 .dark .acrylic-glass-panel-minimized {
   position: relative;
   isolation: isolate;
-  background-color: rgba(10, 16, 28, 0.72);
+  background-color: rgba(10, 16, 28, 0.76);
   background-image: 
     radial-gradient(ellipse at 20% 0%, rgba(255, 255, 255, 0.14) 0%, transparent 60%),
     radial-gradient(ellipse at 80% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 14%, transparent) 0%, transparent 60%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(15, 23, 42, 0.58) 40%, rgba(8, 14, 26, 0.76) 100%);
-  -webkit-backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.35)) contrast(106%);
-  backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.35)) contrast(106%);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(15, 23, 42, 0.60) 40%, rgba(8, 14, 26, 0.78) 100%);
+  -webkit-backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.35));
+  backdrop-filter: blur(14px) saturate(var(--glass-saturation, 1.35));
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow: 
     inset 0 0 2px 1px rgba(255, 255, 255, 0.38),
@@ -1805,24 +1846,24 @@ html:not(.lenis) {
   pointer-events: none;
 }
 
-/* OneNote Section Content Reveal — smooth blur-in + gentle slide */
+/* OneNote Section Content Reveal — pure GPU opacity + gentle slide (zero full-page filter blur lag) */
 @keyframes onenoteSectionContentReveal {
-  0%   { opacity: 0; filter: blur(6px); transform: translate3d(0, 6px, 0); }
-  100% { opacity: 1; filter: blur(0px); transform: none; }
+  0%   { opacity: 0; transform: translate3d(0, 6px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .onenote-section-content-reveal {
-  animation: onenoteSectionContentReveal 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteSectionContentReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* OneNote Page Content Reveal — smooth blur-in + gentle slide */
+/* OneNote Page Content Reveal — pure GPU opacity + gentle slide */
 @keyframes onenotePageContentReveal {
-  0%   { opacity: 0; filter: blur(5px); transform: translate3d(0, 5px, 0); }
-  100% { opacity: 1; filter: blur(0px); transform: none; }
+  0%   { opacity: 0; transform: translate3d(0, 5px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .onenote-page-content-reveal {
-  animation: onenotePageContentReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenotePageContentReveal 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* =========================================================================
@@ -1872,7 +1913,7 @@ html:not(.lenis) {
   transition: none !important;
 }
 
-/* Interactable Liquid Glass Tiles in OneNote & Gemini Workspace */
+/* Interactable Liquid Glass Tiles in OneNote & Gemini Workspace (overflow: clip enables zero-repaint GPU spotlight disc) */
 .onenote-page-tile,
 .onenote-section-tile,
 .gemini-chat-tile,
@@ -1880,7 +1921,7 @@ html:not(.lenis) {
   --tile-glow-opacity: 0.45 !important;
   --tile-border-glow-opacity: 0.9 !important;
   cursor: pointer;
-  transform-style: preserve-3d !important;
+  overflow: clip;
 }
 
 .dark .onenote-page-tile,
@@ -1963,13 +2004,11 @@ html:not(.lenis) {
     0 0 36px -4px color-mix(in srgb, var(--palette-primary, #f59e0b) 25%, transparent) !important;
 }
 
-/* Isolate and accelerate the liquidglass layer inside workspace bubble & Workspace Studio drawer to prevent CPU SVG filter re-renders and Chromium nested backdrop reflections during slide animations */
+/* Eliminate double-pass backdrop-filter on .liquidglass inside already-frosted .gemini-workspace-bubble (keeps specular rim shadow at 0 extra blur cost) */
 .gemini-workspace-bubble .liquidglass {
-  -webkit-backdrop-filter: blur(22px) saturate(1.25) !important;
-  backdrop-filter: blur(22px) saturate(1.25) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   contain: strict;
-  transform: translate3d(0, 0, 0);
-  will-change: transform;
   pointer-events: none;
 }
 
@@ -1991,7 +2030,7 @@ html:not(.lenis) {
   backdrop-filter: none;
 }
 
-/* Gemini Workspace Chat Stage Glow — Strictly bounded to <main>, ends precisely at sidebar border margin */
+/* Gemini Workspace Chat Stage Glow — Zero-repaint pre-rasterized GPU spotlight disc moved strictly via translate3d */
 .gemini-stage-glow {
   position: relative;
   overflow: hidden;
@@ -2001,18 +2040,22 @@ html:not(.lenis) {
 .gemini-stage-glow::before {
   content: '';
   position: absolute;
-  inset: 0;
+  top: -310px;
+  left: -310px;
+  width: 620px;
+  height: 620px;
+  border-radius: 50%;
   pointer-events: none;
   z-index: 0;
-  transform: translateZ(0);
-  will-change: opacity;
+  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
+  will-change: transform, opacity;
   background: radial-gradient(
-    650px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    circle at center,
     color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, transparent) 0%,
     transparent 70%
   );
   opacity: 0;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.22s ease;
 }
 
 .gemini-stage-glow:hover::before {
@@ -2021,7 +2064,7 @@ html:not(.lenis) {
 
 .dark .gemini-stage-glow::before {
   background: radial-gradient(
-    650px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    circle at center,
     color-mix(in srgb, var(--palette-primary, #f59e0b) 22%, transparent) 0%,
     transparent 70%
   );
@@ -2029,8 +2072,8 @@ html:not(.lenis) {
 
 /* Optimized Frosted Liquid Glass Sidebar Deck for Gemini Workspace */
 .liquid-glass-frost-sidebar {
-  backdrop-filter: blur(28px) saturate(1.4);
-  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
   transform: translateZ(0);
   will-change: width;
   box-shadow: 
@@ -2046,15 +2089,15 @@ html:not(.lenis) {
     4px 0 24px rgba(0, 0, 0, 0.25);
 }
 
-/* Conversation list tiles in both minimized and maximized views */
+/* Conversation list tiles in both minimized and maximized views (no nested backdrop-filter — sidebar already blurs) */
 .gemini-conv-tile {
   position: relative;
   isolation: isolate;
   border-radius: 1rem !important; /* 16px */
-  backdrop-filter: blur(20px) saturate(1.3);
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
-  transition: background-color 0.18s ease, 
-              border-color 0.18s ease !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: background-color 0.16s ease, 
+              border-color 0.16s ease !important;
   outline: none;
   --tile-glow-opacity: 0 !important;
   --tile-border-glow-opacity: 0 !important;

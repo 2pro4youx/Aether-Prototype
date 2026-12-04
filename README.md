@@ -18,7 +18,27 @@
 
 ## 🚀 What's New & Update Notes
 
-> **Latest Update — Aether-Note & Aether-Notebook Rebrand, Eclip5e Note Writing & Resizable Overlay, Gemini Flash Quality Upgrades, Custom Fonts, Diagram Fullscreen, Heading Bullets & Security Hardening**
+> **Latest Update — Compact Studio Header (`Back | Workspaces | Open Studios`), GPU-Composited 120 FPS Hover Glow & Scrolling, Aether-Note `H4` / Cursor-Jump / `***` Divider Fixes, Eclipse Corner & Edge Enlarger, Limit-Ordered Gemini Models & NotebookLM-Grade Note Generation**
+
+### ✨ New Features & Upgrades
+* **Compact Studio Header (`Back | Workspaces | Open Studios`) & Universal Workspace Bar Access:** Replaced the side-edge switcher bars in **Aether-Note** and **Gemini Workspace** with a streamlined studio header showing **Back** (reveals the full legacy navigation bar with a quick **Studios** toggle to switch back), **Workspaces** (now portaled above every studio so it works seamlessly inside Aether-Note, Aether-Notebook, and Gemini Workspace), and **Open Studios** (contextual window switcher showing **Gemini Workspace**, **Aether-Notebook**, and **Aether-Note** for standard workspaces, or **Aether-Note** only for standalone notebooks).
+* **Non-Editable `***` Divider Blocks in Aether-Note:** Added a dedicated **Divider** block to the **Insert Block** toolbar, inline `+` block picker, and Markdown paste/AI parser. Typing `***` (or `---` / `___`) on a line and pressing `Enter` converts it into a clean, non-editable horizontal divider that can only be deleted (`Delete`/`Backspace`, hover button, or context menu) and immediately focuses a fresh text block below.
+* **Active Gemini Flash & Pro Models Ordered by Available Limits:** Reordered the active Gemini model picker from highest to lowest available quota/rate limits (**Gemini 3.1 Flash Lite** → **Gemini 2.5 Flash Lite** → **Gemini 2.5 Flash** → **Gemini 4 Hydrogen** → **Gemini 4 Carbon** → **Gemini 4 Neon** → **Gemini 4 Argon**) with clear limit tier badges in the model dropdown and resilient multi-Flash fallback chains.
+* **NotebookLM-Grade Depth for Aether-Notebook Note Generation:** Upgraded Aether-Notebook note generation and Studio synthesis (`Study Guide`, `Briefing Doc`, `FAQ`, `Topics Covered`, `Audio Overview`) to produce thorough, multi-section, source-grounded study notes with rich `##`/`###`/`####` hierarchy, definitions, mechanisms, formulas, and comparison tables—eliminating shallow 5-block stubs while keeping notes focused on the requested topic.
+
+### ⚡ Zero-Compromise GPU Performance Optimization
+* **Zero-Repaint GPU Spotlight Glow (`translate3d`):** Converted per-frame `radial-gradient` hover spotlight repaints across clipped glass cards, studio panels, tiles, headers, and the Gemini Workspace stage into pre-rasterized GPU-composited spotlight discs moved strictly via `transform: translate3d(...)`, eliminating hover lag in **Aether-Notebook** and **Gemini Workspace** with zero compromise to visual animations.
+* **Single-Pass Blur & Smooth Transitions / Scrolling:** Eliminated double-pass `backdrop-filter` stacking on `.liquidglass` overlays inside already-frosted panels, tuned heavy blur radii (`28px–32px` → `12px–16px`), replaced full-page `filter: blur(...)` entrance animations with pure GPU `opacity` + `translate3d` reveals, removed duplicate component `pointermove` RAF loops, suspended pointer glow updates during active scrolling and window slides, and tuned Lenis smooth scrolling (`lerp: 0.14` + debounced chat resize) for snappy 120 FPS responsiveness.
+
+### 🛠️ Bug Fixes
+* **Aether-Note `####` Headings & Heading Bulleting Fixes:** Added full `####`–`######` (`H4`) support across live typing, inline Markdown rendering, paste parsing, and context serialization, and fixed heading bulleting in both orders (`## - Title`, `- ### Title`, and typing `# `–`#### ` inside bullet items) without caret jumps.
+* **Fixed Cursor Jumping to Start After Inline Markdown:** Kept an invariant DOM wrapper and mounted `<textarea>`/`<input>` across live Markdown overlay toggles so typing `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, or `==highlight==` never unmounts the field or resets the cursor to index `0`.
+* **Restored & Enhanced Eclipse Drag Enlarger:** Made the top-left corner drag handle visibly hinted and brightly illuminated on hover/drag, added dedicated top-edge and left-edge resize strips, and wired pointer capture (`setPointerCapture`) so enlarging Eclipse never drops mid-drag.
+* **Direct Document Viewer Restored:** Re-enabled direct in-app viewing for uploaded PDFs, DOCX, PPTX, and other documents across studio attachments and sources.
+
+---
+
+> **Previous Release — Aether-Note & Aether-Notebook Rebrand, Eclip5e Note Writing & Resizable Overlay, Gemini Flash Quality Upgrades, Custom Fonts, Diagram Fullscreen, Heading Bullets & Security Hardening**
 
 ### ✨ New Features
 * **Aether-Note & Aether-Notebook Rebrand:** Renamed user-facing **OneNote** and **NotebookLM** workspaces across the studio to **Aether-Note** and **Aether-Notebook** while preserving full compatibility with existing local and cloud data.
@@ -102,10 +122,10 @@
 
 * 🔺 **Interactive WebGL Lander (`PolygonCanvas`):** Real-time GPU-accelerated reactive polygon mesh simulation with customizable color palettes and cursor physics.
 * 🧭 **Topographic Study Dashboard:** Unified study tracking heatmap, daily **Tasks** & **Weekly Timetable** side-by-side workspace, exam schedule photo decoder, planners, and syllabus progress cards.
-* 📚 **Grounded Aether-Notebook Workspace:** Multi-source grounding for PDFs, images, text files, live Aether-Note pages, and generated study guides, briefings, FAQs, and audio overview scripts.
-* 📓 **Aether-Note Rich Block Canvas:** Structured notebooks, color-coded sections, nested pages, custom & Google Fonts, bulleted headings, smooth horizontal-scrolling Insert Block bar, hover-reactive `+` block inserter, fullscreen interactive **Diagram** blocks, KaTeX mathematical equation rendering, and VS Code-themed multi-language code blocks with auto language detection and built-in program execution.
-* 🤖 **Standalone Gemini & Eclip5e Neural Assistant:** Extended reasoning mode (`ThinkingLevel.HIGH`), upgraded Gemini Flash & Pro model lineup, multi-turn history, direct note-writing to Aether-Note, top-left drag-to-resize overlay with reactive notes layout, file/image attachments, streaming SSE responses, and locally stored bring-your-own Gemini API key support.
-* 🎨 **Liquid Glass Customization Engine:** Light/Dark themes, custom primary/accent palette morphing, dynamic pointer glow, smooth momentum scrolling, and custom SVG/physics cursors.
+* 📚 **Grounded Aether-Notebook Workspace:** Multi-source grounding for PDFs, DOCX/PPTX, images, text files, live Aether-Note pages, and exhaustive NotebookLM-grade study guides, briefings, FAQs, topics audits, audio overview scripts, and multi-section Aether-Note generation.
+* 📓 **Aether-Note Rich Block Canvas:** Structured notebooks, color-coded sections, nested pages, custom & Google Fonts, `H1`–`H4` headings with bidirectional heading bullets, zero-caret-jump live Discord Markdown, non-editable `***` divider blocks, smooth horizontal-scrolling Insert Block bar, hover-reactive `+` block inserter, fullscreen interactive **Diagram** blocks, KaTeX mathematical equation rendering, and VS Code-themed multi-language code blocks with auto language detection and built-in program execution.
+* 🤖 **Standalone Gemini & Eclipse Neural Assistant:** Extended reasoning mode (`ThinkingLevel.HIGH`), limit-ordered active Gemini Flash & Pro model lineup, multi-turn history, direct note-writing to Aether-Note, visible corner & edge drag-to-enlarge overlay with reactive notes layout, direct document viewer for PDFs/Office files/images, streaming SSE responses, and locally stored bring-your-own Gemini API key support.
+* 🎨 **Liquid Glass Customization Engine:** Light/Dark themes, custom primary/accent palette morphing, compact studio header (`Back | Workspaces | Open Studios`), GPU-composited zero-repaint pointer glow, smooth momentum scrolling, and custom SVG/physics cursors.
 * ☁️ **Flexible Persistence:** Works locally in Guest Mode (`localStorage`) or syncs across devices with Google Sign-In via Firebase Authentication and Cloud Firestore.
 
 ---
