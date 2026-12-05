@@ -8,28 +8,57 @@ import {
   BookOpen,
   Layers,
   Star,
-  ExternalLink,
   Plus,
   Trash2,
   Check,
   Bot,
-  Clock,
   ArrowLeft,
   ArrowRight,
   X,
   AlertTriangle,
   FolderMinus,
-  Sparkles,
+  Download,
+  Pencil,
+  GitBranch,
+  ChevronRight,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { LibraryItem, Workspace, ColorPalette } from '../types';
+
+const ASSORTED_FOLDER = 'Assorted Workspaces';
+const STARRED_FOLDER = 'Starred';
+const FOLDER_SEP = ' / ';
+
+function isReservedFolder(name: string): boolean {
+  return name === ASSORTED_FOLDER || name === STARRED_FOLDER;
+}
+
+function getFolderLeafName(path: string): string {
+  const parts = path.split(FOLDER_SEP);
+  return parts[parts.length - 1] || path;
+}
+
+function getParentFolderPath(path: string): string {
+  const parts = path.split(FOLDER_SEP);
+  return parts.length > 1 ? parts.slice(0, -1).join(FOLDER_SEP) : '';
+}
+
+function isDescendantFolder(candidate: string, ancestor: string): boolean {
+  return candidate.startsWith(`${ancestor}${FOLDER_SEP}`);
+}
+
+function isFolderOrDescendant(candidate: string | undefined, target: string): boolean {
+  if (!candidate) return false;
+  return candidate === target || candidate.startsWith(`${target}${FOLDER_SEP}`);
+}
 
 interface LibraryViewProps {
   items: LibraryItem[];
   folders: string[];
   workspaces?: Workspace[];
   onOpenItem: (item: LibraryItem) => void;
-  onAddFolder: (name: string) => void;
+  onAddFolder: (name: string, parentFolder?: string) => void;
+  onRenameFolder?: (oldFolderPath: string, nextLeafName: string, nextParentPath?: string) => string | null;
   onDeleteFolder?: (folderName: string) => void;
   onReorderFolders?: (newFolders: string[]) => void;
   onToggleStar: (id: string) => void;
@@ -38,6 +67,8 @@ interface LibraryViewProps {
   onRemoveWorkspaceFromFolder?: (workspaceId: string) => void;
   onDeleteWorkspacePermanently?: (workspaceId: string) => void;
   onCreateWorkspaceInFolder?: (folder: string) => void;
+  onExportWorkspace?: (workspaceId: string) => { filename: string; sizeBytes: number } | null;
+  onExportFolder?: (folderName: string) => { filename: string; sizeBytes: number } | null;
   folderSignal?: { folder: string; nonce: number } | null;
   activePalette: ColorPalette;
   darkMode: boolean;
@@ -51,14 +82,16 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   workspaces = [],
   onOpenItem,
   onAddFolder,
+  onRenameFolder,
   onDeleteFolder,
-  onReorderFolders,
   onToggleStar,
   onSelectWorkspace,
   onAssignWorkspaceToFolder,
   onRemoveWorkspaceFromFolder,
   onDeleteWorkspacePermanently,
   onCreateWorkspaceInFolder,
+  onExportWorkspace,
+  onExportFolder,
   folderSignal,
   activePalette,
   darkMode,
@@ -66,29 +99,88 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [activeFolder, setActiveFolder] = useState<string>('all');
   const [activeType, setActiveType] = useState<string>('all');
   const [searchFilter, setSearchFilter] = useState('');
+
+  // Create Folder / Branch Folder Modal
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderParent, setNewFolderParent] = useState<string>('');
+
+  // Edit Folder Modal (Rename + Re-parent / Branch)
+  const [editingFolderPath, setEditingFolderPath] = useState<string | null>(null);
+  const [editFolderLeaf, setEditFolderLeaf] = useState('');
+  const [editFolderParent, setEditFolderParent] = useState<string>('');
+  const [editFolderError, setEditFolderError] = useState<string | null>(null);
+
   const [showAddWorkspaceModal, setShowAddWorkspaceModal] = useState(false);
   const [folderSortMode, setFolderSortMode] = useState<FolderSortMode>('name-asc');
   const [folderTransitionCount, setFolderTransitionCount] = useState(0);
 
-  useEffect(() => {
-    if (!folderSignal) return;
-    const target = folderSignal.folder;
-    const resolved = target === 'all' || folders.includes(target) ? target : 'all';
-    setFolderTransitionCount((c) => c + 1);
-    setActiveFolder(resolved);
-    setActiveType('all');
-    setSearchFilter('');
-  }, [folderSignal, folders]);
+  // Visual export feedback badge (stores exported key for 1.6s)
+  const [exportedKey, setExportedKey] = useState<string | null>(null);
 
   // Deletion Confirmation Modals
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
   const [workspaceToDelete, setWorkspaceToDelete] = useState<Workspace | null>(null);
 
-  // Combine standard library items and workspace items
+  // Normalize all custom folders including any implied ancestor paths from branch paths
+  const normalizedCustomFolders = useMemo(() => {
+    const set = new Set<string>();
+    const addWithAncestors = (raw: string) => {
+      const cleaned = raw.trim();
+      if (!cleaned || isReservedFolder(cleaned)) return;
+      const parts = cleaned.split(FOLDER_SEP).map((s) => s.trim()).filter(Boolean);
+      let acc = '';
+      for (const seg of parts) {
+        acc = acc ? `${acc}${FOLDER_SEP}${seg}` : seg;
+        if (!isReservedFolder(acc)) {
+          set.add(acc);
+        }
+      }
+    };
+    folders.forEach(addWithAncestors);
+    workspaces.forEach((w) => {
+      if (w.folder) addWithAncestors(w.folder);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [folders, workspaces]);
+
+  useEffect(() => {
+    if (!folderSignal) return;
+    const target = folderSignal.folder;
+    const resolved =
+      target === 'all' ||
+      target === ASSORTED_FOLDER ||
+      target === STARRED_FOLDER ||
+      normalizedCustomFolders.includes(target)
+        ? target
+        : 'all';
+    setFolderTransitionCount((c) => c + 1);
+    setActiveFolder(resolved);
+    setActiveType('all');
+    setSearchFilter('');
+  }, [folderSignal, normalizedCustomFolders]);
+
+  // Combine standard library items and workspace items with accurate synced starred state
   const allDisplayItems: LibraryItem[] = useMemo(() => {
-    const list: LibraryItem[] = [...items];
+    const wsById = new Map(workspaces.map((w) => [w.id, w]));
+    const list: LibraryItem[] = items.map((it) => {
+      const linkedWs = it.workspaceId ? wsById.get(it.workspaceId) : undefined;
+      if (linkedWs) {
+        return {
+          ...it,
+          title: linkedWs.name,
+          folder: linkedWs.folder || ASSORTED_FOLDER,
+          updatedAt: linkedWs.updatedAt,
+          description:
+            linkedWs.description ||
+            it.description ||
+            'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
+          star: Boolean(linkedWs.starred),
+        };
+      }
+      return it;
+    });
+
     workspaces.forEach((ws) => {
       const alreadyExists = list.some((i) => i.id === `item-ws-${ws.id}` || i.workspaceId === ws.id);
       if (!alreadyExists) {
@@ -96,17 +188,53 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           id: `item-ws-${ws.id}`,
           title: ws.name,
           type: 'workspace',
-          folder: ws.folder || 'Assorted Workspaces',
+          folder: ws.folder || ASSORTED_FOLDER,
           updatedAt: ws.updatedAt,
           tags: ['Workspace', 'Aether-Notebook', 'Aether-Note', 'Gemini'],
           description: ws.description || 'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
-          star: false,
+          star: Boolean(ws.starred),
           workspaceId: ws.id,
         });
       }
     });
     return list;
   }, [items, workspaces]);
+
+  const triggerExportFeedback = (key: string) => {
+    setExportedKey(key);
+    window.setTimeout(() => {
+      setExportedKey((curr) => (curr === key ? null : curr));
+    }, 1600);
+  };
+
+  const handleExportFolderClick = (e: React.MouseEvent, folderName: string) => {
+    e.stopPropagation();
+    if (!onExportFolder) return;
+    const res = onExportFolder(folderName);
+    if (res) triggerExportFeedback(`folder:${folderName}`);
+  };
+
+  const handleExportItemClick = (e: React.MouseEvent, item: LibraryItem) => {
+    e.stopPropagation();
+    if (item.type === 'workspace' && item.workspaceId && onExportWorkspace) {
+      const res = onExportWorkspace(item.workspaceId);
+      if (res) triggerExportFeedback(`item:${item.id}`);
+      return;
+    }
+    // Fallback for standalone non-workspace library items
+    const json = JSON.stringify({ exportedAt: new Date().toISOString(), item }, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const slug = item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'asset';
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `aether-asset-${slug}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    triggerExportFeedback(`item:${item.id}`);
+  };
 
   // Trigger smooth blur animation when switching folders or sorting
   const handleSelectFolder = (folderName: string) => {
@@ -120,27 +248,75 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     setFolderSortMode(mode);
   };
 
-  // Sorted folders list — "Assorted Workspaces" is strictly pinned right after "All Folders" per Req 7 & Image 3
-  const sortedFolders = useMemo(() => {
-    const customFolders = folders.filter((f) => f !== 'Assorted Workspaces');
+  const sortFolderList = (list: string[]): string[] => {
+    const copy = [...list];
     if (folderSortMode === 'name-asc') {
-      customFolders.sort((a, b) => a.localeCompare(b));
+      copy.sort((a, b) => getFolderLeafName(a).localeCompare(getFolderLeafName(b)));
     } else if (folderSortMode === 'name-desc') {
-      customFolders.sort((a, b) => b.localeCompare(a));
+      copy.sort((a, b) => getFolderLeafName(b).localeCompare(getFolderLeafName(a)));
     } else if (folderSortMode === 'count-desc') {
-      customFolders.sort((a, b) => {
-        const countA = allDisplayItems.filter((i) => i.folder === a).length;
-        const countB = allDisplayItems.filter((i) => i.folder === b).length;
+      copy.sort((a, b) => {
+        const countA = allDisplayItems.filter((i) => isFolderOrDescendant(i.folder, a)).length;
+        const countB = allDisplayItems.filter((i) => isFolderOrDescendant(i.folder, b)).length;
         return countB - countA;
       });
     }
-    // Always pin 'Assorted Workspaces' immediately after 'All Folders'
-    return ['Assorted Workspaces', ...customFolders];
-  }, [folders, folderSortMode, allDisplayItems]);
+    return copy;
+  };
 
+  // Root-level folders: pin 'Assorted Workspaces' and 'Starred', followed by top-level custom folders
+  const rootFolders = useMemo(() => {
+    const topLevelCustom = normalizedCustomFolders.filter((f) => !f.includes(FOLDER_SEP));
+    const q = searchFilter.trim().toLowerCase();
+    const sorted = sortFolderList(topLevelCustom);
+    const allRoot = [ASSORTED_FOLDER, STARRED_FOLDER, ...sorted];
+    if (!q) return allRoot;
+    return allRoot.filter((folderName) => {
+      if (folderName.toLowerCase().includes(q)) return true;
+      if (folderName === STARRED_FOLDER) {
+        return allDisplayItems.some((i) => i.star && i.title.toLowerCase().includes(q));
+      }
+      return (
+        normalizedCustomFolders.some(
+          (sub) => isDescendantFolder(sub, folderName) && sub.toLowerCase().includes(q)
+        ) ||
+        allDisplayItems.some(
+          (i) => isFolderOrDescendant(i.folder, folderName) && i.title.toLowerCase().includes(q)
+        )
+      );
+    });
+  }, [normalizedCustomFolders, folderSortMode, allDisplayItems, searchFilter]);
+
+  // Direct branch subfolders inside the currently active folder
+  const directChildFolders = useMemo(() => {
+    if (activeFolder === 'all' || isReservedFolder(activeFolder)) return [];
+    const prefix = `${activeFolder}${FOLDER_SEP}`;
+    const children = normalizedCustomFolders.filter((f) => {
+      if (!f.startsWith(prefix)) return false;
+      const remainder = f.slice(prefix.length);
+      return !remainder.includes(FOLDER_SEP);
+    });
+    const q = searchFilter.trim().toLowerCase();
+    const filtered = q
+      ? children.filter(
+          (f) =>
+            getFolderLeafName(f).toLowerCase().includes(q) ||
+            allDisplayItems.some(
+              (i) => isFolderOrDescendant(i.folder, f) && i.title.toLowerCase().includes(q)
+            )
+        )
+      : children;
+    return sortFolderList(filtered);
+  }, [activeFolder, normalizedCustomFolders, folderSortMode, allDisplayItems, searchFilter]);
+
+  // Items strictly inside activeFolder (or all starred items when inside Starred)
   const filteredItems = useMemo(() => {
     return allDisplayItems.filter((item) => {
-      if (activeFolder !== 'all' && item.folder !== activeFolder) return false;
+      if (activeFolder === STARRED_FOLDER) {
+        if (!item.star) return false;
+      } else if (activeFolder !== 'all') {
+        if (item.folder !== activeFolder) return false;
+      }
       if (activeType !== 'all' && item.type !== activeType) return false;
       if (
         searchFilter &&
@@ -153,19 +329,60 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     });
   }, [allDisplayItems, activeFolder, activeType, searchFilter]);
 
+  const openCreateFolderModal = (parentPath = '') => {
+    setNewFolderName('');
+    setNewFolderParent(parentPath);
+    setShowNewFolderModal(true);
+  };
+
+  const openEditFolderModal = (e: React.MouseEvent, folderPath: string) => {
+    e.stopPropagation();
+    setEditingFolderPath(folderPath);
+    setEditFolderLeaf(getFolderLeafName(folderPath));
+    setEditFolderParent(getParentFolderPath(folderPath));
+    setEditFolderError(null);
+  };
+
   const handleCreateFolder = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newFolderName.trim()) return;
-    onAddFolder(newFolderName.trim());
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    onAddFolder(trimmed, newFolderParent || undefined);
     setNewFolderName('');
+    setNewFolderParent('');
     setShowNewFolderModal(false);
+  };
+
+  const handleSaveEditedFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingFolderPath || !onRenameFolder) return;
+    const trimmed = editFolderLeaf.trim();
+    if (!trimmed) {
+      setEditFolderError('Please enter a folder name.');
+      return;
+    }
+    const nextPath = onRenameFolder(editingFolderPath, trimmed, editFolderParent);
+    if (!nextPath) {
+      setEditFolderError('A folder with that name already exists in this location or the name is reserved.');
+      return;
+    }
+    // Keep current view aligned if user renamed the active folder or one of its ancestors
+    if (activeFolder === editingFolderPath) {
+      setActiveFolder(nextPath);
+    } else if (isDescendantFolder(activeFolder, editingFolderPath)) {
+      const suffix = activeFolder.slice(`${editingFolderPath}${FOLDER_SEP}`.length);
+      setActiveFolder(`${nextPath}${FOLDER_SEP}${suffix}`);
+    }
+    setEditingFolderPath(null);
+    setEditFolderError(null);
   };
 
   const handleConfirmDeleteFolder = () => {
     if (folderToDelete && onDeleteFolder) {
+      const parentOfDeleted = getParentFolderPath(folderToDelete);
       onDeleteFolder(folderToDelete);
-      if (activeFolder === folderToDelete) {
-        setActiveFolder('all');
+      if (activeFolder === folderToDelete || isDescendantFolder(activeFolder, folderToDelete)) {
+        setActiveFolder(parentOfDeleted || 'all');
       }
     }
     setFolderToDelete(null);
@@ -178,7 +395,199 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     setWorkspaceToDelete(null);
   };
 
-  const currentFolderTarget = activeFolder === 'all' ? 'Assorted Workspaces' : activeFolder;
+  const handleNavigateBack = () => {
+    setActiveType('all');
+    if (activeFolder === 'all' || isReservedFolder(activeFolder)) {
+      handleSelectFolder('all');
+      return;
+    }
+    const parent = getParentFolderPath(activeFolder);
+    handleSelectFolder(parent || 'all');
+  };
+
+  // Breadcrumb segments for nested branch folders
+  const activeBreadcrumbs = useMemo(() => {
+    if (activeFolder === 'all') return [];
+    if (isReservedFolder(activeFolder)) return [{ label: activeFolder, path: activeFolder }];
+    const parts = activeFolder.split(FOLDER_SEP);
+    return parts.map((label, idx) => ({
+      label,
+      path: parts.slice(0, idx + 1).join(FOLDER_SEP),
+    }));
+  }, [activeFolder]);
+
+  // Valid parent choices when editing a folder (excludes itself and its own descendants)
+  const validEditParentOptions = useMemo(() => {
+    if (!editingFolderPath) return [];
+    return normalizedCustomFolders.filter(
+      (f) => f !== editingFolderPath && !isDescendantFolder(f, editingFolderPath)
+    );
+  }, [editingFolderPath, normalizedCustomFolders]);
+
+  const currentFolderTarget = activeFolder === 'all' ? ASSORTED_FOLDER : activeFolder;
+  const canBranchInsideActive = activeFolder !== 'all' && !isReservedFolder(activeFolder);
+
+  const renderFolderCard = (folderName: string, isBranchCard = false) => {
+    const isStarred = folderName === STARRED_FOLDER;
+    const isAssorted = folderName === ASSORTED_FOLDER;
+    const isReserved = isStarred || isAssorted;
+
+    const folderItems = isStarred
+      ? allDisplayItems.filter((i) => Boolean(i.star))
+      : allDisplayItems.filter((i) => isFolderOrDescendant(i.folder, folderName));
+    const folderWorkspaces = isStarred
+      ? workspaces.filter((w) => Boolean(w.starred))
+      : workspaces.filter((w) => isFolderOrDescendant(w.folder || ASSORTED_FOLDER, folderName));
+    const branchCount = isReserved
+      ? 0
+      : normalizedCustomFolders.filter((f) => isDescendantFolder(f, folderName)).length;
+    const displayName = isBranchCard ? getFolderLeafName(folderName) : folderName;
+    const isExported = exportedKey === `folder:${folderName}`;
+
+    return (
+      <div
+        key={folderName}
+        onClick={() => handleSelectFolder(folderName)}
+        className="liquid-glass no-tilt rounded-2xl md:rounded-3xl p-3 md:p-6 border shadow-xl flex flex-col justify-between group cursor-pointer transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5"
+        style={{
+          borderColor: isStarred
+            ? `${activePalette.primary}45`
+            : isBranchCard
+            ? `${activePalette.primary}28`
+            : 'rgba(255, 255, 255, 0.12)',
+        }}
+      >
+        <div className="space-y-2 md:space-y-3 relative z-20">
+          <div className="flex items-center justify-between gap-1.5">
+            <div
+              className="w-7 h-7 md:w-10 md:h-10 rounded-xl md:rounded-2xl flex items-center justify-center shadow-md shrink-0"
+              style={{
+                backgroundColor: `${activePalette.primary}25`,
+                color: activePalette.primary,
+              }}
+            >
+              {isStarred ? (
+                <Star className="w-3.5 h-3.5 md:w-5 md:h-5 fill-current" />
+              ) : isBranchCard ? (
+                <GitBranch className="w-3.5 h-3.5 md:w-5 md:h-5" />
+              ) : (
+                <Folder className="w-3.5 h-3.5 md:w-5 md:h-5" />
+              )}
+            </div>
+
+            <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+              {/* Export whole folder (including nested branches & workspaces) */}
+              {onExportFolder && (
+                <button
+                  type="button"
+                  onClick={(e) => handleExportFolderClick(e, folderName)}
+                  className={`p-1 md:p-1.5 rounded-lg transition cursor-pointer ${
+                    isExported
+                      ? 'text-emerald-400 bg-emerald-500/15 opacity-100'
+                      : 'opacity-80 md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/15'
+                  }`}
+                  title={isExported ? 'Folder exported!' : `Export "${displayName}" folder`}
+                  aria-label={`Export ${displayName} folder`}
+                >
+                  {isExported ? (
+                    <Check className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                  )}
+                </button>
+              )}
+
+              {/* Create Branch Subfolder */}
+              {!isReserved && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openCreateFolderModal(folderName);
+                  }}
+                  className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/15 cursor-pointer"
+                  title={`Create branch folder inside "${displayName}"`}
+                  aria-label={`Branch folder inside ${displayName}`}
+                >
+                  <GitBranch className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                </button>
+              )}
+
+              {/* Edit / Rename / Move Folder */}
+              {!isReserved && onRenameFolder && (
+                <button
+                  type="button"
+                  onClick={(e) => openEditFolderModal(e, folderName)}
+                  className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
+                  title={`Edit "${displayName}" folder`}
+                  aria-label={`Edit ${displayName} folder`}
+                >
+                  <Pencil className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                </button>
+              )}
+
+              {/* Delete Folder */}
+              {!isReserved && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFolderToDelete(folderName);
+                  }}
+                  className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                  title="Delete folder"
+                  aria-label={`Delete ${displayName} folder`}
+                >
+                  <Trash2 className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h3
+                className={`text-xs md:text-base font-bold group-hover:text-cyan-300 transition-colors truncate md:whitespace-normal ${
+                  darkMode ? 'text-white' : 'text-slate-900'
+                }`}
+              >
+                {displayName}
+              </h3>
+              {isBranchCard && (
+                <span
+                  className="hidden sm:inline-flex text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded-md border shrink-0"
+                  style={{
+                    backgroundColor: `${activePalette.primary}15`,
+                    borderColor: `${activePalette.primary}35`,
+                    color: activePalette.primary,
+                  }}
+                >
+                  Branch
+                </span>
+              )}
+            </div>
+            <p className={`text-[10px] md:text-xs mt-0.5 md:mt-1 leading-tight md:leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              <span className="md:hidden">
+                {branchCount > 0 ? `${branchCount} br · ` : ''}
+                {folderWorkspaces.length} ws · {folderItems.length} items
+              </span>
+              <span className="hidden md:inline">
+                {branchCount > 0 ? `${branchCount} branch${branchCount !== 1 ? 'es' : ''} · ` : ''}
+                {folderWorkspaces.length} workspace{folderWorkspaces.length !== 1 ? 's' : ''} · {folderItems.length} total asset{folderItems.length !== 1 ? 's' : ''}
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <div className="hidden md:flex mt-5 pt-3 border-t border-white/10 items-center justify-between text-xs text-slate-400 relative z-20">
+          <span className="font-mono text-[11px]">
+            {isStarred ? 'Pinned starred projects' : isBranchCard ? 'Open branch folder' : 'Click to view contents'}
+          </span>
+          <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="relative min-h-[100dvh] md:min-h-screen pt-5 pb-24 md:pt-28 md:pb-16 px-3.5 md:px-8 lg:px-12 max-w-[1720px] w-full mx-auto space-y-4 md:space-y-8 select-none transition-colors duration-300">
@@ -193,11 +602,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             Library
           </h1>
           <p className={`hidden md:block text-sm mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-            Categorized research repositories, synchronized workspaces, Aether-Note canvases, and planners.
+            Categorized research repositories, nested branch folders, starred projects, and exportable workspaces.
           </p>
         </div>
 
-        {/* Search & New Folder Button */}
+        {/* Search & New Folder / Branch Button */}
         <div className="flex items-center gap-3 w-full md:w-auto">
           <div className="relative flex-1 md:w-80">
             <Search
@@ -209,7 +618,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               type="text"
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
-              placeholder="Search library assets and workspaces..."
+              placeholder="Search library folders and workspaces..."
               className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-xs focus:outline-none focus:ring-2 border transition ${
                 darkMode
                   ? 'bg-slate-950/20 border-white/10 text-slate-100 placeholder-slate-400'
@@ -220,7 +629,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           </div>
 
           <button
-            onClick={() => setShowNewFolderModal(true)}
+            type="button"
+            onClick={() => openCreateFolderModal(canBranchInsideActive ? activeFolder : '')}
             style={{
               backgroundColor: `${activePalette.primary}25`,
               borderColor: `${activePalette.primary}60`,
@@ -228,40 +638,143 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             }}
             className="px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap hover:opacity-90 shadow-sm cursor-pointer"
           >
-            <FolderPlus className="w-4 h-4" />
-            <span className="hidden sm:inline">New Folder</span>
+            {canBranchInsideActive ? (
+              <>
+                <GitBranch className="w-4 h-4" />
+                <span className="hidden sm:inline">New Branch</span>
+              </>
+            ) : (
+              <>
+                <FolderPlus className="w-4 h-4" />
+                <span className="hidden sm:inline">New Folder</span>
+              </>
+            )}
           </button>
         </div>
       </div>
 
-      {/* Back Arrow Control (replaces folders pill bar) & Sorting Controls */}
+      {/* Breadcrumb Navigation & Folder Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4 border-white/10">
         {activeFolder !== 'all' ? (
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
             <button
               type="button"
-              onClick={() => {
-                setActiveType('all');
-                handleSelectFolder('all');
-              }}
-              className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-center ${
+              onClick={handleNavigateBack}
+              className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-center shrink-0 ${
                 darkMode
                   ? 'bg-slate-900/60 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
                   : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white hover:text-slate-950 shadow-sm'
               }`}
-              title="Back to all folders"
-              aria-label="Back to all folders"
+              title="Back"
+              aria-label="Back to parent folder"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="flex items-center gap-1.5 text-sm font-bold">
-              <Folder className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <span className={darkMode ? 'text-slate-100' : 'text-slate-900'}>{activeFolder}</span>
+
+            {/* Clickable Folder Breadcrumbs */}
+            <div className="flex items-center gap-1 text-sm font-bold flex-wrap min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveType('all');
+                  handleSelectFolder('all');
+                }}
+                className={`text-xs font-semibold px-1.5 py-0.5 rounded-md transition cursor-pointer ${
+                  darkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                Library
+              </button>
+              {activeBreadcrumbs.map((crumb, idx) => {
+                const isLast = idx === activeBreadcrumbs.length - 1;
+                return (
+                  <React.Fragment key={crumb.path}>
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isLast) {
+                          setActiveType('all');
+                          handleSelectFolder(crumb.path);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md transition ${
+                        isLast
+                          ? darkMode
+                            ? 'text-slate-100 cursor-default'
+                            : 'text-slate-900 cursor-default'
+                          : darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/5 cursor-pointer text-xs font-semibold'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer text-xs font-semibold'
+                      }`}
+                    >
+                      {isLast && (
+                        activeFolder === STARRED_FOLDER ? (
+                          <Star className="w-4 h-4 shrink-0 fill-current" style={{ color: activePalette.primary }} />
+                        ) : idx > 0 ? (
+                          <GitBranch className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+                        ) : (
+                          <Folder className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+                        )
+                      )}
+                      <span>{crumb.label}</span>
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+
+            {/* Active Folder Quick Actions: Edit & Export */}
+            <div className="flex items-center gap-1 ml-1">
+              {canBranchInsideActive && onRenameFolder && (
+                <button
+                  type="button"
+                  onClick={(e) => openEditFolderModal(e, activeFolder)}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                    darkMode
+                      ? 'bg-white/5 border-white/10 text-slate-300 hover:text-amber-300 hover:border-amber-400/40'
+                      : 'bg-white border-slate-200 text-slate-700 hover:text-amber-700 hover:border-amber-300'
+                  }`}
+                  title="Edit or move this folder"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span className="hidden sm:inline">Edit</span>
+                </button>
+              )}
+              {onExportFolder && (
+                <button
+                  type="button"
+                  onClick={(e) => handleExportFolderClick(e, activeFolder)}
+                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                    exportedKey === `folder:${activeFolder}`
+                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-400'
+                      : darkMode
+                      ? 'bg-white/5 border-white/10 text-slate-300 hover:text-cyan-300 hover:border-cyan-400/40'
+                      : 'bg-white border-slate-200 text-slate-700 hover:text-cyan-700 hover:border-cyan-300'
+                  }`}
+                  title="Export entire folder"
+                >
+                  {exportedKey === `folder:${activeFolder}` ? (
+                    <>
+                      <Check className="w-3 h-3" />
+                      <span className="hidden sm:inline">Exported</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3 h-3" />
+                      <span className="hidden sm:inline">Export</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         ) : (
           <div className={`text-xs font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {folders.length} {folders.length === 1 ? 'folder' : 'folders'}
+            {rootFolders.length} {rootFolders.length === 1 ? 'folder' : 'folders'}
+            {normalizedCustomFolders.some((f) => f.includes(FOLDER_SEP)) && (
+              <span> · {normalizedCustomFolders.filter((f) => f.includes(FOLDER_SEP)).length} branch folders</span>
+            )}
           </div>
         )}
 
@@ -298,6 +811,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             {(['all', 'workspace', 'notebook', 'onenote', 'project', 'planner', 'document'] as const).map((t) => (
               <button
                 key={t}
+                type="button"
                 onClick={() => {
                   setFolderTransitionCount((c) => c + 1);
                   setActiveType(t);
@@ -324,14 +838,16 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           </div>
 
           <div className="text-xs text-slate-400 font-mono">
-            Showing {filteredItems.length} items in "{activeFolder}"
+            {directChildFolders.length > 0 && (
+              <span>{directChildFolders.length} branch{directChildFolders.length !== 1 ? 'es' : ''} · </span>
+            )}
+            Showing {filteredItems.length} item{filteredItems.length !== 1 ? 's' : ''} in "{getFolderLeafName(activeFolder)}"
           </div>
         </div>
       )}
 
       {/* MAIN CONTENT AREA WITH SMOOTH BLUR TRANSITION SWEEP */}
       <div className="relative min-h-[300px]">
-        {/* Smooth blur-sweep animation overlay on folder or sort change */}
         {folderTransitionCount > 0 && (
           <div
             key={`lib-blur-${folderTransitionCount}`}
@@ -342,14 +858,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
         <div
           key={`content-${activeFolder}-${folderSortMode}-${activeType}-${folderTransitionCount}`}
-          className="onenote-page-content-reveal"
+          className="onenote-page-content-reveal space-y-6"
         >
-          {/* ================= IF ACTIVE FOLDER IS 'ALL', RENDER FOLDER CARDS (Task 3) ================= */}
+          {/* ================= IF ACTIVE FOLDER IS 'ALL', RENDER ROOT FOLDER CARDS ================= */}
           {activeFolder === 'all' ? (
             <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-6">
               {/* New Folder Creation Card */}
               <div
-                onClick={() => setShowNewFolderModal(true)}
+                onClick={() => openCreateFolderModal('')}
                 style={{ borderColor: `${activePalette.primary}70` }}
                 className={`col-span-2 md:col-span-1 border-2 border-dashed rounded-2xl md:rounded-3xl p-3 md:p-6 flex flex-row md:flex-col items-center justify-center text-left md:text-center gap-2.5 md:gap-3 transition-[translate,box-shadow,border-color,background-color] duration-200 cursor-pointer group min-h-0 md:min-h-[200px] hover:-translate-y-0.5 shadow-sm select-none ${
                   darkMode ? 'hover:bg-white/5 bg-slate-950/20' : 'hover:bg-slate-50 bg-white/40'
@@ -372,273 +888,276 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     + Create New Folder
                   </h3>
                   <p className={`hidden md:block text-xs mt-1 max-w-[220px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Add a dedicated repository to organize workspaces, notes, and planners.
+                    Add a dedicated repository or branch hierarchy to organize workspaces, notes, and planners.
                   </p>
                 </div>
               </div>
 
-              {/* Folder Cards */}
-              {sortedFolders.map((folderName) => {
-                const folderItems = allDisplayItems.filter((i) => i.folder === folderName);
-                const folderWorkspaces = workspaces.filter((w) => w.folder === folderName);
-
-                return (
-                  <div
-                    key={folderName}
-                    onClick={() => handleSelectFolder(folderName)}
-                    className="liquid-glass no-tilt rounded-2xl md:rounded-3xl p-3 md:p-6 border shadow-xl flex flex-col justify-between group cursor-pointer transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5"
-                    style={{
-                      borderColor: 'rgba(255, 255, 255, 0.12)',
-                    }}
-                  >
-                    <div className="space-y-2 md:space-y-3 relative z-20">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div
-                          className="w-7 h-7 md:w-10 md:h-10 rounded-xl md:rounded-2xl flex items-center justify-center shadow-md shrink-0"
-                          style={{
-                            backgroundColor: `${activePalette.primary}25`,
-                            color: activePalette.primary,
-                          }}
-                        >
-                          <Folder className="w-3.5 h-3.5 md:w-5 md:h-5" />
-                        </div>
-
-                        {folderName !== 'Assorted Workspaces' && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFolderToDelete(folderName);
-                            }}
-                            className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15"
-                            title="Delete folder"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 md:w-4 md:h-4" />
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="min-w-0">
-                        <h3 className="text-xs md:text-base font-bold text-white group-hover:text-cyan-300 transition-colors truncate md:whitespace-normal">
-                          {folderName}
-                        </h3>
-                        <p className={`text-[10px] md:text-xs mt-0.5 md:mt-1 leading-tight md:leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                          <span className="md:hidden">
-                            {folderWorkspaces.length} ws · {folderItems.length} items
-                          </span>
-                          <span className="hidden md:inline">
-                            {folderWorkspaces.length} workspace{folderWorkspaces.length !== 1 ? 's' : ''} · {folderItems.length} total asset{folderItems.length !== 1 ? 's' : ''}
-                          </span>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="hidden md:flex mt-5 pt-3 border-t border-white/10 items-center justify-between text-xs text-slate-400 relative z-20">
-                      <span className="font-mono text-[11px]">Click to view contents</span>
-                      <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                    </div>
-                  </div>
-                );
-              })}
+              {/* Root Folder Cards (Assorted Workspaces, Starred, + Custom Folders) */}
+              {rootFolders.map((folderName) => renderFolderCard(folderName, false))}
             </div>
           ) : (
-            /* ================= IF INSIDE A SPECIFIC FOLDER, RENDER WORKSPACES & ITEMS ================= */
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {/* Dotted border Add Workspace Card with matching theme hover glow */}
-              <div
-                onClick={() => setShowAddWorkspaceModal(true)}
-                style={{
-                  borderColor: `${activePalette.primary}80`,
-                }}
-                className={`border-2 border-dashed rounded-3xl p-6 flex flex-col items-center justify-center text-center gap-3 transition-[translate,box-shadow,border-color,background-color] duration-200 cursor-pointer group min-h-[220px] hover:-translate-y-0.5 shadow-sm select-none relative overflow-hidden ${
-                  darkMode ? 'hover:bg-white/5 bg-slate-950/20' : 'hover:bg-slate-50 bg-white/40'
-                }`}
-                title={`Add or link a workspace to ${currentFolderTarget}`}
-              >
-                {/* Specular theme hover glow matching liquid-glass styling */}
-                <div
-                  className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none -z-10"
-                  style={{
-                    background: `radial-gradient(circle at center, ${activePalette.primary}25 0%, transparent 70%)`,
-                  }}
-                />
+            /* ================= INSIDE A SPECIFIC FOLDER OR BRANCH ================= */
+            <>
+              {/* Direct Branch Subfolders Section (for custom folders) */}
+              {canBranchInsideActive && directChildFolders.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-slate-400">
+                      <GitBranch className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                      <span>Branch Folders</span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-5">
+                    {directChildFolders.map((childPath) => renderFolderCard(childPath, true))}
+                  </div>
+                </div>
+              )}
 
+              {/* Workspaces & Assets Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {/* Dotted border Add Workspace Card */}
                 <div
-                  className="w-12 h-12 rounded-2xl flex items-center justify-center transition group-hover:scale-110 shadow-md"
+                  onClick={() => setShowAddWorkspaceModal(true)}
                   style={{
-                    backgroundColor: `${activePalette.primary}25`,
-                    color: activePalette.primary,
+                    borderColor: `${activePalette.primary}80`,
                   }}
+                  className={`border-2 border-dashed rounded-3xl p-6 flex flex-col items-center justify-center text-center gap-3 transition-[translate,box-shadow,border-color,background-color] duration-200 cursor-pointer group min-h-[220px] hover:-translate-y-0.5 shadow-sm select-none relative overflow-hidden ${
+                    darkMode ? 'hover:bg-white/5 bg-slate-950/20' : 'hover:bg-slate-50 bg-white/40'
+                  }`}
+                  title={
+                    activeFolder === STARRED_FOLDER
+                      ? 'Star existing workspaces or create a new starred workspace'
+                      : `Add or link a workspace to ${currentFolderTarget}`
+                  }
                 >
-                  <Layers className="w-6 h-6 stroke-[2.2]" />
-                </div>
-                <div>
-                  <h3
-                    className="text-sm font-bold tracking-tight"
-                    style={{ color: activePalette.id === 'black-night' ? '#ffffff' : activePalette.primary }}
+                  <div
+                    className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none -z-10"
+                    style={{
+                      background: `radial-gradient(circle at center, ${activePalette.primary}25 0%, transparent 70%)`,
+                    }}
+                  />
+
+                  <div
+                    className="w-12 h-12 rounded-2xl flex items-center justify-center transition group-hover:scale-110 shadow-md"
+                    style={{
+                      backgroundColor: `${activePalette.primary}25`,
+                      color: activePalette.primary,
+                    }}
                   >
-                    + Add Workspace
-                  </h3>
-                  <p className={`text-xs mt-1 max-w-[240px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Attach recently created workspaces or start a new synchronized suite in "{activeFolder}"
-                  </p>
-                </div>
-              </div>
-
-              {/* Items in Active Folder (with AnimatePresence for smooth permanent delete animation) */}
-              <AnimatePresence mode="popLayout">
-                {filteredItems.map((item) => {
-                  const isWorkspace = item.type === 'workspace';
-                  const wsData = isWorkspace && workspaces.find((w) => w.id === item.workspaceId || w.name === item.title);
-
-                  return (
-                    <motion.div
-                      layout
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{
-                        opacity: 0,
-                        scale: 0.85,
-                        filter: 'blur(12px)',
-                        transition: { duration: 0.35, ease: [0.16, 1, 0.3, 1] },
-                      }}
-                      key={item.id}
-                      onClick={() => {
-                        if (isWorkspace && item.workspaceId && onSelectWorkspace) {
-                          onSelectWorkspace(item.workspaceId);
-                        } else {
-                          onOpenItem(item);
-                        }
-                      }}
-                      className={`liquid-glass no-tilt rounded-3xl p-5 shadow-xl gap-4 transition-[box-shadow,border-color,background-color] duration-200 cursor-pointer flex flex-col justify-between group overflow-hidden hover:-translate-y-0.5 ${
-                        isWorkspace ? 'border-2' : ''
-                      }`}
-                      style={
-                        isWorkspace
-                          ? {
-                              borderColor: `${activePalette.primary}50`,
-                            }
-                          : undefined
-                      }
+                    {activeFolder === STARRED_FOLDER ? (
+                      <Star className="w-6 h-6 stroke-[2.2]" />
+                    ) : (
+                      <Layers className="w-6 h-6 stroke-[2.2]" />
+                    )}
+                  </div>
+                  <div>
+                    <h3
+                      className="text-sm font-bold tracking-tight"
+                      style={{ color: activePalette.id === 'black-night' ? '#ffffff' : activePalette.primary }}
                     >
-                      <div className="space-y-3 relative z-20">
-                        {/* Type Badge, Star & Workspace Actions */}
-                        <div className="flex items-center justify-between">
-                          <span
-                            className="text-[10px] font-mono font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border flex items-center gap-1"
-                            style={{
-                              backgroundColor: `${activePalette.primary}18`,
-                              borderColor: `${activePalette.primary}40`,
-                              color: activePalette.primary,
-                            }}
-                          >
-                            {isWorkspace && <Layers className="w-3 h-3" />}
-                            <span>{item.type === 'notebook' ? 'Aether-Notebook' : item.type}</span>
-                          </span>
+                      {activeFolder === STARRED_FOLDER ? '+ Star a Workspace' : '+ Add Workspace'}
+                    </h3>
+                    <p className={`text-xs mt-1 max-w-[240px] leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {activeFolder === STARRED_FOLDER
+                        ? 'Pin favorite workspaces to Starred or start a brand new starred suite'
+                        : `Attach existing workspaces or start a new synchronized suite in "${getFolderLeafName(activeFolder)}"`}
+                    </p>
+                  </div>
+                </div>
 
-                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                            {/* Remove from folder action (moves back to Assorted Workspaces) */}
-                            {isWorkspace && item.workspaceId && item.folder !== 'Assorted Workspaces' && (
-                              <button
-                                type="button"
-                                onClick={() => onRemoveWorkspaceFromFolder?.(item.workspaceId!)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-amber-500/10 transition"
-                                title="Remove workspace from folder (moves to Assorted Workspaces)"
-                              >
-                                <FolderMinus className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                {/* Items in Active Folder (with AnimatePresence for smooth exit animations) */}
+                <AnimatePresence mode="popLayout">
+                  {filteredItems.map((item) => {
+                    const isWorkspace = item.type === 'workspace';
+                    const wsData = isWorkspace && workspaces.find((w) => w.id === item.workspaceId || w.name === item.title);
+                    const isItemExported = exportedKey === `item:${item.id}`;
 
-                            {/* Permanently delete workspace from library */}
-                            {isWorkspace && wsData && (
-                              <button
-                                type="button"
-                                onClick={() => setWorkspaceToDelete(wsData)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition"
-                                title="Permanently delete workspace from library"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => onToggleStar(item.id)}
-                              className="p-1 rounded-lg transition"
-                              style={{ color: item.star ? activePalette.primary : undefined }}
-                              aria-label="Star asset"
+                    return (
+                      <motion.div
+                        layout
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{
+                          opacity: 0,
+                          scale: 0.85,
+                          filter: 'blur(12px)',
+                          transition: { duration: 0.35, ease: [0.16, 1, 0.3, 1] },
+                        }}
+                        key={item.id}
+                        onClick={() => {
+                          if (isWorkspace && item.workspaceId && onSelectWorkspace) {
+                            onSelectWorkspace(item.workspaceId);
+                          } else {
+                            onOpenItem(item);
+                          }
+                        }}
+                        className={`liquid-glass no-tilt rounded-3xl p-5 shadow-xl gap-4 transition-[box-shadow,border-color,background-color] duration-200 cursor-pointer flex flex-col justify-between group overflow-hidden hover:-translate-y-0.5 ${
+                          isWorkspace ? 'border-2' : ''
+                        }`}
+                        style={
+                          isWorkspace
+                            ? {
+                                borderColor: `${activePalette.primary}50`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="space-y-3 relative z-20">
+                          {/* Type Badge, Export, Folder Actions & Star */}
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="text-[10px] font-mono font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border flex items-center gap-1 shrink-0"
+                              style={{
+                                backgroundColor: `${activePalette.primary}18`,
+                                borderColor: `${activePalette.primary}40`,
+                                color: activePalette.primary,
+                              }}
                             >
-                              <Star
-                                className={`w-4 h-4 ${
-                                  item.star
-                                    ? 'fill-current'
-                                    : darkMode
-                                    ? 'text-slate-500 hover:text-white'
-                                    : 'text-slate-400 hover:text-slate-900'
+                              {isWorkspace && <Layers className="w-3 h-3" />}
+                              <span>{item.type === 'notebook' ? 'Aether-Notebook' : item.type}</span>
+                            </span>
+
+                            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                              {/* Export Workspace / Project */}
+                              <button
+                                type="button"
+                                onClick={(e) => handleExportItemClick(e, item)}
+                                className={`p-1 rounded-lg transition cursor-pointer ${
+                                  isItemExported
+                                    ? 'text-emerald-400 bg-emerald-500/15'
+                                    : 'text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/15'
                                 }`}
-                              />
-                            </button>
+                                title={
+                                  isItemExported
+                                    ? 'Exported!'
+                                    : isWorkspace
+                                    ? 'Export whole workspace'
+                                    : 'Export asset'
+                                }
+                                aria-label={`Export ${item.title}`}
+                              >
+                                {isItemExported ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Download className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+
+                              {/* Remove from folder action (moves back to Assorted Workspaces) */}
+                              {isWorkspace &&
+                                item.workspaceId &&
+                                activeFolder !== STARRED_FOLDER &&
+                                item.folder !== ASSORTED_FOLDER && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onRemoveWorkspaceFromFolder?.(item.workspaceId!)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-amber-500/10 transition cursor-pointer"
+                                    title="Remove workspace from folder (moves to Assorted Workspaces)"
+                                  >
+                                    <FolderMinus className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+
+                              {/* Permanently delete workspace from library */}
+                              {isWorkspace && wsData && (
+                                <button
+                                  type="button"
+                                  onClick={() => setWorkspaceToDelete(wsData)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                                  title="Permanently delete workspace from library"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              {/* Star Toggle (adds/removes from Starred folder) */}
+                              <button
+                                type="button"
+                                onClick={() => onToggleStar(item.id)}
+                                className="p-1 rounded-lg transition cursor-pointer hover:bg-white/10"
+                                style={{ color: item.star ? activePalette.primary : undefined }}
+                                title={item.star ? 'Remove from Starred' : 'Add to Starred folder'}
+                                aria-label={item.star ? 'Unstar project' : 'Star project'}
+                              >
+                                <Star
+                                  className={`w-4 h-4 transition-transform active:scale-90 ${
+                                    item.star
+                                      ? 'fill-current scale-105'
+                                      : darkMode
+                                      ? 'text-slate-500 hover:text-white'
+                                      : 'text-slate-400 hover:text-slate-900'
+                                  }`}
+                                />
+                              </button>
+                            </div>
                           </div>
+
+                          <div>
+                            <h3
+                              className={`text-base font-bold tracking-tight line-clamp-1 group-hover:text-cyan-300 transition-colors ${
+                                darkMode ? 'text-white' : 'text-slate-900'
+                              }`}
+                            >
+                              {item.title}
+                            </h3>
+                            {activeFolder === STARRED_FOLDER && item.folder && (
+                              <div className="mt-1 flex items-center gap-1 text-[10px] font-mono text-slate-400 truncate">
+                                <Folder className="w-2.5 h-2.5 shrink-0" style={{ color: activePalette.primary }} />
+                                <span className="truncate">{item.folder}</span>
+                              </div>
+                            )}
+                            <p
+                              className={`text-xs mt-1 line-clamp-2 leading-relaxed ${
+                                darkMode ? 'text-slate-400' : 'text-slate-600'
+                              }`}
+                            >
+                              {item.description}
+                            </p>
+                          </div>
+
+                          {/* Synchronized Workspace Stats Deck */}
+                          {isWorkspace && wsData && (
+                            <div
+                              className={`p-2.5 rounded-xl border flex items-center justify-between text-[11px] font-mono ${
+                                darkMode ? 'bg-slate-950/40 border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1" title="Sources in Aether-Notebook">
+                                <BookOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                                <span>{wsData.sources?.length || 0} src</span>
+                              </span>
+                              <span className="flex items-center gap-1" title="Notebooks in Aether-Note">
+                                <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                                <span>{wsData.notebooks?.length || 0} nb</span>
+                              </span>
+                              <span className="flex items-center gap-1" title="Gemini chats">
+                                <Bot className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>{wsData.conversations?.length || 0} chats</span>
+                              </span>
+                            </div>
+                          )}
                         </div>
 
-                        <div>
-                          <h3
-                            className={`text-base font-bold tracking-tight line-clamp-1 group-hover:text-cyan-300 transition-colors ${
-                              darkMode ? 'text-white' : 'text-slate-900'
-                            }`}
-                          >
-                            {item.title}
-                          </h3>
-                          <p
-                            className={`text-xs mt-1 line-clamp-2 leading-relaxed ${
-                              darkMode ? 'text-slate-400' : 'text-slate-600'
-                            }`}
-                          >
-                            {item.description}
-                          </p>
+                        {/* Footer Row */}
+                        <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs text-slate-400 relative z-20">
+                          <span className="font-mono text-[11px]">{item.updatedAt}</span>
+                          <span className="flex items-center gap-1 text-[11px] font-bold group-hover:translate-x-0.5 transition-transform">
+                            <span>Open</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </span>
                         </div>
-
-                        {/* Synchronized Workspace Stats Deck */}
-                        {isWorkspace && wsData && (
-                          <div
-                            className={`p-2.5 rounded-xl border flex items-center justify-between text-[11px] font-mono ${
-                              darkMode ? 'bg-slate-950/40 border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            <span className="flex items-center gap-1" title="Sources in Aether-Notebook">
-                              <BookOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                              <span>{wsData.sources?.length || 0} src</span>
-                            </span>
-                            <span className="flex items-center gap-1" title="Notebooks in Aether-Note">
-                              <FileText className="w-3.5 h-3.5 text-cyan-400" />
-                              <span>{wsData.notebooks?.length || 0} nb</span>
-                            </span>
-                            <span className="flex items-center gap-1" title="Gemini chats">
-                              <Bot className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>{wsData.conversations?.length || 0} chats</span>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Footer Row */}
-                      <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs text-slate-400 relative z-20">
-                        <span className="font-mono text-[11px]">{item.updatedAt}</span>
-                        <span className="flex items-center gap-1 text-[11px] font-bold group-hover:translate-x-0.5 transition-transform">
-                          <span>Open</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </span>
-                      </div>
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
+              </div>
+            </>
           )}
         </div>
       </div>
 
-      {/* New Folder Modal */}
+      {/* Create Folder / Branch Folder Modal */}
       {showNewFolderModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
@@ -656,13 +1175,17 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold flex items-center gap-2">
-                <FolderPlus className="w-5 h-5" style={{ color: activePalette.primary }} />
-                <span>Create New Folder</span>
+                {newFolderParent ? (
+                  <GitBranch className="w-5 h-5" style={{ color: activePalette.primary }} />
+                ) : (
+                  <FolderPlus className="w-5 h-5" style={{ color: activePalette.primary }} />
+                )}
+                <span>{newFolderParent ? 'Create Branch Folder' : 'Create New Folder'}</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setShowNewFolderModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -677,7 +1200,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   type="text"
                   value={newFolderName}
                   onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="e.g. Theoretical Computer Science"
+                  placeholder={newFolderParent ? 'e.g. Dynamic Programming' : 'e.g. Theoretical Computer Science'}
                   className={`w-full px-3.5 py-2.5 rounded-xl border text-xs focus:outline-none focus:ring-2 ${
                     darkMode ? 'bg-slate-950/70 border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                   }`}
@@ -686,11 +1209,36 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  Branch Under Parent Folder (Optional)
+                </label>
+                <select
+                  value={newFolderParent}
+                  onChange={(e) => setNewFolderParent(e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs focus:outline-none cursor-pointer ${
+                    darkMode ? 'bg-slate-950/70 border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                >
+                  <option value="">None (Top-Level Folder)</option>
+                  {normalizedCustomFolders.map((folderPath) => (
+                    <option key={folderPath} value={folderPath}>
+                      {folderPath}
+                    </option>
+                  ))}
+                </select>
+                {newFolderParent && (
+                  <p className="text-[11px] text-slate-400 mt-1.5 font-mono truncate">
+                    Path: {newFolderParent} / {newFolderName.trim() || '...'}
+                  </p>
+                )}
+              </div>
+
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowNewFolderModal(false)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition ${
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                     darkMode ? 'border-white/10 text-slate-300 hover:bg-white/5' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -702,9 +1250,115 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   style={{
                     background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                   }}
-                  className="px-5 py-2 rounded-xl text-xs font-bold text-slate-950 shadow-md hover:scale-105 active:scale-95 transition disabled:opacity-50"
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-slate-950 shadow-md hover:scale-105 active:scale-95 transition disabled:opacity-50 cursor-pointer"
                 >
-                  Create Folder
+                  {newFolderParent ? 'Create Branch' : 'Create Folder'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Folder Modal (Rename & Move/Re-branch) */}
+      {editingFolderPath && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-md"
+            onClick={() => setEditingFolderPath(null)}
+          />
+          <div
+            className={`relative w-full max-w-md rounded-3xl p-6 border shadow-2xl z-10 space-y-4 acrylic-glass-panel ${
+              darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-300 text-slate-900'
+            }`}
+            style={{
+              borderColor: `${activePalette.primary}60`,
+              boxShadow: `0 24px 64px -12px rgba(0,0,0,0.7), 0 0 32px ${activePalette.primary}25`,
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <Pencil className="w-4 h-4" style={{ color: activePalette.primary }} />
+                <span>Edit Folder</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingFolderPath(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedFolder} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  Folder Name
+                </label>
+                <input
+                  type="text"
+                  value={editFolderLeaf}
+                  onChange={(e) => {
+                    setEditFolderLeaf(e.target.value);
+                    setEditFolderError(null);
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-xs focus:outline-none focus:ring-2 ${
+                    darkMode ? 'bg-slate-950/70 border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                  style={{ borderColor: `${activePalette.primary}50` }}
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  Parent Folder (Move or Branch)
+                </label>
+                <select
+                  value={editFolderParent}
+                  onChange={(e) => {
+                    setEditFolderParent(e.target.value);
+                    setEditFolderError(null);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-xs focus:outline-none cursor-pointer ${
+                    darkMode ? 'bg-slate-950/70 border-white/15 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                >
+                  <option value="">None (Top-Level Folder)</option>
+                  {validEditParentOptions.map((folderPath) => (
+                    <option key={folderPath} value={folderPath}>
+                      {folderPath}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-slate-400 mt-1.5 font-mono truncate">
+                  Result: {editFolderParent ? `${editFolderParent} / ` : ''}{editFolderLeaf.trim() || '...'}
+                </p>
+              </div>
+
+              {editFolderError && (
+                <p className="text-xs text-rose-400 font-medium">{editFolderError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingFolderPath(null)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    darkMode ? 'border-white/10 text-slate-300 hover:bg-white/5' : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!editFolderLeaf.trim()}
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-slate-950 shadow-md hover:scale-105 active:scale-95 transition disabled:opacity-50 cursor-pointer"
+                >
+                  Save Changes
                 </button>
               </div>
             </form>
@@ -734,12 +1388,18 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   className="w-8 h-8 rounded-xl flex items-center justify-center shadow-xs"
                   style={{ backgroundColor: `${activePalette.primary}25`, color: activePalette.primary }}
                 >
-                  <Layers className="w-4 h-4 stroke-[2.5]" />
+                  {currentFolderTarget === STARRED_FOLDER ? (
+                    <Star className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Layers className="w-4 h-4 stroke-[2.5]" />
+                  )}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold">Attach Workspace to Folder</h3>
+                  <h3 className="text-sm font-bold">
+                    {currentFolderTarget === STARRED_FOLDER ? 'Add Workspace to Starred' : 'Attach Workspace to Folder'}
+                  </h3>
                   <p className="text-xs text-slate-400">
-                    Assign to folder: <span className="text-white font-semibold">"{currentFolderTarget}"</span>
+                    Target: <span className="text-white font-semibold">"{currentFolderTarget}"</span>
                   </p>
                 </div>
               </div>
@@ -747,16 +1407,19 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setShowAddWorkspaceModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* List of recent workspaces */}
+            {/* List of workspaces */}
             <div className="space-y-2.5 max-h-80 overflow-y-auto no-scrollbar pr-1">
               {workspaces.map((ws) => {
-                const isAlreadyInThisFolder = ws.folder === currentFolderTarget;
+                const isAlreadyInThisFolder =
+                  currentFolderTarget === STARRED_FOLDER
+                    ? Boolean(ws.starred)
+                    : ws.folder === currentFolderTarget;
 
                 return (
                   <div
@@ -769,9 +1432,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <h4 className="text-xs font-bold text-white truncate">{ws.name}</h4>
-                        <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-white/5 border border-white/10">
-                          {ws.folder || 'Assorted Workspaces'}
+                        <h4 className={`text-xs font-bold truncate ${darkMode ? 'text-white' : 'text-slate-900'}`}>{ws.name}</h4>
+                        <span className="text-[10px] font-mono text-slate-400 px-1.5 py-0.5 rounded bg-white/5 border border-white/10 truncate max-w-[160px]">
+                          {ws.folder || ASSORTED_FOLDER}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -787,7 +1450,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => {
-                          if (onAssignWorkspaceToFolder) {
+                          if (!isAlreadyInThisFolder && onAssignWorkspaceToFolder) {
                             onAssignWorkspaceToFolder(ws.id, currentFolderTarget);
                           }
                           setShowAddWorkspaceModal(false);
@@ -810,12 +1473,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                         {isAlreadyInThisFolder ? (
                           <>
                             <Check className="w-3 h-3 text-emerald-400" />
-                            <span>In Folder</span>
+                            <span>{currentFolderTarget === STARRED_FOLDER ? 'Starred' : 'In Folder'}</span>
                           </>
                         ) : (
                           <>
                             <Plus className="w-3 h-3" />
-                            <span>Add</span>
+                            <span>{currentFolderTarget === STARRED_FOLDER ? 'Star' : 'Add'}</span>
                           </>
                         )}
                       </button>
@@ -847,7 +1510,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 className="w-full py-2.5 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition hover:scale-[1.01] shadow-md cursor-pointer"
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Create Brand New Workspace in "{currentFolderTarget}"</span>
+                <span>Create Brand New Workspace in "{getFolderLeafName(currentFolderTarget)}"</span>
               </button>
             </div>
           </div>
@@ -880,14 +1543,22 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             </div>
 
             <p className="text-xs leading-relaxed text-slate-300">
-              Are you sure you want to delete the folder <span className="font-bold text-white">"{folderToDelete}"</span>? Any workspaces and items inside will be safely moved to <span className="text-cyan-300 font-semibold">Assorted Workspaces</span>.
+              Are you sure you want to delete the folder <span className="font-bold text-white">"{folderToDelete}"</span>
+              {normalizedCustomFolders.some((f) => isDescendantFolder(f, folderToDelete))
+                ? ' and its nested branch folders'
+                : ''}
+              ? Any workspaces and items inside will be safely moved to{' '}
+              <span className="text-cyan-300 font-semibold">
+                {getParentFolderPath(folderToDelete) || ASSORTED_FOLDER}
+              </span>
+              .
             </p>
 
             <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/10">
               <button
                 type="button"
                 onClick={() => setFolderToDelete(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-white/10 text-slate-300 hover:bg-white/5 transition"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-white/10 text-slate-300 hover:bg-white/5 transition cursor-pointer"
               >
                 Cancel
               </button>
@@ -936,7 +1607,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setWorkspaceToDelete(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-white/10 text-slate-300 hover:bg-white/5 transition"
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold border border-white/10 text-slate-300 hover:bg-white/5 transition cursor-pointer"
               >
                 Cancel
               </button>

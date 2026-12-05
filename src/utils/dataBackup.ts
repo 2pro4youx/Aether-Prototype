@@ -185,6 +185,39 @@ export function downloadBackupJson(backup: AetherBackupFileV1): {
   return { filename, sizeBytes: blob.size };
 }
 
+export function downloadScopedBackupJson(
+  backup: AetherBackupFileV1,
+  labelSlug: string
+): {
+  filename: string;
+  sizeBytes: number;
+} {
+  const json = JSON.stringify(backup, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const safeSlug =
+    labelSlug
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'export';
+  const filename = `aether-${safeSlug}-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+    now.getDate()
+  )}.json`;
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  return { filename, sizeBytes: blob.size };
+}
+
 export function formatBackupSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -241,6 +274,7 @@ export function parseAndValidateBackupFile(rawText: string):
       folder: typeof w.folder === 'string' && w.folder.trim() ? w.folder.trim() : 'Assorted Workspaces',
       mode: w.mode === 'onenote-only' ? 'onenote-only' : 'full',
       color: typeof w.color === 'string' ? w.color : undefined,
+      starred: Boolean(w.starred),
       isClosed: Boolean(w.isClosed),
       lastOpenedAt: typeof w.lastOpenedAt === 'string' ? w.lastOpenedAt : undefined,
       createdAt: typeof w.createdAt === 'string' ? w.createdAt : 'Imported',

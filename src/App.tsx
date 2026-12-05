@@ -50,6 +50,7 @@ import {
   BackupSummary,
   buildBackupFile,
   downloadBackupJson,
+  downloadScopedBackupJson,
   mergeById,
   mergeNumberRecordMax,
 } from './utils/dataBackup';
@@ -2533,6 +2534,7 @@ export default function App() {
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
+      cachedTileRect = null;
       if (leftClickHoldTimerRef.current) {
         clearTimeout(leftClickHoldTimerRef.current);
         leftClickHoldTimerRef.current = null;
@@ -5598,17 +5600,89 @@ export default function App() {
     logAudit('Workspace Moved', `Moved workspace back to Assorted Workspaces`, 'system');
   }, []);
 
-  // Delete folder permanently from Library
+  // Delete folder (and any nested branch subfolders) permanently from Library
   const handleDeleteFolder = useCallback((folderName: string) => {
-    setFolders((prev) => prev.filter((f) => f !== folderName));
+    if (!folderName || folderName === 'Assorted Workspaces' || folderName === 'Starred') return;
+    const prefix = `${folderName} / `;
+    const parts = folderName.split(' / ');
+    const fallbackFolder = parts.length > 1 ? parts.slice(0, -1).join(' / ') : 'Assorted Workspaces';
+    const isMatch = (f?: string) => Boolean(f && (f === folderName || f.startsWith(prefix)));
+
+    setFolders((prev) => prev.filter((f) => !isMatch(f)));
     setWorkspaces((prev) =>
-      prev.map((w) => (w.folder === folderName ? { ...w, folder: 'Assorted Workspaces' } : w))
+      prev.map((w) => (isMatch(w.folder) ? { ...w, folder: fallbackFolder, updatedAt: 'Just now' } : w))
     );
     setLibraryItems((prev) =>
-      prev.map((it) => (it.folder === folderName ? { ...it, folder: 'Assorted Workspaces' } : it))
+      prev.map((it) => (isMatch(it.folder) ? { ...it, folder: fallbackFolder, updatedAt: 'Just now' } : it))
     );
-    logAudit('Folder Deleted', `Deleted folder ${folderName}`, 'system');
+    logAudit('Folder Deleted', `Deleted folder "${folderName}"`, 'system');
   }, []);
+
+  // Rename or re-parent a folder (cascades cleanly to all nested branch subfolders, workspaces & library items)
+  const handleRenameFolder = useCallback(
+    (oldFolderPath: string, nextLeafName: string, nextParentPath?: string): string | null => {
+      const trimmedLeaf = nextLeafName.trim().replace(/\s*\/\s*/g, ' - ');
+      if (!trimmedLeaf || !oldFolderPath || oldFolderPath === 'Assorted Workspaces' || oldFolderPath === 'Starred') {
+        return null;
+      }
+
+      const oldParts = oldFolderPath.split(' / ');
+      const defaultParent = oldParts.length > 1 ? oldParts.slice(0, -1).join(' / ') : '';
+      const resolvedParent = nextParentPath !== undefined ? nextParentPath.trim() : defaultParent;
+
+      // Prevent moving a folder inside itself or its own descendant branch
+      if (
+        resolvedParent &&
+        (resolvedParent === oldFolderPath ||
+          resolvedParent.startsWith(`${oldFolderPath} / `) ||
+          resolvedParent === 'Starred' ||
+          resolvedParent === 'Assorted Workspaces')
+      ) {
+        return null;
+      }
+
+      const newFolderPath = resolvedParent ? `${resolvedParent} / ${trimmedLeaf}` : trimmedLeaf;
+      if (newFolderPath === 'Assorted Workspaces' || newFolderPath === 'Starred') {
+        return null;
+      }
+      if (newFolderPath === oldFolderPath) {
+        return newFolderPath;
+      }
+      if (foldersRef.current.some((f) => f.toLowerCase() === newFolderPath.toLowerCase())) {
+        return null;
+      }
+
+      const oldPrefix = `${oldFolderPath} / `;
+      const remapPath = (p?: string): string => {
+        if (!p) return 'Assorted Workspaces';
+        if (p === oldFolderPath) return newFolderPath;
+        if (p.startsWith(oldPrefix)) return `${newFolderPath} / ${p.slice(oldPrefix.length)}`;
+        return p;
+      };
+
+      setFolders((prev) => {
+        const mapped = prev.map((f) => remapPath(f));
+        return Array.from(new Set(mapped));
+      });
+      setWorkspaces((prev) =>
+        prev.map((w) =>
+          w.folder === oldFolderPath || w.folder.startsWith(oldPrefix)
+            ? { ...w, folder: remapPath(w.folder), updatedAt: 'Just now' }
+            : w
+        )
+      );
+      setLibraryItems((prev) =>
+        prev.map((it) =>
+          it.folder === oldFolderPath || it.folder.startsWith(oldPrefix)
+            ? { ...it, folder: remapPath(it.folder), updatedAt: 'Just now' }
+            : it
+        )
+      );
+      logAudit('Folder Edited', `Renamed folder "${oldFolderPath}" to "${newFolderPath}"`, 'system');
+      return newFolderPath;
+    },
+    []
+  );
 
   // Workspace management & switching (preserves each workspace's active surface, page, and scroll state)
   const handleSelectWorkspace = useCallback((workspaceId: string) => {
@@ -5667,6 +5741,8 @@ export default function App() {
       const newId = `ws-${Date.now()}`;
       const count = workspaces.length + 1;
       const isOneNoteOnly = mode === 'onenote-only';
+      const isStarredTarget = targetFolder === 'Starred';
+      const resolvedFolder = isStarredTarget ? 'Assorted Workspaces' : targetFolder;
       const newWs: Workspace = {
         id: newId,
         name:
@@ -5677,8 +5753,9 @@ export default function App() {
           (isOneNoteOnly
             ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
             : 'Synchronized workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.'),
-        folder: targetFolder,
+        folder: resolvedFolder,
         mode,
+        starred: isStarredTarget,
         createdAt: 'Just now',
         updatedAt: 'Just now',
         lastOpenedAt: 'Just now',
@@ -5736,25 +5813,206 @@ export default function App() {
   );
 
   const handleAssignWorkspaceToFolder = useCallback((workspaceId: string, folder: string) => {
+    if (folder === 'Starred') {
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.id === workspaceId ? { ...w, starred: true, updatedAt: 'Just now' } : w))
+      );
+      setLibraryItems((prev) =>
+        prev.map((it) => (it.workspaceId === workspaceId ? { ...it, star: true } : it))
+      );
+      logAudit('Workspace Starred', `Added workspace to "Starred"`, 'system');
+      return;
+    }
     setWorkspaces((prev) =>
       prev.map((w) => (w.id === workspaceId ? { ...w, folder, updatedAt: 'Just now' } : w))
+    );
+    setLibraryItems((prev) =>
+      prev.map((it) => (it.workspaceId === workspaceId ? { ...it, folder, updatedAt: 'Just now' } : it))
     );
     logAudit('Workspace Moved', `Moved workspace to "${folder}"`, 'system');
   }, []);
 
-  // Folder actions
-  const handleAddFolder = (name: string) => {
-    if (!folders.includes(name)) {
-      setFolders((prev) => [...prev, name]);
-      logAudit('Folder Created', `Added folder "${name}" to Library`, 'system');
+  // Folder actions (supports top-level and branch subfolder paths via "Parent / Child")
+  const handleAddFolder = useCallback((name: string, parentFolder?: string) => {
+    const cleanLeaf = name.trim().replace(/\s*\/\s*/g, ' - ');
+    if (!cleanLeaf) return;
+    const cleanParent =
+      parentFolder && parentFolder !== 'all' && parentFolder !== 'Assorted Workspaces' && parentFolder !== 'Starred'
+        ? parentFolder.trim()
+        : '';
+    const fullPath = cleanParent ? `${cleanParent} / ${cleanLeaf}` : cleanLeaf;
+    if (fullPath.toLowerCase() === 'starred' || fullPath.toLowerCase() === 'assorted workspaces') {
+      return;
     }
-  };
+    setFolders((prev) => {
+      if (prev.some((f) => f.toLowerCase() === fullPath.toLowerCase())) return prev;
+      return [...prev, fullPath];
+    });
+    logAudit('Folder Created', `Added folder "${fullPath}" to Library`, 'system');
+  }, []);
 
-  const handleToggleStar = (id: string) => {
+  const handleToggleStar = useCallback((id: string) => {
+    const matchedLibraryItem = libraryItemsRef.current.find((i) => i.id === id);
+    const derivedWsId =
+      id.startsWith('item-ws-')
+        ? id.slice('item-ws-'.length)
+        : matchedLibraryItem?.workspaceId || (workspacesRef.current.some((w) => w.id === id) ? id : undefined);
+
+    if (derivedWsId) {
+      const existingWs = workspacesRef.current.find((w) => w.id === derivedWsId);
+      const nextStarred = !Boolean(existingWs?.starred);
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.id === derivedWsId ? { ...w, starred: nextStarred } : w))
+      );
+      setLibraryItems((prev) =>
+        prev.map((i) =>
+          i.id === id || i.workspaceId === derivedWsId ? { ...i, star: nextStarred } : i
+        )
+      );
+      logAudit(
+        nextStarred ? 'Workspace Starred' : 'Workspace Unstarred',
+        `${nextStarred ? 'Added' : 'Removed'} "${existingWs?.name || 'Workspace'}" ${nextStarred ? 'to' : 'from'} Starred`,
+        'system'
+      );
+      return;
+    }
+
     setLibraryItems((prev) =>
       prev.map((i) => (i.id === id ? { ...i, star: !i.star } : i))
     );
-  };
+  }, []);
+
+  // Export a single Workspace (project) as a self-contained, importable Aether JSON package
+  const handleExportWorkspace = useCallback(
+    (workspaceId: string): { filename: string; sizeBytes: number } | null => {
+      const ws = workspacesRef.current.find((w) => w.id === workspaceId);
+      if (!ws) return null;
+      const wsEclipseMsgs = latestSlicesRef.current.floatingChat.byWorkspace?.[ws.id] || [];
+      const matchingLibraryItems = libraryItemsRef.current.filter(
+        (it) => it.workspaceId === ws.id || it.id === `item-ws-${ws.id}`
+      );
+      const { backup } = buildBackupFile({
+        workspaces: [ws],
+        activeWorkspaceId: ws.id,
+        folders: Array.from(new Set(['Assorted Workspaces', ws.folder].filter(Boolean))),
+        libraryItems: matchingLibraryItems,
+        dashboard: {
+          cards: [],
+          tasks: [],
+          planners: [],
+          syllabusCourses: [],
+          examSchedules: [],
+          timetableSlots: [],
+          localCalendarEvents: [],
+        },
+        analytics: {
+          dailyStudySeconds: {},
+          workspaceSeconds:
+            liveWorkspaceSecondsRef.current[ws.id] !== undefined
+              ? { [ws.id]: liveWorkspaceSecondsRef.current[ws.id] }
+              : {},
+          workspaceInteractions:
+            latestSlicesRef.current.analytics.workspaceInteractions[ws.id] !== undefined
+              ? { [ws.id]: latestSlicesRef.current.analytics.workspaceInteractions[ws.id] }
+              : {},
+          auditLogs: [],
+        },
+        floatingChat: {
+          messages: [],
+          ...(wsEclipseMsgs.length > 0 ? { byWorkspace: { [ws.id]: wsEclipseMsgs } } : {}),
+        },
+        preferences: {},
+      });
+      const res = downloadScopedBackupJson(backup, `workspace-${ws.name}`);
+      logAudit('Workspace Exported', `Exported workspace "${ws.name}" to ${res.filename}`, 'system');
+      return res;
+    },
+    []
+  );
+
+  // Export an entire Folder (including all nested branch subfolders, workspaces & assets) as an importable Aether JSON package
+  const handleExportFolder = useCallback(
+    (folderName: string): { filename: string; sizeBytes: number } | null => {
+      const isStarred = folderName === 'Starred';
+      const prefix = `${folderName} / `;
+      const matchesFolder = (f?: string) =>
+        Boolean(f && (f === folderName || f.startsWith(prefix)));
+
+      const folderWorkspaces = isStarred
+        ? workspacesRef.current.filter((w) => Boolean(w.starred))
+        : workspacesRef.current.filter((w) => matchesFolder(w.folder || 'Assorted Workspaces'));
+
+      const wsIds = new Set(folderWorkspaces.map((w) => w.id));
+      const folderLibraryItems = isStarred
+        ? libraryItemsRef.current.filter((it) => Boolean(it.star) || (it.workspaceId && wsIds.has(it.workspaceId)))
+        : libraryItemsRef.current.filter(
+            (it) => matchesFolder(it.folder) || (it.workspaceId && wsIds.has(it.workspaceId))
+          );
+
+      const exportedFolders = isStarred
+        ? Array.from(new Set(['Assorted Workspaces', ...folderWorkspaces.map((w) => w.folder).filter(Boolean)]))
+        : Array.from(
+            new Set([
+              'Assorted Workspaces',
+              folderName,
+              ...foldersRef.current.filter((f) => matchesFolder(f)),
+              ...folderWorkspaces.map((w) => w.folder).filter(Boolean),
+            ])
+          );
+
+      const floatingByWs: Record<string, FloatingChatMessage[]> = {};
+      const allFloatingByWs = latestSlicesRef.current.floatingChat.byWorkspace || {};
+      const wsSeconds: Record<string, number> = {};
+      const wsInteractions: Record<string, number> = {};
+      for (const ws of folderWorkspaces) {
+        if (Array.isArray(allFloatingByWs[ws.id]) && allFloatingByWs[ws.id].length > 0) {
+          floatingByWs[ws.id] = allFloatingByWs[ws.id];
+        }
+        if (liveWorkspaceSecondsRef.current[ws.id] !== undefined) {
+          wsSeconds[ws.id] = liveWorkspaceSecondsRef.current[ws.id];
+        }
+        if (latestSlicesRef.current.analytics.workspaceInteractions[ws.id] !== undefined) {
+          wsInteractions[ws.id] = latestSlicesRef.current.analytics.workspaceInteractions[ws.id];
+        }
+      }
+
+      const { backup } = buildBackupFile({
+        workspaces: folderWorkspaces,
+        activeWorkspaceId: folderWorkspaces[0]?.id || '',
+        folders: exportedFolders,
+        libraryItems: folderLibraryItems,
+        dashboard: {
+          cards: [],
+          tasks: [],
+          planners: [],
+          syllabusCourses: [],
+          examSchedules: [],
+          timetableSlots: [],
+          localCalendarEvents: [],
+        },
+        analytics: {
+          dailyStudySeconds: {},
+          workspaceSeconds: wsSeconds,
+          workspaceInteractions: wsInteractions,
+          auditLogs: [],
+        },
+        floatingChat: {
+          messages: [],
+          ...(Object.keys(floatingByWs).length > 0 ? { byWorkspace: floatingByWs } : {}),
+        },
+        preferences: {},
+      });
+
+      const res = downloadScopedBackupJson(backup, `folder-${folderName}`);
+      logAudit(
+        'Folder Exported',
+        `Exported folder "${folderName}" (${folderWorkspaces.length} workspace(s)) to ${res.filename}`,
+        'system'
+      );
+      return res;
+    },
+    []
+  );
 
   const handleOpenLibraryItem = (item: LibraryItem) => {
     if (item.type === 'workspace' && item.workspaceId) {
@@ -6526,6 +6784,7 @@ export default function App() {
                   workspaces={workspaces}
                   onOpenItem={handleOpenLibraryItem}
                   onAddFolder={handleAddFolder}
+                  onRenameFolder={handleRenameFolder}
                   onDeleteFolder={handleDeleteFolder}
                   onReorderFolders={(newFolders) => setFolders(newFolders)}
                   onToggleStar={handleToggleStar}
@@ -6534,6 +6793,8 @@ export default function App() {
                   onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
                   onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
                   onCreateWorkspaceInFolder={(folder) => handleCreateNewWorkspace(folder)}
+                  onExportWorkspace={handleExportWorkspace}
+                  onExportFolder={handleExportFolder}
                   folderSignal={libraryFolderSignal}
                   activePalette={activePalette}
                   darkMode={darkMode}

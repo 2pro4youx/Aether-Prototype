@@ -345,6 +345,7 @@ export interface Workspace {
   notebooks: OneNoteNotebook[];
   conversations: GeminiConversation[];
   chatMessages?: GeminiChatMessage[];
+  starred?: boolean;
   isClosed?: boolean;
   lastOpenedAt?: string;
 }

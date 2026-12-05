@@ -126,6 +126,349 @@ function detectReferencesExistingNotes(query: string, notebooks?: OneNoteNoteboo
   return false;
 }
 
+interface EclipseMessageItemProps {
+  message: Message;
+  darkMode: boolean;
+  isWideLayout: boolean;
+  activePalette: ColorPalette;
+  canManualSave: boolean;
+  isSavedManually: boolean;
+  isCopied: boolean;
+  hasOneNoteUpdater: boolean;
+  onViewAttachment: (att: ChatAttachment) => void;
+  onOpenSavedNote: (ref: SavedOneNotePageRef) => void;
+  onApprovePendingNotes: (msgId: string, specs: ParsedOneNoteSpec[]) => void;
+  onDismissPendingNotes: (msgId: string) => void;
+  onManualSaveToOneNote: (msg: Message) => void;
+  onReplyToMessage: (msg: Message) => void;
+  onCopyMessage: (msgId: string, text: string) => void;
+  onDeleteMessage: (msgId: string) => void;
+}
+
+const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
+  message: m,
+  darkMode,
+  isWideLayout,
+  activePalette,
+  canManualSave,
+  isSavedManually,
+  isCopied,
+  hasOneNoteUpdater,
+  onViewAttachment,
+  onOpenSavedNote,
+  onApprovePendingNotes,
+  onDismissPendingNotes,
+  onManualSaveToOneNote,
+  onReplyToMessage,
+  onCopyMessage,
+  onDeleteMessage,
+}) => {
+  return (
+    <motion.div
+      data-msg-id={m.id}
+      data-msg-role={m.role}
+      initial={{ opacity: 0, y: 8, scale: 0.985 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.9, height: 0, overflow: 'hidden', marginBottom: 0 }}
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      className={`perf-virtual-msg flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+    >
+      <div
+        className={`${isWideLayout ? 'max-w-[92%] p-4' : 'max-w-[88%] p-3.5'} rounded-2xl shadow-sm ${
+          m.role === 'user'
+            ? 'text-slate-950 font-semibold rounded-tr-none shadow-md'
+            : darkMode
+            ? 'bg-slate-900/80 text-slate-100 border border-white/14 rounded-tl-none shadow-md'
+            : 'bg-white/95 text-slate-900 border border-slate-200/90 rounded-tl-none shadow-sm'
+        }`}
+        style={
+          m.role === 'user'
+            ? {
+                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                boxShadow: `0 4px 14px ${activePalette.primary}35`,
+              }
+            : undefined
+        }
+      >
+        {/* Quoted Reply Context Chip */}
+        {m.replyTo && (
+          <div
+            className={`mb-2 px-2.5 py-1.5 rounded-xl border-l-2 text-[10px] leading-snug ${
+              m.role === 'user'
+                ? 'bg-slate-950/15 border-slate-950/60 text-slate-950/90'
+                : darkMode
+                ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
+                : 'bg-slate-100 border-amber-500 text-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-1 font-bold uppercase tracking-wider text-[9px] opacity-80 mb-0.5">
+              <Reply className="w-2.5 h-2.5" />
+              <span>Replying to {m.replyTo.role === 'assistant' ? 'Eclipse' : 'You'}</span>
+            </div>
+            <p className="line-clamp-2 opacity-90">{m.replyTo.excerpt}</p>
+          </div>
+        )}
+
+        {m.attachments && m.attachments.length > 0 && (
+          <div className="space-y-2 mb-2">
+            {m.attachments.map((att) => {
+              const safeUrl = sanitizeSafeDownloadUrl(att.dataUrl);
+              if (att.isImage && att.dataUrl) {
+                return (
+                  <div
+                    key={att.id}
+                    className="rounded-lg overflow-hidden border border-white/15 bg-black/25"
+                  >
+                    <img
+                      src={att.dataUrl}
+                      alt={att.name}
+                      onClick={() => onViewAttachment(att)}
+                      className="w-full max-h-48 object-contain cursor-pointer hover:opacity-95 transition"
+                      title="Click to inspect full image"
+                    />
+                    <div className="flex items-center justify-between px-2 py-1 text-[10px] bg-slate-950/70">
+                      <button
+                        type="button"
+                        onClick={() => onViewAttachment(att)}
+                        className="truncate hover:underline text-left cursor-pointer"
+                      >
+                        {att.name}
+                      </button>
+                      {safeUrl && (
+                        <a
+                          href={safeUrl}
+                          download={att.name}
+                          className="inline-flex items-center gap-1 text-emerald-400 font-semibold hover:underline shrink-0 ml-2"
+                        >
+                          <Download className="w-2.5 h-2.5" />
+                          Save
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key={att.id}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-white/8 hover:bg-white/12 transition"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onViewAttachment(att)}
+                    className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer flex-1"
+                    title="Click to preview document"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span className="text-[11px] font-semibold truncate hover:underline">{att.name}</span>
+                    <span className="text-[9px] opacity-70 font-mono shrink-0">
+                      {att.sizeFormatted}
+                    </span>
+                  </button>
+                  {safeUrl && (
+                    <a
+                      href={safeUrl}
+                      download={att.name}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-[10px] font-semibold shrink-0"
+                    >
+                      <Download className="w-2.5 h-2.5" />
+                      Save
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <MarkdownRenderer
+          content={m.text}
+          darkMode={darkMode}
+          isUser={m.role === 'user'}
+        />
+
+        {/* Interactive Saved to Aether-Note Cards */}
+        {m.savedOneNotePages && m.savedOneNotePages.length > 0 && (
+          <div className="mt-2.5 space-y-1.5">
+            {m.savedOneNotePages.map((saved, sIdx) => (
+              <div
+                key={`${saved.pageId}-${sIdx}`}
+                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border ${
+                  darkMode
+                    ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-100'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <NotebookPen className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold truncate leading-tight">
+                      {saved.pageTitle}
+                    </p>
+                    <p className="text-[10px] opacity-75 truncate leading-tight">
+                      Saved to Aether-Note · {saved.sectionName} ({saved.blockCount} blocks)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenSavedNote(saved)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition ${
+                    darkMode
+                      ? 'bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  }`}
+                  title="Jump to this note in Aether-Note"
+                >
+                  <span>Open Note</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Proposed Aether-Note Permission Banner */}
+        {m.role === 'assistant' &&
+          m.pendingOneNoteSpecs &&
+          m.pendingOneNoteSpecs.length > 0 &&
+          hasOneNoteUpdater && (
+            <div
+              className={`mt-2 p-2.5 rounded-xl border space-y-2 ${
+                darkMode
+                  ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                  : 'bg-amber-50 border-amber-300 text-amber-950'
+              }`}
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <NotebookPen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold leading-snug">
+                    Add {m.pendingOneNoteSpecs.length === 1 ? 'note' : `${m.pendingOneNoteSpecs.length} notes`} to Aether-Note?
+                  </p>
+                  <p className="text-[10px] opacity-80 truncate">
+                    {m.pendingOneNoteSpecs.map((s) => s.title).join(' · ')}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onApprovePendingNotes(m.id, m.pendingOneNoteSpecs!)}
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>Add to Notes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDismissPendingNotes(m.id)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                    darkMode
+                      ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+        <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-white/10 text-[9px] font-mono">
+          <span
+            className={
+              m.role === 'user'
+                ? 'text-slate-950/75'
+                : darkMode
+                ? 'text-slate-400'
+                : 'text-slate-500'
+            }
+          >
+            {m.timestamp}
+          </span>
+
+          <div className="flex items-center gap-1.5 opacity-85 hover:opacity-100">
+            {canManualSave && (
+              <button
+                type="button"
+                onClick={() => onManualSaveToOneNote(m)}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                  isSavedManually
+                    ? 'text-emerald-400 bg-emerald-500/15'
+                    : darkMode
+                    ? 'text-slate-300 hover:text-emerald-300 hover:bg-white/10'
+                    : 'text-slate-600 hover:text-emerald-700 hover:bg-slate-200/70'
+                }`}
+                title="Save reply to Aether-Note"
+              >
+                {isSavedManually ? (
+                  <>
+                    <Check className="w-2.5 h-2.5" />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <>
+                    <NotebookPen className="w-2.5 h-2.5" />
+                    <span>Save Note</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onReplyToMessage(m)}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
+                m.role === 'user'
+                  ? 'text-slate-950/75 hover:text-slate-950 hover:bg-black/10'
+                  : darkMode
+                  ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+              }`}
+              title="Reply to this message"
+            >
+              <Reply className="w-2.5 h-2.5" />
+              {isWideLayout && <span>Reply</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCopyMessage(m.id, m.text)}
+              className={`p-0.5 rounded cursor-pointer ${
+                m.role === 'user'
+                  ? 'hover:bg-black/10 text-slate-950/75 hover:text-slate-950'
+                  : 'hover:bg-white/10 text-slate-400 hover:text-white'
+              }`}
+              title="Copy text"
+            >
+              {isCopied ? (
+                <Check className="w-2.5 h-2.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-2.5 h-2.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onDeleteMessage(m.id)}
+              className={`p-0.5 rounded cursor-pointer ${
+                m.role === 'user'
+                  ? 'hover:bg-black/10 text-slate-950/75 hover:text-rose-900'
+                  : 'hover:bg-rose-500/10 text-slate-400 hover:text-rose-400'
+              }`}
+              title="Delete message"
+            >
+              <Trash2 className="w-2.5 h-2.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+});
+EclipseMessageItem.displayName = 'EclipseMessageItem';
+
 export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(({
   selectedModel,
   onChangeModel,
@@ -727,74 +1070,108 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   }, [isLoading, isOpen, scrollToBottom, scrollToElementTop]);
 
   // 1-click Save any assistant reply directly onto the active page of the active section on screen
-  const handleManualSaveToOneNote = (msg: Message) => {
-    if (!onUpdateOneNoteNotebooks || !msg.text.trim()) return;
-    const idx = messagesRef.current.findIndex((m) => m.id === msg.id);
-    const prevUserPrompt =
-      idx > 0
-        ? [...messagesRef.current.slice(0, idx)].reverse().find((m) => m.role === 'user')?.text || ''
-        : '';
+  const handleManualSaveToOneNote = useCallback(
+    (msg: Message) => {
+      if (!onUpdateOneNoteNotebooks || !msg.text.trim()) return;
+      const idx = messagesRef.current.findIndex((m) => m.id === msg.id);
+      const prevUserPrompt =
+        idx > 0
+          ? [...messagesRef.current.slice(0, idx)].reverse().find((m) => m.role === 'user')?.text || ''
+          : '';
 
-    const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(msg.text, prevUserPrompt);
-    const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
-      notebooksRef.current || [],
-      workspaceId,
-      msg.text,
-      {
-        fallbackTitle: inferredTitle,
-        includeSourceBanner: false,
-      }
-    );
-    if (savedPages.length === 0) return;
+      const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(msg.text, prevUserPrompt);
+      const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
+        notebooksRef.current || [],
+        workspaceId,
+        msg.text,
+        {
+          fallbackTitle: inferredTitle,
+          includeSourceBanner: false,
+        }
+      );
+      if (savedPages.length === 0) return;
 
-    onUpdateOneNoteNotebooks(updatedNotebooks);
-    focusOneNotePage(workspaceId, savedPages[0]);
-    setSavedManualIds((prev) => ({ ...prev, [msg.id]: true }));
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msg.id
-          ? {
-              ...m,
-              savedOneNotePages: [...(m.savedOneNotePages || []), ...savedPages],
-            }
-          : m
-      )
-    );
-  };
+      onUpdateOneNoteNotebooks(updatedNotebooks);
+      focusOneNotePage(workspaceId, savedPages[0]);
+      setSavedManualIds((prev) => ({ ...prev, [msg.id]: true }));
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id
+            ? {
+                ...m,
+                savedOneNotePages: [...(m.savedOneNotePages || []), ...savedPages],
+              }
+            : m
+        )
+      );
+    },
+    [onUpdateOneNoteNotebooks, workspaceId, setMessages]
+  );
 
-  const handleOpenSavedNote = (ref: SavedOneNotePageRef) => {
-    focusOneNotePage(workspaceId, ref);
-    onOpenOneNoteNotes?.();
-  };
+  const handleOpenSavedNote = useCallback(
+    (ref: SavedOneNotePageRef) => {
+      focusOneNotePage(workspaceId, ref);
+      onOpenOneNoteNotes?.();
+    },
+    [workspaceId, onOpenOneNoteNotes]
+  );
 
-  const handleApprovePendingNotes = (msgId: string, specs: ParsedOneNoteSpec[]) => {
-    if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
-    const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-      notebooksRef.current || [],
-      specs,
-      { workspaceId }
-    );
-    if (savedPages.length === 0) return;
-    onUpdateOneNoteNotebooks(updatedNotebooks);
-    focusOneNotePage(workspaceId, savedPages[0]);
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId
-          ? {
-              ...m,
-              pendingOneNoteSpecs: undefined,
-              savedOneNotePages: [...(m.savedOneNotePages || []), ...savedPages],
-            }
-          : m
-      )
-    );
-  };
+  const handleApprovePendingNotes = useCallback(
+    (msgId: string, specs: ParsedOneNoteSpec[]) => {
+      if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
+      const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+        notebooksRef.current || [],
+        specs,
+        { workspaceId }
+      );
+      if (savedPages.length === 0) return;
+      onUpdateOneNoteNotebooks(updatedNotebooks);
+      focusOneNotePage(workspaceId, savedPages[0]);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                pendingOneNoteSpecs: undefined,
+                savedOneNotePages: [...(m.savedOneNotePages || []), ...savedPages],
+              }
+            : m
+        )
+      );
+    },
+    [onUpdateOneNoteNotebooks, workspaceId, setMessages]
+  );
 
-  const handleDismissPendingNotes = (msgId: string) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msgId ? { ...m, pendingOneNoteSpecs: undefined } : m))
-    );
-  };
+  const handleDismissPendingNotes = useCallback(
+    (msgId: string) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, pendingOneNoteSpecs: undefined } : m))
+      );
+    },
+    [setMessages]
+  );
+
+  const handleReplyToMessage = useCallback((msg: Message) => {
+    setReplyingTo(msg);
+    setTimeout(() => inputRef.current?.focus(), 30);
+  }, []);
+
+  const handleCopyMessage = useCallback((msgId: string, text: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(msgId);
+    window.setTimeout(() => setCopiedId((curr) => (curr === msgId ? null : curr)), 1200);
+  }, []);
+
+  const handleDeleteMessage = useCallback(
+    (msgId: string) => {
+      setMessages((prev) => prev.filter((item) => item.id !== msgId));
+    },
+    [setMessages]
+  );
+
+  const handleViewAttachment = useCallback((att: ChatAttachment) => {
+    setViewingAttachment(att);
+  }, []);
 
   const processFiles = useCallback(async (fileList: FileList | File[]) => {
     const files = Array.from(fileList || []);
@@ -1407,7 +1784,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             {/* Chat Body: Messages + Input Form */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {/* Message List */}
-              <div ref={handleChatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10">
+              <div ref={handleChatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel">
                 <AnimatePresence initial={false}>
                   {messages.map((m) => {
                     const canManualSave =
@@ -1419,315 +1796,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       m.text.trim().length > 16;
 
                     return (
-                      <motion.div
+                      <EclipseMessageItem
                         key={m.id}
-                        data-msg-id={m.id}
-                        data-msg-role={m.role}
-                        initial={{ opacity: 0, y: 10, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
-                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                        className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
-                      >
-                        <div
-                          className={`${isWideLayout ? 'max-w-[92%] p-4' : 'max-w-[88%] p-3.5'} rounded-2xl shadow-sm ${
-                            m.role === 'user'
-                              ? 'text-slate-950 font-semibold rounded-tr-none shadow-md'
-                              : darkMode
-                              ? 'bg-slate-900/60 text-slate-100 border border-white/14 rounded-tl-none shadow-md backdrop-blur-md'
-                              : 'bg-white/90 text-slate-900 border border-slate-200/90 rounded-tl-none shadow-sm backdrop-blur-sm'
-                          }`}
-                          style={
-                            m.role === 'user'
-                              ? {
-                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                  boxShadow: `0 4px 14px ${activePalette.primary}35`,
-                                }
-                              : {}
-                          }
-                        >
-                          {/* Quoted Reply Context Chip */}
-                          {m.replyTo && (
-                            <div
-                              className={`mb-2 px-2.5 py-1.5 rounded-xl border-l-2 text-[10px] leading-snug ${
-                                m.role === 'user'
-                                  ? 'bg-slate-950/15 border-slate-950/60 text-slate-950/90'
-                                  : darkMode
-                                  ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
-                                  : 'bg-slate-100 border-amber-500 text-slate-700'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1 font-bold uppercase tracking-wider text-[9px] opacity-80 mb-0.5">
-                                <Reply className="w-2.5 h-2.5" />
-                                <span>Replying to {m.replyTo.role === 'assistant' ? 'Eclipse' : 'You'}</span>
-                              </div>
-                              <p className="line-clamp-2 opacity-90">{m.replyTo.excerpt}</p>
-                            </div>
-                          )}
-
-                          {m.attachments && m.attachments.length > 0 && (
-                            <div className="space-y-2 mb-2">
-                              {m.attachments.map((att) => {
-                                const safeUrl = sanitizeSafeDownloadUrl(att.dataUrl);
-                                if (att.isImage && att.dataUrl) {
-                                  return (
-                                    <div
-                                      key={att.id}
-                                      className="rounded-lg overflow-hidden border border-white/15 bg-black/25"
-                                    >
-                                      <img
-                                        src={att.dataUrl}
-                                        alt={att.name}
-                                        onClick={() => setViewingAttachment(att)}
-                                        className="w-full max-h-48 object-contain cursor-pointer hover:opacity-95 transition"
-                                        title="Click to inspect full image"
-                                      />
-                                      <div className="flex items-center justify-between px-2 py-1 text-[10px] bg-slate-950/70">
-                                        <button
-                                          type="button"
-                                          onClick={() => setViewingAttachment(att)}
-                                          className="truncate hover:underline text-left cursor-pointer"
-                                        >
-                                          {att.name}
-                                        </button>
-                                        {safeUrl && (
-                                          <a
-                                            href={safeUrl}
-                                            download={att.name}
-                                            className="inline-flex items-center gap-1 text-emerald-400 font-semibold hover:underline shrink-0 ml-2"
-                                          >
-                                            <Download className="w-2.5 h-2.5" />
-                                            Save
-                                          </a>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                }
-                                return (
-                                  <div
-                                    key={att.id}
-                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-white/8 hover:bg-white/12 transition"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => setViewingAttachment(att)}
-                                      className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer flex-1"
-                                      title="Click to preview document"
-                                    >
-                                      <FileText className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                                      <span className="text-[11px] font-semibold truncate hover:underline">{att.name}</span>
-                                      <span className="text-[9px] opacity-70 font-mono shrink-0">
-                                        {att.sizeFormatted}
-                                      </span>
-                                    </button>
-                                    {safeUrl && (
-                                      <a
-                                        href={safeUrl}
-                                        download={att.name}
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-[10px] font-semibold shrink-0"
-                                      >
-                                        <Download className="w-2.5 h-2.5" />
-                                        Save
-                                      </a>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          <MarkdownRenderer
-                            content={m.text}
-                            darkMode={darkMode}
-                            isUser={m.role === 'user'}
-                          />
-
-                          {/* Interactive Saved to Aether-Note Cards */}
-                          {m.savedOneNotePages && m.savedOneNotePages.length > 0 && (
-                            <div className="mt-2.5 space-y-1.5">
-                              {m.savedOneNotePages.map((saved, sIdx) => (
-                                <div
-                                  key={`${saved.pageId}-${sIdx}`}
-                                  className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border ${
-                                    darkMode
-                                      ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-100'
-                                      : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 min-w-0">
-                                    <NotebookPen className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                    <div className="min-w-0">
-                                      <p className="text-[11px] font-bold truncate leading-tight">
-                                        {saved.pageTitle}
-                                      </p>
-                                      <p className="text-[10px] opacity-75 truncate leading-tight">
-                                        Saved to Aether-Note · {saved.sectionName} ({saved.blockCount} blocks)
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenSavedNote(saved)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer transition ${
-                                      darkMode
-                                        ? 'bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200'
-                                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                    }`}
-                                    title="Jump to this note in Aether-Note"
-                                  >
-                                    <span>Open Note</span>
-                                    <ExternalLink className="w-2.5 h-2.5" />
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Proposed Aether-Note Permission Banner (asks user before adding!) */}
-                          {m.role === 'assistant' &&
-                            m.pendingOneNoteSpecs &&
-                            m.pendingOneNoteSpecs.length > 0 &&
-                            onUpdateOneNoteNotebooks && (
-                              <div
-                                className={`mt-2 p-2.5 rounded-xl border space-y-2 ${
-                                  darkMode
-                                    ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
-                                    : 'bg-amber-50 border-amber-300 text-amber-950'
-                                }`}
-                              >
-                                <div className="flex items-start gap-2 min-w-0">
-                                  <NotebookPen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
-                                  <div className="min-w-0">
-                                    <p className="text-[11px] font-bold leading-snug">
-                                      Add {m.pendingOneNoteSpecs.length === 1 ? 'note' : `${m.pendingOneNoteSpecs.length} notes`} to Aether-Note?
-                                    </p>
-                                    <p className="text-[10px] opacity-80 truncate">
-                                      {m.pendingOneNoteSpecs.map((s) => s.title).join(' · ')}
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApprovePendingNotes(m.id, m.pendingOneNoteSpecs!)}
-                                    style={{
-                                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                    }}
-                                    className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1"
-                                  >
-                                    <Check className="w-3 h-3" />
-                                    <span>Add to Notes</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDismissPendingNotes(m.id)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
-                                      darkMode
-                                        ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-                                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                                    }`}
-                                  >
-                                    Dismiss
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-
-                          <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-white/10 text-[9px] font-mono">
-                            <span
-                              className={
-                                m.role === 'user'
-                                  ? 'text-slate-950/75'
-                                  : darkMode
-                                  ? 'text-slate-400'
-                                  : 'text-slate-500'
-                              }
-                            >
-                              {m.timestamp}
-                            </span>
-
-                            <div className="flex items-center gap-1.5 opacity-85 hover:opacity-100">
-                              {canManualSave && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleManualSaveToOneNote(m)}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
-                                    savedManualIds[m.id]
-                                      ? 'text-emerald-400 bg-emerald-500/15'
-                                      : darkMode
-                                      ? 'text-slate-300 hover:text-emerald-300 hover:bg-white/10'
-                                      : 'text-slate-600 hover:text-emerald-700 hover:bg-slate-200/70'
-                                  }`}
-                                  title="Save reply to Aether-Note"
-                                >
-                                  {savedManualIds[m.id] ? (
-                                    <>
-                                      <Check className="w-2.5 h-2.5" />
-                                      <span>Saved</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <NotebookPen className="w-2.5 h-2.5" />
-                                      <span>Save Note</span>
-                                    </>
-                                  )}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReplyingTo(m);
-                                  setTimeout(() => inputRef.current?.focus(), 30);
-                                }}
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
-                                  m.role === 'user'
-                                    ? 'text-slate-950/75 hover:text-slate-950 hover:bg-black/10'
-                                    : darkMode
-                                    ? 'text-slate-300 hover:text-white hover:bg-white/10'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
-                                }`}
-                                title="Reply to this message"
-                              >
-                                <Reply className="w-2.5 h-2.5" />
-                                {isWideLayout && <span>Reply</span>}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(m.text);
-                                  setCopiedId(m.id);
-                                  window.setTimeout(() => setCopiedId((curr) => (curr === m.id ? null : curr)), 1200);
-                                }}
-                                className={`p-0.5 rounded cursor-pointer ${
-                                  m.role === 'user'
-                                    ? 'hover:bg-black/10 text-slate-950/75 hover:text-slate-950'
-                                    : 'hover:bg-white/10 text-slate-400 hover:text-white'
-                                }`}
-                                title="Copy text"
-                              >
-                                {copiedId === m.id ? (
-                                  <Check className="w-2.5 h-2.5 text-emerald-400" />
-                                ) : (
-                                  <Copy className="w-2.5 h-2.5" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setMessages((prev) => prev.filter((item) => item.id !== m.id))}
-                                className={`p-0.5 rounded cursor-pointer ${
-                                  m.role === 'user'
-                                    ? 'hover:bg-black/10 text-slate-950/75 hover:text-rose-900'
-                                    : 'hover:bg-rose-500/10 text-slate-400 hover:text-rose-400'
-                                }`}
-                                title="Delete message"
-                              >
-                                <Trash2 className="w-2.5 h-2.5" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </motion.div>
+                        message={m}
+                        darkMode={darkMode}
+                        isWideLayout={isWideLayout}
+                        activePalette={activePalette}
+                        canManualSave={canManualSave}
+                        isSavedManually={Boolean(savedManualIds[m.id])}
+                        isCopied={copiedId === m.id}
+                        hasOneNoteUpdater={Boolean(onUpdateOneNoteNotebooks)}
+                        onViewAttachment={handleViewAttachment}
+                        onOpenSavedNote={handleOpenSavedNote}
+                        onApprovePendingNotes={handleApprovePendingNotes}
+                        onDismissPendingNotes={handleDismissPendingNotes}
+                        onManualSaveToOneNote={handleManualSaveToOneNote}
+                        onReplyToMessage={handleReplyToMessage}
+                        onCopyMessage={handleCopyMessage}
+                        onDeleteMessage={handleDeleteMessage}
+                      />
                     );
                   })}
                 </AnimatePresence>
@@ -1736,7 +1823,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   <motion.div
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/70 text-amber-300 rounded-xl border border-white/14 shadow-sm backdrop-blur-md"
+                    className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
                   >
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
                     <span>Eclipse is thinking...</span>

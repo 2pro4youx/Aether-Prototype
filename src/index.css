@@ -168,8 +168,12 @@ body {
     background-color 0.24s ease;
 }
 
-/* Floating overlays get deep frosted glass refraction */
-.floating-gemini-tile,
+/* Floating overlays get GPU-tuned frosted glass refraction (single pass) */
+.floating-gemini-tile {
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  backdrop-filter: blur(14px) saturate(1.35);
+}
+
 .workspace-studio-panel {
   -webkit-backdrop-filter: blur(22px) saturate(1.55);
   backdrop-filter: blur(22px) saturate(1.55);
@@ -1930,17 +1934,29 @@ html:not(.lenis) {
   --tile-border-glow-opacity: 0.95 !important;
 }
 
-/* Floating Gemini Assistant Tile - Liquid Glass Spotlight & Edge Glow */
+/* Floating Gemini Assistant Tile (Eclipse) - GPU-Optimized Liquid Glass Spotlight & Edge Glow */
 .floating-gemini-tile {
   --tile-glow-opacity: 0.50 !important;
   --tile-border-glow-opacity: 0.92 !important;
   position: relative;
   isolation: isolate;
-  will-change: transform, box-shadow;
+  contain: layout style;
+}
+
+.floating-gemini-tile::before {
+  transform: translateZ(0);
+  pointer-events: none;
 }
 
 .floating-gemini-tile::after {
   inset: 0 !important;
+  transform: translateZ(0);
+  pointer-events: none;
+}
+
+.floating-gemini-tile:hover::before,
+.floating-gemini-tile:hover::after {
+  will-change: opacity;
 }
 
 .dark .floating-gemini-tile {
@@ -1952,6 +1968,14 @@ html:not(.lenis) {
   box-shadow: 
     0 12px 36px -6px rgba(0, 0, 0, 0.35),
     0 0 24px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) 30%, transparent) !important;
+}
+
+/* Eliminate double-pass backdrop-filter on .liquidglass inside already-frosted .floating-gemini-tile (keeps specular rim shadow at 0 extra blur cost) */
+.floating-gemini-tile .liquidglass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  contain: strict;
+  pointer-events: none;
 }
 
 /* Ensure all text and interactable content inside liquid-glass and floating-gemini-tile always sits crisp above glass/spotlight layers without overriding Tailwind z-* utilities */
