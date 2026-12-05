@@ -9,6 +9,7 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  ArrowDown,
   Copy,
   Trash2,
   Download,
@@ -611,14 +612,32 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
   }, [isOpen, activeWsKey, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
 
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
+
   // Passively record Eclipse scroll position per workspace
   useEffect(() => {
     if (!isOpen) return;
     const chatEl = chatScrollRef.current;
 
+    const syncAwayFromBottom = (scrollTopVal?: number) => {
+      if (!chatEl) return;
+      const top =
+        typeof scrollTopVal === 'number'
+          ? scrollTopVal
+          : chatLenisRef.current
+          ? chatLenisRef.current.scroll
+          : chatEl.scrollTop;
+      const maxScroll = chatLenisRef.current
+        ? Math.max(0, chatLenisRef.current.limit)
+        : Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
+      setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
+    };
+
     const onChatScroll = () => {
-      if (isRestoringScrollRef.current || !chatEl) return;
+      if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      syncAwayFromBottom(top);
+      if (isRestoringScrollRef.current) return;
       patchEclipseViewMemory(activeWsKey, { chatScrollTop: Math.max(0, Math.round(top)) });
     };
 
@@ -627,17 +646,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const lenis = chatLenisRef.current;
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
+          syncAwayFromBottom(e.scroll);
           if (!isRestoringScrollRef.current) {
             patchEclipseViewMemory(activeWsKey, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
           }
         })
       : undefined;
 
+    const raf = requestAnimationFrame(() => syncAwayFromBottom());
+
     return () => {
+      cancelAnimationFrame(raf);
       chatEl?.removeEventListener('scroll', onChatScroll);
       if (typeof unsubLenis === 'function') unsubLenis();
     };
-  }, [isOpen, activeWsKey, chatScrollRef, chatLenisRef, smoothScroll]);
+  }, [isOpen, activeWsKey, chatScrollRef, chatLenisRef, smoothScroll, messages.length]);
 
   // Auto-scroll: glide to bottom while waiting on prompt, then align top of answered prompt when response completes
   useEffect(() => {
@@ -1936,6 +1959,29 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       : 'bg-white/90 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500/20 shadow-inner'
                   }`}
                 />
+                {messages.length > 1 && (
+                  <motion.button
+                    whileHover={{ scale: 1.06 }}
+                    whileTap={{ scale: 0.94 }}
+                    type="button"
+                    onClick={() => scrollToBottom(false)}
+                    className={`p-2 rounded-xl border transition-all duration-200 cursor-pointer flex items-center justify-center shrink-0 ${
+                      isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={{
+                      background: isAwayFromBottom
+                        ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
+                        : `${activePalette.primary}16`,
+                      borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
+                      color: activePalette.primary,
+                      boxShadow: isAwayFromBottom ? `0 0 12px ${activePalette.primary}45` : undefined,
+                    }}
+                    title="Scroll to bottom of conversation"
+                    aria-label="Scroll to bottom of conversation"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                  </motion.button>
+                )}
                 {isLoading ? (
                   <motion.button
                     whileHover={{ scale: 1.05 }}

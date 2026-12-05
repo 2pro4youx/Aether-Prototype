@@ -7,6 +7,7 @@ export interface OneNoteViewMemory {
   selectedNotebookId?: string;
   selectedSectionId?: string;
   selectedPageId?: string;
+  sectionLastPageById?: Record<string, string>;
   pageScrollById?: Record<string, number>;
   pagesSidebarScrollTop?: number;
   isPagesSidebarCollapsed?: boolean;
@@ -74,11 +75,11 @@ function loadCache(): Record<string, WorkspaceViewMemory> {
   return memoryCache;
 }
 
-function pruneRecord(record: Record<string, number> | undefined): Record<string, number> | undefined {
+function pruneRecord<T>(record: Record<string, T> | undefined): Record<string, T> | undefined {
   if (!record) return undefined;
   const keys = Object.keys(record);
   if (keys.length <= MAX_SCROLL_ENTRIES_PER_MAP) return record;
-  const trimmed: Record<string, number> = {};
+  const trimmed: Record<string, T> = {};
   for (const k of keys.slice(keys.length - MAX_SCROLL_ENTRIES_PER_MAP)) {
     trimmed[k] = record[k];
   }
@@ -152,6 +153,9 @@ export function patchOneNoteViewMemory(
   const nextPageScroll = patch.pageScrollById
     ? pruneRecord({ ...(prevOneNote.pageScrollById || {}), ...patch.pageScrollById })
     : prevOneNote.pageScrollById;
+  const nextSectionLastPage = patch.sectionLastPageById
+    ? pruneRecord({ ...(prevOneNote.sectionLastPageById || {}), ...patch.sectionLastPageById })
+    : prevOneNote.sectionLastPageById;
 
   cache[workspaceId] = {
     ...prev,
@@ -159,6 +163,30 @@ export function patchOneNoteViewMemory(
       ...prevOneNote,
       ...patch,
       pageScrollById: nextPageScroll,
+      sectionLastPageById: nextSectionLastPage,
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function setOneNoteSectionLastPage(
+  workspaceId: string | null | undefined,
+  sectionId: string | null | undefined,
+  pageId: string | null | undefined
+): void {
+  if (!workspaceId || !sectionId || !pageId) return;
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  const prevOneNote = prev.oneNote || {};
+  const prevMap = prevOneNote.sectionLastPageById || {};
+  if (prevMap[sectionId] === pageId) return;
+
+  cache[workspaceId] = {
+    ...prev,
+    oneNote: {
+      ...prevOneNote,
+      sectionLastPageById: pruneRecord({ ...prevMap, [sectionId]: pageId }),
     },
     updatedAt: Date.now(),
   };

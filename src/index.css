@@ -1821,24 +1821,47 @@ html:not(.lenis) {
   pointer-events: none;
 }
 
-/* OneNote Section Content Reveal — pure GPU opacity + gentle slide (zero full-page filter blur lag) */
+/* OneNote Section Content Reveal — pure GPU opacity + gentle slide (zero jitter) */
 @keyframes onenoteSectionContentReveal {
-  0%   { opacity: 0; transform: translate3d(0, 6px, 0); }
+  0%   { opacity: 0; transform: translate3d(0, 4px, 0); }
   100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .onenote-section-content-reveal {
-  animation: onenoteSectionContentReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteSectionContentReveal 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* OneNote Page Content Reveal — pure GPU opacity + gentle slide */
+/* OneNote Page Content Reveal — ultra-smooth compositor-only fade & glide */
 @keyframes onenotePageContentReveal {
-  0%   { opacity: 0; transform: translate3d(0, 5px, 0); }
+  0%   { opacity: 0; transform: translate3d(0, 3px, 0); }
   100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 .onenote-page-content-reveal {
-  animation: onenotePageContentReveal 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenotePageContentReveal 165ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* OneNote Search Jump Highlight Ring — smooth theme-tinted focus beacon */
+@keyframes onenoteSearchHitPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--palette-primary, #f59e0b) 60%, transparent);
+    background-color: color-mix(in srgb, var(--palette-primary, #f59e0b) 22%, transparent);
+  }
+  35% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, transparent);
+    background-color: color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--palette-primary, #f59e0b) 0%, transparent);
+    background-color: color-mix(in srgb, var(--palette-primary, #f59e0b) 8%, transparent);
+  }
+}
+
+.onenote-search-hit-active {
+  border-radius: 12px;
+  outline: 1.5px solid color-mix(in srgb, var(--palette-primary, #f59e0b) 55%, transparent);
+  outline-offset: 2px;
+  animation: onenoteSearchHitPulse 1.35s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* =========================================================================
@@ -2275,10 +2298,9 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   contain: layout style;
 }
 
+/* Note blocks must measure their real height on frame 1 so switching pages & scrolling to newly inserted bottom blocks never jitters */
 .perf-virtual-block {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 54px;
-  contain: layout style;
+  contain: style;
 }
 
 .perf-virtual-card {
@@ -2314,4 +2336,35 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   font-size: calc(1.875rem * var(--onenote-font-scale, 1)) !important;
 }
 
-
+/* Aether-Note Table Horizontal Scrollbar & Safe Cell Containment */
+.onenote-table-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+.onenote-table-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.onenote-table-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.onenote-table-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.32);
+  border-radius: 9999px;
+}
+.onenote-table-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.55);
+}
+.onenote-table-block td,
+.onenote-table-block th {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.onenote-table-block .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.onenote-table-block .katex {
+  max-width: 100%;
+  white-space: normal;
+}

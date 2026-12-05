@@ -18,6 +18,7 @@ import {
   ChevronRight,
   ChevronLeft,
   ArrowLeft,
+  ArrowDown,
   ChevronDown,
   Bot,
   Check,
@@ -785,6 +786,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     };
   }, [workspaceId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
 
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
+
   // Passively record scroll positions for chat, sources, and studio panes
   useEffect(() => {
     if (!workspaceId) return;
@@ -792,9 +795,25 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const srcEl = sourcesScrollRef.current;
     const stuEl = studioScrollRef.current;
 
+    const syncAwayFromBottom = (scrollTopVal?: number) => {
+      if (!chatEl) return;
+      const top =
+        typeof scrollTopVal === 'number'
+          ? scrollTopVal
+          : chatLenisRef.current
+          ? chatLenisRef.current.scroll
+          : chatEl.scrollTop;
+      const maxScroll = chatLenisRef.current
+        ? Math.max(0, chatLenisRef.current.limit)
+        : Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
+      setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
+    };
+
     const onChatScroll = () => {
-      if (isRestoringScrollRef.current || !chatEl) return;
+      if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      syncAwayFromBottom(top);
+      if (isRestoringScrollRef.current) return;
       patchNotebookLMViewMemory(workspaceId, { chatScrollTop: Math.max(0, Math.round(top)) });
     };
     const onSourcesScroll = () => {
@@ -813,19 +832,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const lenis = chatLenisRef.current;
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
+          syncAwayFromBottom(e.scroll);
           if (!isRestoringScrollRef.current) {
             patchNotebookLMViewMemory(workspaceId, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
           }
         })
       : undefined;
 
+    const raf = requestAnimationFrame(() => syncAwayFromBottom());
+
     return () => {
+      cancelAnimationFrame(raf);
       chatEl?.removeEventListener('scroll', onChatScroll);
       srcEl?.removeEventListener('scroll', onSourcesScroll);
       stuEl?.removeEventListener('scroll', onStudioScroll);
       if (typeof unsubLenis === 'function') unsubLenis();
     };
-  }, [workspaceId, chatScrollRef, chatLenisRef, smoothScroll, isSourcesMinimized, isStudioMinimized, mobileActivePane]);
+  }, [workspaceId, chatScrollRef, chatLenisRef, smoothScroll, isSourcesMinimized, isStudioMinimized, mobileActivePane, chatMessages?.length]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2789,37 +2812,62 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         }...`
                       : 'Ask or upload with +...'
                   }
-                  className={`w-full pl-3.5 pr-12 py-2.5 md:pl-4 md:pr-12 md:py-3.5 rounded-xl border text-[15px] md:text-sm shadow-inner transition focus:outline-none focus:ring-2 ${
+                  className={`w-full pl-3.5 ${
+                    (chatMessages?.length ?? 0) > 0 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
+                  } py-2.5 md:pl-4 md:py-3.5 rounded-xl border text-[15px] md:text-sm shadow-inner transition focus:outline-none focus:ring-2 ${
                     darkMode
                       ? 'bg-slate-950/35 md:bg-slate-950/25 border-white/12 text-slate-100 placeholder-slate-500'
                       : 'bg-white/95 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
                   }`}
                   style={{ borderColor: `${activePalette.primary}40` }}
                 />
-                {isLoading ? (
-                  <button
-                    type="button"
-                    onClick={handleStopResponse}
-                    className="absolute right-1.5 md:right-2 w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
-                    title="Stop response"
-                    aria-label="Stop response"
-                  >
-                    <Square className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current" />
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    disabled={!inputQuery.trim() && attachments.length === 0}
-                    style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    }}
-                    className="absolute right-1.5 md:right-2 w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
-                    title="Send message"
-                    aria-label="Send message"
-                  >
-                    <Send className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                )}
+                <div className="absolute right-1.5 md:right-2 flex items-center gap-1.5">
+                  {(chatMessages?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToBottom(false)}
+                      className={`w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95 ${
+                        isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={{
+                        background: isAwayFromBottom
+                          ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
+                          : `${activePalette.primary}16`,
+                        borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
+                        color: activePalette.primary,
+                        boxShadow: isAwayFromBottom ? `0 0 12px ${activePalette.primary}45` : undefined,
+                      }}
+                      title="Scroll to bottom of conversation"
+                      aria-label="Scroll to bottom of conversation"
+                    >
+                      <ArrowDown className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                  )}
+                  {isLoading ? (
+                    <button
+                      type="button"
+                      onClick={handleStopResponse}
+                      className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
+                      title="Stop response"
+                      aria-label="Stop response"
+                    >
+                      <Square className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!inputQuery.trim() && attachments.length === 0}
+                      style={{
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      }}
+                      className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
+                      title="Send message"
+                      aria-label="Send message"
+                    >
+                      <Send className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
           </div>

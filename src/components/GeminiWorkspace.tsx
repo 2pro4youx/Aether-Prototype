@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronDown,
   ArrowUp,
+  ArrowDown,
   MessageSquare,
   Brain,
   Globe,
@@ -486,15 +487,34 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     };
   }, [isOpen, workspaceId, currentConversation?.id, selectedConvId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollContainerRef]);
 
+  // Track whether the user is scrolled above the bottom of the conversation
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
+
   // Passively record chat & sidebar scroll positions per workspace/conversation
   useEffect(() => {
     if (!isOpen || !workspaceId) return;
     const chatEl = chatScrollContainerRef.current;
     const sideEl = sidebarScrollRef.current;
 
+    const syncAwayFromBottom = (scrollTopVal?: number) => {
+      if (!chatEl) return;
+      const top =
+        typeof scrollTopVal === 'number'
+          ? scrollTopVal
+          : chatLenisRef.current
+          ? chatLenisRef.current.scroll
+          : chatEl.scrollTop;
+      const maxScroll = chatLenisRef.current
+        ? Math.max(0, chatLenisRef.current.limit)
+        : Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
+      setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
+    };
+
     const onChatScroll = () => {
-      if (isRestoringScrollRef.current || !chatEl) return;
+      if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      syncAwayFromBottom(top);
+      if (isRestoringScrollRef.current) return;
       setGeminiConvScroll(workspaceId, activeConvIdRef.current, top);
     };
     const onSideScroll = () => {
@@ -508,18 +528,22 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     const lenis = chatLenisRef.current;
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
+          syncAwayFromBottom(e.scroll);
           if (!isRestoringScrollRef.current) {
             setGeminiConvScroll(workspaceId, activeConvIdRef.current, e.scroll);
           }
         })
       : undefined;
 
+    const raf = requestAnimationFrame(() => syncAwayFromBottom());
+
     return () => {
+      cancelAnimationFrame(raf);
       chatEl?.removeEventListener('scroll', onChatScroll);
       sideEl?.removeEventListener('scroll', onSideScroll);
       if (typeof unsubLenis === 'function') unsubLenis();
     };
-  }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, smoothScroll, isSidebarCollapsed]);
+  }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, smoothScroll, isSidebarCollapsed, currentConversation?.id, currentConversation?.messages.length]);
 
   // Conversation transition sweep counter
   const [convChangeCount, setConvChangeCount] = useState(0);
@@ -2305,39 +2329,63 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     </button>
                   </div>
 
-                  {isLoading ? (
-                    <button
-                      type="button"
-                      onClick={handleStopResponse}
-                      className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white flex items-center justify-center transition shadow-md shrink-0 cursor-pointer animate-pulse"
-                      title="Stop response"
-                      aria-label="Stop response"
-                    >
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleSendMessage()}
-                      disabled={!inputMessage.trim() && attachments.length === 0}
-                      className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
-                        inputMessage.trim() || attachments.length > 0
-                          ? 'opacity-100 cursor-pointer scale-100 hover:scale-105 active:scale-95'
-                          : 'opacity-40 cursor-not-allowed'
-                      }`}
-                      style={{
-                        background: (inputMessage.trim() || attachments.length > 0)
-                          ? `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`
-                          : undefined,
-                        borderColor: `${activePalette.primary}80`,
-                        color: (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
-                        boxShadow: (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
-                      }}
-                      title="Send to Gemini"
-                    >
-                      <ArrowUp className="w-4 h-4 stroke-[2.5] text-slate-200" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {currentConversation && currentConversation.messages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => scrollToBottom(false)}
+                        className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
+                          isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
+                        }`}
+                        style={{
+                          background: isAwayFromBottom
+                            ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
+                            : `${activePalette.primary}16`,
+                          borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
+                          color: activePalette.primary,
+                          boxShadow: isAwayFromBottom ? `0 0 14px ${activePalette.primary}45` : undefined,
+                        }}
+                        title="Scroll to bottom of conversation"
+                        aria-label="Scroll to bottom of conversation"
+                      >
+                        <ArrowDown className="w-4 h-4 stroke-[2.5]" />
+                      </button>
+                    )}
+
+                    {isLoading ? (
+                      <button
+                        type="button"
+                        onClick={handleStopResponse}
+                        className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white flex items-center justify-center transition shadow-md shrink-0 cursor-pointer animate-pulse"
+                        title="Stop response"
+                        aria-label="Stop response"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleSendMessage()}
+                        disabled={!inputMessage.trim() && attachments.length === 0}
+                        className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
+                          inputMessage.trim() || attachments.length > 0
+                            ? 'opacity-100 cursor-pointer scale-100 hover:scale-105 active:scale-95'
+                            : 'opacity-40 cursor-not-allowed'
+                        }`}
+                        style={{
+                          background: (inputMessage.trim() || attachments.length > 0)
+                            ? `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`
+                            : undefined,
+                          borderColor: `${activePalette.primary}80`,
+                          color: (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
+                          boxShadow: (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
+                        }}
+                        title="Send to Gemini"
+                      >
+                        <ArrowUp className="w-4 h-4 stroke-[2.5] text-slate-200" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

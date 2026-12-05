@@ -60,6 +60,7 @@ import {
   RemoveFormatting,
   Undo2,
   Redo2,
+  Search,
 } from 'lucide-react';
 import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
@@ -102,8 +103,14 @@ import {
   getWorkspaceViewMemory,
   patchOneNoteViewMemory,
   setOneNotePageScroll,
+  setOneNoteSectionLastPage,
 } from '../utils/workspaceViewMemory';
 import { ONENOTE_FOCUS_PAGE_EVENT } from '../utils/onenoteNoteWriter';
+import {
+  OneNoteSearchPanel,
+  OneNoteSearchMatch,
+  OneNoteSearchScope,
+} from './OneNoteSearchPanel';
 
 interface ActiveTextSelection {
   blockId: string;
@@ -730,10 +737,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
           >
             <div className="pt-1 pb-2 max-w-full">
               <div
-                ref={pickerBarRef}
-                data-lenis-prevent
-                data-lenis-prevent-wheel
-                className={`liquid-glass no-lift rounded-2xl border px-2 py-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar max-w-full shadow-xl ${
+                className={`liquid-glass no-lift rounded-2xl border overflow-hidden max-w-full shadow-xl ${
                   darkMode
                     ? 'border-white/12 bg-slate-900/50 shadow-black/40'
                     : 'border-slate-200/80 bg-white/80 shadow-slate-200/50'
@@ -744,34 +748,41 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
                     : `inset 0 0 2px 1px rgba(255,255,255,0.55), 0 10px 26px -8px rgba(15,23,42,0.14), 0 0 0 1px ${accentColor}22`,
                 }}
               >
-                {INLINE_BLOCK_OPTIONS.map((opt, idx) => (
-                  <motion.button
-                    key={opt.type}
-                    type="button"
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      delay: idx * 0.012,
-                      duration: 0.28,
-                      ease: FLOW_EASE,
-                    }}
-                    onClick={() => {
-                      onInsert(opt.type);
-                      setIsOpen(false);
-                      setIsHovered(false);
-                    }}
-                    className={`px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap select-none cursor-pointer liquid-glass-tile onenote-section-tile border transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[1px] active:scale-[0.97] ${
-                      darkMode
-                        ? 'text-slate-200 hover:text-white hover:bg-slate-900/40 border-white/8 hover:border-white/22'
-                        : 'text-slate-700 hover:text-slate-950 hover:bg-white/75 border-slate-200/90 shadow-xs'
-                    }`}
-                  >
-                    <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
-                      {opt.renderIcon()}
-                    </span>
-                    <span>{opt.label}</span>
-                  </motion.button>
-                ))}
+                <div
+                  ref={pickerBarRef}
+                  data-lenis-prevent
+                  data-lenis-prevent-wheel
+                  className="px-2 py-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar max-w-full relative z-[2]"
+                >
+                  {INLINE_BLOCK_OPTIONS.map((opt, idx) => (
+                    <motion.button
+                      key={opt.type}
+                      type="button"
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        delay: idx * 0.012,
+                        duration: 0.28,
+                        ease: FLOW_EASE,
+                      }}
+                      onClick={() => {
+                        onInsert(opt.type);
+                        setIsOpen(false);
+                        setIsHovered(false);
+                      }}
+                      className={`px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap select-none cursor-pointer liquid-glass-tile onenote-section-tile border transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-[1px] active:scale-[0.97] ${
+                        darkMode
+                          ? 'text-slate-200 hover:text-white hover:bg-slate-900/40 border-white/8 hover:border-white/22'
+                          : 'text-slate-700 hover:text-slate-950 hover:bg-white/75 border-slate-200/90 shadow-xs'
+                      }`}
+                    >
+                      <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
+                        {opt.renderIcon()}
+                      </span>
+                      <span>{opt.label}</span>
+                    </motion.button>
+                  ))}
+                </div>
               </div>
             </div>
           </motion.div>
@@ -789,6 +800,8 @@ interface NoteBlockItemProps {
   themeColor?: string;
   userThemeColor?: string;
   isWorkspaceEntering?: boolean;
+  isNewlyAdded?: boolean;
+  isSearchHit?: boolean;
   isBlockReordering?: boolean;
   onBlockDragStateChange?: (dragging: boolean) => void;
   blockIndex?: number;
@@ -828,6 +841,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   themeColor,
   userThemeColor,
   isWorkspaceEntering = false,
+  isNewlyAdded = false,
+  isSearchHit = false,
   isBlockReordering = false,
   onBlockDragStateChange,
   blockIndex = 0,
@@ -867,6 +882,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [draggedColIdx, setDraggedColIdx] = useState<number | null>(null);
   const [dragOverColIdx, setDragOverColIdx] = useState<number | null>(null);
   const tableElementRef = useRef<HTMLTableElement>(null);
+  const tableScrollWrapRef = useRef<HTMLDivElement>(null);
+  const [tableScrollState, setTableScrollState] = useState<{
+    canScrollLeft: boolean;
+    canScrollRight: boolean;
+    isOverflowing: boolean;
+    isNarrowerThanContainer: boolean;
+  }>({ canScrollLeft: false, canScrollRight: false, isOverflowing: false, isNarrowerThanContainer: false });
   const [liveColWidths, setLiveColWidths] = useState<number[] | null>(null);
   const [liveRowHeights, setLiveRowHeights] = useState<number[] | null>(null);
   const [liveHeaderHeight, setLiveHeaderHeight] = useState<number | null>(null);
@@ -874,6 +896,42 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     kind: 'col' | 'row' | 'header';
     index: number;
   } | null>(null);
+
+  const updateTableScrollState = useCallback(() => {
+    const wrap = tableScrollWrapRef.current;
+    const tbl = tableElementRef.current;
+    if (!wrap) return;
+    const maxScroll = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+    const isOverflowing = maxScroll > 2;
+    const canScrollLeft = isOverflowing && wrap.scrollLeft > 2;
+    const canScrollRight = isOverflowing && wrap.scrollLeft < maxScroll - 2;
+    const isNarrowerThanContainer = tbl ? tbl.getBoundingClientRect().width < wrap.clientWidth - 2 : false;
+    setTableScrollState((prev) =>
+      prev.canScrollLeft === canScrollLeft &&
+      prev.canScrollRight === canScrollRight &&
+      prev.isOverflowing === isOverflowing &&
+      prev.isNarrowerThanContainer === isNarrowerThanContainer
+        ? prev
+        : { canScrollLeft, canScrollRight, isOverflowing, isNarrowerThanContainer }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (block.type !== 'table') return;
+    const wrap = tableScrollWrapRef.current;
+    if (!wrap) return;
+    const raf = requestAnimationFrame(updateTableScrollState);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => updateTableScrollState());
+      ro.observe(wrap);
+      if (tableElementRef.current) ro.observe(tableElementRef.current);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [block.type, block.tableHeaders?.length, block.tableColWidths, liveColWidths, updateTableScrollState]);
   const [cellContextMenu, setCellContextMenu] = useState<{
     x: number;
     y: number;
@@ -940,23 +998,37 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     return { hasFormatting: false, hasMath: false, html: '' };
   }, [block.type, block.content, darkMode, isActivelyEditingMain]);
 
-  // Subtle table column & row resizing (invisible hit-zones, faint 1px hairline only on hover/drag)
+  // Bounded table column & row resizing: redistributes space between adjacent columns
+  // and respects the card's right boundary so extending a column never pushes text off-edge into oblivion.
   const startTableColResize = (e: React.PointerEvent, colIdx: number) => {
     e.preventDefault();
     e.stopPropagation();
     const tableEl = tableElementRef.current;
+    const scrollWrap = tableScrollWrapRef.current;
     const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
+    const MIN_COL_W = 84;
+    const containerW = scrollWrap ? Math.floor(scrollWrap.clientWidth) : 0;
+
     let initialWidths: number[];
     if (block.tableColWidths && block.tableColWidths.length === headers.length) {
-      initialWidths = [...block.tableColWidths];
+      const ths = tableEl ? (Array.from(tableEl.querySelectorAll('thead th')) as HTMLElement[]) : [];
+      initialWidths = block.tableColWidths.map((w, idx) =>
+        typeof w === 'number' && w > 0
+          ? Math.max(MIN_COL_W, Math.round(w))
+          : Math.max(MIN_COL_W, Math.round(ths[idx]?.getBoundingClientRect().width || 160))
+      );
     } else if (tableEl) {
       const ths = Array.from(tableEl.querySelectorAll('thead th')) as HTMLElement[];
-      initialWidths = headers.map((_, idx) => Math.max(76, Math.round(ths[idx]?.getBoundingClientRect().width || 160)));
+      initialWidths = headers.map((_, idx) => Math.max(MIN_COL_W, Math.round(ths[idx]?.getBoundingClientRect().width || 160)));
     } else {
       initialWidths = headers.map(() => 160);
     }
+
     const startX = e.clientX;
     const startColW = initialWidths[colIdx] || 160;
+    const isLastCol = colIdx === headers.length - 1;
+    const totalInitial = initialWidths.reduce((acc, w) => acc + w, 0);
+    const otherColsSum = totalInitial - startColW;
     let latestWidths = [...initialWidths];
 
     setActiveTableResize({ kind: 'col', index: colIdx });
@@ -965,10 +1037,37 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     document.body.style.userSelect = 'none';
 
     const onMove = (ev: PointerEvent) => {
-      const delta = ev.clientX - startX;
-      const nextW = Math.max(72, Math.min(680, Math.round(startColW + delta)));
+      const delta = Math.round(ev.clientX - startX);
       latestWidths = [...initialWidths];
-      latestWidths[colIdx] = nextW;
+
+      if (!isLastCol) {
+        // Interior column divider: redistribute cleanly with the adjacent column so the table's right edge stays anchored
+        const nextIdx = colIdx + 1;
+        const startNextW = initialWidths[nextIdx] || 160;
+        const freeRightSpace = containerW > 0 ? Math.max(0, containerW - totalInitial) : 0;
+
+        if (delta >= 0) {
+          // Use any free space inside the container first, then borrow from the right neighbor down to MIN_COL_W
+          const maxGrowIntoNeighbor = Math.max(0, startNextW - MIN_COL_W);
+          const clampedGrow = Math.min(delta, freeRightSpace + maxGrowIntoNeighbor);
+          const borrowFromNeighbor = Math.max(0, clampedGrow - freeRightSpace);
+          latestWidths[colIdx] = Math.max(MIN_COL_W, startColW + clampedGrow);
+          latestWidths[nextIdx] = Math.max(MIN_COL_W, startNextW - borrowFromNeighbor);
+        } else {
+          // Shrinking current column smoothly widens the right neighbor so total table width stays cleanly aligned
+          const maxShrink = Math.max(0, startColW - MIN_COL_W);
+          const clampedShrink = Math.min(Math.abs(delta), maxShrink);
+          latestWidths[colIdx] = startColW - clampedShrink;
+          latestWidths[nextIdx] = startNextW + clampedShrink;
+        }
+      } else {
+        // Rightmost column edge: respect the table container's right edge cleanly so text never gets pushed into doom
+        const fitCap = containerW > 0 ? Math.max(MIN_COL_W, containerW - otherColsSum) : 680;
+        // If table was already wider than container (e.g. many columns), allow shrinking freely and cap growth sensibly
+        const maxAllowedW = totalInitial > containerW + 2 ? Math.max(fitCap, startColW) : fitCap;
+        latestWidths[colIdx] = Math.max(MIN_COL_W, Math.min(maxAllowedW, startColW + delta));
+      }
+
       setLiveColWidths(latestWidths);
     };
 
@@ -989,10 +1088,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const resetTableColWidth = (colIdx: number) => {
     const widths = block.tableColWidths ? [...block.tableColWidths] : [];
     if (widths.length === 0) return;
-    // Reset column width to clean default or clear all widths if single custom
     widths[colIdx] = 0;
     const hasAny = widths.some((w) => w > 0);
     onUpdateBlock(block.id, { tableColWidths: hasAny ? widths : undefined });
+  };
+
+  const fitTableToContainer = () => {
+    onUpdateBlock(block.id, { tableColWidths: undefined });
   };
 
   const startTableRowResize = (e: React.PointerEvent, rowIdx: number) => {
@@ -3914,21 +4016,22 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       onDragStart={() => onBlockDragStateChange?.(true)}
       onDragEnd={() => onBlockDragStateChange?.(false)}
       onContextMenu={(e) => onContextMenu?.(e, block)}
-      initial={isWorkspaceEntering ? false : { opacity: 0, y: 12, scale: 0.98 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
+      initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 6 } : false}
+      animate={{ opacity: 1, y: 0 }}
       layout={isBlockReordering && !isWorkspaceEntering ? 'position' : undefined}
       exit={{
         opacity: 0,
-        scale: 0.94,
         height: 0,
         marginTop: 0,
         marginBottom: 0,
         paddingTop: 0,
         paddingBottom: 0,
         overflow: 'hidden',
-        transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+        transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
       }}
-      className={`relative flex flex-col perf-virtual-block${hasBlockScale ? ' onenote-scaled-canvas' : ''}`}
+      className={`relative flex flex-col perf-virtual-block${hasBlockScale ? ' onenote-scaled-canvas' : ''}${
+        isSearchHit ? ' onenote-search-hit-active' : ''
+      }`}
       style={{
         position: 'relative',
         ...(hasBlockScale
@@ -3940,9 +4043,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         zIndex: 60,
       }}
       transition={
-        isWorkspaceEntering
-          ? { duration: 0 }
-          : { type: 'spring', damping: 36, stiffness: 320, bounce: 0 }
+        isNewlyAdded && !isWorkspaceEntering
+          ? { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
+          : { duration: 0 }
       }
     >
       <div
@@ -5877,17 +5980,30 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
+                {(Boolean(block.tableColWidths && block.tableColWidths.some((w) => w > 0)) || tableScrollState.isOverflowing) && (
+                  <button
+                    type="button"
+                    onClick={fitTableToContainer}
+                    className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white hover:bg-slate-700'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100 shadow-xs'
+                    }`}
+                    title="Auto-fit all columns cleanly inside table width"
+                  >
+                    <span>Fit Width</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     const headers = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
                     const rows = (block.tableRows || [['', '', '']]).map((r) => [...r, '']);
                     headers.push(`Column ${headers.length + 1}`);
-                    const nextColWidths = block.tableColWidths ? [...block.tableColWidths, 160] : undefined;
                     onUpdateBlock(block.id, {
                       tableHeaders: headers,
                       tableRows: rows,
-                      ...(nextColWidths ? { tableColWidths: nextColWidths } : {}),
+                      tableColWidths: undefined,
                     });
                   }}
                   className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
@@ -5926,7 +6042,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               </div>
             </div>
 
-            {/* Responsive Table Grid with invisible border-edge resize hit-zones */}
+            {/* Responsive Table Grid with bounded column resize & crisp edge boundaries */}
             {(() => {
               const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
               const rows = block.tableRows || [['', '', '']];
@@ -5938,72 +6054,107 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               const effectiveHeaderH = liveHeaderHeight ?? block.tableHeaderHeight;
               const totalCols = headers.length;
               const totalRows = rows.length;
+              const customTotalW = hasCustomColWidths
+                ? headers.reduce((sum, _, idx) => sum + (effectiveColWidths?.[idx] || 140), 0)
+                : 0;
 
               return (
-                <div className="overflow-x-auto no-scrollbar py-1">
-                  <table
-                    ref={tableElementRef}
-                    className={`${hasCustomColWidths ? 'table-fixed w-max min-w-full' : 'w-full'} border-separate border-spacing-0 text-left text-xs sm:text-sm`}
-                    onContextMenu={(e) => {
-                      const cell = (e.target as HTMLElement | null)?.closest('th, td');
-                      if (!cell) {
-                        openTableContextMenu(e, 'th-0', 0, true);
-                      }
-                    }}
+                <div className="relative">
+                  {/* Subtle scroll-edge indicators when wide table continues beyond visible edge */}
+                  {tableScrollState.canScrollLeft && (
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-y-0 left-0 w-5 z-30 ${
+                        darkMode
+                          ? 'bg-gradient-to-r from-[#121521]/90 to-transparent'
+                          : 'bg-gradient-to-r from-slate-300/60 to-transparent'
+                      }`}
+                    />
+                  )}
+                  {tableScrollState.canScrollRight && (
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute inset-y-0 right-0 w-7 z-30 border-r-2 ${
+                        darkMode
+                          ? 'bg-gradient-to-l from-[#121521]/95 via-[#121521]/55 to-transparent border-slate-500/70'
+                          : 'bg-gradient-to-l from-slate-300/75 via-slate-200/40 to-transparent border-slate-400'
+                      }`}
+                    />
+                  )}
+                  <div
+                    ref={tableScrollWrapRef}
+                    onScroll={updateTableScrollState}
+                    className="overflow-x-auto onenote-table-scroll py-1"
                   >
-                    {hasCustomColWidths && (
-                      <colgroup>
-                        {headers.map((_, cIdx) => {
-                          const w = effectiveColWidths?.[cIdx];
-                          return (
-                            <col
-                              key={cIdx}
-                              style={w && w > 0 ? { width: `${w}px`, minWidth: `${w}px` } : { minWidth: '120px' }}
-                            />
-                          );
-                        })}
-                      </colgroup>
-                    )}
-                    <thead>
-                      <tr
-                        className={darkMode ? 'bg-slate-900/80' : 'bg-slate-100/90'}
-                        style={effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : undefined}
-                      >
-                        {headers.map((header, colIdx) => {
-                          const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
-                          const colW = effectiveColWidths?.[colIdx];
-                          const thStyle: React.CSSProperties = {
-                            ...customStyle,
-                            ...(colW && colW > 0 ? { width: `${colW}px` } : {}),
-                            ...(effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : {}),
-                          };
+                    <table
+                      ref={tableElementRef}
+                      style={hasCustomColWidths ? { width: `${customTotalW}px` } : undefined}
+                      className={`${
+                        hasCustomColWidths ? 'table-fixed' : 'table-fixed w-full'
+                      } border-separate border-spacing-0 text-left text-xs sm:text-sm`}
+                      onContextMenu={(e) => {
+                        const cell = (e.target as HTMLElement | null)?.closest('th, td');
+                        if (!cell) {
+                          openTableContextMenu(e, 'th-0', 0, true);
+                        }
+                      }}
+                    >
+                      {hasCustomColWidths && (
+                        <colgroup>
+                          {headers.map((_, cIdx) => {
+                            const w = effectiveColWidths?.[cIdx];
+                            return (
+                              <col
+                                key={cIdx}
+                                style={w && w > 0 ? { width: `${w}px` } : { width: '140px' }}
+                              />
+                            );
+                          })}
+                        </colgroup>
+                      )}
+                      <thead>
+                        <tr
+                          className={darkMode ? 'bg-slate-900/80' : 'bg-slate-100/90'}
+                          style={effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : undefined}
+                        >
+                          {headers.map((header, colIdx) => {
+                            const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
+                            const colW = effectiveColWidths?.[colIdx];
+                            const thStyle: React.CSSProperties = {
+                              ...customStyle,
+                              ...(colW && colW > 0 ? { width: `${colW}px` } : {}),
+                              ...(effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : {}),
+                            };
 
-                          const handleRightClick = (e: React.MouseEvent) => {
-                            openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
-                          };
+                            const handleRightClick = (e: React.MouseEvent) => {
+                              openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
+                            };
 
-                          const isResizingThisCol =
-                            activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
-                          const isResizingHeader = activeTableResize?.kind === 'header';
+                            const isResizingThisCol =
+                              activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
+                            const isResizingHeader = activeTableResize?.kind === 'header';
+                            const isLastColCell = colIdx === totalCols - 1;
 
-                          return (
-                            <th
-                              key={colIdx}
-                              onDragOver={(e) => handleColDragOver(e, colIdx)}
-                              onDrop={(e) => handleColDrop(e, colIdx)}
-                              onContextMenu={handleRightClick}
-                              style={thStyle}
-                              title="Right-click for options | Drag borders to resize"
-                              className={`group/th p-2 sm:p-2.5 font-semibold text-xs relative border-b border-r last:border-r-0 border-inherit transition-colors ${
-                                draggedColIdx === colIdx
-                                  ? 'opacity-30'
-                                  : dragOverColIdx === colIdx
-                                  ? darkMode
-                                    ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
-                                    : 'ring-2 ring-cyan-500 bg-cyan-50'
-                                  : ''
-                              }`}
-                            >
+                            return (
+                              <th
+                                key={colIdx}
+                                onDragOver={(e) => handleColDragOver(e, colIdx)}
+                                onDrop={(e) => handleColDrop(e, colIdx)}
+                                onContextMenu={handleRightClick}
+                                style={thStyle}
+                                title="Right-click for options | Drag borders to resize"
+                                className={`group/th p-2 sm:p-2.5 font-semibold text-xs relative border-b border-r ${
+                                  isLastColCell && !tableScrollState.isNarrowerThanContainer ? 'border-r-0' : ''
+                                } border-inherit min-w-0 overflow-hidden transition-colors ${
+                                  draggedColIdx === colIdx
+                                    ? 'opacity-30'
+                                    : dragOverColIdx === colIdx
+                                    ? darkMode
+                                      ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
+                                      : 'ring-2 ring-cyan-500 bg-cyan-50'
+                                    : ''
+                                }`}
+                              >
                               <div className="flex items-center justify-between gap-1">
                                 {/* Column Drag Handle: hold with left click and drag to reorder column */}
                                 <div
@@ -6136,12 +6287,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                   e.stopPropagation();
                                   resetTableColWidth(colIdx);
                                 }}
-                                className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
+                                className={`group/colres absolute top-0 ${
+                                  isLastColCell ? 'right-0' : '-right-[3px]'
+                                } bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center`}
                                 title="Drag to resize column (double-click to reset)"
                               >
                                 <div
                                   className={`w-[1px] h-full transition-opacity ${
-                                    isResizingThisCol ? 'opacity-65' : 'opacity-0 group-hover/colres:opacity-45'
+                                    isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-50'
                                   }`}
                                   style={{ backgroundColor: effectiveThemeColor }}
                                 />
@@ -6220,7 +6373,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                 });
                               };
 
-                              return (
+                                const isLastColCell = colIdx === totalCols - 1;
+                                return (
                                 <td
                                   key={colIdx}
                                   onContextMenu={handleRightClick}
@@ -6228,7 +6382,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                   onDrop={(e) => handleColDrop(e, colIdx)}
                                   style={tdStyle}
                                   title="Click to edit Markdown (**bold**, *italic*, `code`, $math$) | Right-click for options"
-                                  className={`relative p-1 sm:p-1.5 border-r last:border-r-0 align-top ${
+                                  className={`relative p-1 sm:p-1.5 border-r ${
+                                    isLastColCell && !tableScrollState.isNarrowerThanContainer ? 'border-r-0' : ''
+                                  } align-top min-w-0 overflow-hidden ${
                                     rowIdx < totalRows - 1 ? 'border-b' : ''
                                   } border-inherit transition-colors ${
                                     draggedColIdx === colIdx
@@ -6258,7 +6414,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                         )
                                       }
                                       onContextMenu={handleRightClick}
-                                      className={`w-full min-h-[28px] px-2 py-1.5 text-xs sm:text-sm leading-snug cursor-text break-words ${
+                                      className={`w-full min-w-0 max-w-full min-h-[28px] px-2 py-1.5 text-xs sm:text-sm leading-snug cursor-text break-words [overflow-wrap:anywhere] whitespace-pre-wrap ${
                                         darkMode ? 'text-slate-200' : 'text-slate-800'
                                       }`}
                                       style={{ color: customCellStyle?.color }}
@@ -6405,12 +6561,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                       e.stopPropagation();
                                       resetTableColWidth(colIdx);
                                     }}
-                                    className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
+                                    className={`group/colres absolute top-0 ${
+                                      isLastColCell ? 'right-0' : '-right-[3px]'
+                                    } bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center`}
                                     title="Drag to resize column (double-click to reset)"
                                   >
                                     <div
                                       className={`w-[1px] h-full transition-opacity ${
-                                        isResizingThisCol ? 'opacity-65' : 'opacity-0 group-hover/colres:opacity-40'
+                                        isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-45'
                                       }`}
                                       style={{ backgroundColor: effectiveThemeColor }}
                                     />
@@ -6441,6 +6599,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               );
             })()}
@@ -6956,8 +7115,10 @@ function resolveInitialOneNoteSelection(
   const sec =
     (saved?.selectedSectionId && nb?.sections?.find((s) => s.id === saved.selectedSectionId)) ||
     nb?.sections?.[0];
+  const rememberedSecPageId = sec ? saved?.sectionLastPageById?.[sec.id] : undefined;
   const page =
     (saved?.selectedPageId && sec?.pages?.find((p) => p.id === saved.selectedPageId)) ||
+    (rememberedSecPageId && sec?.pages?.find((p) => p.id === rememberedSecPageId)) ||
     sec?.pages?.[0];
   return {
     notebookId: nb?.id || 'nb-1',
@@ -7123,6 +7284,26 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const activePageIdRef = useRef<string>(selectedPageId);
   const activeWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   activeWorkspaceIdRef.current = workspaceId;
+
+  // Per-section remembered last opened page map (hydrated from persistent workspace view memory)
+  const sectionLastPageMapRef = useRef<Record<string, string>>({
+    ...(getWorkspaceViewMemory(workspaceId).oneNote?.sectionLastPageById || {}),
+  });
+
+  // Track explicitly newly inserted block so ONLY that block runs entrance glide (zero jitter on page switches)
+  const [newlyAddedBlockId, setNewlyAddedBlockId] = useState<string | null>(null);
+  const newlyAddedBlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Cross-section & cross-page Search state
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<OneNoteSearchScope>('all');
+  const [searchMatchCase, setSearchMatchCase] = useState(false);
+  const [activeSearchMatchIndex, setActiveSearchMatchIndex] = useState(0);
+  const [highlightedSearchBlockId, setHighlightedSearchBlockId] = useState<string | null>(null);
+  const searchHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchMatchesRef = useRef<OneNoteSearchMatch[]>([]);
+  const pendingSearchJumpRef = useRef<{ pageId: string; blockId: string | null } | null>(null);
 
   // Renaming state for notebooks and sections
   const [editingNotebookId, setEditingNotebookId] = useState<string | null>(null);
@@ -7332,34 +7513,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isOpen]);
 
-  // Transition counters and transition type tracker
-  const [sectionChangeCount, setSectionChangeCount] = useState(0);
-  const [pageChangeCount, setPageChangeCount] = useState(0);
+  // Transition type tracker — updated synchronously on page/section switches to prevent 1-frame-late double renders
   const [lastTransition, setLastTransition] = useState<'none' | 'section' | 'page'>('none');
-  const isInitialMount = useRef(true);
-  const prevSectionIdRef = useRef(selectedSectionId);
-  const prevPageIdRef = useRef(selectedPageId);
-
-  useEffect(() => {
-    const isSectionChange = prevSectionIdRef.current !== selectedSectionId;
-    const isPageChange = prevPageIdRef.current !== selectedPageId;
-
-    prevSectionIdRef.current = selectedSectionId;
-    prevPageIdRef.current = selectedPageId;
-
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
-      return;
-    }
-
-    if (isSectionChange) {
-      setSectionChangeCount((c) => c + 1);
-      setLastTransition('section');
-    } else if (isPageChange) {
-      setPageChangeCount((c) => c + 1);
-      setLastTransition('page');
-    }
-  }, [selectedSectionId, selectedPageId]);
 
   const currentNotebook = notebooks.find((nb) => nb.id === selectedNotebookId) || notebooks[0] || null;
   const currentSection =
@@ -7370,11 +7525,25 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   activePageIdRef.current = currentPage?.id || selectedPageId;
 
+  // Keep per-section remembered page map synced with current active section & page
+  useEffect(() => {
+    const secId = currentSection?.id;
+    const pgId = currentPage?.id;
+    if (secId && pgId) {
+      sectionLastPageMapRef.current[secId] = pgId;
+      setOneNoteSectionLastPage(workspaceId, secId, pgId);
+    }
+  }, [workspaceId, currentSection?.id, currentPage?.id]);
+
   // Restore saved notebook/section/page & sidebar state whenever switching to another workspace
   useEffect(() => {
     if (prevWorkspaceIdRef.current === workspaceId) return;
     prevWorkspaceIdRef.current = workspaceId;
+    sectionLastPageMapRef.current = {
+      ...(getWorkspaceViewMemory(workspaceId).oneNote?.sectionLastPageById || {}),
+    };
     const restored = resolveInitialOneNoteSelection(workspaceId, notebooks);
+    setLastTransition('none');
     setSelectedNotebookId(restored.notebookId);
     setSelectedSectionId(restored.sectionId);
     setSelectedPageId(restored.pageId);
@@ -7807,11 +7976,73 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       ?.label || 'Default Sans';
   const activePageFontCss = resolveOneNoteFontCss(currentPage?.fontFamily, customFonts);
 
+  // Unified buttery-smooth canvas scroller (always resizes Lenis first and never collides with focus scroll jumps)
+  const scrollCanvasSmoothlyToElement = useCallback(
+    (
+      targetEl: HTMLElement,
+      mode: 'insert-bottom' | 'insert-inline' | 'search-jump'
+    ) => {
+      const wrapper = contentScrollRef.current;
+      if (!wrapper) return;
+      const lenis = contentLenisRef.current;
+      if (lenis) {
+        lenis.resize();
+      }
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const elRect = targetEl.getBoundingClientRect();
+      const currentTop = lenis ? lenis.scroll : wrapper.scrollTop;
+      const maxScroll = lenis
+        ? Math.max(0, lenis.limit)
+        : Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+      const elTopInContent = elRect.top - wrapperRect.top + currentTop;
+      const elBottomInContent = elTopInContent + elRect.height;
+
+      let desiredTop: number | null = null;
+      if (mode === 'search-jump') {
+        desiredTop = Math.max(0, Math.min(maxScroll, elTopInContent - wrapperRect.height * 0.3));
+      } else if (mode === 'insert-bottom') {
+        const comfortablyVisible =
+          elRect.top >= wrapperRect.top + 48 && elRect.bottom <= wrapperRect.bottom - 56;
+        if (!comfortablyVisible) {
+          desiredTop = Math.max(
+            0,
+            Math.min(maxScroll, elBottomInContent - wrapperRect.height + 116)
+          );
+        }
+      } else {
+        const comfortablyVisible =
+          elRect.top >= wrapperRect.top + 72 && elRect.bottom <= wrapperRect.bottom - 72;
+        if (!comfortablyVisible) {
+          desiredTop = Math.max(
+            0,
+            Math.min(maxScroll, elTopInContent - Math.min(140, wrapperRect.height * 0.25))
+          );
+        }
+      }
+
+      if (desiredTop === null || Math.abs(desiredTop - currentTop) < 4) return;
+
+      if (lenis) {
+        lenis.scrollTo(desiredTop, {
+          duration: mode === 'search-jump' ? 0.52 : 0.48,
+          easing: (t: number) => 1 - Math.pow(1 - t, 3),
+          lock: false,
+        });
+      } else {
+        wrapper.scrollTo({ top: desiredTop, behavior: 'smooth' });
+      }
+    },
+    []
+  );
+
   // Add block to current page (starts with clean empty content and ghost placeholder text)
   const handleAddBlock = React.useCallback(
     (type: BlockType, afterBlockId?: string) => {
       if (!activeIdsRef.current.pageId) return;
       const newBlockId = `b-${Date.now()}`;
+      const isAppendingAtBottom = !afterBlockId;
+      let resolvedIsBottom = isAppendingAtBottom;
+
       const newBlock: NoteBlock = {
         id: newBlockId,
         type,
@@ -7850,19 +8081,29 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           type === 'todo' ? [{ id: `t-${Date.now()}`, text: '', checked: false }] : undefined,
       };
 
+      setNewlyAddedBlockId(newBlockId);
+      if (newlyAddedBlockTimerRef.current) clearTimeout(newlyAddedBlockTimerRef.current);
+      newlyAddedBlockTimerRef.current = setTimeout(() => {
+        setNewlyAddedBlockId((prev) => (prev === newBlockId ? null : prev));
+      }, 420);
+
       updateCurrentPage((page) => {
         const newBlocks = [...page.blocks];
         if (afterBlockId === 'PAGE_TITLE') {
           newBlocks.unshift(newBlock);
+          resolvedIsBottom = newBlocks.length === 1;
         } else if (afterBlockId) {
           const idx = newBlocks.findIndex((b) => b.id === afterBlockId);
           if (idx !== -1) {
             newBlocks.splice(idx + 1, 0, newBlock);
+            resolvedIsBottom = idx + 1 === newBlocks.length - 1;
           } else {
             newBlocks.push(newBlock);
+            resolvedIsBottom = true;
           }
         } else {
           newBlocks.push(newBlock);
+          resolvedIsBottom = true;
         }
         return {
           ...page,
@@ -7871,36 +8112,39 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         };
       }, { historyKind: 'structural' });
 
-      // Smooth scroll to freshly inserted block and auto-focus so user can immediately type with zero clicking
-      const focusInsertedBlock = () => {
+      // Prevent browser native focus-scroll jerk and glide smoothly via Lenis once layout has measured
+      const focusAndScrollInsertedBlock = () => {
         const blockEl = document.querySelector(`[data-block-id="${newBlockId}"]`) as HTMLElement | null;
         if (!blockEl) return false;
-        if (contentLenisRef.current) {
-          contentLenisRef.current.scrollTo(blockEl, { offset: -120, duration: 0.45 });
-        } else {
-          blockEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (type !== 'divider') {
+          const inputEl = blockEl.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+            'textarea, input:not([type="checkbox"]):not([type="file"])'
+          );
+          if (inputEl) {
+            try {
+              inputEl.focus({ preventScroll: true });
+            } catch {
+              inputEl.focus();
+            }
+          }
         }
-        if (type === 'divider') return true;
-        const inputEl = blockEl.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-          'textarea, input:not([type="checkbox"]):not([type="file"])'
+        scrollCanvasSmoothlyToElement(
+          blockEl,
+          resolvedIsBottom ? 'insert-bottom' : 'insert-inline'
         );
-        if (inputEl) {
-          inputEl.focus();
-          return true;
-        }
-        return false;
+        return true;
       };
       requestAnimationFrame(() => {
-        if (!focusInsertedBlock()) {
-          setTimeout(() => {
-            if (!focusInsertedBlock()) {
-              setTimeout(focusInsertedBlock, 60);
-            }
-          }, 25);
-        }
+        requestAnimationFrame(() => {
+          if (!focusAndScrollInsertedBlock()) {
+            setTimeout(() => {
+              focusAndScrollInsertedBlock();
+            }, 35);
+          }
+        });
       });
     },
-    [updateCurrentPage]
+    [updateCurrentPage, scrollCanvasSmoothlyToElement]
   );
 
   const handleInsertBlockAfter = React.useCallback(
@@ -8074,7 +8318,117 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   );
 
   const handleSelectPage = React.useCallback((pageId: string) => {
+    const secId = activeIdsRef.current.sectionId;
+    if (secId && pageId) {
+      sectionLastPageMapRef.current[secId] = pageId;
+      setOneNoteSectionLastPage(activeWorkspaceIdRef.current, secId, pageId);
+    }
+    setLastTransition('page');
     setSelectedPageId(pageId);
+  }, []);
+
+  const handleSelectSection = React.useCallback((section: OneNoteSection) => {
+    const prevSecId = activeIdsRef.current.sectionId;
+    const prevPageId = activeIdsRef.current.pageId;
+    if (prevSecId && prevPageId) {
+      sectionLastPageMapRef.current[prevSecId] = prevPageId;
+      setOneNoteSectionLastPage(activeWorkspaceIdRef.current, prevSecId, prevPageId);
+    }
+    const rememberedPageId = sectionLastPageMapRef.current[section.id];
+    const targetPage =
+      (rememberedPageId && section.pages.find((p) => p.id === rememberedPageId)) ||
+      section.pages[0] ||
+      null;
+    setLastTransition('section');
+    setSelectedSectionId(section.id);
+    if (targetPage) {
+      sectionLastPageMapRef.current[section.id] = targetPage.id;
+      setOneNoteSectionLastPage(activeWorkspaceIdRef.current, section.id, targetPage.id);
+      setSelectedPageId(targetPage.id);
+    }
+  }, []);
+
+  // Trigger animated spotlight pulse & smooth glide to a matched search block/title
+  const scrollAndHighlightSearchTarget = useCallback(
+    (blockId: string | null) => {
+      const targetKey = blockId || '__PAGE_TITLE__';
+      setHighlightedSearchBlockId(null);
+      requestAnimationFrame(() => {
+        setHighlightedSearchBlockId(targetKey);
+      });
+      if (searchHighlightTimerRef.current) clearTimeout(searchHighlightTimerRef.current);
+      searchHighlightTimerRef.current = setTimeout(() => {
+        setHighlightedSearchBlockId((prev) => (prev === targetKey ? null : prev));
+      }, 2200);
+
+      const attemptScroll = () => {
+        const el = blockId
+          ? (document.querySelector(`[data-block-id="${blockId}"]`) as HTMLElement | null)
+          : (document.querySelector('[data-onenote-page-title="true"]') as HTMLElement | null);
+        if (!el) return false;
+        scrollCanvasSmoothlyToElement(el, 'search-jump');
+        return true;
+      };
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (!attemptScroll()) {
+            setTimeout(() => {
+              attemptScroll();
+            }, 45);
+          }
+        });
+      });
+    },
+    [scrollCanvasSmoothlyToElement]
+  );
+
+  const handleJumpToSearchMatch = useCallback(
+    (match: OneNoteSearchMatch, index: number) => {
+      setActiveSearchMatchIndex(index);
+      const isDifferentSection = activeIdsRef.current.sectionId !== match.sectionId;
+      const isDifferentPage = activeIdsRef.current.pageId !== match.pageId;
+
+      if (isDifferentSection || isDifferentPage) {
+        pendingSearchJumpRef.current = { pageId: match.pageId, blockId: match.blockId };
+        sectionLastPageMapRef.current[match.sectionId] = match.pageId;
+        setOneNoteSectionLastPage(activeWorkspaceIdRef.current, match.sectionId, match.pageId);
+        setLastTransition(isDifferentSection ? 'section' : 'page');
+        setSelectedSectionId(match.sectionId);
+        setSelectedPageId(match.pageId);
+      } else {
+        scrollAndHighlightSearchTarget(match.blockId);
+      }
+    },
+    [scrollAndHighlightSearchTarget]
+  );
+
+  const handleStepSearchMatch = useCallback(
+    (direction: 1 | -1) => {
+      const list = searchMatchesRef.current;
+      if (!list.length) return;
+      const nextIndex = (activeSearchMatchIndex + direction + list.length) % list.length;
+      handleJumpToSearchMatch(list[nextIndex], nextIndex);
+    },
+    [activeSearchMatchIndex, handleJumpToSearchMatch]
+  );
+
+  const handleSearchMatchesComputed = useCallback((matches: OneNoteSearchMatch[]) => {
+    searchMatchesRef.current = matches;
+    setActiveSearchMatchIndex((prev) => {
+      if (matches.length === 0) return 0;
+      return prev >= matches.length ? 0 : prev;
+    });
+  }, []);
+
+  const handleToggleSearch = useCallback(() => {
+    setIsSearchOpen((prev) => {
+      const next = !prev;
+      if (!next) {
+        setHighlightedSearchBlockId(null);
+      }
+      return next;
+    });
   }, []);
 
   // Add new Notebook with rich defaults
@@ -8947,6 +9301,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         };
       })
     );
+    sectionLastPageMapRef.current[currentSection.id] = newPageId;
+    setOneNoteSectionLastPage(activeWorkspaceIdRef.current, currentSection.id, newPageId);
+    setLastTransition('page');
     setSelectedPageId(newPageId);
   }, [notebooks, currentNotebook?.id, currentSection?.id, commitNotebooksImmediate]);
 
@@ -8981,10 +9338,24 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isNotebookDropdownOpen]);
 
-  // Escape key listener for exiting Highlighter Pen, dropdowns, or Hyprland-style workspace return
+  // Keyboard shortcuts: Ctrl/Cmd+F opens cross-section/page Search; Escape closes Search, Highlighter, dropdowns, or workspace
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (!isOpen) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setIsSearchOpen(true);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (isSearchOpen) {
+          e.preventDefault();
+          setIsSearchOpen(false);
+          setHighlightedSearchBlockId(null);
+          return;
+        }
         if (highlighterMode !== 'off') {
           setHighlighterMode('off');
           return;
@@ -9004,10 +9375,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCloseBack, isNotebookDropdownOpen, standalone, highlighterMode]);
+  }, [isOpen, onCloseBack, isNotebookDropdownOpen, standalone, highlighterMode, isSearchOpen]);
 
-  // Helper to apply saved scroll positions cleanly to both Lenis and native containers
-  const restoreOneNoteScrollPositions = useCallback(() => {
+  // Helper to apply saved scroll positions synchronously before paint (zero page-switch scroll jump)
+  const restoreOneNoteScrollPositions = useCallback((includePagesSidebar = true) => {
     const wsId = activeWorkspaceIdRef.current;
     const pageId = activePageIdRef.current;
     if (!wsId) return;
@@ -9016,7 +9387,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     const targetPagesTop = saved?.pagesSidebarScrollTop || 0;
 
     isRestoringScrollRef.current = true;
-    const applyOnce = () => {
+    const applyScroll = () => {
       if (contentLenisRef.current) {
         contentLenisRef.current.resize();
         const clamped = Math.min(targetContentTop, Math.max(0, contentLenisRef.current.limit));
@@ -9027,24 +9398,27 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         contentScrollRef.current.scrollTop = Math.min(targetContentTop, max);
       }
 
-      if (pagesLenisRef.current) {
-        pagesLenisRef.current.resize();
-        const clamped = Math.min(targetPagesTop, Math.max(0, pagesLenisRef.current.limit));
-        pagesLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
-        if (pagesScrollRef.current) pagesScrollRef.current.scrollTop = clamped;
-      } else if (pagesScrollRef.current) {
-        const max = Math.max(0, pagesScrollRef.current.scrollHeight - pagesScrollRef.current.clientHeight);
-        pagesScrollRef.current.scrollTop = Math.min(targetPagesTop, max);
+      if (includePagesSidebar) {
+        if (pagesLenisRef.current) {
+          pagesLenisRef.current.resize();
+          const clamped = Math.min(targetPagesTop, Math.max(0, pagesLenisRef.current.limit));
+          pagesLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
+          if (pagesScrollRef.current) pagesScrollRef.current.scrollTop = clamped;
+        } else if (pagesScrollRef.current) {
+          const max = Math.max(0, pagesScrollRef.current.scrollHeight - pagesScrollRef.current.clientHeight);
+          pagesScrollRef.current.scrollTop = Math.min(targetPagesTop, max);
+        }
       }
     };
 
-    applyOnce();
+    applyScroll();
     const raf1 = requestAnimationFrame(() => {
-      applyOnce();
-      requestAnimationFrame(() => {
-        applyOnce();
-        isRestoringScrollRef.current = false;
-      });
+      if (targetContentTop > 0) {
+        applyScroll();
+      } else if (contentLenisRef.current) {
+        contentLenisRef.current.resize();
+      }
+      isRestoringScrollRef.current = false;
     });
     return () => {
       cancelAnimationFrame(raf1);
@@ -9149,11 +9523,17 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isOpen, smoothScroll, isMobileViewport, restoreOneNoteScrollPositions]);
 
-  // Restore each page's remembered scroll position when opening or switching pages/sections/workspaces
-  useEffect(() => {
+  // Restore each page's remembered scroll position BEFORE first paint (or execute pending search jump smoothly)
+  useLayoutEffect(() => {
     if (!isOpen) return;
-    return restoreOneNoteScrollPositions();
-  }, [isOpen, workspaceId, selectedPageId, selectedSectionId, restoreOneNoteScrollPositions]);
+    const pendingJump = pendingSearchJumpRef.current;
+    if (pendingJump && (!pendingJump.pageId || pendingJump.pageId === activePageIdRef.current)) {
+      pendingSearchJumpRef.current = null;
+      scrollAndHighlightSearchTarget(pendingJump.blockId);
+      return;
+    }
+    return restoreOneNoteScrollPositions(false);
+  }, [isOpen, workspaceId, selectedPageId, selectedSectionId, restoreOneNoteScrollPositions, scrollAndHighlightSearchTarget]);
 
   // Keep Lenis scroll limits synchronized with dynamic block content growth
   useEffect(() => {
@@ -9285,6 +9665,34 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
             <button
               type="button"
+              onClick={handleToggleSearch}
+              disabled={!currentNotebook}
+              className={`w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40 ${
+                isSearchOpen
+                  ? darkMode
+                    ? 'text-white'
+                    : 'text-slate-950'
+                  : darkMode
+                  ? 'bg-white/[0.04] border-white/10 text-slate-300'
+                  : 'bg-slate-50 border-slate-200/90 text-slate-700'
+              }`}
+              style={
+                isSearchOpen
+                  ? {
+                      backgroundColor: `${activePalette.primary}25`,
+                      borderColor: `${activePalette.primary}60`,
+                      color: darkMode ? '#ffffff' : activePalette.primary,
+                    }
+                  : undefined
+              }
+              aria-label="Search sections and pages"
+              title="Search sections & pages"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={handleAddPage}
               disabled={!currentNotebook || !currentSection}
               className="w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40"
@@ -9309,12 +9717,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   <button
                     key={section.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedSectionId(section.id);
-                      if (section.pages && section.pages.length > 0) {
-                        setSelectedPageId(section.pages[0].id);
-                      }
-                    }}
+                    onClick={() => handleSelectSection(section)}
                     className={`h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition active:scale-95 ${
                       isSelected
                         ? darkMode
@@ -9521,10 +9924,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                 setIsNotebookDropdownOpen(false);
                                 const targetSec = nb.sections && nb.sections.length > 0 ? nb.sections[0] : null;
                                 if (targetSec) {
-                                  setSelectedSectionId(targetSec.id);
-                                  if (targetSec.pages && targetSec.pages.length > 0) {
-                                    setSelectedPageId(targetSec.pages[0].id);
-                                  }
+                                  handleSelectSection(targetSec);
                                 }
                               }}
                               className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
@@ -9649,10 +10049,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     >
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedSectionId(section.id);
-                          if (section.pages[0]) setSelectedPageId(section.pages[0].id);
-                        }}
+                        onClick={() => handleSelectSection(section)}
                         className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition-colors duration-150 flex items-center gap-1.5 md:gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile cursor-grab active:cursor-grabbing ${
                             isSelected
                               ? darkMode
@@ -9771,18 +10168,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
         {/* 2-Column Body: Pages Navigation (Page Tile) + Rich Block Canvas (Main Body Tile) */}
         <div className="flex-1 min-h-0 flex overflow-hidden relative z-10 pt-0 md:pt-2.5">
-          {/* Glow frost blur animation on section switch (covers Page Tile + Main Body Tile only, top bar is unblurred) */}
-          {sectionChangeCount > 0 && (
-            <div
-              key={`section-frost-${sectionChangeCount}`}
-              className="absolute inset-0 z-40 pointer-events-none onenote-glow-frost-sweep"
-              style={{
-                ['--section-glow-color' as any]: currentSection?.color || activePalette.primary,
-              }}
-              aria-hidden="true"
-            />
-          )}
-
           {/* UNIFIED MOBILE NAVIGATOR DRAWER: PAGES + NOTEBOOKS (< 768px ONLY) */}
           <AnimatePresence>
             {mobilePagesOpen && (
@@ -10040,10 +10425,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                     setSelectedNotebookId(nb.id);
                                     const targetSec = nb.sections && nb.sections.length > 0 ? nb.sections[0] : null;
                                     if (targetSec) {
-                                      setSelectedSectionId(targetSec.id);
-                                      if (targetSec.pages && targetSec.pages.length > 0) {
-                                        setSelectedPageId(targetSec.pages[0].id);
-                                      }
+                                      handleSelectSection(targetSec);
                                     }
                                     setMobileNavTab('pages');
                                   }}
@@ -10137,6 +10519,36 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
+
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.07 }}
+                    whileTap={{ scale: 0.93 }}
+                    onClick={handleToggleSearch}
+                    className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                      isSearchOpen
+                        ? darkMode
+                          ? 'text-white shadow-sm'
+                          : 'text-slate-950 shadow-sm'
+                        : darkMode
+                        ? 'border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5'
+                        : 'border-slate-300/70 hover:border-amber-500/50 text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                    }`}
+                    style={
+                      isSearchOpen
+                        ? {
+                            backgroundColor: `${activePalette.primary}28`,
+                            borderColor: `${activePalette.primary}70`,
+                            color: darkMode ? '#ffffff' : activePalette.primary,
+                            boxShadow: `0 0 12px ${activePalette.primary}38`,
+                          }
+                        : undefined
+                    }
+                    title="Search across sections & pages (Ctrl+F)"
+                    aria-label="Search across sections and pages"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                  </motion.button>
                 </div>
 
                 {/* Subtle Divider */}
@@ -10206,6 +10618,36 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.06 }}
+                      whileTap={{ scale: 0.94 }}
+                      onClick={handleToggleSearch}
+                      className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                        isSearchOpen
+                          ? darkMode
+                            ? 'text-white shadow-sm'
+                            : 'text-slate-950 shadow-sm'
+                          : darkMode
+                          ? 'border-white/10 bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white'
+                          : 'border-slate-300/70 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-950 shadow-sm'
+                      }`}
+                      style={
+                        isSearchOpen
+                          ? {
+                              backgroundColor: `${activePalette.primary}28`,
+                              borderColor: `${activePalette.primary}70`,
+                              color: darkMode ? '#ffffff' : activePalette.primary,
+                              boxShadow: `0 0 12px ${activePalette.primary}35`,
+                            }
+                          : undefined
+                      }
+                      title="Search across sections & pages (Ctrl+F)"
+                      aria-label="Search across sections and pages"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                    </motion.button>
+
                     <button
                       type="button"
                       onClick={handleAddPage}
@@ -10290,16 +10732,19 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           >
             {/* Desktop Block Insert Toolbar (>= 768px ONLY; mobile uses thumb-zone bottom dock) */}
             <div
-              ref={insertBlockBarRef}
               data-onenote-insert-bar="true"
-              data-lenis-prevent
-              data-lenis-prevent-wheel
-              className={`hidden md:flex mx-3 mt-0 mb-2 rounded-2xl liquid-glass border px-4 py-2 items-center gap-2 overflow-x-auto no-scrollbar shrink-0 relative z-20 shadow-xl ${
+              className={`hidden md:block mx-3 mt-0 mb-2 rounded-2xl liquid-glass border overflow-hidden shrink-0 relative z-20 shadow-xl ${
                 darkMode
                   ? 'border-white/10 bg-slate-900/50 shadow-black/30'
                   : 'border-slate-200/80 bg-white/80 shadow-slate-200/40'
               }`}
             >
+              <div
+                ref={insertBlockBarRef}
+                data-lenis-prevent
+                data-lenis-prevent-wheel
+                className="flex items-center gap-2 px-4 py-2 overflow-x-auto no-scrollbar w-full relative z-[2]"
+              >
               <span
                 className={`hidden sm:inline text-[11px] font-mono uppercase tracking-wider pr-2 font-semibold shrink-0 select-none ${
                   darkMode ? 'text-slate-400' : 'text-slate-600'
@@ -10619,18 +11064,43 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <Type className="w-3.5 h-3.5 text-violet-400 shrink-0" />
                 <span className="max-w-[110px] truncate">{activePageFontLabel}</span>
               </button>
+              </div>
             </div>
 
             {/* Editable Content Stream (Spacious 16:9 widescreen canvas — reacts live to Eclip5e resize) */}
             <div className="relative flex-1 min-h-0 overflow-hidden w-full">
-              {/* Blur animation on page change (strictly note body, never insert block) */}
-              {pageChangeCount > 0 && (
-                <div
-                  key={`page-blur-${pageChangeCount}`}
-                  className="absolute inset-0 z-30 pointer-events-none onenote-page-blur-sweep"
-                  aria-hidden="true"
-                />
-              )}
+              {/* Animated Cross-Section & Page Search Panel (slides cleanly from Pages tile edge) */}
+              <OneNoteSearchPanel
+                isOpen={isSearchOpen}
+                onClose={() => {
+                  setIsSearchOpen(false);
+                  setHighlightedSearchBlockId(null);
+                }}
+                query={searchQuery}
+                onQueryChange={(q) => {
+                  setSearchQuery(q);
+                  setActiveSearchMatchIndex(0);
+                }}
+                scope={searchScope}
+                onScopeChange={(sc) => {
+                  setSearchScope(sc);
+                  setActiveSearchMatchIndex(0);
+                }}
+                matchCase={searchMatchCase}
+                onToggleMatchCase={() => {
+                  setSearchMatchCase((prev) => !prev);
+                  setActiveSearchMatchIndex(0);
+                }}
+                activeMatchIndex={activeSearchMatchIndex}
+                onSelectMatch={handleJumpToSearchMatch}
+                onStepMatch={handleStepSearchMatch}
+                notebook={currentNotebook}
+                activeSectionId={currentSection?.id || selectedSectionId}
+                activePageId={currentPage?.id || selectedPageId}
+                darkMode={darkMode}
+                activePalette={activePalette}
+                onMatchesComputed={handleSearchMatchesComputed}
+              />
               <div
                 ref={contentScrollRef}
                 data-onenote-canvas="true"
@@ -10715,6 +11185,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       {/* Page Title */}
                       <input
                         type="text"
+                        data-onenote-page-title="true"
                         value={currentPage.title}
                         onChange={(e) => handleUpdatePageTitle(e.target.value)}
                         onKeyDown={(e) => {
@@ -10724,6 +11195,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           }
                         }}
                         className={`w-full text-2xl sm:text-4xl font-extrabold bg-transparent border-b border-transparent focus:outline-none pb-1 md:pb-2 transition ${
+                          highlightedSearchBlockId === '__PAGE_TITLE__' ? 'onenote-search-hit-active px-2 -mx-2' : ''
+                        } ${
                           darkMode
                             ? 'text-slate-100 hover:border-white/20 focus:border-amber-500'
                             : 'text-slate-900 hover:border-slate-300 focus:border-amber-500'
@@ -10812,6 +11285,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               themeColor={currentSection?.color || activePalette.primary}
                               userThemeColor={activePalette.primary}
                               isWorkspaceEntering={isWorkspaceEntering}
+                              isNewlyAdded={block.id === newlyAddedBlockId}
+                              isSearchHit={highlightedSearchBlockId === block.id}
                               isBlockReordering={isBlockReordering}
                               onBlockDragStateChange={handleBlockDragStateChange}
                               blockIndex={idx}

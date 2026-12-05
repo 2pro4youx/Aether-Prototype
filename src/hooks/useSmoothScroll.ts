@@ -271,7 +271,17 @@ export function useChatSmoothScroll<
       lenisRef.current.resize();
       const target = Math.max(0, lenisRef.current.limit);
       wakeRef.current?.();
-      lenisRef.current.scrollTo(target, { immediate, force: immediate });
+      lenisRef.current.scrollTo(
+        target,
+        immediate
+          ? { immediate: true, force: true }
+          : {
+              immediate: false,
+              force: true,
+              duration: 0.55,
+              easing: (t: number) => 1 - Math.pow(1 - t, 3),
+            }
+      );
       if (wrapperRef.current && immediate) {
         wrapperRef.current.scrollTop = wrapperRef.current.scrollHeight;
       }
