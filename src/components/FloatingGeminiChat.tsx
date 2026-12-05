@@ -49,7 +49,12 @@ import {
   extractOneNoteDirectives,
   detectExplicitMakeNotesIntent,
   inferNoteTitleFromMarkdownOrPrompt,
+  inferTargetFromUserPrompt,
+  buildLiveOneNoteDirectoryPrompt,
+  getActiveOneNoteContext,
+  sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
+  appendToActiveOneNotePage,
   focusOneNotePage,
   ParsedOneNoteSpec,
   SavedOneNotePageRef,
@@ -89,10 +94,27 @@ interface FloatingGeminiChatProps {
 
 type Message = FloatingChatMessage;
 
-function detectReferencesExistingNotes(query: string): boolean {
-  return /\b(my\s+notes?|aether[\s-]?note|onenote|existing\s+notes?|notes?\s+page|my\s+notebook|from\s+my\s+notes?)\b/i.test(
-    query || ''
-  );
+function detectReferencesExistingNotes(query: string, notebooks?: OneNoteNotebook[]): boolean {
+  const q = query || '';
+  if (/\b(my\s+notes?|aether[\s-]?note|onenote|existing\s+notes?|notes?\s+page|my\s+notebook|from\s+my\s+notes?|this\s+page|current\s+page)\b/i.test(q)) {
+    return true;
+  }
+  if (notebooks && notebooks.length > 0) {
+    const qLower = q.toLowerCase();
+    for (const nb of notebooks) {
+      for (const sec of nb.sections || []) {
+        if (sec.title.trim().length >= 3 && qLower.includes(sec.title.trim().toLowerCase())) {
+          return true;
+        }
+        for (const p of sec.pages || []) {
+          if (p.title.trim().length >= 3 && qLower.includes(p.title.trim().toLowerCase())) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
 }
 
 export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(({
@@ -512,7 +534,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   }, [isLoading, isOpen, scrollToBottom, scrollToElementTop]);
 
-  // 1-click Save any assistant reply directly to Aether-Note
+  // 1-click Save any assistant reply directly onto the active page of the active section on screen
   const handleManualSaveToOneNote = (msg: Message) => {
     if (!onUpdateOneNoteNotebooks || !msg.text.trim()) return;
     const idx = messagesRef.current.findIndex((m) => m.id === msg.id);
@@ -522,16 +544,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         : '';
 
     const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(msg.text, prevUserPrompt);
-    const spec: ParsedOneNoteSpec = {
-      title: inferredTitle,
-      markdown: msg.text,
-      includeSourceBanner: false,
-      mode: 'create',
-    };
-
-    const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+    const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
       notebooksRef.current || [],
-      [spec]
+      workspaceId,
+      msg.text,
+      {
+        fallbackTitle: inferredTitle,
+        includeSourceBanner: false,
+      }
     );
     if (savedPages.length === 0) return;
 
@@ -559,7 +579,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
     const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
       notebooksRef.current || [],
-      specs
+      specs,
+      { workspaceId }
     );
     if (savedPages.length === 0) return;
     onUpdateOneNoteNotebooks(updatedNotebooks);
@@ -720,8 +741,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     try {
       const currentNotebooks = notebooksRef.current || [];
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
-      const wantsNoteAction = detectExplicitMakeNotesIntent(userText);
-      const referencesNotes = wantsNoteAction || detectReferencesExistingNotes(userText);
+      const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
+      const referencesNotes =
+        wantsNoteAction || detectReferencesExistingNotes(userText, currentNotebooks);
 
       const replyContextPrefix = replyMeta
         ? `[User is specifically replying to this earlier ${
@@ -729,35 +751,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           } message:\n"""\n${replyMeta.fullContent || replyMeta.excerpt}\n"""]\n\n`
         : '';
 
-      // Build concise Aether-Note directory so Eclipse can append to or create pages accurately
+      // Build authoritative live Aether-Note directory so Eclipse only knows current pages/sections
       let promptToSend = `${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
 
-      // Preserve rich structured note generation:
-      // - Auto-save when explicitly prompted
-      // - Propose (ask permission) when not explicitly prompted
       if (hasNoteWriter) {
-        const existingSections = Array.from(
-          new Set(
-            currentNotebooks.flatMap((nb) => nb.sections.map((s) => s.title.trim())).filter(Boolean)
-          )
-        );
-        const existingPages = currentNotebooks
-          .flatMap((nb) =>
-            nb.sections.flatMap((s) =>
-              s.pages.map((p) => `"${p.title.trim()}" (in section "${s.title.trim()}")`)
-            )
-          )
-          .slice(0, 24);
-
-        const directoryHint =
-          (existingSections.length > 0
-            ? `\nExisting Aether-Note sections: ${existingSections.join(', ')}.`
-            : '') +
-          (existingPages.length > 0
-            ? `\nExisting Aether-Note pages: ${existingPages.join('; ')}.`
-            : '');
-
+        const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, workspaceId);
         const activeNoteProtocol = wantsNoteAction
           ? ONENOTE_AUTO_GENERATION_PROTOCOL
           : ONENOTE_PROPOSAL_PROTOCOL;
@@ -804,26 +803,41 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }));
 
         if (wantsNoteAction) {
-          // Safety-net fallback if user explicitly asked to create/save notes and AI replied with Markdown directly
+          const latestNotebooks = notebooksRef.current || [];
+          const activeCtx = getActiveOneNoteContext(workspaceId);
+          // Safety-net fallback if user explicitly asked to save/add/append/create notes and AI omitted tags
           if (
             extractedSpecs.length === 0 &&
-            replyWithoutNoteTags.trim().length > 60 &&
             !replyWithoutNoteTags.trim().startsWith('⚠️')
           ) {
-            extractedSpecs = [
-              {
-                title: inferNoteTitleFromMarkdownOrPrompt(replyWithoutNoteTags, userText),
-                markdown: replyWithoutNoteTags.trim(),
-                includeSourceBanner: false,
-                mode: 'create',
-              },
-            ];
+            const sanitizedFallback = sanitizeNoteMarkdown(replyWithoutNoteTags);
+            if (sanitizedFallback.length > 40) {
+              const target = inferTargetFromUserPrompt(userText, latestNotebooks, activeCtx);
+              extractedSpecs = [
+                {
+                  title:
+                    target.pageTitle ||
+                    inferNoteTitleFromMarkdownOrPrompt(sanitizedFallback, userText),
+                  sectionName: target.sectionName,
+                  targetSectionId: target.targetSectionId,
+                  targetPageId: target.targetPageId,
+                  markdown: sanitizedFallback,
+                  includeSourceBanner: false,
+                  mode: target.mode,
+                },
+              ];
+            }
           }
 
           if (extractedSpecs.length > 0) {
             const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-              notebooksRef.current || [],
-              extractedSpecs
+              latestNotebooks,
+              extractedSpecs,
+              {
+                workspaceId,
+                activeContext: activeCtx,
+                userPrompt: userText,
+              }
             );
             if (savedPages.length > 0) {
               onUpdateOneNoteNotebooks(updatedNotebooks);
@@ -833,8 +847,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
             workingReply = replyWithoutNoteTags.trim();
             if (!workingReply && savedPages.length > 0) {
-              const titles = savedPages.map((p) => `**${p.pageTitle}**`).join(', ');
-              workingReply = `I've saved ${titles} to **Aether-Note** covering strictly what you requested. Would you like me to add any extra information, such as examples, formulas, or practice questions?`;
+              const first = savedPages[0];
+              const verb = first.action === 'appended' ? 'appended to' : 'saved';
+              workingReply =
+                savedPages.length === 1
+                  ? `I've ${verb} **${first.pageTitle}** (${first.blockCount} blocks) in **${first.sectionName}**.`
+                  : `I've updated **${savedPages.length} pages** in **Aether-Note**.`;
             }
           }
         } else if (extractedSpecs.length > 0) {

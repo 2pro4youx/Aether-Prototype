@@ -165,7 +165,7 @@ const AutoExpandingTextarea: React.FC<{
 
   useEffect(() => {
     syncHeight();
-  }, [value, syncHeight]);
+  }, [value, className, style?.fontFamily, style?.letterSpacing, style?.wordSpacing, syncHeight]);
 
   useEffect(() => {
     const el = ref.current;
@@ -201,7 +201,7 @@ const AutoExpandingTextarea: React.FC<{
   // Keep a single invariant wrapper + <textarea> mount so toggling live Markdown syntax
   // (e.g. closing **bold**, *italic*, `code`) NEVER unmounts the textarea or resets the caret to 0.
   return (
-    <div className={`relative ${isFlex ? 'flex-1 min-w-0' : 'w-full'}`}>
+    <div className={`relative isolate ${isFlex ? 'flex-1 min-w-0' : 'w-full'}`}>
       {showLiveOverlay && (
         <div
           aria-hidden="true"
@@ -291,11 +291,17 @@ const LiveMarkdownInput: React.FC<{
     [showLiveOverlay, value, darkMode]
   );
 
-  const syncScroll = () => {
+  const syncScroll = useCallback(() => {
     if (inputRef.current && backdropRef.current) {
       backdropRef.current.scrollLeft = inputRef.current.scrollLeft;
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (showLiveOverlay) {
+      requestAnimationFrame(syncScroll);
+    }
+  }, [value, showLiveOverlay, syncScroll]);
 
   const safeStyleColor =
     typeof style?.color === 'string' && style.color.startsWith('#')
@@ -315,7 +321,7 @@ const LiveMarkdownInput: React.FC<{
   // Keep a single invariant wrapper + <input> mount so live Markdown transitions
   // NEVER unmount the heading/table input or reset the cursor to index 0.
   return (
-    <div className="relative w-full min-w-0">
+    <div className="relative isolate w-full min-w-0">
       {showLiveOverlay && (
         <div
           ref={backdropRef}
@@ -366,7 +372,7 @@ const LiveMarkdownInput: React.FC<{
               }
             : { ...resolvedStyle, caretColor }
         }
-        className={`${showLiveOverlay ? 'onenote-live-md-input relative z-10 ' : ''}${className || ''}`}
+        className={`block ${showLiveOverlay ? 'onenote-live-md-input relative z-10 ' : ''}${className || ''}`}
       />
     </div>
   );
@@ -816,12 +822,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   // Memoized rich-text (Markdown + inline color/highlight + KaTeX math) rendering
   const richInfo = React.useMemo(() => {
     if (
-      block.type === 'paragraph' ||
-      block.type === 'callout' ||
-      block.type === 'quote' ||
       block.type === 'h1' ||
       block.type === 'h2' ||
       block.type === 'h3' ||
+      block.type === 'h4'
+    ) {
+      return renderOneNoteRichText(block.content || '', darkMode, { inlineOnly: true });
+    }
+    if (
+      block.type === 'paragraph' ||
+      block.type === 'callout' ||
+      block.type === 'quote' ||
       block.type === 'math'
     ) {
       return renderOneNoteRichText(block.content || '', darkMode);
@@ -1612,7 +1623,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   useEffect(() => {
     if (!isParallelMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
-      if (parallelMenuRef.current && !parallelMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[data-split-menu-trigger="true"]')) return;
+      if (parallelMenuRef.current && !parallelMenuRef.current.contains(target as Node)) {
         setIsParallelMenuOpen(false);
       }
     };
@@ -1871,9 +1884,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       sideMode: isCurrentParallel ? block.sideMode : 'left',
       sideBlockType: optionType,
       width: block.width && block.width <= 70 ? block.width : 50,
-      height: block.height || 340,
+      height: block.height || (block.type === 'image' ? 340 : 200),
       sideCodeLanguage: block.sideCodeLanguage || 'python',
-      sideImageUrl: block.sideImageUrl || (optionType === 'image' ? '/assets/aistudio/image_43eecb83.png' : undefined),
+      sideImageUrl: block.sideImageUrl || '',
     });
     setIsParallelMenuOpen(false);
   };
@@ -2255,12 +2268,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       onUpdateBlock(block.id, { sideContent: serialized });
     };
 
-    // Keep companion block as standalone while removing the main image block
+    // Keep companion block as standalone while removing the primary block
     const handleKeepCompanionStandalone = () => {
       if (block.sideBlockType === 'image') {
         onUpdateBlock(block.id, {
-          imageUrl: block.sideImageUrl || block.imageUrl,
-          caption: block.sideCaption || block.sideBlockName || block.caption,
+          type: 'image',
+          imageUrl: block.sideImageUrl || block.imageUrl || '',
+          caption: block.sideCaption || block.sideBlockName || block.caption || '',
           sideMode: 'none',
           width: 100,
           sideImageUrl: '',
@@ -2293,7 +2307,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               ? 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white'
               : 'bg-black/5 hover:bg-black/10 text-slate-700 hover:text-slate-900'
           }`}
-          title="Keep this companion block as standalone and remove the parallel image"
+          title="Keep this companion block as standalone and remove the opposite block"
         >
           <Maximize2 className="w-3 h-3 opacity-70" />
           <span>Standalone</span>
@@ -2305,7 +2319,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       <div
         className={`liquid-glass-tile rounded-2xl border flex flex-col h-full transition-all duration-150 overflow-hidden ${containerClasses}`}
         style={{
-          minHeight: `${effectiveHeight}px`,
+          minHeight: block.type === 'image' ? `${effectiveHeight}px` : '140px',
           transition: isResizing ? 'none' : undefined,
           willChange: isResizing ? 'height' : undefined,
         }}
@@ -3028,8 +3042,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       return;
     }
 
-    // 1. Enter key: list blocks add next item; populated paragraph blocks continue inline bullets (- / * / •) & numbered lists!
+    // 1. Enter key: heading blocks jump to a new paragraph; list blocks add next item; populated paragraph blocks continue inline bullets (- / * / •) & numbered lists!
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (block.type === 'h1' || block.type === 'h2' || block.type === 'h3' || block.type === 'h4') {
+        e.preventDefault();
+        onInsertBlockAfter?.(block.id, 'paragraph');
+        return;
+      }
       if (block.type === 'todo') {
         e.preventDefault();
         onInsertBlockAfter?.(block.id, 'todo');
@@ -3255,11 +3274,15 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   };
 
   const handleHeadingContentChange = (val: string) => {
-    if (!block.bulleted && /^[-•*]\s+/.test(val)) {
-      const stripped = val.replace(/^[-•*]\s+/, '');
+    const cleanVal = val.replace(/\r?\n/g, ' ');
+    if (!block.bulleted && /^[-•*]\s+/.test(cleanVal)) {
+      const stripped = cleanVal.replace(/^[-•*]\s+/, '');
       onUpdateBlock(block.id, { bulleted: true, content: stripped });
       requestAnimationFrame(() => {
-        const el = document.getElementById(`heading-input-${block.id}`) as HTMLInputElement | null;
+        const el = document.getElementById(`heading-input-${block.id}`) as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | null;
         if (el) {
           el.focus();
           try {
@@ -3271,7 +3294,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       });
       return;
     }
-    onUpdateContent(block.id, val);
+    onUpdateContent(block.id, cleanVal);
   };
 
   const effectiveFontId =
@@ -3411,6 +3434,22 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           )}
           <button
             type="button"
+            data-split-menu-trigger="true"
+            onClick={() => setIsParallelMenuOpen((prev) => !prev)}
+            className={`w-6 h-6 rounded-md flex items-center justify-center transition active:scale-90 ${
+              isParallel || isParallelMenuOpen
+                ? 'bg-cyan-500/20 text-cyan-400'
+                : darkMode
+                ? 'text-slate-400 active:bg-cyan-500/20 active:text-cyan-300'
+                : 'text-slate-500 active:bg-cyan-100 active:text-cyan-700'
+            }`}
+            aria-label="Split block side-by-side"
+            title={isParallel ? 'Configure opposite split block' : 'Split — add a block on the opposite side'}
+          >
+            <Columns className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => onDelete(block.id)}
             className={`w-6 h-6 rounded-md flex items-center justify-center transition active:scale-90 ${
               darkMode
@@ -3425,8 +3464,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         </div>
       </div>
 
-      {/* Desktop Outer Skirt Controls (>= 768px ONLY): Drag Handle, Delete, and Companion Controls */}
-      <div className="hidden md:flex md:opacity-0 md:group-hover:opacity-100 transition flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30">
+      {/* Desktop Outer Skirt Controls (>= 768px ONLY): Drag Handle, Split, and Delete */}
+      <div
+        className={`hidden md:flex ${
+          isParallelMenuOpen ? 'md:opacity-100' : 'md:opacity-0 md:group-hover:opacity-100'
+        } transition flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30`}
+      >
         <div className="flex items-center gap-0.5 h-5">
           <button
             data-lenis-prevent
@@ -3436,6 +3479,20 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             title="Drag up or down to reorder block"
           >
             <GripVertical className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            data-split-menu-trigger="true"
+            onClick={() => setIsParallelMenuOpen((prev) => !prev)}
+            className={`p-0.5 rounded transition outline-none focus:outline-none ${
+              isParallel || isParallelMenuOpen
+                ? 'text-cyan-400 bg-cyan-500/15 hover:bg-cyan-500/25'
+                : 'hover:text-cyan-400 hover:bg-white/5'
+            }`}
+            aria-label="Split block side-by-side"
+            title={isParallel ? 'Configure opposite split block' : 'Split — add a block on the opposite side'}
+          >
+            <Columns className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -3522,104 +3579,96 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           </div>
         )}
 
-        {/* Parallel Block Selector (beneath delete icon in vertical format, book icon only) */}
-        {block.type === 'image' && (
-          <div ref={parallelMenuRef} className="relative mt-0.5">
-            <button
-              type="button"
-              onClick={() => setIsParallelMenuOpen((prev) => !prev)}
-              className={`p-1.5 rounded-md transition flex items-center justify-center border ${
-                isParallel
-                  ? 'bg-cyan-500/25 border-cyan-400 text-cyan-300 shadow-sm'
-                  : darkMode
-                  ? 'border-white/10 text-slate-400 hover:text-cyan-300 hover:border-cyan-500/30 hover:bg-white/5'
-                  : 'border-slate-200 text-slate-600 hover:text-cyan-700 hover:border-cyan-400 hover:bg-black/5'
-              }`}
-              title="Configure parallel companion block"
-            >
-              <Book className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            </button>
+      </div>
 
-            {/* Popover Dropdown expanding to the right side of the screen */}
-            {isParallelMenuOpen && (
-              <div
-                className={`absolute left-full top-0 ml-2 w-64 rounded-xl p-1.5 border shadow-2xl z-50 backdrop-blur-md ${
-                  darkMode
-                    ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
-                    : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
+      {/* Unified Split Companion Block Picker Popover (works for EVERY block on desktop & mobile) */}
+      {isParallelMenuOpen && (
+        <div
+          ref={parallelMenuRef}
+          className={`absolute right-1 md:right-auto md:left-16 top-7 md:top-0 w-64 rounded-xl p-1.5 border shadow-2xl z-50 backdrop-blur-md ${
+            darkMode
+              ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
+              : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
+          }`}
+        >
+          <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold border-b border-white/5 mb-1 flex items-center justify-between">
+            <span>Add Opposite Block</span>
+            <span className="text-cyan-400 text-[9px]">Split</span>
+          </div>
+
+          <div className="space-y-0.5 max-h-60 overflow-y-auto no-scrollbar">
+            {PARALLEL_OPTIONS.map((opt) => {
+              const isSelected = isParallel && (block.sideBlockType || 'code') === opt.type;
+              const Icon = opt.Icon;
+              return (
+                <button
+                  key={opt.type}
+                  type="button"
+                  onClick={() => handleSelectParallelOption(opt.type)}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition text-left ${
+                    isSelected
+                      ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
+                      : darkMode
+                      ? 'hover:bg-white/5 text-slate-300'
+                      : 'hover:bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Icon className={`w-3.5 h-3.5 ${opt.colorClass}`} />
+                    <span>{opt.label}</span>
+                  </div>
+                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-400" />}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Split Quick Actions (Swap & Unsplit) */}
+          {isParallel && (
+            <div className="mt-1 pt-1 border-t border-white/10 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  handleSwapSides();
+                  setIsParallelMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] transition text-left ${
+                  darkMode ? 'hover:bg-white/5 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
                 }`}
               >
-                <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold border-b border-white/5 mb-1 flex items-center justify-between">
-                  <span>Pair With Companion Item</span>
-                  <span className="text-cyan-400 text-[9px]">Parallel</span>
+                <div className="flex items-center gap-1.5">
+                  <ArrowLeftRight
+                    className={`w-3 h-3 text-cyan-400 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                      isSwapping ? 'rotate-180' : 'rotate-0'
+                    }`}
+                  />
+                  <span>
+                    Swap Sides (
+                    {block.sideMode === 'left'
+                      ? block.type === 'image'
+                        ? 'Image Left'
+                        : 'Primary Left'
+                      : block.type === 'image'
+                      ? 'Image Right'
+                      : 'Primary Right'}
+                    )
+                  </span>
                 </div>
-
-                <div className="space-y-0.5 max-h-60 overflow-y-auto no-scrollbar">
-                  {PARALLEL_OPTIONS.map((opt) => {
-                    const isSelected = isParallel && (block.sideBlockType || 'code') === opt.type;
-                    const Icon = opt.Icon;
-                    return (
-                      <button
-                        key={opt.type}
-                        type="button"
-                        onClick={() => handleSelectParallelOption(opt.type)}
-                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition text-left ${
-                          isSelected
-                            ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
-                            : darkMode
-                            ? 'hover:bg-white/5 text-slate-300'
-                            : 'hover:bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Icon className={`w-3.5 h-3.5 ${opt.colorClass}`} />
-                          <span>{opt.label}</span>
-                        </div>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-cyan-400" />}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Parallel Quick Actions (Swap & Turn Off) */}
-                {isParallel && (
-                  <div className="mt-1 pt-1 border-t border-white/10 space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleSwapSides();
-                        setIsParallelMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] transition text-left ${
-                        darkMode ? 'hover:bg-white/5 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <ArrowLeftRight
-                          className={`w-3 h-3 text-cyan-400 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                            isSwapping ? 'rotate-180' : 'rotate-0'
-                          }`}
-                        />
-                        <span>Swap Side ({block.sideMode === 'left' ? 'Image Left' : 'Image Right'})</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateBlock(block.id, { sideMode: 'none', width: 100 });
-                        setIsParallelMenuOpen(false);
-                      }}
-                      className="w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] text-red-400 hover:bg-red-500/10 transition text-left"
-                    >
-                      <span>✕ Standalone (Remove Parallel)</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateBlock(block.id, { sideMode: 'none', width: 100 });
+                  setIsParallelMenuOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] text-red-400 hover:bg-red-500/10 transition text-left"
+              >
+                <span>✕ Unsplit (Remove Opposite Block)</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Block Type Renders */}
       <div className="flex-1 min-w-0 w-full">
@@ -3753,6 +3802,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           </div>
         )}
 
+        {block.type !== 'image' && (() => {
+          const primaryBlockNode = (
+            <>
         {block.type === 'h1' && (() => {
           const showRendered =
             editingField !== 'h1' &&
@@ -3781,13 +3833,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       handleRichDivClick(e, () => setEditingField('h1'), block.content, `heading-input-${block.id}`)
                     }
                     style={blockTextStyle}
-                    className={`w-full text-xl sm:text-2xl font-bold select-text py-0.5 border-b border-transparent ${
+                    className={`w-full text-xl sm:text-2xl font-bold leading-snug whitespace-pre-wrap break-words select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                     } ${blockFontClass} ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
                     dangerouslySetInnerHTML={{ __html: richInfo.html }}
                   />
                 ) : (
-                  <LiveMarkdownInput
+                  <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
                     autoFocus={editingField === 'h1'}
@@ -3801,7 +3853,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Heading 1... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-xl sm:text-2xl font-bold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-xl sm:text-2xl font-bold leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
                     }`}
                   />
@@ -3858,13 +3910,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       handleRichDivClick(e, () => setEditingField('h2'), block.content, `heading-input-${block.id}`)
                     }
                     style={blockTextStyle}
-                    className={`w-full text-lg sm:text-xl font-semibold select-text py-0.5 border-b border-transparent ${
+                    className={`w-full text-lg sm:text-xl font-semibold leading-snug whitespace-pre-wrap break-words select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                     } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
                     dangerouslySetInnerHTML={{ __html: richInfo.html }}
                   />
                 ) : (
-                  <LiveMarkdownInput
+                  <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
                     autoFocus={editingField === 'h2'}
@@ -3878,7 +3930,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Sub-heading 2... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-lg sm:text-xl font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-lg sm:text-xl font-semibold leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
                     }`}
                   />
@@ -3935,13 +3987,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       handleRichDivClick(e, () => setEditingField('h3'), block.content, `heading-input-${block.id}`)
                     }
                     style={blockTextStyle}
-                    className={`w-full text-base sm:text-lg font-semibold select-text py-0.5 border-b border-transparent ${
+                    className={`w-full text-base sm:text-lg font-semibold leading-snug whitespace-pre-wrap break-words select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                     } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
                     dangerouslySetInnerHTML={{ __html: richInfo.html }}
                   />
                 ) : (
-                  <LiveMarkdownInput
+                  <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
                     autoFocus={editingField === 'h3'}
@@ -3955,7 +4007,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Heading 3... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-base sm:text-lg font-semibold bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-base sm:text-lg font-semibold leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                     }`}
                   />
@@ -4012,13 +4064,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       handleRichDivClick(e, () => setEditingField('h4'), block.content, `heading-input-${block.id}`)
                     }
                     style={blockTextStyle}
-                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight select-text py-0.5 border-b border-transparent ${
+                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight leading-snug whitespace-pre-wrap break-words select-text py-0.5 border-b border-transparent ${
                       isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                     } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
                     dangerouslySetInnerHTML={{ __html: richInfo.html }}
                   />
                 ) : (
-                  <LiveMarkdownInput
+                  <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
                     autoFocus={editingField === 'h4'}
@@ -4032,7 +4084,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Heading 4... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight bg-transparent focus:outline-none border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                     }`}
                   />
@@ -5938,6 +5990,107 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             )}
           </div>
         )}
+            </>
+          );
+
+          if (!isParallel) {
+            return primaryBlockNode;
+          }
+
+          return (
+            <div ref={containerRef} className="w-full">
+              <motion.div
+                layout={isResizing ? false : 'position'}
+                transition={
+                  isResizing
+                    ? { duration: 0 }
+                    : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                }
+                className={`flex flex-col lg:flex-row gap-3 items-stretch w-full max-w-full ${
+                  block.sideMode === 'right' ? 'lg:flex-row-reverse' : ''
+                }`}
+              >
+                {/* Resizable Primary Block Column */}
+                <motion.div
+                  layout={isResizing ? false : 'position'}
+                  transition={
+                    isResizing
+                      ? { duration: 0 }
+                      : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                  }
+                  className={`relative flex flex-col shrink-0 min-w-0 w-full lg:w-[var(--split-primary-w)] max-w-full rounded-2xl ${
+                    isSwapping
+                      ? darkMode
+                        ? 'z-10 shadow-xl shadow-black/50 border border-slate-700/80 p-1'
+                        : 'z-10 shadow-lg shadow-slate-300/70 border border-slate-300 p-1'
+                      : ''
+                  }`}
+                  style={
+                    {
+                      '--split-primary-w': `calc(${effectiveWidth}% - 6px)`,
+                      transition: isSwapping
+                        ? 'box-shadow 0.35s ease, border-color 0.35s ease'
+                        : undefined,
+                      willChange: isResizing || isSwapping ? 'width, transform' : undefined,
+                    } as React.CSSProperties
+                  }
+                >
+                  {primaryBlockNode}
+                </motion.div>
+
+                {/* Vertical Divider / Split Resizer Handle */}
+                <motion.div
+                  layout={isResizing ? false : 'position'}
+                  transition={
+                    isResizing
+                      ? { duration: 0 }
+                      : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                  }
+                  onMouseDown={handleResizeMouseDown}
+                  className="hidden lg:flex w-3 cursor-col-resize items-center justify-center -mx-1 group z-10 select-none shrink-0"
+                  title="Drag horizontally to resize split columns"
+                >
+                  <div
+                    className={`h-16 rounded-full transition-all shadow-sm ${
+                      isResizing
+                        ? 'w-1.5 bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.7)]'
+                        : isSwapping
+                        ? darkMode
+                          ? 'w-1 bg-slate-500'
+                          : 'w-1 bg-slate-400'
+                        : 'w-1 group-hover:w-1.5 bg-slate-400/30 dark:bg-slate-600/40 group-hover:bg-cyan-400'
+                    }`}
+                  />
+                </motion.div>
+
+                {/* Opposite Split Companion Column */}
+                <motion.div
+                  layout={isResizing ? false : 'position'}
+                  transition={
+                    isResizing
+                      ? { duration: 0 }
+                      : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                  }
+                  className={`flex-1 min-w-0 max-w-full rounded-2xl ${
+                    isSwapping
+                      ? darkMode
+                        ? 'z-10 shadow-xl shadow-black/50 border border-slate-700/80'
+                        : 'z-10 shadow-lg shadow-slate-300/70 border border-slate-300'
+                      : ''
+                  }`}
+                  style={{
+                    transition: isSwapping
+                      ? 'box-shadow 0.35s ease, border-color 0.35s ease'
+                      : undefined,
+                    willChange: isResizing || isSwapping ? 'height, transform' : undefined,
+                  }}
+                >
+                  {renderParallelCompanionCard()}
+                </motion.div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </div>
       </div>
 

@@ -442,13 +442,18 @@ function renderOneNoteInlineRichText(
  */
 export function renderOneNoteRichText(
   raw: string,
-  darkMode: boolean
+  darkMode: boolean,
+  options?: { inlineOnly?: boolean }
 ): { hasFormatting: boolean; hasMath: boolean; html: string } {
   if (!raw) {
     return { hasFormatting: false, hasMath: false, html: '' };
   }
 
   const normalized = raw.replace(/\r\n/g, '\n');
+  if (options?.inlineOnly) {
+    return renderOneNoteInlineRichText(normalized, darkMode);
+  }
+
   const hasBlockStructures =
     containsMarkdownTable(normalized) ||
     /(^|\n)(?:#{1,6} \S|> \S|(?:-{3,}|\*{3,}|_{3,})\s*$|[ \t]*[-*•] \S|[ \t]*\d+[\.\)] \S)/.test(normalized);

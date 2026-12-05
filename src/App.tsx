@@ -278,6 +278,105 @@ export default function App() {
   const TAB_DIRTY_WS_IDS_KEY = 'aether_tab_dirty_ws_ids_v1';
   const TAB_DELETED_WS_IDS_KEY = 'aether_tab_deleted_ws_ids_v1';
   const LAST_SYNCED_UID_KEY = 'aether_last_synced_uid_v1';
+  const SYNC_DEVICE_ID_KEY = 'aether_sync_device_id_v1';
+  const LOCAL_MODIFIED_AT_KEY = 'aether_local_modified_at_v1';
+  const LAST_CLOUD_SYNC_TS_KEY = 'aether_last_cloud_sync_ts_v1';
+  const PENDING_BACKUP_IMPORT_KEY = 'aether_pending_backup_import_v1';
+
+  const getSyncDeviceId = useCallback((): string => {
+    try {
+      const existing = localStorage.getItem(SYNC_DEVICE_ID_KEY);
+      if (existing && existing.length >= 6) return existing;
+      const created = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      localStorage.setItem(SYNC_DEVICE_ID_KEY, created);
+      return created;
+    } catch {
+      return 'dev-ephemeral';
+    }
+  }, []);
+
+  const getLocalModifiedAt = useCallback((): number => {
+    try {
+      const raw = Number(localStorage.getItem(LOCAL_MODIFIED_AT_KEY) || '0');
+      return Number.isFinite(raw) && raw > 0 ? raw : 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+
+  const setLocalModifiedAt = useCallback((ts: number) => {
+    try {
+      if (ts > 0 && Number.isFinite(ts)) {
+        localStorage.setItem(LOCAL_MODIFIED_AT_KEY, String(Math.floor(ts)));
+      } else {
+        localStorage.removeItem(LOCAL_MODIFIED_AT_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const touchLocalModifiedAt = useCallback((): number => {
+    const next = Math.max(Date.now(), getLocalModifiedAt() + 1);
+    setLocalModifiedAt(next);
+    return next;
+  }, [getLocalModifiedAt, setLocalModifiedAt]);
+
+  const getLastCloudSyncTs = useCallback((): number => {
+    try {
+      const raw = Number(localStorage.getItem(LAST_CLOUD_SYNC_TS_KEY) || '0');
+      return Number.isFinite(raw) && raw > 0 ? raw : 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+
+  const setLastCloudSyncTs = useCallback((ts: number) => {
+    try {
+      if (ts > 0 && Number.isFinite(ts)) {
+        localStorage.setItem(LAST_CLOUD_SYNC_TS_KEY, String(Math.floor(ts)));
+      } else {
+        localStorage.removeItem(LAST_CLOUD_SYNC_TS_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const getPendingBackupImport = useCallback((): {
+    importedAt: number;
+    mode: 'merge' | 'replace';
+  } | null => {
+    try {
+      const raw = localStorage.getItem(PENDING_BACKUP_IMPORT_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { importedAt?: number; mode?: string };
+      if (typeof parsed?.importedAt === 'number' && parsed.importedAt > 0) {
+        return {
+          importedAt: parsed.importedAt,
+          mode: parsed.mode === 'merge' ? 'merge' : 'replace',
+        };
+      }
+    } catch {
+      // ignore parse errors
+    }
+    return null;
+  }, []);
+
+  const setPendingBackupImport = useCallback(
+    (meta: { importedAt: number; mode: 'merge' | 'replace' } | null) => {
+      try {
+        if (meta) {
+          localStorage.setItem(PENDING_BACKUP_IMPORT_KEY, JSON.stringify(meta));
+        } else {
+          localStorage.removeItem(PENDING_BACKUP_IMPORT_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    },
+    []
+  );
 
   // Clean up legacy shared-localStorage dirty key so multiple tabs never poison each other
   try {
@@ -408,34 +507,37 @@ export default function App() {
 
   const markSliceDirty = useCallback(
     (slice: SyncSliceKey) => {
+      touchLocalModifiedAt();
       if (!localDirtySlicesRef.current.has(slice)) {
         localDirtySlicesRef.current.add(slice);
         persistDirtySlices();
       }
     },
-    [persistDirtySlices]
+    [persistDirtySlices, touchLocalModifiedAt]
   );
 
   const markWorkspaceDirty = useCallback(
     (workspaceId: string) => {
       if (!workspaceId) return;
+      touchLocalModifiedAt();
       pendingDeletedWorkspaceIdsRef.current.delete(workspaceId);
       dirtyWorkspaceIdsRef.current.add(workspaceId);
       localDirtySlicesRef.current.add('workspaces');
       persistDirtySlices();
     },
-    [persistDirtySlices]
+    [persistDirtySlices, touchLocalModifiedAt]
   );
 
   const markWorkspaceDeleted = useCallback(
     (workspaceId: string) => {
       if (!workspaceId) return;
+      touchLocalModifiedAt();
       dirtyWorkspaceIdsRef.current.delete(workspaceId);
       pendingDeletedWorkspaceIdsRef.current.add(workspaceId);
       localDirtySlicesRef.current.add('workspaces');
       persistDirtySlices();
     },
-    [persistDirtySlices]
+    [persistDirtySlices, touchLocalModifiedAt]
   );
 
   const isWorkspaceLocallyBusy = useCallback((workspaceId: string): boolean => {
@@ -497,11 +599,16 @@ export default function App() {
     pendingSyncTimersRef.current = {};
   }, []);
 
-  const markCloudSyncOk = useCallback(() => {
-    setCloudSyncStatus('synced');
-    setCloudSyncError(null);
-    setLastCloudSyncAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-  }, []);
+  const markCloudSyncOk = useCallback(
+    (syncedAtMs?: number) => {
+      const anchor = syncedAtMs ?? Math.max(Date.now(), getLocalModifiedAt());
+      setLastCloudSyncTs(anchor);
+      setCloudSyncStatus('synced');
+      setCloudSyncError(null);
+      setLastCloudSyncAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    },
+    [getLocalModifiedAt, setLastCloudSyncTs]
+  );
 
   const markCloudSyncError = useCallback(
     (err: unknown) => {
@@ -654,12 +761,21 @@ export default function App() {
         }
 
         if (flushedSlices.includes('preferences')) {
+          const flushTs = Date.now();
           sliceTasks.push({
             slice: 'preferences',
             promise: upsertAppStateDoc(
               uid,
               'preferences',
-              latestSlicesRef.current.preferences,
+              {
+                ...latestSlicesRef.current.preferences,
+                syncMeta: {
+                  updatedAtMs: flushTs,
+                  deviceId: getSyncDeviceId(),
+                  revision: flushTs,
+                  isBackupImport: false,
+                },
+              },
               knownStateKeysRef.current,
               writtenHashesRef.current,
               opOpts
@@ -751,7 +867,14 @@ export default function App() {
         }
       }
     },
-    [clearPendingSyncTimers, clearSliceDirty, markCloudSyncError, markCloudSyncOk, persistDirtySlices]
+    [
+      clearPendingSyncTimers,
+      clearSliceDirty,
+      getSyncDeviceId,
+      markCloudSyncError,
+      markCloudSyncOk,
+      persistDirtySlices,
+    ]
   );
 
   const handleSignOut = useCallback(async () => {
@@ -792,6 +915,9 @@ export default function App() {
       inFlightWorkspaceIdsRef.current.clear();
       deferredRemoteSlicesRef.current = {};
       clearAllDirtySlices();
+      setPendingBackupImport(null);
+      setLocalModifiedAt(0);
+      setLastCloudSyncTs(0);
       inFlightSlicesRef.current = {
         workspaces: 0,
         dashboard: 0,
@@ -874,7 +1000,14 @@ export default function App() {
       isSigningOutRef.current = false;
       setIsSigningOut(false);
     }
-  }, [clearAllDirtySlices, clearPendingSyncTimers, flushAllCloudSync]);
+  }, [
+    clearAllDirtySlices,
+    clearPendingSyncTimers,
+    flushAllCloudSync,
+    setLastCloudSyncTs,
+    setLocalModifiedAt,
+    setPendingBackupImport,
+  ]);
 
   // Optional nonce for transitions that don't change tab/workspace props (e.g., dark mode toggle)
   const [transitionNonce, setTransitionNonce] = useState(0);
@@ -3008,7 +3141,7 @@ export default function App() {
   const hydrateAndSubscribeUser = useCallback(
     async (
       user: User,
-      options?: { force?: boolean; preserveLocal?: boolean }
+      options?: { force?: boolean; preserveLocal?: boolean; authoritativeLocal?: boolean }
     ): Promise<{ syncedGeminiKey?: string; error?: string } | void> => {
       if (options?.force) {
         clearSyncQuotaPause();
@@ -3051,6 +3184,9 @@ export default function App() {
           const dirtyWsIdsSnapshot = new Set<string>(dirtyWorkspaceIdsRef.current);
           const deletedWsIdsSnapshot = new Set<string>(pendingDeletedWorkspaceIdsRef.current);
           const isMigratingGuest = Boolean(authProfileRef.current.isGuest);
+          const pendingBackupImport = getPendingBackupImport();
+          const isAuthoritativeBackupSync =
+            Boolean(options?.authoritativeLocal) || Boolean(pendingBackupImport);
 
           const hasUnsyncedLocalData =
             workspacesRef.current.length > 0 ||
@@ -3067,95 +3203,193 @@ export default function App() {
             dirtyWsIdsSnapshot.size > 0 ||
             deletedWsIdsSnapshot.size > 0;
 
-          // Identify any local workspaces that were NEVER confirmed synced to Firestore for this account
-          // (e.g. created offline or previously failed to write due to a sync error) so hydration NEVER deletes them.
-          const previouslySyncedIds = sameAccount ? getPreviouslySyncedWsIds(user.uid) : new Set<string>();
-          const cloudWorkspaceIds = new Set(loaded.workspaces.map((w) => w.id));
-          const unsyncedLocalWorkspaces = sameAccount
-            ? workspacesRef.current.filter(
-                (lw) =>
-                  !cloudWorkspaceIds.has(lw.id) &&
-                  !deletedWsIdsSnapshot.has(lw.id) &&
-                  (dirtyWsIdsSnapshot.has(lw.id) ||
-                    !previouslySyncedIds.has(lw.id) ||
-                    loaded.workspaces.length === 0)
-              )
-            : [];
+          const localModAt = getLocalModifiedAt();
+          const lastSyncTs = getLastCloudSyncTs();
+          const cloudLatestTs = loaded.cloudLatestUpdatedAtMs || 0;
+          const deviceId = getSyncDeviceId();
 
-          const shouldPreserveLocal =
-            Boolean(options?.preserveLocal) ||
-            Boolean(isMigratingGuest && hasUnsyncedLocalData) ||
-            (sameAccount && (hasTabDirtyEdits || (hasUnsyncedLocalData && !loaded.hasCloudData)));
+          // CASE 1: Authoritative Backup Import — treat imported backup as the brand-new fresh sync!
+          // Never merge or allow older cloud data to overwrite the imported backup.
+          if (isAuthoritativeBackupSync) {
+            const freshTs = Math.max(Date.now(), cloudLatestTs + 1000, localModAt + 1000);
+            const currentWsList = workspacesRef.current;
+            const currentSafeIds = new Set(
+              currentWsList.map((w) => sanitizeFirestoreId(w.id, 'ws'))
+            );
 
-          if (loaded.hasCloudData) {
+            // In Replace mode (default for fresh backup sync), remove any obsolete cloud workspaces not in the backup
+            const shouldPruneRemoteWs =
+              pendingBackupImport?.mode !== 'merge' || deletedWsIdsSnapshot.size > 0;
+            if (shouldPruneRemoteWs) {
+              const idsToDelete = new Set<string>(deletedWsIdsSnapshot);
+              if (pendingBackupImport?.mode !== 'merge') {
+                for (const remoteId of Array.from(loaded.knownWorkspaceIds)) {
+                  if (!currentSafeIds.has(remoteId)) {
+                    idsToDelete.add(remoteId);
+                  }
+                }
+              }
+              for (const delId of idsToDelete) {
+                await deleteWorkspaceDoc(
+                  user.uid,
+                  delId,
+                  knownWorkspaceIdsRef.current,
+                  writtenHashesRef.current,
+                  { force: true }
+                );
+              }
+            }
+
+            for (const ws of currentWsList) {
+              await upsertWorkspaceDoc(
+                user.uid,
+                ws,
+                knownWorkspaceIdsRef.current,
+                writtenHashesRef.current,
+                { force: true }
+              );
+            }
+
+            const prefsWithFreshMeta: PreferencesStatePayload = {
+              ...latestSlicesRef.current.preferences,
+              geminiApiKey:
+                latestSlicesRef.current.preferences.geminiApiKey?.trim() ||
+                loaded.preferences?.geminiApiKey?.trim() ||
+                '',
+              syncMeta: {
+                updatedAtMs: freshTs,
+                deviceId,
+                revision: freshTs,
+                isBackupImport: true,
+              },
+            };
+            latestSlicesRef.current.preferences = prefsWithFreshMeta;
+
+            await upsertAppStateDoc(
+              user.uid,
+              'dashboard',
+              latestSlicesRef.current.dashboard,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              { force: true }
+            );
+            await upsertAppStateDoc(
+              user.uid,
+              'analytics',
+              latestSlicesRef.current.analytics,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              { force: true }
+            );
+            await upsertAppStateDoc(
+              user.uid,
+              'preferences',
+              prefsWithFreshMeta,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              { force: true }
+            );
+            await upsertAppStateDoc(
+              user.uid,
+              'floatingChat',
+              latestSlicesRef.current.floatingChat,
+              knownStateKeysRef.current,
+              writtenHashesRef.current,
+              { force: true }
+            );
+
+            prevSyncedWorkspaceIdsRef.current = new Set(currentWsList.map((w) => w.id));
+            savePreviouslySyncedWsIds(user.uid, currentWsList.map((w) => w.id));
+            setPendingBackupImport(null);
+            setLocalModifiedAt(freshTs);
+            setLastCloudSyncTs(freshTs);
+            clearAllDirtySlices();
+          } else if (loaded.hasCloudData) {
+            // CASE 2: Cloud has existing data — strictly honor the LAST-USED DEVICE!
+            // Local edits only win if THIS device was genuinely modified MORE RECENTLY than the cloud's latest write
+            // (e.g. offline edits made after the last cloud sync), or during first-time guest migration.
+            const hasOfflineNewerLocalEdits =
+              sameAccount &&
+              localModAt > cloudLatestTs &&
+              (hasTabDirtyEdits || localModAt > lastSyncTs);
+
+            const shouldKeepLocalAsNewer =
+              Boolean(isMigratingGuest && hasUnsyncedLocalData) || hasOfflineNewerLocalEdits;
+
             const cloudPrune = pruneExpiredWorkspaceSources(loaded.workspaces);
             const cleanedLoaded: LoadedCloudState =
               cloudPrune.workspaces !== loaded.workspaces
                 ? { ...loaded, workspaces: cloudPrune.workspaces }
                 : loaded;
 
-            const applied = applyLoadedCloudState(cleanedLoaded, {
-              mergeLocal: shouldPreserveLocal,
-              dirtySlices: dirtySnapshot,
-              preservedLocalWorkspaces: unsyncedLocalWorkspaces,
-              dirtyWorkspaceIds: dirtyWsIdsSnapshot,
-            });
-
-            // Re-apply explicit local deletions queued while offline before pushing
-            const effectiveWorkspaces =
-              deletedWsIdsSnapshot.size > 0
-                ? applied.workspaces.filter((w) => !deletedWsIdsSnapshot.has(w.id))
-                : applied.workspaces;
-            if (effectiveWorkspaces.length !== applied.workspaces.length) {
-              suppressNextSyncRef.current.workspaces = true;
-              setWorkspaces(effectiveWorkspaces);
-              workspacesRef.current = effectiveWorkspaces;
-            }
-
-            if (cloudPrune.removed.length > 0) {
-              setExpiredSourcesNotice((prev) => {
-                const existing = new Set(prev.map((r) => `${r.workspaceId}:${r.sourceId}`));
-                const fresh = cloudPrune.removed.filter(
-                  (r) => !existing.has(`${r.workspaceId}:${r.sourceId}`)
-                );
-                return [...fresh, ...prev].slice(0, 20);
+            if (!shouldKeepLocalAsNewer) {
+              // LAST-USED DEVICE (CLOUD) WINS CLEANLY:
+              // Replace local state directly with cloud state without union-merging stale/deleted local data!
+              const applied = applyLoadedCloudState(cleanedLoaded, {
+                mergeLocal: false,
               });
-              logAudit(
-                'Expired Sources Archived',
-                `Auto-cleared stored data for ${cloudPrune.removed.length} Aether-Notebook source${
-                  cloudPrune.removed.length === 1 ? '' : 's'
-                } inactive for over 14 days`,
-                'source'
-              );
-            }
 
-            if (cloudPrune.changed) {
-              for (const ws of effectiveWorkspaces) {
-                await upsertWorkspaceDoc(
-                  user.uid,
-                  ws,
-                  knownWorkspaceIdsRef.current,
-                  writtenHashesRef.current
-                );
+              if (cloudPrune.removed.length > 0) {
+                setExpiredSourcesNotice((prev) => {
+                  const existing = new Set(prev.map((r) => `${r.workspaceId}:${r.sourceId}`));
+                  const fresh = cloudPrune.removed.filter(
+                    (r) => !existing.has(`${r.workspaceId}:${r.sourceId}`)
+                  );
+                  return [...fresh, ...prev].slice(0, 20);
+                });
               }
-            }
 
-            // Always push any recovered local-only workspaces that had not yet reached Firestore
-            if (unsyncedLocalWorkspaces.length > 0 && !shouldPreserveLocal) {
-              for (const ws of unsyncedLocalWorkspaces) {
-                await upsertWorkspaceDoc(
-                  user.uid,
-                  ws,
-                  knownWorkspaceIdsRef.current,
-                  writtenHashesRef.current
-                );
+              if (cloudPrune.changed) {
+                for (const ws of applied.workspaces) {
+                  await upsertWorkspaceDoc(
+                    user.uid,
+                    ws,
+                    knownWorkspaceIdsRef.current,
+                    writtenHashesRef.current
+                  );
+                }
               }
-            }
 
-            // Selectively push ONLY slices/workspaces that actually had unsaved local edits in this tab
-            // (opening a second clean session performs ZERO redundant writes to Firestore!)
-            if (shouldPreserveLocal) {
-              const pushAllOnMigration = isMigratingGuest || Boolean(options?.preserveLocal && !hasTabDirtyEdits);
+              const cloudSyncAnchor = cloudLatestTs > 0 ? cloudLatestTs : Date.now();
+              setLocalModifiedAt(cloudSyncAnchor);
+              setLastCloudSyncTs(cloudSyncAnchor);
+              prevSyncedWorkspaceIdsRef.current = new Set(applied.workspaces.map((w) => w.id));
+              savePreviouslySyncedWsIds(user.uid, applied.workspaces.map((w) => w.id));
+              clearAllDirtySlices();
+            } else {
+              // THIS device has strictly newer unsynced local edits (or is migrating guest data) ->
+              // preserve local edits, push them up, and stamp fresh syncMeta so other devices fetch them!
+              const previouslySyncedIds = sameAccount
+                ? getPreviouslySyncedWsIds(user.uid)
+                : new Set<string>();
+              const cloudWorkspaceIds = new Set(loaded.workspaces.map((w) => w.id));
+              const unsyncedLocalWorkspaces = sameAccount
+                ? workspacesRef.current.filter(
+                    (lw) =>
+                      !cloudWorkspaceIds.has(lw.id) &&
+                      !deletedWsIdsSnapshot.has(lw.id) &&
+                      (dirtyWsIdsSnapshot.has(lw.id) ||
+                        !previouslySyncedIds.has(lw.id) ||
+                        loaded.workspaces.length === 0)
+                  )
+                : [];
+
+              const applied = applyLoadedCloudState(cleanedLoaded, {
+                mergeLocal: true,
+                dirtySlices: dirtySnapshot,
+                preservedLocalWorkspaces: unsyncedLocalWorkspaces,
+                dirtyWorkspaceIds: dirtyWsIdsSnapshot,
+              });
+
+              const effectiveWorkspaces =
+                deletedWsIdsSnapshot.size > 0
+                  ? applied.workspaces.filter((w) => !deletedWsIdsSnapshot.has(w.id))
+                  : applied.workspaces;
+              if (effectiveWorkspaces.length !== applied.workspaces.length) {
+                suppressNextSyncRef.current.workspaces = true;
+                setWorkspaces(effectiveWorkspaces);
+                workspacesRef.current = effectiveWorkspaces;
+              }
 
               for (const delId of deletedWsIdsSnapshot) {
                 await deleteWorkspaceDoc(
@@ -3166,31 +3400,33 @@ export default function App() {
                 );
               }
 
-              if (
-                pushAllOnMigration ||
-                dirtySnapshot.has('workspaces') ||
-                dirtyWsIdsSnapshot.size > 0 ||
-                unsyncedLocalWorkspaces.length > 0
-              ) {
-                const unsyncedIdSet = new Set(unsyncedLocalWorkspaces.map((w) => w.id));
-                const toPush =
-                  pushAllOnMigration || (dirtyWsIdsSnapshot.size === 0 && unsyncedIdSet.size === 0)
-                    ? effectiveWorkspaces
-                    : effectiveWorkspaces.filter(
-                        (w) => dirtyWsIdsSnapshot.has(w.id) || unsyncedIdSet.has(w.id)
-                      );
-                for (const ws of toPush) {
-                  await upsertWorkspaceDoc(
-                    user.uid,
-                    ws,
-                    knownWorkspaceIdsRef.current,
-                    writtenHashesRef.current
+              const pushAll = isMigratingGuest || (dirtyWsIdsSnapshot.size === 0 && unsyncedLocalWorkspaces.length === 0);
+              const unsyncedIdSet = new Set(unsyncedLocalWorkspaces.map((w) => w.id));
+              const toPush = pushAll
+                ? effectiveWorkspaces
+                : effectiveWorkspaces.filter(
+                    (w) => dirtyWsIdsSnapshot.has(w.id) || unsyncedIdSet.has(w.id)
                   );
-                }
+              for (const ws of toPush) {
+                await upsertWorkspaceDoc(
+                  user.uid,
+                  ws,
+                  knownWorkspaceIdsRef.current,
+                  writtenHashesRef.current
+                );
               }
-              prevSyncedWorkspaceIdsRef.current = new Set(effectiveWorkspaces.map((w) => w.id));
 
-              if (pushAllOnMigration || dirtySnapshot.has('dashboard')) {
+              const pushTs = Math.max(Date.now(), localModAt);
+              const prefsWithMeta: PreferencesStatePayload = {
+                ...applied.preferences,
+                syncMeta: {
+                  updatedAtMs: pushTs,
+                  deviceId,
+                  revision: pushTs,
+                },
+              };
+
+              if (pushAll || dirtySnapshot.has('dashboard')) {
                 await upsertAppStateDoc(
                   user.uid,
                   'dashboard',
@@ -3199,7 +3435,7 @@ export default function App() {
                   writtenHashesRef.current
                 );
               }
-              if (pushAllOnMigration || dirtySnapshot.has('analytics')) {
+              if (pushAll || dirtySnapshot.has('analytics')) {
                 await upsertAppStateDoc(
                   user.uid,
                   'analytics',
@@ -3208,16 +3444,14 @@ export default function App() {
                   writtenHashesRef.current
                 );
               }
-              if (pushAllOnMigration || dirtySnapshot.has('preferences')) {
-                await upsertAppStateDoc(
-                  user.uid,
-                  'preferences',
-                  applied.preferences,
-                  knownStateKeysRef.current,
-                  writtenHashesRef.current
-                );
-              }
-              if (pushAllOnMigration || dirtySnapshot.has('floatingChat')) {
+              await upsertAppStateDoc(
+                user.uid,
+                'preferences',
+                prefsWithMeta,
+                knownStateKeysRef.current,
+                writtenHashesRef.current
+              );
+              if (pushAll || dirtySnapshot.has('floatingChat')) {
                 await upsertAppStateDoc(
                   user.uid,
                   'floatingChat',
@@ -3226,11 +3460,16 @@ export default function App() {
                   writtenHashesRef.current
                 );
               }
+
+              prevSyncedWorkspaceIdsRef.current = new Set(effectiveWorkspaces.map((w) => w.id));
+              savePreviouslySyncedWsIds(user.uid, effectiveWorkspaces.map((w) => w.id));
+              setLocalModifiedAt(pushTs);
+              setLastCloudSyncTs(pushTs);
+              clearAllDirtySlices();
             }
-            savePreviouslySyncedWsIds(user.uid, effectiveWorkspaces.map((w) => w.id));
-            clearAllDirtySlices();
           } else {
             // First-ever cloud login for this Google user: upload local workspaces/notes/settings
+            const seedTs = Math.max(Date.now(), localModAt || 0);
             for (const ws of workspacesRef.current) {
               await upsertWorkspaceDoc(
                 user.uid,
@@ -3258,7 +3497,14 @@ export default function App() {
             await upsertAppStateDoc(
               user.uid,
               'preferences',
-              latestSlicesRef.current.preferences,
+              {
+                ...latestSlicesRef.current.preferences,
+                syncMeta: {
+                  updatedAtMs: seedTs,
+                  deviceId,
+                  revision: seedTs,
+                },
+              },
               knownStateKeysRef.current,
               writtenHashesRef.current
             );
@@ -3269,6 +3515,8 @@ export default function App() {
               knownStateKeysRef.current,
               writtenHashesRef.current
             );
+            setLocalModifiedAt(seedTs);
+            setLastCloudSyncTs(seedTs);
             clearAllDirtySlices();
           }
 
@@ -3276,7 +3524,7 @@ export default function App() {
           lastAnalyticsCloudSyncAtRef.current = Date.now();
           studyMetricsDirtyRef.current = false;
           setIsCloudSyncReady(true);
-          markCloudSyncOk();
+          markCloudSyncOk(getLocalModifiedAt() || Date.now());
 
           // Real-time multi-session listener: per-workspace granular merging + deferred slice reconciliation
           cloudUnsubRef.current = subscribeToUserCloudData(
@@ -3426,9 +3674,16 @@ export default function App() {
       applyPreferencesRemote,
       applyFloatingChatRemote,
       clearAllDirtySlices,
+      getLastCloudSyncTs,
+      getLocalModifiedAt,
+      getPendingBackupImport,
+      getSyncDeviceId,
       isWorkspaceLocallyBusy,
       markCloudSyncError,
       markCloudSyncOk,
+      setLastCloudSyncTs,
+      setLocalModifiedAt,
+      setPendingBackupImport,
     ]
   );
 
@@ -3620,12 +3875,26 @@ export default function App() {
     } catch {
       // Proceed to sync attempt even if token refresh fell back to cached token
     }
-    if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current) {
-      await hydrateAndSubscribeUser(activeFbUser, { force: true, preserveLocal: true });
+
+    const hasPendingImport = Boolean(getPendingBackupImport());
+    const hasUnsavedLocal =
+      localDirtySlicesRef.current.size > 0 ||
+      dirtyWorkspaceIdsRef.current.size > 0 ||
+      pendingDeletedWorkspaceIdsRef.current.size > 0;
+
+    if (hasPendingImport || !isCloudSyncReadyRef.current || !cloudUnsubRef.current || !hasUnsavedLocal) {
+      // Pull fresh state from the last-used device (or push authoritative backup import if pending)
+      hydratingUidRef.current = null;
+      hydratingPromiseRef.current = null;
+      await hydrateAndSubscribeUser(activeFbUser, {
+        force: true,
+        authoritativeLocal: hasPendingImport,
+      });
       return;
     }
+
     await flushAllCloudSync(activeFbUser.uid, { force: true, includeAnalytics: true });
-  }, [flushAllCloudSync, handleConnectGoogleFromSettings, hydrateAndSubscribeUser]);
+  }, [flushAllCloudSync, getPendingBackupImport, handleConnectGoogleFromSettings, hydrateAndSubscribeUser]);
 
   // Flush pending writes when hiding tab, keep Firebase ID token fresh across idle/sleep, & auto-retry sync on wake
   useEffect(() => {
@@ -3675,11 +3944,14 @@ export default function App() {
       const hasDirty =
         localDirtySlicesRef.current.size > 0 ||
         dirtyWorkspaceIdsRef.current.size > 0 ||
-        pendingDeletedWorkspaceIdsRef.current.size > 0;
+        pendingDeletedWorkspaceIdsRef.current.size > 0 ||
+        Boolean(getPendingBackupImport());
       if (!isCloudSyncReadyRef.current || cloudSyncStatusRef.current === 'error' || hasDirty) {
         if (forceOnReconnect) clearSyncQuotaPause();
-        if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current) {
-          void hydrateAndSubscribeUser(user, { force: forceOnReconnect, preserveLocal: true });
+        if (!isCloudSyncReadyRef.current || !cloudUnsubRef.current || Boolean(getPendingBackupImport())) {
+          hydratingUidRef.current = null;
+          hydratingPromiseRef.current = null;
+          void hydrateAndSubscribeUser(user, { force: forceOnReconnect });
         } else if (hasDirty) {
           void flushAllCloudSync(user.uid, {
             includeAnalytics: localDirtySlicesRef.current.has('analytics'),
@@ -3715,7 +3987,7 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [flushAllCloudSync, hydrateAndSubscribeUser]);
+  }, [flushAllCloudSync, getPendingBackupImport, hydrateAndSubscribeUser]);
 
   // Track previous state values per slice so auth/readiness toggles alone never trigger false dirty flags
   const prevWorkspacesSyncRef = useRef(workspaces);
@@ -5349,7 +5621,25 @@ export default function App() {
             : {}),
         };
 
-        // Update live refs first so immediate localStorage & cloud flush read exact imported state
+        // Pause any pending debounced syncs and live snapshot echoes before applying the fresh backup
+        clearPendingSyncTimers();
+        if (cloudUnsubRef.current) {
+          cloudUnsubRef.current();
+          cloudUnsubRef.current = null;
+        }
+
+        const freshImportTs = Math.max(Date.now(), getLocalModifiedAt() + 1000);
+        const nextPrefsWithSyncMeta: PreferencesStatePayload = {
+          ...nextPrefs,
+          syncMeta: {
+            updatedAtMs: freshImportTs,
+            deviceId: getSyncDeviceId(),
+            revision: freshImportTs,
+            isBackupImport: true,
+          },
+        };
+
+        // Update live refs first so immediate localStorage & authoritative cloud flush read exact imported state
         workspacesRef.current = nextWorkspaces;
         foldersRef.current = nextFolders;
         libraryItemsRef.current = nextLibrary;
@@ -5368,9 +5658,13 @@ export default function App() {
             libraryItems: nextLibrary,
             activeWorkspaceId: nextActiveWorkspaceId,
           },
-          preferences: nextPrefs,
+          preferences: nextPrefsWithSyncMeta,
           floatingChat: { messages: nextFloatingMessages },
         };
+
+        // Mark this imported backup as the fresh authoritative sync BEFORE updating React state / pushing to cloud
+        setLocalModifiedAt(freshImportTs);
+        setPendingBackupImport({ importedAt: freshImportTs, mode });
 
         // Immediately write all imported slices to localStorage
         persistWorkspacesToLocalStorage(nextWorkspaces);
@@ -5389,6 +5683,15 @@ export default function App() {
         safeSetLocalStorage('aether_workspace_interactions_v1', JSON.stringify(nextInteractions));
         safeSetLocalStorage('aether_audit_logs_v2', JSON.stringify(nextAuditLogs));
         safeSetLocalStorage('aether_floating_chat_v1', JSON.stringify(nextFloatingMessages));
+
+        // Suppress duplicate debounced pushes while our authoritative backup sync commits cleanly
+        suppressNextSyncRef.current = {
+          workspaces: true,
+          dashboard: true,
+          analytics: true,
+          preferences: true,
+          floatingChat: true,
+        };
 
         // Update React UI states
         setWorkspaces(nextWorkspaces);
@@ -5427,7 +5730,7 @@ export default function App() {
           setGeminiPersonalizationState(savedPers);
         }
 
-        // Mark all imported workspaces & slices dirty (and explicitly queue removed workspaces in Replace mode)
+        // Queue deletions for any previously synced workspaces removed in Replace mode
         if (!isMerge) {
           const nextIds = new Set(nextWorkspaces.map((w) => w.id));
           for (const prevId of prevSyncedWorkspaceIdsRef.current) {
@@ -5436,32 +5739,23 @@ export default function App() {
             }
           }
         }
-        nextWorkspaces.forEach((w) => markWorkspaceDirty(w.id));
-        (['workspaces', 'dashboard', 'analytics', 'preferences', 'floatingChat'] as SyncSliceKey[]).forEach(
-          (slice) => markSliceDirty(slice)
-        );
 
         let syncedToCloud = false;
         const activeFbUser = firebaseUserRef.current || auth.currentUser;
         if (activeFbUser) {
           clearSyncQuotaPause();
-          if (isCloudSyncReadyRef.current) {
-            syncedToCloud = await flushAllCloudSync(activeFbUser.uid, {
-              force: true,
-              includeAnalytics: true,
-            });
-          } else {
-            const res = await hydrateAndSubscribeUser(activeFbUser, {
-              force: true,
-              preserveLocal: true,
-            });
-            syncedToCloud = !res?.error;
-          }
+          hydratingUidRef.current = null;
+          hydratingPromiseRef.current = null;
+          const res = await hydrateAndSubscribeUser(activeFbUser, {
+            force: true,
+            authoritativeLocal: true,
+          });
+          syncedToCloud = !res?.error;
         }
 
         logAudit(
           'Data Backup Imported',
-          `Imported backup (${mode === 'merge' ? 'merged' : 'replaced'} ${incoming.workspaces.length} workspace(s), ${incoming.dashboard.tasks.length} task(s))`,
+          `Imported backup (${mode === 'merge' ? 'merged' : 'replaced'} ${incoming.workspaces.length} workspace(s), ${incoming.dashboard.tasks.length} task(s)) as fresh sync`,
           'system'
         );
 
@@ -5475,12 +5769,14 @@ export default function App() {
       }
     },
     [
-      flushAllCloudSync,
+      clearPendingSyncTimers,
+      getLocalModifiedAt,
+      getSyncDeviceId,
       hydrateAndSubscribeUser,
-      markSliceDirty,
       markWorkspaceDeleted,
-      markWorkspaceDirty,
       persistWorkspacesToLocalStorage,
+      setLocalModifiedAt,
+      setPendingBackupImport,
     ]
   );
 

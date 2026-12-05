@@ -59,7 +59,12 @@ import {
   extractOneNoteDirectives,
   detectExplicitMakeNotesIntent,
   inferNoteTitleFromMarkdownOrPrompt,
+  inferTargetFromUserPrompt,
+  buildLiveOneNoteDirectoryPrompt,
+  getActiveOneNoteContext,
+  sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
+  appendToActiveOneNotePage,
   focusOneNotePage,
 } from '../utils/onenoteNoteWriter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
@@ -564,6 +569,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const sourcesScrollRef = useRef<HTMLDivElement>(null);
   const studioScrollRef = useRef<HTMLDivElement>(null);
   const isRestoringScrollRef = useRef(false);
+  const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks || []);
+  oneNoteNotebooksRef.current = oneNoteNotebooks || [];
 
   useEffect(() => {
     patchNotebookLMViewMemory(workspaceId, { includeOneNoteNotes });
@@ -1196,9 +1203,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         .slice(0, 6)
         .join(', ');
 
-      const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-        oneNoteNotebooks || [],
-        [{ title, markdown: msg.content, sourceHint: sourceHint || 'Aether-Notebook Chat' }]
+      // Append directly onto the currently active page of the active section displayed on screen
+      const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
+        oneNoteNotebooksRef.current,
+        workspaceId,
+        msg.content,
+        {
+          fallbackTitle: title,
+          sourceHint: sourceHint || 'Aether-Notebook Chat',
+          includeSourceBanner: false,
+        }
       );
       if (savedPages.length === 0) return;
 
@@ -1214,7 +1228,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     },
     [
       onUpdateOneNoteNotebooks,
-      oneNoteNotebooks,
       selectedSources,
       activeOneNoteSources.length,
       workspaceId,
@@ -1226,8 +1239,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-        oneNoteNotebooks || [],
-        specs
+        oneNoteNotebooksRef.current,
+        specs,
+        { workspaceId }
       );
       if (savedPages.length === 0) return;
       onUpdateOneNoteNotebooks(updatedNotebooks);
@@ -1246,7 +1260,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         return updated;
       });
     },
-    [onUpdateOneNoteNotebooks, oneNoteNotebooks, workspaceId, onUpdateChatMessages]
+    [onUpdateOneNoteNotebooks, workspaceId, onUpdateChatMessages]
   );
 
   const handleDismissPendingNotes = useCallback(
@@ -1272,7 +1286,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     setReplyingTo(null);
     if (!customPrompt) setInputQuery('');
 
-    const isMakeNotesRequest = detectExplicitMakeNotesIntent(textToSend);
+    const liveNotebooks = oneNoteNotebooksRef.current;
+    const isMakeNotesRequest = detectExplicitMakeNotesIntent(textToSend, liveNotebooks);
 
     // In standard Grounded mode, require at least one checked source, OneNote page, attached file,
     // OR an explicit "make notes" query (which can synthesize notes from queries too).
@@ -1389,28 +1404,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         ? 'uploaded knowledge sources and Aether-Note Canvas notes (cite specific Aether-Note Notebook / Section / Page titles when referencing notes)'
         : 'provided knowledge sources';
 
-      const existingSectionsList = (oneNoteNotebooks || [])
-        .flatMap((nb) => nb.sections.map((s) => s.title))
-        .filter(Boolean)
-        .slice(0, 12);
-
-      const existingPagesList = (oneNoteNotebooks || [])
-        .flatMap((nb) =>
-          nb.sections.flatMap((s) => s.pages.map((p) => `"${p.title}" (in ${s.title})`))
-        )
-        .filter(Boolean)
-        .slice(0, 16);
+      const liveDirectoryPrompt = buildLiveOneNoteDirectoryPrompt(
+        oneNoteNotebooksRef.current,
+        workspaceId
+      );
 
       const oneNoteGuidance = onUpdateOneNoteNotebooks
-        ? `${isMakeNotesRequest ? ONENOTE_AUTO_GENERATION_PROTOCOL : ONENOTE_PROPOSAL_PROTOCOL}${
-            existingSectionsList.length > 0
-              ? `\nExisting Aether-Note sections: ${existingSectionsList.join(', ')}.`
-              : ''
-          }${
-            existingPagesList.length > 0
-              ? `\nExisting Aether-Note pages (you can append to one using [[APPEND_ONENOTE: Page Title]] if appropriate): ${existingPagesList.join(', ')}.`
-              : ''
-          }\n\n`
+        ? `${isMakeNotesRequest ? ONENOTE_AUTO_GENERATION_PROTOCOL : ONENOTE_PROPOSAL_PROTOCOL}${liveDirectoryPrompt}\n\n`
         : '';
 
       const groundingPrefix = unhingedMode
@@ -1495,53 +1495,78 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             : 'AI Query Synthesis';
 
         if (isMakeNotesRequest) {
-          // Safety-net fallback: if user explicitly prompted to make notes and AI returned rich Markdown without the tag
+          const latestNotebooks = oneNoteNotebooksRef.current;
+          const activeCtx = getActiveOneNoteContext(workspaceId);
+          // Safety-net fallback: if user explicitly prompted to save/add/append/make notes and AI omitted tags
           if (
             extractedSpecs.length === 0 &&
-            displayReply.trim().length > 80 &&
             !displayReply.trim().startsWith('⚠️')
           ) {
-            const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(
-              displayReply,
-              textToSend || queryWithContext,
-              sourceLabels
-            );
-            extractedSpecs = [
-              {
-                title: inferredTitle,
-                markdown: displayReply,
-                sourceHint,
-              },
-            ];
+            const sanitizedFallback = sanitizeNoteMarkdown(displayReply);
+            if (sanitizedFallback.length > 40) {
+              const target = inferTargetFromUserPrompt(
+                textToSend || queryWithContext,
+                latestNotebooks,
+                activeCtx
+              );
+              const inferredTitle =
+                target.pageTitle ||
+                inferNoteTitleFromMarkdownOrPrompt(
+                  sanitizedFallback,
+                  textToSend || queryWithContext,
+                  sourceLabels
+                );
+              extractedSpecs = [
+                {
+                  title: inferredTitle,
+                  sectionName: target.sectionName,
+                  targetSectionId: target.targetSectionId,
+                  targetPageId: target.targetPageId,
+                  mode: target.mode,
+                  markdown: sanitizedFallback,
+                  sourceHint,
+                  includeSourceBanner: false,
+                },
+              ];
+            }
           } else {
             extractedSpecs = extractedSpecs.map((spec) => ({
               ...spec,
               sourceHint: spec.sourceHint || sourceHint,
+              includeSourceBanner: false,
             }));
           }
 
           if (extractedSpecs.length > 0) {
             const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-              oneNoteNotebooks || [],
-              extractedSpecs
+              latestNotebooks,
+              extractedSpecs,
+              {
+                workspaceId,
+                activeContext: activeCtx,
+                userPrompt: textToSend || queryWithContext,
+              }
             );
             if (savedPages.length > 0) {
               onUpdateOneNoteNotebooks(updatedNotebooks);
               focusOneNotePage(workspaceId, savedPages[0]);
               savedOneNotePages = savedPages;
               if (!displayReply.trim()) {
+                const first = savedPages[0];
+                const verb = first.action === 'appended' ? 'appended to' : 'saved';
                 displayReply =
                   savedPages.length === 1
-                    ? `I've saved **${savedPages[0].pageTitle}** (${savedPages[0].blockCount} structured blocks) directly into your Aether-Note window under **${savedPages[0].sectionName}**. Would you like me to add any extra details, examples, or follow-up sections?`
-                    : `I've saved **${savedPages.length} note pages** directly into your Aether-Note window. Would you like me to expand on any of them?`;
+                    ? `I've ${verb} **${first.pageTitle}** (${first.blockCount} structured blocks) in **${first.sectionName}**.`
+                    : `I've updated **${savedPages.length} note pages** in Aether-Note.`;
               }
             }
           }
         } else if (extractedSpecs.length > 0) {
-          // User did NOT explicitly command auto-save -> preserve rich proposed notes & ask permission!
+          // User did NOT explicitly command a write -> NEVER auto-write; hold only as optional 1-click proposal
           pendingOneNoteSpecs = extractedSpecs.map((spec) => ({
             ...spec,
             sourceHint: spec.sourceHint || sourceHint,
+            includeSourceBanner: false,
           }));
           if (!displayReply.trim()) {
             displayReply = pendingOneNoteSpecs[0].markdown;
@@ -3298,7 +3323,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         return;
                       }
                       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-                        oneNoteNotebooks || [],
+                        oneNoteNotebooksRef.current,
                         [
                           {
                             title: studioOutput.title,
@@ -3307,7 +3332,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                               selectedSources.map((s) => s.title).slice(0, 6).join(', ') ||
                               'Aether-Notebook Studio',
                           },
-                        ]
+                        ],
+                        { workspaceId }
                       );
                       if (savedPages.length > 0) {
                         onUpdateOneNoteNotebooks(updatedNotebooks);

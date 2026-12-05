@@ -94,6 +94,13 @@ export interface AnalyticsStatePayload {
   activeWorkspaceId: string;
 }
 
+export interface CloudSyncMeta {
+  updatedAtMs: number;
+  deviceId: string;
+  revision: number;
+  isBackupImport?: boolean;
+}
+
 export interface PreferencesStatePayload {
   darkMode: boolean;
   activePaletteId: ColorPaletteId;
@@ -110,6 +117,7 @@ export interface PreferencesStatePayload {
   geminiMemoryLevel?: number;
   geminiLearnedMemories?: LearnedMemoryItem[];
   geminiCustomInstructions?: string;
+  syncMeta?: CloudSyncMeta;
 }
 
 export interface FloatingChatStatePayload {
@@ -125,6 +133,8 @@ export interface LoadedCloudState {
   floatingChat?: FloatingChatStatePayload;
   knownWorkspaceIds: Set<string>;
   knownStateKeys: Set<AppStateKey>;
+  cloudLatestUpdatedAtMs: number;
+  cloudSyncMeta?: CloudSyncMeta;
 }
 
 const VALID_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
@@ -694,11 +704,33 @@ export async function loadUserCloudData(
     handleFirestoreError(error, OperationType.LIST, appStatePath);
   }
 
+  const extractTimestampMs = (rawTs: unknown): number => {
+    if (!rawTs) return 0;
+    if (typeof rawTs === 'number' && Number.isFinite(rawTs)) return rawTs;
+    if (typeof rawTs === 'object') {
+      const obj = rawTs as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+      if (typeof obj.toMillis === 'function') {
+        const ms = obj.toMillis();
+        return Number.isFinite(ms) ? ms : 0;
+      }
+      if (typeof obj.seconds === 'number') {
+        return obj.seconds * 1000 + Math.floor((obj.nanoseconds || 0) / 1_000_000);
+      }
+    }
+    return 0;
+  };
+
+  let cloudLatestUpdatedAtMs = 0;
   const knownWorkspaceIds = new Set<string>();
   const workspaces: Workspace[] = [];
   wsSnap.forEach((docSnap) => {
     knownWorkspaceIds.add(docSnap.id);
-    const ws = deserializeWorkspaceFromFirestore(docSnap.data() as Record<string, unknown>);
+    const rawData = docSnap.data() as Record<string, unknown>;
+    const docTs = extractTimestampMs(rawData.updatedAt);
+    if (docTs > cloudLatestUpdatedAtMs) {
+      cloudLatestUpdatedAtMs = docTs;
+    }
+    const ws = deserializeWorkspaceFromFirestore(rawData);
     workspaces.push(ws);
     if (writtenHashes) {
       const { safeId, payload } = serializeWorkspaceForFirestore(user.uid, ws);
@@ -711,10 +743,15 @@ export async function loadUserCloudData(
   let analytics: AnalyticsStatePayload | undefined;
   let preferences: PreferencesStatePayload | undefined;
   let floatingChat: FloatingChatStatePayload | undefined;
+  let cloudSyncMeta: CloudSyncMeta | undefined;
 
   stateSnap.forEach((docSnap) => {
     const key = docSnap.id as AppStateKey;
     const raw = docSnap.data() as Record<string, unknown>;
+    const docTs = extractTimestampMs(raw.updatedAt);
+    if (docTs > cloudLatestUpdatedAtMs) {
+      cloudLatestUpdatedAtMs = docTs;
+    }
     const payload = decodeFromFirestore(stripUndefined((raw.payload || {}) as Record<string, unknown>));
     knownStateKeys.add(key);
 
@@ -728,6 +765,12 @@ export async function loadUserCloudData(
       analytics = payload as unknown as AnalyticsStatePayload;
     } else if (key === 'preferences') {
       preferences = payload as unknown as PreferencesStatePayload;
+      if (preferences?.syncMeta && typeof preferences.syncMeta.updatedAtMs === 'number') {
+        cloudSyncMeta = preferences.syncMeta;
+        if (preferences.syncMeta.updatedAtMs > cloudLatestUpdatedAtMs) {
+          cloudLatestUpdatedAtMs = preferences.syncMeta.updatedAtMs;
+        }
+      }
     } else if (key === 'floatingChat') {
       floatingChat = payload as unknown as FloatingChatStatePayload;
     }
@@ -744,6 +787,8 @@ export async function loadUserCloudData(
     floatingChat,
     knownWorkspaceIds,
     knownStateKeys,
+    cloudLatestUpdatedAtMs,
+    cloudSyncMeta,
   };
 }
 
