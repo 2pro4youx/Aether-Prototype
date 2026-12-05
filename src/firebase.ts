@@ -10,17 +10,37 @@ import {
   setPersistence,
   type Auth,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import { getFirebaseConfig } from './utils/firebaseConfig';
 
 const firebaseConfig = getFirebaseConfig();
 const app = initializeApp(firebaseConfig);
 
 const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
-export const db =
+const normalizedDbId =
   firestoreDatabaseId && firestoreDatabaseId !== '(default)'
-    ? getFirestore(app, firestoreDatabaseId)
-    : getFirestore(app);
+    ? firestoreDatabaseId
+    : undefined;
+
+function initResilientFirestore(): Firestore {
+  try {
+    return normalizedDbId
+      ? initializeFirestore(
+          app,
+          { experimentalAutoDetectLongPolling: true },
+          normalizedDbId
+        )
+      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    return normalizedDbId ? getFirestore(app, normalizedDbId) : getFirestore(app);
+  }
+}
+
+export const db = initResilientFirestore();
 
 // Safely initialize Firebase Analytics only in supported browser environments when measurementId is present
 export let analytics: Analytics | null = null;
@@ -120,15 +140,3 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Validate initial Firestore server connectivity on startup
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration. Firestore client is offline.');
-    }
-  }
-}
-
-void testConnection();

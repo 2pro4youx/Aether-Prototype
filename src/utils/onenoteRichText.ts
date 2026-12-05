@@ -1075,8 +1075,47 @@ function buildPlainToRawIndices(raw: string): { plain: string; rawIdxForChar: nu
   let plain = '';
   let i = 0;
   const n = raw.length;
+  let atLineStart = true;
 
   while (i < n) {
+    // Track line-start block prefixes rendered visually by renderOneNoteRichText
+    if (atLineStart) {
+      const lineRest = raw.slice(i);
+      const headingPrefix = lineRest.match(/^(#{1,6})\s+(?=\S)/);
+      if (headingPrefix) {
+        i += headingPrefix[0].length;
+        atLineStart = false;
+        continue;
+      }
+      const quotePrefix = lineRest.match(/^>\s+/);
+      if (quotePrefix) {
+        i += quotePrefix[0].length;
+        atLineStart = false;
+        continue;
+      }
+      const bulletPrefix = lineRest.match(/^[ \t]*[-*•] (?=\S)/);
+      if (bulletPrefix) {
+        i += bulletPrefix[0].length;
+        atLineStart = false;
+        continue;
+      }
+      const numPrefix = lineRest.match(/^[ \t]*\d+[\.\)] (?=\S)/);
+      if (numPrefix) {
+        i += numPrefix[0].length;
+        atLineStart = false;
+        continue;
+      }
+    }
+
+    if (raw[i] === '\n') {
+      plain += '\n';
+      rawIdxForChar.push(i);
+      i += 1;
+      atLineStart = true;
+      continue;
+    }
+    atLineStart = false;
+
     // {color:#hex} or {hl:#hex}
     if (raw[i] === '{') {
       const rest = raw.slice(i);
@@ -1123,10 +1162,34 @@ function buildPlainToRawIndices(raw: string): { plain: string; rawIdxForChar: nu
       }
     }
 
+    // Inline / display math $...$ or $$...$$ (skip outer $ delimiters so offsets stay close)
+    if (raw[i] === '$') {
+      if (raw[i + 1] === '$') {
+        const closeIdx = raw.indexOf('$$', i + 2);
+        if (closeIdx > i + 2) {
+          for (let k = i + 2; k < closeIdx; k++) {
+            plain += raw[k];
+            rawIdxForChar.push(k);
+          }
+          i = closeIdx + 2;
+          continue;
+        }
+      } else {
+        const closeIdx = raw.indexOf('$', i + 1);
+        if (closeIdx > i + 1 && !raw.slice(i + 1, closeIdx).includes('\n')) {
+          for (let k = i + 1; k < closeIdx; k++) {
+            plain += raw[k];
+            rawIdxForChar.push(k);
+          }
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+    }
+
     // Paired 2-char markers: ==, **, __, ~~
     const two = raw.slice(i, i + 2);
     if (two === '==' || two === '**' || two === '__' || two === '~~') {
-      // Skip syntax delimiter if it is part of a valid pair (heuristic: skip token)
       i += 2;
       continue;
     }
@@ -1265,9 +1328,15 @@ export function eraseHighlightAtPlainOffset(raw: string, plainOffset: number): s
   return raw;
 }
 
+const BLOCK_LINE_TAGS = new Set(['DIV', 'P', 'BLOCKQUOTE', 'LI', 'TR']);
+
+function isIgnoredRichChild(el: HTMLElement): boolean {
+  return el.classList.contains('katex-mathml') || el.classList.contains('select-none');
+}
+
 /**
  * Computes plain-text character offset within `rootEl` for a DOM (node, offset) point,
- * treating `<br>` as `\n` to match raw newline characters.
+ * treating `<br>` and block-line boundaries as `\n` and skipping non-selectable visual markers.
  */
 export function getPlainOffsetInElement(rootEl: HTMLElement, targetNode: Node, targetOffset: number): number {
   const range = document.createRange();
@@ -1279,23 +1348,38 @@ export function getPlainOffsetInElement(rootEl: HTMLElement, targetNode: Node, t
   }
   const fragment = range.cloneContents();
   let count = 0;
+  let hasEmittedContent = false;
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      count += (node.textContent || '').length;
+      const len = (node.textContent || '').length;
+      if (len > 0) {
+        count += len;
+        hasEmittedContent = true;
+      }
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as HTMLElement;
       if (el.tagName === 'BR') {
         count += 1;
+        hasEmittedContent = true;
         return;
       }
-      // Skip MathML duplicate subtree inside KaTeX
-      if (el.classList.contains('katex-mathml')) return;
+      if (isIgnoredRichChild(el)) return;
+      // Count line break between consecutive rendered block rows (headings, inline bullets, blockquotes)
+      const isLineBlock =
+        BLOCK_LINE_TAGS.has(el.tagName) &&
+        !el.classList.contains('space-y-0.5') &&
+        !el.classList.contains('flex-1');
+      if (isLineBlock && hasEmittedContent) {
+        count += 1;
+      }
       for (let i = 0; i < el.childNodes.length; i++) {
         walk(el.childNodes[i]);
       }
     }
   };
-  walk(fragment);
+  for (let i = 0; i < fragment.childNodes.length; i++) {
+    walk(fragment.childNodes[i]);
+  }
   return count;
 }
 
@@ -1313,6 +1397,118 @@ export function mapPlainOffsetToRaw(raw: string, plainOffset: number): number {
   return rawIdxForChar[plainOffset] ?? raw.length;
 }
 
+function collectVisibleTextNodes(rootEl: HTMLElement): Text[] {
+  const nodes: Text[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const textNode = node as Text;
+      if ((textNode.textContent || '').length > 0) {
+        nodes.push(textNode);
+      }
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as HTMLElement;
+      if (isIgnoredRichChild(el)) return;
+      for (let i = 0; i < el.childNodes.length; i++) {
+        walk(el.childNodes[i]);
+      }
+    }
+  };
+  walk(rootEl);
+  return nodes;
+}
+
+function resolveCaretOffsetGeometrically(
+  rootEl: HTMLElement,
+  clientX: number,
+  clientY: number
+): { node: Text; offset: number } | null {
+  const textNodes = collectVisibleTextNodes(rootEl);
+  if (textNodes.length === 0) return null;
+
+  const range = document.createRange();
+  type SegmentHit = {
+    node: Text;
+    rect: DOMRect;
+    vDist: number;
+    hDist: number;
+  };
+  const candidates: SegmentHit[] = [];
+
+  for (let i = 0; i < textNodes.length; i++) {
+    const node = textNodes[i];
+    range.selectNodeContents(node);
+    const rects = range.getClientRects();
+    for (let r = 0; r < rects.length; r++) {
+      const rect = rects[r];
+      if (rect.width === 0 && rect.height === 0) continue;
+      const vDist =
+        clientY < rect.top
+          ? rect.top - clientY
+          : clientY > rect.bottom
+          ? clientY - rect.bottom
+          : 0;
+      const hDist =
+        clientX < rect.left
+          ? rect.left - clientX
+          : clientX > rect.right
+          ? clientX - rect.right
+          : 0;
+      candidates.push({ node, rect, vDist, hDist });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  // Pick the closest visual line vertically, then closest text segment horizontally on that line
+  let best = candidates[0];
+  for (let i = 1; i < candidates.length; i++) {
+    const c = candidates[i];
+    if (
+      c.vDist < best.vDist - 1.5 ||
+      (Math.abs(c.vDist - best.vDist) <= 1.5 && c.hDist < best.hDist)
+    ) {
+      best = c;
+    }
+  }
+
+  const targetNode = best.node;
+  const len = targetNode.length;
+  if (len === 0) return { node: targetNode, offset: 0 };
+
+  // Find exact character boundary inside targetNode on the clicked visual line
+  let bestCharOffset = 0;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (let idx = 0; idx < len; idx++) {
+    range.setStart(targetNode, idx);
+    range.setEnd(targetNode, idx + 1);
+    const charRect = range.getBoundingClientRect();
+    if (charRect.width === 0 && charRect.height === 0) continue;
+
+    const vDist =
+      clientY < charRect.top
+        ? charRect.top - clientY
+        : clientY > charRect.bottom
+        ? clientY - charRect.bottom
+        : 0;
+    const midX = (charRect.left + charRect.right) / 2;
+    const hDist =
+      clientX < charRect.left
+        ? charRect.left - clientX
+        : clientX > charRect.right
+        ? clientX - charRect.right
+        : Math.abs(clientX - midX) * 0.25;
+
+    const score = vDist * 1000 + hDist;
+    if (score < bestScore) {
+      bestScore = score;
+      bestCharOffset = clientX >= midX ? idx + 1 : idx;
+    }
+  }
+
+  return { node: targetNode, offset: Math.max(0, Math.min(len, bestCharOffset)) };
+}
+
 /**
  * Resolves the exact plain-text character offset inside `rootEl` at viewport coordinates
  * `(clientX, clientY)` so clicking a rendered rich-text block places the editor caret
@@ -1324,6 +1520,8 @@ export function getCaretPlainOffsetFromClick(
   clientY: number
 ): number | null {
   try {
+    // 1. Try native caretRangeFromPoint / caretPositionFromPoint ONLY when it lands on a real visible Text node
+    //    near the clicked coordinates (guards against Chromium returning (rootEl, 0) on padding or line ends).
     let hitNode: Node | null = null;
     let hitOffset = 0;
 
@@ -1349,11 +1547,34 @@ export function getCaretPlainOffsetFromClick(
       }
     }
 
-    if (hitNode && (hitNode === rootEl || rootEl.contains(hitNode))) {
-      return getPlainOffsetInElement(rootEl, hitNode, hitOffset);
+    if (
+      hitNode &&
+      hitNode.nodeType === Node.TEXT_NODE &&
+      rootEl.contains(hitNode) &&
+      !hitNode.parentElement?.closest?.('.katex-mathml, .select-none')
+    ) {
+      const textNode = hitNode as Text;
+      const checkRange = document.createRange();
+      const idx = Math.max(0, Math.min(hitOffset, Math.max(0, textNode.length - 1)));
+      if (textNode.length > 0) {
+        checkRange.setStart(textNode, idx);
+        checkRange.setEnd(textNode, Math.min(textNode.length, idx + 1));
+        const r = checkRange.getBoundingClientRect();
+        const withinVertical = clientY >= r.top - 12 && clientY <= r.bottom + 12;
+        const withinHorizontal = clientX >= r.left - 24 && clientX <= r.right + 24;
+        if (withinVertical && withinHorizontal) {
+          return getPlainOffsetInElement(rootEl, textNode, hitOffset);
+        }
+      }
     }
 
-    // Fallback when user clicked in trailing horizontal whitespace to the right of the text
+    // 2. Geometric character-rect hit test (handles line ends, multi-line gaps, padding, inline spans & KaTeX)
+    const geo = resolveCaretOffsetGeometrically(rootEl, clientX, clientY);
+    if (geo) {
+      return getPlainOffsetInElement(rootEl, geo.node, geo.offset);
+    }
+
+    // 3. Final fallback when clicking in trailing whitespace of an empty/minimal block
     const rect = rootEl.getBoundingClientRect();
     if (clientX >= rect.left && clientY >= rect.top && clientY <= rect.bottom) {
       return getPlainOffsetInElement(rootEl, rootEl, rootEl.childNodes.length);

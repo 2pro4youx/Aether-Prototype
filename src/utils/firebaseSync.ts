@@ -13,7 +13,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getFirebaseConfig } from './firebaseConfig';
+import { getFirebaseConfig, isFirebaseConfigured } from './firebaseConfig';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AuditLog,
@@ -221,12 +221,50 @@ export function isQuotaExceededError(err: unknown): boolean {
   );
 }
 
+const FIRESTORE_OP_TIMEOUT_MS = 15_000;
+
+export function withFirestoreTimeout<T>(
+  promise: Promise<T>,
+  label: string,
+  timeoutMs = FIRESTORE_OP_TIMEOUT_MS
+): Promise<T> {
+  if (!isFirebaseConfigured()) {
+    return Promise.reject(
+      new Error('Firebase cloud sync is not configured in this environment (missing Firebase project settings).')
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new Error(
+          `Cloud sync timed out (${label}) — check your internet connection and click Retry Sync.`
+        )
+      );
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export function isOfflineSyncError(err: unknown): boolean {
   const code = String((err as { code?: string })?.code || '').toLowerCase();
-  if (code.includes('unavailable') || code.includes('network-request-failed')) return true;
+  if (code.includes('unavailable') || code.includes('network-request-failed') || code.includes('deadline-exceeded')) {
+    return true;
+  }
   const msg = extractRawErrorMessage(err).toLowerCase();
   return (
     msg.includes('offline') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('deadline-exceeded') ||
     msg.includes('failed to get document because the client is offline') ||
     msg.includes('network-request-failed') ||
     msg.includes('failed to fetch')
@@ -268,6 +306,10 @@ export function formatCloudSyncError(err: unknown): string {
     return 'Firestore daily free-tier quota exceeded. Changes remain saved locally; cloud auto-sync is paused and quota resets tomorrow.';
   }
   if (isOfflineSyncError(err)) {
+    const rawMsg = extractRawErrorMessage(err).toLowerCase();
+    if (rawMsg.includes('timed out') || rawMsg.includes('timeout')) {
+      return 'Cloud sync timed out — changes are saved locally. Check your network and click Retry Sync.';
+    }
     return 'Device appears offline — changes are saved locally and will auto-sync when reconnected.';
   }
   const raw = err instanceof Error ? err.message : String(err || 'Unknown sync error');
@@ -620,7 +662,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
 
   let existingSnap;
   try {
-    existingSnap = await getDoc(userRef);
+    existingSnap = await withFirestoreTimeout(getDoc(userRef), 'read profile');
   } catch (error) {
     if (isQuotaExceededError(error)) markSyncQuotaExceeded();
     handleFirestoreError(error, OperationType.GET, path);
@@ -638,7 +680,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
       profileCreate.photoURL = photoURL;
     }
     try {
-      await setDoc(userRef, profileCreate);
+      await withFirestoreTimeout(setDoc(userRef, profileCreate), 'create profile');
     } catch (error) {
       if (isQuotaExceededError(error)) markSyncQuotaExceeded();
       handleFirestoreError(error, OperationType.CREATE, path);
@@ -663,7 +705,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
       profileUpdate.photoURL = photoURL;
     }
     try {
-      await updateDoc(userRef, profileUpdate);
+      await withFirestoreTimeout(updateDoc(userRef, profileUpdate), 'update profile');
     } catch (error) {
       if (isQuotaExceededError(error)) markSyncQuotaExceeded();
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -680,29 +722,32 @@ export async function loadUserCloudData(
   const workspacesPath = `users/${user.uid}/workspaces`;
   const appStatePath = `users/${user.uid}/appState`;
 
-  let wsSnap;
-  try {
-    const wsQuery = query(
-      collection(db, 'users', user.uid, 'workspaces'),
-      where('uid', '==', user.uid)
-    );
-    wsSnap = await getDocs(wsQuery);
-  } catch (error) {
-    if (isQuotaExceededError(error)) markSyncQuotaExceeded();
-    handleFirestoreError(error, OperationType.LIST, workspacesPath);
+  const wsQuery = query(
+    collection(db, 'users', user.uid, 'workspaces'),
+    where('uid', '==', user.uid)
+  );
+  const stateQuery = query(
+    collection(db, 'users', user.uid, 'appState'),
+    where('uid', '==', user.uid)
+  );
+
+  // Fetch workspaces and appState shards in parallel so cloud hydration is fast and bounded
+  const [wsResult, stateResult] = await Promise.allSettled([
+    withFirestoreTimeout(getDocs(wsQuery), 'load workspaces'),
+    withFirestoreTimeout(getDocs(stateQuery), 'load app state'),
+  ]);
+
+  if (wsResult.status === 'rejected') {
+    if (isQuotaExceededError(wsResult.reason)) markSyncQuotaExceeded();
+    handleFirestoreError(wsResult.reason, OperationType.LIST, workspacesPath);
+  }
+  if (stateResult.status === 'rejected') {
+    if (isQuotaExceededError(stateResult.reason)) markSyncQuotaExceeded();
+    handleFirestoreError(stateResult.reason, OperationType.LIST, appStatePath);
   }
 
-  let stateSnap;
-  try {
-    const stateQuery = query(
-      collection(db, 'users', user.uid, 'appState'),
-      where('uid', '==', user.uid)
-    );
-    stateSnap = await getDocs(stateQuery);
-  } catch (error) {
-    if (isQuotaExceededError(error)) markSyncQuotaExceeded();
-    handleFirestoreError(error, OperationType.LIST, appStatePath);
-  }
+  const wsSnap = wsResult.value;
+  const stateSnap = stateResult.value;
 
   const extractTimestampMs = (rawTs: unknown): number => {
     if (!rawTs) return 0;
@@ -831,10 +876,13 @@ export async function upsertWorkspaceDoc(
 
   if (knownWorkspaceIds.has(safeId)) {
     try {
-      await updateDoc(docRef, {
-        ...mutableFields,
-        updatedAt: serverTimestamp(),
-      });
+      await withFirestoreTimeout(
+        updateDoc(docRef, {
+          ...mutableFields,
+          updatedAt: serverTimestamp(),
+        }),
+        `update workspace ${safeId}`
+      );
       return;
     } catch (error: unknown) {
       if (isQuotaExceededError(error)) {
@@ -851,11 +899,14 @@ export async function upsertWorkspaceDoc(
   }
 
   try {
-    await setDoc(docRef, {
-      ...payload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await withFirestoreTimeout(
+      setDoc(docRef, {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      `save workspace ${safeId}`
+    );
     knownWorkspaceIds.add(safeId);
   } catch (error: unknown) {
     if (isQuotaExceededError(error)) {
@@ -867,10 +918,13 @@ export async function upsertWorkspaceDoc(
     // If doc already existed on server (stale knownWorkspaceIds from another session), setDoc hits update rule and rejects createdAt change; fallback cleanly to updateDoc
     if (code === 'permission-denied' || code === 'already-exists') {
       try {
-        await updateDoc(docRef, {
-          ...mutableFields,
-          updatedAt: serverTimestamp(),
-        });
+        await withFirestoreTimeout(
+          updateDoc(docRef, {
+            ...mutableFields,
+            updatedAt: serverTimestamp(),
+          }),
+          `update workspace ${safeId}`
+        );
         knownWorkspaceIds.add(safeId);
         return;
       } catch (updateErr) {
@@ -897,7 +951,10 @@ export async function deleteWorkspaceDoc(
   const safeId = sanitizeFirestoreId(workspaceId, 'ws');
   const path = `users/${uid}/workspaces/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'users', uid, 'workspaces', safeId));
+    await withFirestoreTimeout(
+      deleteDoc(doc(db, 'users', uid, 'workspaces', safeId)),
+      `delete workspace ${safeId}`
+    );
     knownWorkspaceIds.delete(safeId);
     writtenHashes?.delete(`ws:${safeId}`);
   } catch (error) {
@@ -961,10 +1018,13 @@ export async function upsertAppStateDoc(
 
   if (knownStateKeys.has(stateKey)) {
     try {
-      await updateDoc(docRef, {
-        payload: sanitizedPayload,
-        updatedAt: serverTimestamp(),
-      });
+      await withFirestoreTimeout(
+        updateDoc(docRef, {
+          payload: sanitizedPayload,
+          updatedAt: serverTimestamp(),
+        }),
+        `update ${stateKey}`
+      );
       return;
     } catch (error: unknown) {
       if (isQuotaExceededError(error)) {
@@ -981,13 +1041,16 @@ export async function upsertAppStateDoc(
   }
 
   try {
-    await setDoc(docRef, {
-      uid,
-      stateKey,
-      payload: sanitizedPayload,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await withFirestoreTimeout(
+      setDoc(docRef, {
+        uid,
+        stateKey,
+        payload: sanitizedPayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      `save ${stateKey}`
+    );
     knownStateKeys.add(stateKey);
   } catch (error: unknown) {
     if (isQuotaExceededError(error)) {
@@ -999,10 +1062,13 @@ export async function upsertAppStateDoc(
     // Fallback to updateDoc if doc already existed on server despite stale knownStateKeys
     if (code === 'permission-denied' || code === 'already-exists') {
       try {
-        await updateDoc(docRef, {
-          payload: sanitizedPayload,
-          updatedAt: serverTimestamp(),
-        });
+        await withFirestoreTimeout(
+          updateDoc(docRef, {
+            payload: sanitizedPayload,
+            updatedAt: serverTimestamp(),
+          }),
+          `update ${stateKey}`
+        );
         knownStateKeys.add(stateKey);
         return;
       } catch (updateErr) {

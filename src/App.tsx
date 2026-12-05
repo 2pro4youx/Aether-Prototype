@@ -391,6 +391,7 @@ export default function App() {
   const writtenHashesRef = useRef<Map<string, string>>(new Map());
   const hydratingUidRef = useRef<string | null>(null);
   const hydratingPromiseRef = useRef<Promise<{ syncedGeminiKey?: string; error?: string } | void> | null>(null);
+  const hydratingRunIdRef = useRef<number>(0);
   const lastAnalyticsCloudSyncAtRef = useRef<number>(0);
   const isSigningOutRef = useRef(false);
   const prevSyncedWorkspaceIdsRef = useRef<Set<string>>(new Set());
@@ -3153,10 +3154,16 @@ export default function App() {
         return { error: msg };
       }
 
-      if (hydratingUidRef.current === user.uid && hydratingPromiseRef.current) {
+      if (
+        !options?.force &&
+        !options?.authoritativeLocal &&
+        hydratingUidRef.current === user.uid &&
+        hydratingPromiseRef.current
+      ) {
         return hydratingPromiseRef.current;
       }
 
+      const runId = ++hydratingRunIdRef.current;
       hydratingUidRef.current = user.uid;
       const run = async () => {
         try {
@@ -3170,6 +3177,7 @@ export default function App() {
           writtenHashesRef.current.clear();
 
           const loaded = await loadUserCloudData(user, writtenHashesRef.current);
+          if (hydratingRunIdRef.current !== runId) return;
           knownWorkspaceIdsRef.current = loaded.knownWorkspaceIds;
           knownStateKeysRef.current = loaded.knownStateKeys;
 
@@ -3217,6 +3225,8 @@ export default function App() {
               currentWsList.map((w) => sanitizeFirestoreId(w.id, 'ws'))
             );
 
+            const writeOps: Promise<unknown>[] = [];
+
             // In Replace mode (default for fresh backup sync), remove any obsolete cloud workspaces not in the backup
             const shouldPruneRemoteWs =
               pendingBackupImport?.mode !== 'merge' || deletedWsIdsSnapshot.size > 0;
@@ -3230,23 +3240,27 @@ export default function App() {
                 }
               }
               for (const delId of idsToDelete) {
-                await deleteWorkspaceDoc(
-                  user.uid,
-                  delId,
-                  knownWorkspaceIdsRef.current,
-                  writtenHashesRef.current,
-                  { force: true }
+                writeOps.push(
+                  deleteWorkspaceDoc(
+                    user.uid,
+                    delId,
+                    knownWorkspaceIdsRef.current,
+                    writtenHashesRef.current,
+                    { force: true }
+                  )
                 );
               }
             }
 
             for (const ws of currentWsList) {
-              await upsertWorkspaceDoc(
-                user.uid,
-                ws,
-                knownWorkspaceIdsRef.current,
-                writtenHashesRef.current,
-                { force: true }
+              writeOps.push(
+                upsertWorkspaceDoc(
+                  user.uid,
+                  ws,
+                  knownWorkspaceIdsRef.current,
+                  writtenHashesRef.current,
+                  { force: true }
+                )
               );
             }
 
@@ -3265,38 +3279,42 @@ export default function App() {
             };
             latestSlicesRef.current.preferences = prefsWithFreshMeta;
 
-            await upsertAppStateDoc(
-              user.uid,
-              'dashboard',
-              latestSlicesRef.current.dashboard,
-              knownStateKeysRef.current,
-              writtenHashesRef.current,
-              { force: true }
+            writeOps.push(
+              upsertAppStateDoc(
+                user.uid,
+                'dashboard',
+                latestSlicesRef.current.dashboard,
+                knownStateKeysRef.current,
+                writtenHashesRef.current,
+                { force: true }
+              ),
+              upsertAppStateDoc(
+                user.uid,
+                'analytics',
+                latestSlicesRef.current.analytics,
+                knownStateKeysRef.current,
+                writtenHashesRef.current,
+                { force: true }
+              ),
+              upsertAppStateDoc(
+                user.uid,
+                'preferences',
+                prefsWithFreshMeta,
+                knownStateKeysRef.current,
+                writtenHashesRef.current,
+                { force: true }
+              ),
+              upsertAppStateDoc(
+                user.uid,
+                'floatingChat',
+                latestSlicesRef.current.floatingChat,
+                knownStateKeysRef.current,
+                writtenHashesRef.current,
+                { force: true }
+              )
             );
-            await upsertAppStateDoc(
-              user.uid,
-              'analytics',
-              latestSlicesRef.current.analytics,
-              knownStateKeysRef.current,
-              writtenHashesRef.current,
-              { force: true }
-            );
-            await upsertAppStateDoc(
-              user.uid,
-              'preferences',
-              prefsWithFreshMeta,
-              knownStateKeysRef.current,
-              writtenHashesRef.current,
-              { force: true }
-            );
-            await upsertAppStateDoc(
-              user.uid,
-              'floatingChat',
-              latestSlicesRef.current.floatingChat,
-              knownStateKeysRef.current,
-              writtenHashesRef.current,
-              { force: true }
-            );
+
+            await Promise.all(writeOps);
 
             prevSyncedWorkspaceIdsRef.current = new Set(currentWsList.map((w) => w.id));
             savePreviouslySyncedWsIds(user.uid, currentWsList.map((w) => w.id));
@@ -3340,14 +3358,16 @@ export default function App() {
               }
 
               if (cloudPrune.changed) {
-                for (const ws of applied.workspaces) {
-                  await upsertWorkspaceDoc(
-                    user.uid,
-                    ws,
-                    knownWorkspaceIdsRef.current,
-                    writtenHashesRef.current
-                  );
-                }
+                await Promise.all(
+                  applied.workspaces.map((ws) =>
+                    upsertWorkspaceDoc(
+                      user.uid,
+                      ws,
+                      knownWorkspaceIdsRef.current,
+                      writtenHashesRef.current
+                    )
+                  )
+                );
               }
 
               const cloudSyncAnchor = cloudLatestTs > 0 ? cloudLatestTs : Date.now();
@@ -3391,15 +3411,6 @@ export default function App() {
                 workspacesRef.current = effectiveWorkspaces;
               }
 
-              for (const delId of deletedWsIdsSnapshot) {
-                await deleteWorkspaceDoc(
-                  user.uid,
-                  delId,
-                  knownWorkspaceIdsRef.current,
-                  writtenHashesRef.current
-                );
-              }
-
               const pushAll = isMigratingGuest || (dirtyWsIdsSnapshot.size === 0 && unsyncedLocalWorkspaces.length === 0);
               const unsyncedIdSet = new Set(unsyncedLocalWorkspaces.map((w) => w.id));
               const toPush = pushAll
@@ -3407,14 +3418,6 @@ export default function App() {
                 : effectiveWorkspaces.filter(
                     (w) => dirtyWsIdsSnapshot.has(w.id) || unsyncedIdSet.has(w.id)
                   );
-              for (const ws of toPush) {
-                await upsertWorkspaceDoc(
-                  user.uid,
-                  ws,
-                  knownWorkspaceIdsRef.current,
-                  writtenHashesRef.current
-                );
-              }
 
               const pushTs = Math.max(Date.now(), localModAt);
               const prefsWithMeta: PreferencesStatePayload = {
@@ -3426,40 +3429,67 @@ export default function App() {
                 },
               };
 
-              if (pushAll || dirtySnapshot.has('dashboard')) {
-                await upsertAppStateDoc(
+              const pushOps: Promise<unknown>[] = [
+                ...Array.from(deletedWsIdsSnapshot).map((delId) =>
+                  deleteWorkspaceDoc(
+                    user.uid,
+                    delId,
+                    knownWorkspaceIdsRef.current,
+                    writtenHashesRef.current
+                  )
+                ),
+                ...toPush.map((ws) =>
+                  upsertWorkspaceDoc(
+                    user.uid,
+                    ws,
+                    knownWorkspaceIdsRef.current,
+                    writtenHashesRef.current
+                  )
+                ),
+                upsertAppStateDoc(
                   user.uid,
-                  'dashboard',
-                  applied.dashboard,
+                  'preferences',
+                  prefsWithMeta,
                   knownStateKeysRef.current,
                   writtenHashesRef.current
+                ),
+              ];
+
+              if (pushAll || dirtySnapshot.has('dashboard')) {
+                pushOps.push(
+                  upsertAppStateDoc(
+                    user.uid,
+                    'dashboard',
+                    applied.dashboard,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  )
                 );
               }
               if (pushAll || dirtySnapshot.has('analytics')) {
-                await upsertAppStateDoc(
-                  user.uid,
-                  'analytics',
-                  applied.analytics,
-                  knownStateKeysRef.current,
-                  writtenHashesRef.current
+                pushOps.push(
+                  upsertAppStateDoc(
+                    user.uid,
+                    'analytics',
+                    applied.analytics,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  )
                 );
               }
-              await upsertAppStateDoc(
-                user.uid,
-                'preferences',
-                prefsWithMeta,
-                knownStateKeysRef.current,
-                writtenHashesRef.current
-              );
               if (pushAll || dirtySnapshot.has('floatingChat')) {
-                await upsertAppStateDoc(
-                  user.uid,
-                  'floatingChat',
-                  applied.floatingChat,
-                  knownStateKeysRef.current,
-                  writtenHashesRef.current
+                pushOps.push(
+                  upsertAppStateDoc(
+                    user.uid,
+                    'floatingChat',
+                    applied.floatingChat,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  )
                 );
               }
+
+              await Promise.all(pushOps);
 
               prevSyncedWorkspaceIdsRef.current = new Set(effectiveWorkspaces.map((w) => w.id));
               savePreviouslySyncedWsIds(user.uid, effectiveWorkspaces.map((w) => w.id));
@@ -3468,53 +3498,55 @@ export default function App() {
               clearAllDirtySlices();
             }
           } else {
-            // First-ever cloud login for this Google user: upload local workspaces/notes/settings
+            // First-ever cloud login for this Google user: upload local workspaces/notes/settings in parallel
             const seedTs = Math.max(Date.now(), localModAt || 0);
-            for (const ws of workspacesRef.current) {
-              await upsertWorkspaceDoc(
+            await Promise.all([
+              ...workspacesRef.current.map((ws) =>
+                upsertWorkspaceDoc(
+                  user.uid,
+                  ws,
+                  knownWorkspaceIdsRef.current,
+                  writtenHashesRef.current
+                )
+              ),
+              upsertAppStateDoc(
                 user.uid,
-                ws,
-                knownWorkspaceIdsRef.current,
+                'dashboard',
+                latestSlicesRef.current.dashboard,
+                knownStateKeysRef.current,
                 writtenHashesRef.current
-              );
-            }
+              ),
+              upsertAppStateDoc(
+                user.uid,
+                'analytics',
+                latestSlicesRef.current.analytics,
+                knownStateKeysRef.current,
+                writtenHashesRef.current
+              ),
+              upsertAppStateDoc(
+                user.uid,
+                'preferences',
+                {
+                  ...latestSlicesRef.current.preferences,
+                  syncMeta: {
+                    updatedAtMs: seedTs,
+                    deviceId,
+                    revision: seedTs,
+                  },
+                },
+                knownStateKeysRef.current,
+                writtenHashesRef.current
+              ),
+              upsertAppStateDoc(
+                user.uid,
+                'floatingChat',
+                latestSlicesRef.current.floatingChat,
+                knownStateKeysRef.current,
+                writtenHashesRef.current
+              ),
+            ]);
             prevSyncedWorkspaceIdsRef.current = new Set(workspacesRef.current.map((w) => w.id));
             savePreviouslySyncedWsIds(user.uid, workspacesRef.current.map((w) => w.id));
-            await upsertAppStateDoc(
-              user.uid,
-              'dashboard',
-              latestSlicesRef.current.dashboard,
-              knownStateKeysRef.current,
-              writtenHashesRef.current
-            );
-            await upsertAppStateDoc(
-              user.uid,
-              'analytics',
-              latestSlicesRef.current.analytics,
-              knownStateKeysRef.current,
-              writtenHashesRef.current
-            );
-            await upsertAppStateDoc(
-              user.uid,
-              'preferences',
-              {
-                ...latestSlicesRef.current.preferences,
-                syncMeta: {
-                  updatedAtMs: seedTs,
-                  deviceId,
-                  revision: seedTs,
-                },
-              },
-              knownStateKeysRef.current,
-              writtenHashesRef.current
-            );
-            await upsertAppStateDoc(
-              user.uid,
-              'floatingChat',
-              latestSlicesRef.current.floatingChat,
-              knownStateKeysRef.current,
-              writtenHashesRef.current
-            );
             setLocalModifiedAt(seedTs);
             setLastCloudSyncTs(seedTs);
             clearAllDirtySlices();
@@ -3646,13 +3678,11 @@ export default function App() {
             syncedGeminiKey: effectiveGeminiKey || undefined,
           };
         } catch (err) {
+          if (hydratingRunIdRef.current !== runId) return;
           console.error('Firebase cloud sync hydration error:', err);
           if (isQuotaExceededError(err)) {
             markSyncQuotaExceeded();
           }
-          // Reset hydration lock so transient errors can be retried cleanly
-          hydratingUidRef.current = null;
-          hydratingPromiseRef.current = null;
           setIsCloudSyncReady(false);
           const msg = formatCloudSyncError(err);
           setCloudSyncStatus('error');
@@ -3660,6 +3690,12 @@ export default function App() {
           return {
             error: msg,
           };
+        } finally {
+          // Always release the hydration lock once this run settles so future retries/syncs never stick on a stale promise
+          if (hydratingRunIdRef.current === runId) {
+            hydratingUidRef.current = null;
+            hydratingPromiseRef.current = null;
+          }
         }
       };
 
@@ -3870,8 +3906,13 @@ export default function App() {
       return;
     }
     clearSyncQuotaPause();
+    setCloudSyncStatus('syncing');
+    setCloudSyncError(null);
     try {
-      await activeFbUser.getIdToken(true);
+      await Promise.race([
+        activeFbUser.getIdToken(true),
+        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
+      ]);
     } catch {
       // Proceed to sync attempt even if token refresh fell back to cached token
     }
@@ -3895,6 +3936,22 @@ export default function App() {
 
     await flushAllCloudSync(activeFbUser.uid, { force: true, includeAnalytics: true });
   }, [flushAllCloudSync, getPendingBackupImport, handleConnectGoogleFromSettings, hydrateAndSubscribeUser]);
+
+  // Safety watchdog: never allow the cloud sync indicator to spin infinitely on a stalled socket
+  useEffect(() => {
+    if (cloudSyncStatus !== 'syncing') return;
+    const watchdog = setTimeout(() => {
+      if (cloudSyncStatusRef.current === 'syncing') {
+        hydratingUidRef.current = null;
+        hydratingPromiseRef.current = null;
+        setCloudSyncStatus('error');
+        setCloudSyncError(
+          'Cloud sync took too long to respond — changes are saved locally. Check your connection and click Retry Sync.'
+        );
+      }
+    }, 25_000);
+    return () => clearTimeout(watchdog);
+  }, [cloudSyncStatus]);
 
   // Flush pending writes when hiding tab, keep Firebase ID token fresh across idle/sleep, & auto-retry sync on wake
   useEffect(() => {
@@ -4163,7 +4220,11 @@ export default function App() {
             localDirtySlicesRef.current.delete('workspaces');
           }
           persistDirtySlices();
-          if (!isSyncQuotaPaused()) markCloudSyncOk();
+          if (!isSyncQuotaPaused()) {
+            markCloudSyncOk();
+          } else {
+            markCloudSyncError(new Error('resource-exhausted'));
+          }
         })
         .catch((err) => markCloudSyncError(err))
         .finally(() => {
@@ -4258,7 +4319,11 @@ export default function App() {
           if (!pendingSyncTimersRef.current.dashboard && inFlightSlicesRef.current.dashboard <= 1) {
             clearSliceDirty('dashboard');
           }
-          if (!isSyncQuotaPaused()) markCloudSyncOk();
+          if (!isSyncQuotaPaused()) {
+            markCloudSyncOk();
+          } else {
+            markCloudSyncError(new Error('resource-exhausted'));
+          }
         })
         .catch((err) => markCloudSyncError(err))
         .finally(() => {
@@ -4345,7 +4410,11 @@ export default function App() {
           if (!pendingSyncTimersRef.current.analytics && inFlightSlicesRef.current.analytics <= 1) {
             clearSliceDirty('analytics');
           }
-          if (!isSyncQuotaPaused()) markCloudSyncOk();
+          if (!isSyncQuotaPaused()) {
+            markCloudSyncOk();
+          } else {
+            markCloudSyncError(new Error('resource-exhausted'));
+          }
         })
         .catch((err) => markCloudSyncError(err))
         .finally(() => {
@@ -4483,7 +4552,11 @@ export default function App() {
           if (!pendingSyncTimersRef.current.preferences && inFlightSlicesRef.current.preferences <= 1) {
             clearSliceDirty('preferences');
           }
-          if (!isSyncQuotaPaused()) markCloudSyncOk();
+          if (!isSyncQuotaPaused()) {
+            markCloudSyncOk();
+          } else {
+            markCloudSyncError(new Error('resource-exhausted'));
+          }
         })
         .catch((err) => markCloudSyncError(err))
         .finally(() => {
@@ -4562,7 +4635,11 @@ export default function App() {
           if (!pendingSyncTimersRef.current.floatingChat && inFlightSlicesRef.current.floatingChat <= 1) {
             clearSliceDirty('floatingChat');
           }
-          if (!isSyncQuotaPaused()) markCloudSyncOk();
+          if (!isSyncQuotaPaused()) {
+            markCloudSyncOk();
+          } else {
+            markCloudSyncError(new Error('resource-exhausted'));
+          }
         })
         .catch((err) => markCloudSyncError(err))
         .finally(() => {

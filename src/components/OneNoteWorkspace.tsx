@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import Lenis from 'lenis';
 import { Reorder, useDragControls, motion, AnimatePresence } from 'motion/react';
@@ -116,6 +116,14 @@ interface ActiveTextSelection {
   rect: { top: number; left: number; width: number };
 }
 
+// Synchronously hands off clicked character offset when switching a rendered rich-text view
+// into an editable <textarea> / <input>, applied inside useLayoutEffect before first paint.
+const pendingCaretByElementId = new Map<string, number>();
+
+function schedulePendingCaret(elId: string, rawOffset: number) {
+  pendingCaretByElementId.set(elId, Math.max(0, rawOffset));
+}
+
 // Auto-expanding textarea with native crisp text editing (0px caret drift, zero phantom height gaps)
 const AutoExpandingTextarea: React.FC<{
   id?: string;
@@ -159,9 +167,45 @@ const AutoExpandingTextarea: React.FC<{
   const syncHeight = useCallback(() => {
     const el = ref.current;
     if (!el) return;
+    const isFocused = document.activeElement === el;
+    const prevStart = isFocused ? el.selectionStart : null;
+    const prevEnd = isFocused ? el.selectionEnd : null;
+    const prevDir = isFocused ? el.selectionDirection : undefined;
+    el.style.height = '0px';
+    const nextHeight = `${Math.max(22, el.scrollHeight)}px`;
+    el.style.height = nextHeight;
+    if (
+      isFocused &&
+      prevStart !== null &&
+      prevEnd !== null &&
+      (el.selectionStart !== prevStart || el.selectionEnd !== prevEnd)
+    ) {
+      try {
+        el.setSelectionRange(prevStart, prevEnd, prevDir || 'none');
+      } catch {
+        // ignore selection errors
+      }
+    }
+  }, []);
+
+  // Synchronously place caret at the exact clicked character BEFORE first paint when transitioning
+  // from a rendered rich-text view into this textarea (never flashes or jumps to index 0).
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !id) return;
+    if (!pendingCaretByElementId.has(id)) return;
+    const desired = pendingCaretByElementId.get(id)!;
+    pendingCaretByElementId.delete(id);
     el.style.height = '0px';
     el.style.height = `${Math.max(22, el.scrollHeight)}px`;
-  }, []);
+    try {
+      el.focus({ preventScroll: true });
+      const clamped = Math.max(0, Math.min(desired, el.value.length));
+      el.setSelectionRange(clamped, clamped);
+    } catch {
+      // ignore
+    }
+  }, [id]);
 
   useEffect(() => {
     syncHeight();
@@ -198,6 +242,8 @@ const AutoExpandingTextarea: React.FC<{
         .trim()
     : '';
 
+  const hasPendingClickCaret = Boolean(id && pendingCaretByElementId.has(id));
+
   // Keep a single invariant wrapper + <textarea> mount so toggling live Markdown syntax
   // (e.g. closing **bold**, *italic*, `code`) NEVER unmounts the textarea or resets the caret to 0.
   return (
@@ -216,7 +262,7 @@ const AutoExpandingTextarea: React.FC<{
       <textarea
         id={id}
         ref={ref}
-        autoFocus={autoFocus}
+        autoFocus={autoFocus && !hasPendingClickCaret}
         value={value}
         placeholder={placeholder}
         className={`${showLiveOverlay ? 'onenote-live-md-input relative z-10' : ''} block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
@@ -297,6 +343,21 @@ const LiveMarkdownInput: React.FC<{
     }
   }, []);
 
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el || !id) return;
+    if (!pendingCaretByElementId.has(id)) return;
+    const desired = pendingCaretByElementId.get(id)!;
+    pendingCaretByElementId.delete(id);
+    try {
+      el.focus({ preventScroll: true });
+      const clamped = Math.max(0, Math.min(desired, el.value.length));
+      el.setSelectionRange(clamped, clamped);
+    } catch {
+      // ignore
+    }
+  }, [id]);
+
   useEffect(() => {
     if (showLiveOverlay) {
       requestAnimationFrame(syncScroll);
@@ -318,6 +379,8 @@ const LiveMarkdownInput: React.FC<{
         .trim()
     : '';
 
+  const hasPendingClickCaret = Boolean(id && pendingCaretByElementId.has(id));
+
   // Keep a single invariant wrapper + <input> mount so live Markdown transitions
   // NEVER unmount the heading/table input or reset the cursor to index 0.
   return (
@@ -338,7 +401,7 @@ const LiveMarkdownInput: React.FC<{
         id={id}
         ref={inputRef}
         type="text"
-        autoFocus={autoFocus}
+        autoFocus={autoFocus && !hasPendingClickCaret}
         value={value}
         placeholder={placeholder}
         onFocus={onFocus}
@@ -725,6 +788,11 @@ interface NoteBlockItemProps {
   onDelete: (id: string) => void;
   onInsertBlockAfter?: (afterBlockId: string, type: BlockType) => void;
   onInsertBlocksAfter?: (afterBlockId: string, blocks: NoteBlock[], replaceTarget?: boolean) => void;
+  onDetachCompanionBlock?: (
+    parentBlockId: string,
+    parentPatch: Partial<NoteBlock>,
+    childBlock: NoteBlock
+  ) => void;
   onContextMenu?: (e: React.MouseEvent, block: NoteBlock) => void;
   numberedStartOffset?: number;
   highlighterMode?: 'off' | 'draw' | 'erase';
@@ -757,6 +825,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   onDelete,
   onInsertBlockAfter,
   onInsertBlocksAfter,
+  onDetachCompanionBlock,
   onContextMenu,
   numberedStartOffset = 0,
   highlighterMode = 'off',
@@ -2268,35 +2337,88 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       onUpdateBlock(block.id, { sideContent: serialized });
     };
 
-    // Keep companion block as standalone while removing the primary block
+    // Split the companion block out of the parent block into its own native standalone child block below the parent
     const handleKeepCompanionStandalone = () => {
-      if (block.sideBlockType === 'image') {
-        onUpdateBlock(block.id, {
+      const childId = `blk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const targetType: BlockType = block.sideBlockType || 'code';
+      let childBlock: NoteBlock;
+
+      if (targetType === 'image') {
+        childBlock = {
+          id: childId,
           type: 'image',
-          imageUrl: block.sideImageUrl || block.imageUrl || '',
-          caption: block.sideCaption || block.sideBlockName || block.caption || '',
-          sideMode: 'none',
+          content: '',
+          imageUrl: block.sideImageUrl || '',
+          caption: block.sideCaption || block.sideBlockName || '',
           width: 100,
-          sideImageUrl: '',
-          sideCaption: '',
-          sideBlockName: '',
-        });
-      } else {
-        onUpdateBlock(block.id, {
-          type: block.sideBlockType || 'code',
-          content: block.sideCodeContent || block.sideContent || '',
+          sideMode: 'none',
+        };
+      } else if (targetType === 'code') {
+        childBlock = {
+          id: childId,
+          type: 'code',
+          content: block.sideCodeContent ?? block.sideContent ?? '',
           language: block.sideCodeLanguage || 'python',
-          sideMode: 'none',
           width: 100,
-          sideContent: '',
-          sideCodeContent: '',
-          imageUrl: '',
-          caption: '',
-        });
+          sideMode: 'none',
+        };
+      } else if (targetType === 'todo') {
+        const nativeTodoItems = todoItems.map((it, idx) => ({
+          id: `t-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          text: it.text,
+          checked: it.checked,
+        }));
+        childBlock = {
+          id: childId,
+          type: 'todo',
+          content: nativeTodoItems.map((it) => `${it.checked ? '[x] ' : '[ ] '}${it.text}`).join('\n'),
+          todoItems: nativeTodoItems,
+          checked: nativeTodoItems.length > 0 && nativeTodoItems.every((it) => it.checked),
+          width: 100,
+          sideMode: 'none',
+        };
+      } else if (targetType === 'math') {
+        childBlock = {
+          id: childId,
+          type: 'math',
+          content: block.sideContent || '',
+          ...(block.sideBlockName ? { sideBlockName: block.sideBlockName } : {}),
+          width: 100,
+          sideMode: 'none',
+        };
+      } else {
+        childBlock = {
+          id: childId,
+          type: targetType,
+          content: block.sideContent || '',
+          width: 100,
+          sideMode: 'none',
+        };
+      }
+
+      const preserveParentLabel =
+        block.type === 'table' || block.type === 'math' || block.type === 'diagram' || block.type === 'drawing';
+      const parentPatch: Partial<NoteBlock> = {
+        sideMode: 'none',
+        width: 100,
+        sideBlockType: undefined,
+        sideContent: '',
+        sideCodeContent: '',
+        sideImageUrl: '',
+        sideCaption: '',
+        sideChecked: false,
+        ...(preserveParentLabel ? {} : { sideBlockName: '' }),
+      };
+
+      if (onDetachCompanionBlock) {
+        onDetachCompanionBlock(block.id, parentPatch, childBlock);
+      } else {
+        onUpdateBlock(block.id, parentPatch);
+        onInsertBlocksAfter?.(block.id, [childBlock], false);
       }
     };
 
-    // Shared top controls for companion blocks (Standalone button: keeps this companion block)
+    // Shared top controls for companion blocks (Standalone button: splits companion out as its own native block below parent)
     const renderCompanionControls = () => (
       <div className="flex items-center gap-1.5 shrink-0 select-none">
         <button
@@ -2307,7 +2429,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               ? 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white'
               : 'bg-black/5 hover:bg-black/10 text-slate-700 hover:text-slate-900'
           }`}
-          title="Keep this companion block as standalone and remove the opposite block"
+          title="Split out as a standalone block below the parent block"
         >
           <Maximize2 className="w-3 h-3 opacity-70" />
           <span>Standalone</span>
@@ -2977,6 +3099,35 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     return true;
   };
 
+  const richMouseDownCaretRef = useRef<{
+    targetId: string;
+    rawOffset: number;
+    ts: number;
+  } | null>(null);
+
+  const handleRichDivMouseDown = (
+    e: React.MouseEvent,
+    rawText: string,
+    targetInputId: string
+  ) => {
+    if (e.button !== 0 || isHighlighterActive) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('a[data-onenote-link="true"]')) return;
+    const rootEl = e.currentTarget as HTMLElement;
+    // Capture the exact clicked character offset on mousedown BEFORE any previously focused block
+    // blurs and shifts vertical layout between mousedown and click.
+    const plainOffset = getCaretPlainOffsetFromClick(rootEl, e.clientX, e.clientY);
+    if (plainOffset !== null) {
+      richMouseDownCaretRef.current = {
+        targetId: targetInputId,
+        rawOffset: mapPlainOffsetToRaw(rawText, plainOffset),
+        ts: Date.now(),
+      };
+    } else {
+      richMouseDownCaretRef.current = null;
+    }
+  };
+
   const handleRichDivClick = (
     e: React.MouseEvent,
     onEnterEdit: () => void,
@@ -2993,27 +3144,50 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     }
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+      richMouseDownCaretRef.current = null;
       return;
     }
-    const rootEl = e.currentTarget as HTMLElement;
-    const plainOffset = getCaretPlainOffsetFromClick(rootEl, e.clientX, e.clientY);
-    const desiredRawOffset =
-      plainOffset !== null && typeof rawText === 'string'
-        ? mapPlainOffsetToRaw(rawText, plainOffset)
-        : null;
+
+    let desiredRawOffset: number | null = null;
+    const captured = richMouseDownCaretRef.current;
+    richMouseDownCaretRef.current = null;
+    if (
+      captured &&
+      targetInputId &&
+      captured.targetId === targetInputId &&
+      Date.now() - captured.ts < 1500
+    ) {
+      desiredRawOffset = captured.rawOffset;
+    } else {
+      const rootEl = e.currentTarget as HTMLElement;
+      const plainOffset = getCaretPlainOffsetFromClick(rootEl, e.clientX, e.clientY);
+      if (plainOffset !== null && typeof rawText === 'string') {
+        desiredRawOffset = mapPlainOffsetToRaw(rawText, plainOffset);
+      }
+    }
+
+    if (desiredRawOffset !== null && targetInputId) {
+      schedulePendingCaret(targetInputId, desiredRawOffset);
+    }
 
     onTextSelect?.(null);
     onEnterEdit();
 
+    // Fallback in case the target input was already mounted or mounts on a subsequent frame
     if (desiredRawOffset !== null) {
-      const applyCaret = (retriesLeft: number) => {
+      const fallbackOffset = desiredRawOffset;
+      const applyCaretFallback = (retriesLeft: number) => {
+        if (targetInputId && !pendingCaretByElementId.has(targetInputId)) {
+          return;
+        }
         const el = (targetInputId
           ? document.getElementById(targetInputId)
           : document.activeElement) as HTMLInputElement | HTMLTextAreaElement | null;
         if (el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+          if (targetInputId) pendingCaretByElementId.delete(targetInputId);
           try {
             el.focus({ preventScroll: true });
-            const clamped = Math.max(0, Math.min(desiredRawOffset, el.value.length));
+            const clamped = Math.max(0, Math.min(fallbackOffset, el.value.length));
             el.setSelectionRange(clamped, clamped);
           } catch {
             // ignore
@@ -3021,10 +3195,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           return;
         }
         if (retriesLeft > 0) {
-          requestAnimationFrame(() => applyCaret(retriesLeft - 1));
+          requestAnimationFrame(() => applyCaretFallback(retriesLeft - 1));
         }
       };
-      requestAnimationFrame(() => applyCaret(3));
+      requestAnimationFrame(() => applyCaretFallback(3));
     }
   };
 
@@ -3829,6 +4003,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
+                    onMouseDown={(e) =>
+                      handleRichDivMouseDown(e, block.content, `heading-input-${block.id}`)
+                    }
                     onClick={(e) =>
                       handleRichDivClick(e, () => setEditingField('h1'), block.content, `heading-input-${block.id}`)
                     }
@@ -3906,6 +4083,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
+                    onMouseDown={(e) =>
+                      handleRichDivMouseDown(e, block.content, `heading-input-${block.id}`)
+                    }
                     onClick={(e) =>
                       handleRichDivClick(e, () => setEditingField('h2'), block.content, `heading-input-${block.id}`)
                     }
@@ -3983,6 +4163,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
+                    onMouseDown={(e) =>
+                      handleRichDivMouseDown(e, block.content, `heading-input-${block.id}`)
+                    }
                     onClick={(e) =>
                       handleRichDivClick(e, () => setEditingField('h3'), block.content, `heading-input-${block.id}`)
                     }
@@ -4060,6 +4243,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 {showRendered ? (
                   <div
                     data-rich-block-id={block.id}
+                    onMouseDown={(e) =>
+                      handleRichDivMouseDown(e, block.content, `heading-input-${block.id}`)
+                    }
                     onClick={(e) =>
                       handleRichDivClick(e, () => setEditingField('h4'), block.content, `heading-input-${block.id}`)
                     }
@@ -4169,6 +4355,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                 } ${blockFontClass} ${darkMode ? 'text-slate-300' : 'text-slate-800'}`}
                 style={{ ...blockTextStyle, tabSize: 4 }}
+                onMouseDown={(e) =>
+                  handleRichDivMouseDown(e, block.content, `para-input-${block.id}`)
+                }
                 onClick={(e) =>
                   handleRichDivClick(
                     e,
@@ -4394,6 +4583,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         data-rich-block-id={block.id}
                         data-rich-item-kind="bullet"
                         data-rich-item-id={item.id}
+                        onMouseDown={(e) =>
+                          handleRichDivMouseDown(
+                            e,
+                            item.text,
+                            `bullet-input-${block.id}-${item.id}`
+                          )
+                        }
                         onClick={(e) =>
                           handleRichDivClick(
                             e,
@@ -4639,6 +4835,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         data-rich-block-id={block.id}
                         data-rich-item-kind="numbered"
                         data-rich-item-id={item.id}
+                        onMouseDown={(e) =>
+                          handleRichDivMouseDown(
+                            e,
+                            item.text,
+                            `numbered-input-${block.id}-${item.id}`
+                          )
+                        }
                         onClick={(e) =>
                           handleRichDivClick(
                             e,
@@ -4827,6 +5030,13 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         data-rich-block-id={block.id}
                         data-rich-item-kind="todo"
                         data-rich-item-id={item.id}
+                        onMouseDown={(e) =>
+                          handleRichDivMouseDown(
+                            e,
+                            item.text,
+                            `todo-input-${block.id}-${item.id}`
+                          )
+                        }
                         onClick={(e) =>
                           handleRichDivClick(
                             e,
@@ -4942,6 +5152,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                   } ${blockFontClass}`}
                   style={blockTextStyle}
+                  onMouseDown={(e) =>
+                    handleRichDivMouseDown(e, block.content, `callout-input-${block.id}`)
+                  }
                   onClick={(e) =>
                     handleRichDivClick(
                       e,
@@ -5013,6 +5226,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
                 } ${blockFontClass}`}
                 style={blockTextStyle}
+                onMouseDown={(e) =>
+                  handleRichDivMouseDown(e, block.content, `quote-input-${block.id}`)
+                }
                 onClick={(e) =>
                   handleRichDivClick(
                     e,
@@ -5399,18 +5615,21 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
                                 {editingField !== `tbl-th-${colIdx}` && hasRichFormatting(header) ? (
                                   <div
-                                    onClick={(e) => {
-                                      if ((e.target as HTMLElement | null)?.closest?.('a[data-onenote-link="true"]')) {
-                                        e.stopPropagation();
-                                        return;
-                                      }
-                                      setEditingField(`tbl-th-${colIdx}`);
-                                      requestAnimationFrame(() => {
-                                        setTimeout(() => {
-                                          document.getElementById(`tbl-${block.id}-th-${colIdx}`)?.focus();
-                                        }, 15);
-                                      });
-                                    }}
+                                    onMouseDown={(e) =>
+                                      handleRichDivMouseDown(
+                                        e,
+                                        header,
+                                        `tbl-${block.id}-th-${colIdx}`
+                                      )
+                                    }
+                                    onClick={(e) =>
+                                      handleRichDivClick(
+                                        e,
+                                        () => setEditingField(`tbl-th-${colIdx}`),
+                                        header,
+                                        `tbl-${block.id}-th-${colIdx}`
+                                      )
+                                    }
                                     onContextMenu={handleRightClick}
                                     className="w-full min-w-0 rounded px-1 py-0.5 font-bold cursor-text text-xs leading-snug break-words"
                                     style={{ color: customStyle?.color || effectiveThemeColor }}
@@ -5620,16 +5839,21 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                 >
                                   {editingField !== `tbl-td-${rowIdx}-${colIdx}` && hasRichFormatting(cellValue) ? (
                                     <div
-                                      onClick={(e) => {
-                                        if ((e.target as HTMLElement | null)?.closest?.('a[data-onenote-link="true"]')) {
-                                          e.stopPropagation();
-                                          return;
-                                        }
-                                        focusTableTarget(
-                                          `tbl-td-${rowIdx}-${colIdx}`,
+                                      onMouseDown={(e) =>
+                                        handleRichDivMouseDown(
+                                          e,
+                                          cellValue,
                                           `tbl-${block.id}-cell-${rowIdx}-${colIdx}`
-                                        );
-                                      }}
+                                        )
+                                      }
+                                      onClick={(e) =>
+                                        handleRichDivClick(
+                                          e,
+                                          () => setEditingField(`tbl-td-${rowIdx}-${colIdx}`),
+                                          cellValue,
+                                          `tbl-${block.id}-cell-${rowIdx}-${colIdx}`
+                                        )
+                                      }
                                       onContextMenu={handleRightClick}
                                       className={`w-full min-h-[28px] px-2 py-1.5 text-xs sm:text-sm leading-snug cursor-text break-words ${
                                         darkMode ? 'text-slate-200' : 'text-slate-800'
@@ -7187,6 +7411,25 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         } else {
           nextBlocks.splice(idx + 1, 0, ...newBlocksToInsert);
         }
+        return {
+          ...page,
+          blocks: nextBlocks,
+          updatedAt: 'Just now',
+        };
+      }, { historyKind: 'structural' });
+    },
+    [updateCurrentPage]
+  );
+
+  // Atomically detach a split companion into a native standalone child block directly beneath its parent (1 undo step)
+  const handleDetachCompanionBlock = React.useCallback(
+    (parentBlockId: string, parentPatch: Partial<NoteBlock>, childBlock: NoteBlock) => {
+      updateCurrentPage((page) => {
+        const idx = page.blocks.findIndex((b) => b.id === parentBlockId);
+        if (idx === -1) return page;
+        const nextBlocks = [...page.blocks];
+        nextBlocks[idx] = { ...nextBlocks[idx], ...parentPatch };
+        nextBlocks.splice(idx + 1, 0, childBlock);
         return {
           ...page,
           blocks: nextBlocks,
@@ -10073,6 +10316,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               onDelete={handleDeleteBlock}
                               onInsertBlockAfter={handleInsertBlockAfter}
                               onInsertBlocksAfter={handleInsertBlocksAfter}
+                              onDetachCompanionBlock={handleDetachCompanionBlock}
                               onContextMenu={handleBlockContextMenu}
                             />
                           );

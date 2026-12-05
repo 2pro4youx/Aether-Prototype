@@ -75,3 +75,9 @@ export function getFirebaseConfig(): ResolvedFirebaseConfig {
 
   return cachedConfig;
 }
+
+export function isFirebaseConfigured(): boolean {
+  const cfg = getFirebaseConfig();
+  return Boolean(cfg.apiKey && cfg.projectId && cfg.appId);
+}
+
