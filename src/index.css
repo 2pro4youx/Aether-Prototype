@@ -2336,24 +2336,7 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   font-size: calc(1.875rem * var(--onenote-font-scale, 1)) !important;
 }
 
-/* Aether-Note Table Horizontal Scrollbar & Safe Cell Containment */
-.onenote-table-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
-}
-.onenote-table-scroll::-webkit-scrollbar {
-  height: 6px;
-}
-.onenote-table-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.onenote-table-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.32);
-  border-radius: 9999px;
-}
-.onenote-table-scroll:hover::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.55);
-}
+/* Aether-Note Table Safe Cell Containment (Zero Horizontal Scrollbar) */
 .onenote-table-block td,
 .onenote-table-block th {
   overflow-wrap: anywhere;
@@ -2361,7 +2344,7 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
 }
 .onenote-table-block .katex-display {
   max-width: 100%;
-  overflow-x: auto;
+  overflow-x: hidden;
   overflow-y: hidden;
 }
 .onenote-table-block .katex {

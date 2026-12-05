@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Sparkles,
@@ -38,7 +38,11 @@ import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { extractFirstName } from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
-import { getWorkspaceViewMemory, patchEclipseViewMemory } from '../utils/workspaceViewMemory';
+import {
+  getWorkspaceViewMemory,
+  patchEclipseViewMemory,
+  flushWorkspaceViewMemoryNow,
+} from '../utils/workspaceViewMemory';
 import type { FloatingChatMessage } from '../utils/firebaseSync';
 import {
   UNIVERSAL_FILE_ACCEPT,
@@ -198,6 +202,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const toggleTucked = (next: boolean) => {
     if (next) {
+      if (isOpen) {
+        saveCurrentEclipseScrollNow(activeWsKey);
+      }
       const shouldReopenOnUntuck = isOpen;
       setWasOpenBeforeTuck(shouldReopenOnUntuck);
       setIsTucked(true);
@@ -515,6 +522,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
+  const [chatScrollNode, setChatScrollNode] = useState<HTMLDivElement | null>(null);
 
   const {
     wrapperRef: chatScrollRef,
@@ -523,9 +531,28 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     scrollToElementTop,
     scrollToPosition,
   } = useChatSmoothScroll<HTMLDivElement>({
-    enabled: smoothScroll && isOpen,
+    enabled: smoothScroll && isOpen && !hidden && Boolean(chatScrollNode),
     deps: [messages, isLoading, activeWsKey],
   });
+
+  const handleChatScrollRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      chatScrollRef.current = node;
+      setChatScrollNode(node);
+    },
+    [chatScrollRef]
+  );
+
+  const saveCurrentEclipseScrollNow = useCallback(
+    (wsKey: string) => {
+      const chatEl = chatScrollRef.current;
+      if (!chatEl || isRestoringScrollRef.current) return;
+      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      patchEclipseViewMemory(wsKey, { chatScrollTop: Math.max(0, Math.round(top)) });
+      flushWorkspaceViewMemoryNow();
+    },
+    [chatScrollRef, chatLenisRef]
+  );
 
   // Reset transient composer state when switching workspaces so each workspace's Eclipse agent stays cleanly isolated
   useEffect(() => {
@@ -558,13 +585,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     );
   };
 
-  // Restore saved Eclipse scroll position on open or workspace switch;
-  // when no scroll state is stored, default to scrolling all the way down to the latest response.
-  useEffect(() => {
-    if (!isOpen) return;
+  // Restore saved Eclipse scroll position the instant the real chat list mounts (including after AnimatePresence mode="wait"),
+  // untucks, unhides, or switches workspaces; when no scroll state is stored yet, default to the bottom (latest response).
+  useLayoutEffect(() => {
+    if (!isOpen || hidden || !chatScrollNode) return;
     const savedTop = getWorkspaceViewMemory(activeWsKey).eclipse?.chatScrollTop;
-    const hasSavedScroll = typeof savedTop === 'number' && savedTop > 0;
-    const chatEl = chatScrollRef.current;
+    const hasSavedScroll = typeof savedTop === 'number' && Number.isFinite(savedTop) && savedTop >= 0;
 
     isRestoringScrollRef.current = true;
     let cancelled = false;
@@ -573,8 +599,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const apply = () => {
       if (cancelled) return;
       if (hasSavedScroll) {
+        chatScrollNode.scrollTop = savedTop;
         scrollToPosition(savedTop, true);
       } else {
+        chatScrollNode.scrollTop = chatScrollNode.scrollHeight;
         scrollToBottom(true);
       }
     };
@@ -584,9 +612,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       isRestoringScrollRef.current = false;
     };
 
-    chatEl?.addEventListener('wheel', cancelOnUserScroll, { passive: true, once: true });
-    chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
-    chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
+    chatScrollNode.addEventListener('wheel', cancelOnUserScroll, { passive: true, once: true });
+    chatScrollNode.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
+    chatScrollNode.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
 
     apply();
     const raf1 = requestAnimationFrame(() => {
@@ -598,57 +626,55 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const settleTimer = window.setTimeout(() => {
       apply();
       isRestoringScrollRef.current = false;
-    }, 160);
+    }, 150);
 
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
       window.clearTimeout(settleTimer);
-      chatEl?.removeEventListener('wheel', cancelOnUserScroll);
-      chatEl?.removeEventListener('touchstart', cancelOnUserScroll);
-      chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
+      chatScrollNode.removeEventListener('wheel', cancelOnUserScroll);
+      chatScrollNode.removeEventListener('touchstart', cancelOnUserScroll);
+      chatScrollNode.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, activeWsKey, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
+  }, [isOpen, hidden, chatScrollNode, activeWsKey, scrollToPosition, scrollToBottom, smoothScroll]);
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
-  // Passively record Eclipse scroll position per workspace
+  // Passively record Eclipse scroll position per workspace on the real mounted scroll node & Lenis instance
   useEffect(() => {
-    if (!isOpen) return;
-    const chatEl = chatScrollRef.current;
+    if (!isOpen || hidden || !chatScrollNode) return;
+    const wsKeySnapshot = activeWsKey;
 
     const syncAwayFromBottom = (scrollTopVal?: number) => {
-      if (!chatEl) return;
       const top =
         typeof scrollTopVal === 'number'
           ? scrollTopVal
           : chatLenisRef.current
           ? chatLenisRef.current.scroll
-          : chatEl.scrollTop;
+          : chatScrollNode.scrollTop;
       const maxScroll = chatLenisRef.current
         ? Math.max(0, chatLenisRef.current.limit)
-        : Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
+        : Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
       setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
     };
 
     const onChatScroll = () => {
-      if (!chatEl) return;
-      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
       syncAwayFromBottom(top);
       if (isRestoringScrollRef.current) return;
-      patchEclipseViewMemory(activeWsKey, { chatScrollTop: Math.max(0, Math.round(top)) });
+      patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
     };
 
-    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    chatScrollNode.addEventListener('scroll', onChatScroll, { passive: true });
 
     const lenis = chatLenisRef.current;
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
           if (!isRestoringScrollRef.current) {
-            patchEclipseViewMemory(activeWsKey, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
+            patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
           }
         })
       : undefined;
@@ -657,10 +683,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     return () => {
       cancelAnimationFrame(raf);
-      chatEl?.removeEventListener('scroll', onChatScroll);
+      if (!isRestoringScrollRef.current) {
+        const finalTop = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
+        patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(finalTop)) });
+        flushWorkspaceViewMemoryNow();
+      }
+      chatScrollNode.removeEventListener('scroll', onChatScroll);
       if (typeof unsubLenis === 'function') unsubLenis();
     };
-  }, [isOpen, activeWsKey, chatScrollRef, chatLenisRef, smoothScroll, messages.length]);
+  }, [isOpen, hidden, chatScrollNode, activeWsKey, chatLenisRef, smoothScroll, messages.length]);
 
   // Auto-scroll: glide to bottom while waiting on prompt, then align top of answered prompt when response completes
   useEffect(() => {
@@ -1351,6 +1382,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   whileTap={{ scale: 0.9 }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    saveCurrentEclipseScrollNow(activeWsKey);
                     setWasOpenBeforeTuck(false);
                     try {
                       localStorage.setItem('aether_assistant_was_open_v1', 'false');
@@ -1375,7 +1407,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             {/* Chat Body: Messages + Input Form */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {/* Message List */}
-              <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10">
+              <div ref={handleChatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10">
                 <AnimatePresence initial={false}>
                   {messages.map((m) => {
                     const canManualSave =

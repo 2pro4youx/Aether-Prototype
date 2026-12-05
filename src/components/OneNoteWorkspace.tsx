@@ -883,12 +883,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [dragOverColIdx, setDragOverColIdx] = useState<number | null>(null);
   const tableElementRef = useRef<HTMLTableElement>(null);
   const tableScrollWrapRef = useRef<HTMLDivElement>(null);
-  const [tableScrollState, setTableScrollState] = useState<{
-    canScrollLeft: boolean;
-    canScrollRight: boolean;
-    isOverflowing: boolean;
-    isNarrowerThanContainer: boolean;
-  }>({ canScrollLeft: false, canScrollRight: false, isOverflowing: false, isNarrowerThanContainer: false });
   const [liveColWidths, setLiveColWidths] = useState<number[] | null>(null);
   const [liveRowHeights, setLiveRowHeights] = useState<number[] | null>(null);
   const [liveHeaderHeight, setLiveHeaderHeight] = useState<number | null>(null);
@@ -896,42 +890,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     kind: 'col' | 'row' | 'header';
     index: number;
   } | null>(null);
-
-  const updateTableScrollState = useCallback(() => {
-    const wrap = tableScrollWrapRef.current;
-    const tbl = tableElementRef.current;
-    if (!wrap) return;
-    const maxScroll = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
-    const isOverflowing = maxScroll > 2;
-    const canScrollLeft = isOverflowing && wrap.scrollLeft > 2;
-    const canScrollRight = isOverflowing && wrap.scrollLeft < maxScroll - 2;
-    const isNarrowerThanContainer = tbl ? tbl.getBoundingClientRect().width < wrap.clientWidth - 2 : false;
-    setTableScrollState((prev) =>
-      prev.canScrollLeft === canScrollLeft &&
-      prev.canScrollRight === canScrollRight &&
-      prev.isOverflowing === isOverflowing &&
-      prev.isNarrowerThanContainer === isNarrowerThanContainer
-        ? prev
-        : { canScrollLeft, canScrollRight, isOverflowing, isNarrowerThanContainer }
-    );
-  }, []);
-
-  useEffect(() => {
-    if (block.type !== 'table') return;
-    const wrap = tableScrollWrapRef.current;
-    if (!wrap) return;
-    const raf = requestAnimationFrame(updateTableScrollState);
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(() => updateTableScrollState());
-      ro.observe(wrap);
-      if (tableElementRef.current) ro.observe(tableElementRef.current);
-    }
-    return () => {
-      cancelAnimationFrame(raf);
-      ro?.disconnect();
-    };
-  }, [block.type, block.tableHeaders?.length, block.tableColWidths, liveColWidths, updateTableScrollState]);
   const [cellContextMenu, setCellContextMenu] = useState<{
     x: number;
     y: number;
@@ -998,37 +956,28 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     return { hasFormatting: false, hasMath: false, html: '' };
   }, [block.type, block.content, darkMode, isActivelyEditingMain]);
 
-  // Bounded table column & row resizing: redistributes space between adjacent columns
-  // and respects the card's right boundary so extending a column never pushes text off-edge into oblivion.
+  // Bounded table column resizing: trades width strictly between adjacent columns within 100% card width (zero overflow, zero scrollbar)
   const startTableColResize = (e: React.PointerEvent, colIdx: number) => {
     e.preventDefault();
     e.stopPropagation();
     const tableEl = tableElementRef.current;
-    const scrollWrap = tableScrollWrapRef.current;
     const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
-    const MIN_COL_W = 84;
-    const containerW = scrollWrap ? Math.floor(scrollWrap.clientWidth) : 0;
+    if (colIdx >= headers.length - 1) return;
 
-    let initialWidths: number[];
-    if (block.tableColWidths && block.tableColWidths.length === headers.length) {
-      const ths = tableEl ? (Array.from(tableEl.querySelectorAll('thead th')) as HTMLElement[]) : [];
-      initialWidths = block.tableColWidths.map((w, idx) =>
-        typeof w === 'number' && w > 0
-          ? Math.max(MIN_COL_W, Math.round(w))
-          : Math.max(MIN_COL_W, Math.round(ths[idx]?.getBoundingClientRect().width || 160))
-      );
-    } else if (tableEl) {
-      const ths = Array.from(tableEl.querySelectorAll('thead th')) as HTMLElement[];
-      initialWidths = headers.map((_, idx) => Math.max(MIN_COL_W, Math.round(ths[idx]?.getBoundingClientRect().width || 160)));
-    } else {
-      initialWidths = headers.map(() => 160);
-    }
+    const ths = tableEl ? (Array.from(tableEl.querySelectorAll('thead th')) as HTMLElement[]) : [];
+    const tableW = tableEl ? Math.max(200, Math.round(tableEl.getBoundingClientRect().width)) : 600;
+    const minColW = Math.max(56, Math.min(84, Math.floor(tableW / Math.max(headers.length * 1.6, 2))));
+
+    // Measure actual live rendered widths so dragging always starts 1:1 with the cursor
+    const initialWidths = headers.map((_, idx) =>
+      Math.max(minColW, Math.round(ths[idx]?.getBoundingClientRect().width || tableW / headers.length))
+    );
 
     const startX = e.clientX;
-    const startColW = initialWidths[colIdx] || 160;
-    const isLastCol = colIdx === headers.length - 1;
-    const totalInitial = initialWidths.reduce((acc, w) => acc + w, 0);
-    const otherColsSum = totalInitial - startColW;
+    const startColW = initialWidths[colIdx];
+    const nextIdx = colIdx + 1;
+    const startNextW = initialWidths[nextIdx];
+    const pairTotal = startColW + startNextW;
     let latestWidths = [...initialWidths];
 
     setActiveTableResize({ kind: 'col', index: colIdx });
@@ -1038,36 +987,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
     const onMove = (ev: PointerEvent) => {
       const delta = Math.round(ev.clientX - startX);
+      const nextColW = Math.max(minColW, Math.min(pairTotal - minColW, startColW + delta));
+      const nextAdjacentW = pairTotal - nextColW;
       latestWidths = [...initialWidths];
-
-      if (!isLastCol) {
-        // Interior column divider: redistribute cleanly with the adjacent column so the table's right edge stays anchored
-        const nextIdx = colIdx + 1;
-        const startNextW = initialWidths[nextIdx] || 160;
-        const freeRightSpace = containerW > 0 ? Math.max(0, containerW - totalInitial) : 0;
-
-        if (delta >= 0) {
-          // Use any free space inside the container first, then borrow from the right neighbor down to MIN_COL_W
-          const maxGrowIntoNeighbor = Math.max(0, startNextW - MIN_COL_W);
-          const clampedGrow = Math.min(delta, freeRightSpace + maxGrowIntoNeighbor);
-          const borrowFromNeighbor = Math.max(0, clampedGrow - freeRightSpace);
-          latestWidths[colIdx] = Math.max(MIN_COL_W, startColW + clampedGrow);
-          latestWidths[nextIdx] = Math.max(MIN_COL_W, startNextW - borrowFromNeighbor);
-        } else {
-          // Shrinking current column smoothly widens the right neighbor so total table width stays cleanly aligned
-          const maxShrink = Math.max(0, startColW - MIN_COL_W);
-          const clampedShrink = Math.min(Math.abs(delta), maxShrink);
-          latestWidths[colIdx] = startColW - clampedShrink;
-          latestWidths[nextIdx] = startNextW + clampedShrink;
-        }
-      } else {
-        // Rightmost column edge: respect the table container's right edge cleanly so text never gets pushed into doom
-        const fitCap = containerW > 0 ? Math.max(MIN_COL_W, containerW - otherColsSum) : 680;
-        // If table was already wider than container (e.g. many columns), allow shrinking freely and cap growth sensibly
-        const maxAllowedW = totalInitial > containerW + 2 ? Math.max(fitCap, startColW) : fitCap;
-        latestWidths[colIdx] = Math.max(MIN_COL_W, Math.min(maxAllowedW, startColW + delta));
-      }
-
+      latestWidths[colIdx] = nextColW;
+      latestWidths[nextIdx] = nextAdjacentW;
       setLiveColWidths(latestWidths);
     };
 
@@ -5993,7 +5917,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                {(Boolean(block.tableColWidths && block.tableColWidths.some((w) => w > 0)) || tableScrollState.isOverflowing) && (
+                {Boolean(block.tableColWidths && block.tableColWidths.some((w) => w > 0)) && (
                   <button
                     type="button"
                     onClick={fitTableToContainer}
@@ -6002,9 +5926,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white hover:bg-slate-700'
                         : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100 shadow-xs'
                     }`}
-                    title="Auto-fit all columns cleanly inside table width"
+                    title="Reset all columns to equal width"
                   >
-                    <span>Fit Width</span>
+                    <span>Reset Widths</span>
                   </button>
                 )}
                 <button
@@ -6055,7 +5979,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               </div>
             </div>
 
-            {/* Responsive Table Grid with bounded column resize & crisp edge boundaries */}
+            {/* Responsive Table Grid — always fits 100% edge-to-edge with zero scrollbar */}
             {(() => {
               const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
               const rows = block.tableRows || [['', '', '']];
@@ -6067,107 +5991,75 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               const effectiveHeaderH = liveHeaderHeight ?? block.tableHeaderHeight;
               const totalCols = headers.length;
               const totalRows = rows.length;
-              const customTotalW = hasCustomColWidths
-                ? headers.reduce((sum, _, idx) => sum + (effectiveColWidths?.[idx] || 140), 0)
-                : 0;
+              // Normalize any custom column widths into exact percentages summing to 100% so the table never overflows or shows a scrollbar
+              const colPercentages: number[] = (() => {
+                if (!hasCustomColWidths) {
+                  return headers.map(() => 100 / Math.max(1, totalCols));
+                }
+                const rawWeights = headers.map((_, idx) => {
+                  const w = effectiveColWidths?.[idx];
+                  return typeof w === 'number' && w > 0 ? w : 140;
+                });
+                const sum = rawWeights.reduce((acc, w) => acc + w, 0) || 1;
+                return rawWeights.map((w) => (w / sum) * 100);
+              })();
 
               return (
-                <div className="relative">
-                  {/* Subtle scroll-edge indicators when wide table continues beyond visible edge */}
-                  {tableScrollState.canScrollLeft && (
-                    <div
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute inset-y-0 left-0 w-5 z-30 ${
-                        darkMode
-                          ? 'bg-gradient-to-r from-[#121521]/90 to-transparent'
-                          : 'bg-gradient-to-r from-slate-300/60 to-transparent'
-                      }`}
-                    />
-                  )}
-                  {tableScrollState.canScrollRight && (
-                    <div
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute inset-y-0 right-0 w-7 z-30 border-r-2 ${
-                        darkMode
-                          ? 'bg-gradient-to-l from-[#121521]/95 via-[#121521]/55 to-transparent border-slate-500/70'
-                          : 'bg-gradient-to-l from-slate-300/75 via-slate-200/40 to-transparent border-slate-400'
-                      }`}
-                    />
-                  )}
-                  <div
-                    ref={tableScrollWrapRef}
-                    onScroll={updateTableScrollState}
-                    className="overflow-x-auto onenote-table-scroll py-1"
+                <div ref={tableScrollWrapRef} className="overflow-hidden w-full py-1">
+                  <table
+                    ref={tableElementRef}
+                    className="table-fixed w-full border-separate border-spacing-0 text-left text-xs sm:text-sm"
+                    onContextMenu={(e) => {
+                      const cell = (e.target as HTMLElement | null)?.closest('th, td');
+                      if (!cell) {
+                        openTableContextMenu(e, 'th-0', 0, true);
+                      }
+                    }}
                   >
-                    <table
-                      ref={tableElementRef}
-                      style={hasCustomColWidths ? { width: `${customTotalW}px` } : undefined}
-                      className={`${
-                        hasCustomColWidths ? 'table-fixed' : 'table-fixed w-full'
-                      } border-separate border-spacing-0 text-left text-xs sm:text-sm`}
-                      onContextMenu={(e) => {
-                        const cell = (e.target as HTMLElement | null)?.closest('th, td');
-                        if (!cell) {
-                          openTableContextMenu(e, 'th-0', 0, true);
-                        }
-                      }}
-                    >
-                      {hasCustomColWidths && (
-                        <colgroup>
-                          {headers.map((_, cIdx) => {
-                            const w = effectiveColWidths?.[cIdx];
-                            return (
-                              <col
-                                key={cIdx}
-                                style={w && w > 0 ? { width: `${w}px` } : { width: '140px' }}
-                              />
-                            );
-                          })}
-                        </colgroup>
-                      )}
-                      <thead>
-                        <tr
-                          className={darkMode ? 'bg-slate-900/80' : 'bg-slate-100/90'}
-                          style={effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : undefined}
-                        >
-                          {headers.map((header, colIdx) => {
-                            const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
-                            const colW = effectiveColWidths?.[colIdx];
-                            const thStyle: React.CSSProperties = {
-                              ...customStyle,
-                              ...(colW && colW > 0 ? { width: `${colW}px` } : {}),
-                              ...(effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : {}),
-                            };
+                    <colgroup>
+                      {colPercentages.map((pct, cIdx) => (
+                        <col key={cIdx} style={{ width: `${pct}%` }} />
+                      ))}
+                    </colgroup>
+                    <thead>
+                      <tr
+                        className={darkMode ? 'bg-slate-900/80' : 'bg-slate-100/90'}
+                        style={effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : undefined}
+                      >
+                        {headers.map((header, colIdx) => {
+                          const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
+                          const thStyle: React.CSSProperties = {
+                            ...customStyle,
+                            ...(effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : {}),
+                          };
 
-                            const handleRightClick = (e: React.MouseEvent) => {
-                              openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
-                            };
+                          const handleRightClick = (e: React.MouseEvent) => {
+                            openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
+                          };
 
-                            const isResizingThisCol =
-                              activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
-                            const isResizingHeader = activeTableResize?.kind === 'header';
-                            const isLastColCell = colIdx === totalCols - 1;
+                          const isResizingThisCol =
+                            activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
+                          const isResizingHeader = activeTableResize?.kind === 'header';
+                          const isLastColCell = colIdx === totalCols - 1;
 
-                            return (
-                              <th
-                                key={colIdx}
-                                onDragOver={(e) => handleColDragOver(e, colIdx)}
-                                onDrop={(e) => handleColDrop(e, colIdx)}
-                                onContextMenu={handleRightClick}
-                                style={thStyle}
-                                title="Right-click for options | Drag borders to resize"
-                                className={`group/th p-2 sm:p-2.5 font-semibold text-xs relative border-b border-r ${
-                                  isLastColCell && !tableScrollState.isNarrowerThanContainer ? 'border-r-0' : ''
-                                } border-inherit min-w-0 overflow-hidden transition-colors ${
-                                  draggedColIdx === colIdx
-                                    ? 'opacity-30'
-                                    : dragOverColIdx === colIdx
-                                    ? darkMode
-                                      ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
-                                      : 'ring-2 ring-cyan-500 bg-cyan-50'
-                                    : ''
-                                }`}
-                              >
+                          return (
+                            <th
+                              key={colIdx}
+                              onDragOver={(e) => handleColDragOver(e, colIdx)}
+                              onDrop={(e) => handleColDrop(e, colIdx)}
+                              onContextMenu={handleRightClick}
+                              style={thStyle}
+                              title="Right-click for options | Drag borders to resize"
+                              className={`group/th p-2 sm:p-2.5 font-semibold text-xs relative border-b border-r last:border-r-0 border-inherit min-w-0 overflow-hidden transition-colors ${
+                                draggedColIdx === colIdx
+                                  ? 'opacity-30'
+                                  : dragOverColIdx === colIdx
+                                  ? darkMode
+                                    ? 'ring-2 ring-cyan-400 bg-cyan-500/10'
+                                    : 'ring-2 ring-cyan-500 bg-cyan-50'
+                                  : ''
+                              }`}
+                            >
                               <div className="flex items-center justify-between gap-1">
                                 {/* Column Drag Handle: hold with left click and drag to reorder column */}
                                 <div
@@ -6293,25 +6185,25 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                 )}
                               </div>
 
-                              {/* Invisible column-edge resize hit-zone (subtle 1px hairline only on hover/drag) */}
-                              <div
-                                onPointerDown={(e) => startTableColResize(e, colIdx)}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  resetTableColWidth(colIdx);
-                                }}
-                                className={`group/colres absolute top-0 ${
-                                  isLastColCell ? 'right-0' : '-right-[3px]'
-                                } bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center`}
-                                title="Drag to resize column (double-click to reset)"
-                              >
+                              {/* Invisible interior column-edge resize hit-zone (subtle 1px hairline only on hover/drag) */}
+                              {!isLastColCell && (
                                 <div
-                                  className={`w-[1px] h-full transition-opacity ${
-                                    isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-50'
-                                  }`}
-                                  style={{ backgroundColor: effectiveThemeColor }}
-                                />
-                              </div>
+                                  onPointerDown={(e) => startTableColResize(e, colIdx)}
+                                  onDoubleClick={(e) => {
+                                    e.stopPropagation();
+                                    resetTableColWidth(colIdx);
+                                  }}
+                                  className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
+                                  title="Drag to resize column (double-click to reset)"
+                                >
+                                  <div
+                                    className={`w-[1px] h-full transition-opacity ${
+                                      isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-50'
+                                    }`}
+                                    style={{ backgroundColor: effectiveThemeColor }}
+                                  />
+                                </div>
+                              )}
 
                               {/* Invisible header-bottom row resize hit-zone */}
                               <div
@@ -6366,10 +6258,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                             {row.map((cellValue, colIdx) => {
                               const isLastCell = rowIdx === totalRows - 1 && colIdx === totalCols - 1;
                               const customCellStyle = getCustomCellStyle(`${rowIdx}-${colIdx}`, false);
-                              const colW = effectiveColWidths?.[colIdx];
                               const tdStyle: React.CSSProperties = {
                                 ...customCellStyle,
-                                ...(colW && colW > 0 ? { width: `${colW}px` } : {}),
                                 ...(rowH && rowH > 0 ? { height: `${rowH}px` } : {}),
                               };
                               const isResizingThisCol =
@@ -6386,8 +6276,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                 });
                               };
 
-                                const isLastColCell = colIdx === totalCols - 1;
-                                return (
+                              const isLastColCell = colIdx === totalCols - 1;
+                              return (
                                 <td
                                   key={colIdx}
                                   onContextMenu={handleRightClick}
@@ -6395,9 +6285,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                   onDrop={(e) => handleColDrop(e, colIdx)}
                                   style={tdStyle}
                                   title="Click to edit Markdown (**bold**, *italic*, `code`, $math$) | Right-click for options"
-                                  className={`relative p-1 sm:p-1.5 border-r ${
-                                    isLastColCell && !tableScrollState.isNarrowerThanContainer ? 'border-r-0' : ''
-                                  } align-top min-w-0 overflow-hidden ${
+                                  className={`relative p-1 sm:p-1.5 border-r last:border-r-0 align-top min-w-0 overflow-hidden ${
                                     rowIdx < totalRows - 1 ? 'border-b' : ''
                                   } border-inherit transition-colors ${
                                     draggedColIdx === colIdx
@@ -6567,25 +6455,25 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                   />
                                   )}
 
-                                  {/* Invisible column-edge resize hit-zone on every body cell */}
-                                  <div
-                                    onPointerDown={(e) => startTableColResize(e, colIdx)}
-                                    onDoubleClick={(e) => {
-                                      e.stopPropagation();
-                                      resetTableColWidth(colIdx);
-                                    }}
-                                    className={`group/colres absolute top-0 ${
-                                      isLastColCell ? 'right-0' : '-right-[3px]'
-                                    } bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center`}
-                                    title="Drag to resize column (double-click to reset)"
-                                  >
+                                  {/* Invisible interior column-edge resize hit-zone on body cells */}
+                                  {!isLastColCell && (
                                     <div
-                                      className={`w-[1px] h-full transition-opacity ${
-                                        isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-45'
-                                      }`}
-                                      style={{ backgroundColor: effectiveThemeColor }}
-                                    />
-                                  </div>
+                                      onPointerDown={(e) => startTableColResize(e, colIdx)}
+                                      onDoubleClick={(e) => {
+                                        e.stopPropagation();
+                                        resetTableColWidth(colIdx);
+                                      }}
+                                      className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
+                                      title="Drag to resize column (double-click to reset)"
+                                    >
+                                      <div
+                                        className={`w-[1px] h-full transition-opacity ${
+                                          isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-45'
+                                        }`}
+                                        style={{ backgroundColor: effectiveThemeColor }}
+                                      />
+                                    </div>
+                                  )}
 
                                   {/* Invisible row-bottom resize hit-zone */}
                                   <div
@@ -6612,7 +6500,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       })}
                     </tbody>
                   </table>
-                  </div>
                 </div>
               );
             })()}
