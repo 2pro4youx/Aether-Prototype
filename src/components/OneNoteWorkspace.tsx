@@ -180,7 +180,7 @@ const AutoExpandingTextarea: React.FC<{
     const prevEnd = isFocused ? el.selectionEnd : null;
     const prevDir = isFocused ? el.selectionDirection : undefined;
     el.style.height = '0px';
-    const nextHeight = `${Math.max(22, el.scrollHeight)}px`;
+    const nextHeight = `${Math.max(24, el.scrollHeight + 2)}px`;
     el.style.height = nextHeight;
     if (
       isFocused &&
@@ -205,7 +205,7 @@ const AutoExpandingTextarea: React.FC<{
     const desired = pendingCaretByElementId.get(id)!;
     pendingCaretByElementId.delete(id);
     el.style.height = '0px';
-    el.style.height = `${Math.max(22, el.scrollHeight)}px`;
+    el.style.height = `${Math.max(24, el.scrollHeight + 2)}px`;
     try {
       el.focus({ preventScroll: true });
       const clamped = Math.max(0, Math.min(desired, el.value.length));
@@ -627,7 +627,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     <div
       ref={rootRef}
       className={`hidden md:block group/inserter relative w-full pl-[52px] pr-2 select-none ${
-        isOpen ? 'z-40' : isHovered ? 'z-20' : 'z-10'
+        isOpen ? 'z-40' : isHovered ? 'z-20' : ''
       }`}
     >
       <div
@@ -802,8 +802,6 @@ interface NoteBlockItemProps {
   isWorkspaceEntering?: boolean;
   isNewlyAdded?: boolean;
   isSearchHit?: boolean;
-  isBlockReordering?: boolean;
-  onBlockDragStateChange?: (dragging: boolean) => void;
   blockIndex?: number;
   totalBlocks?: number;
   onMoveBlock?: (id: string, direction: 'up' | 'down') => void;
@@ -843,8 +841,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   isWorkspaceEntering = false,
   isNewlyAdded = false,
   isSearchHit = false,
-  isBlockReordering = false,
-  onBlockDragStateChange,
   blockIndex = 0,
   totalBlocks = 1,
   onMoveBlock,
@@ -865,6 +861,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   onApplyInlineShortcut,
 }) => {
   const dragControls = useDragControls();
+  const [isDraggingSelf, setIsDraggingSelf] = useState(false);
   const effectiveThemeColor = userThemeColor || themeColor || '#f59e0b';
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -3937,11 +3934,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       data-block-id={block.id}
       dragListener={false}
       dragControls={dragControls}
-      onDragStart={() => onBlockDragStateChange?.(true)}
-      onDragEnd={() => onBlockDragStateChange?.(false)}
+      onDragStart={() => setIsDraggingSelf(true)}
+      onDragEnd={() => setIsDraggingSelf(false)}
       onContextMenu={(e) => onContextMenu?.(e, block)}
-      initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 6 } : false}
-      animate={{ opacity: 1, y: 0 }}
+      initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 8 } : false}
+      animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0 } : undefined}
       layout="position"
       exit={{
         opacity: 0,
@@ -3958,23 +3955,33 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       }`}
       style={{
         position: 'relative',
+        transformOrigin: 'center center',
+        willChange: isDraggingSelf ? 'transform' : undefined,
         ...(hasBlockScale
           ? ({ '--onenote-font-scale': String(block.fontSizeScale) } as React.CSSProperties)
           : {}),
       }}
       dragElastic={0.12}
-      dragTransition={{ bounceStiffness: 420, bounceDamping: 28 }}
+      dragTransition={{ bounceStiffness: 420, bounceDamping: 30 }}
       whileDrag={{
-        scale: 1.015,
+        scale: 1.018,
         zIndex: 60,
-        boxShadow: darkMode
-          ? '0 14px 36px rgba(0, 0, 0, 0.45)'
-          : '0 14px 32px rgba(15, 23, 42, 0.14)',
       }}
       transition={{
-        ...(isNewlyAdded && !isWorkspaceEntering
-          ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
-          : { duration: 0 }),
+        scale: {
+          type: 'spring',
+          stiffness: 360,
+          damping: 28,
+          mass: 0.75,
+        },
+        opacity:
+          isNewlyAdded && !isWorkspaceEntering
+            ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+            : { duration: 0 },
+        y:
+          isNewlyAdded && !isWorkspaceEntering
+            ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+            : { type: 'spring', stiffness: 420, damping: 32 },
         layout: isWorkspaceEntering
           ? { duration: 0 }
           : {
@@ -3986,8 +3993,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       }}
     >
       <div
-        className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-lg transition-colors ${
-          darkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-100/70'
+        className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow] duration-200 ease-out ${
+          isDraggingSelf
+            ? darkMode
+              ? 'bg-slate-900/55 shadow-[0_12px_30px_-6px_rgba(0,0,0,0.45)] ring-1 ring-white/10'
+              : 'bg-white/85 shadow-[0_12px_28px_-6px_rgba(15,23,42,0.14)] ring-1 ring-slate-200/80'
+            : darkMode
+            ? 'hover:bg-white/[0.03]'
+            : 'hover:bg-slate-100/70'
         }`}
       >
       {/* Mobile Compact Block Controls (< 768px ONLY — frees 100% horizontal width for content) */}
@@ -4089,7 +4102,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             data-lenis-prevent
             type="button"
             onPointerDown={(e) => {
-              onBlockDragStateChange?.(true);
               dragControls.start(e);
             }}
             className="p-0.5 rounded cursor-grab active:cursor-grabbing hover:text-amber-400 hover:bg-white/5 transition touch-none select-none outline-none focus:outline-none focus:ring-0 active:outline-none"
@@ -6782,12 +6794,20 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
       {/* Sleek Animated In-Between + Block Inserter Line */}
       {onInsertBlockAfter && (
-        <BlockInserterLine
-          inserterId={`after-${block.id}`}
-          darkMode={darkMode}
-          accentColor={effectiveThemeColor}
-          onInsert={(type) => onInsertBlockAfter(block.id, type)}
-        />
+        <div
+          className={
+            isDraggingSelf
+              ? 'opacity-0 pointer-events-none transition-opacity duration-150'
+              : 'transition-opacity duration-150'
+          }
+        >
+          <BlockInserterLine
+            inserterId={`after-${block.id}`}
+            darkMode={darkMode}
+            accentColor={effectiveThemeColor}
+            onInsert={(type) => onInsertBlockAfter(block.id, type)}
+          />
+        </div>
       )}
     </Reorder.Item>
   );
@@ -7048,23 +7068,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const onUpdateNotebooksRef = useRef(onUpdateNotebooks);
   onUpdateNotebooksRef.current = onUpdateNotebooks;
 
-  const [isBlockReordering, setIsBlockReordering] = useState(false);
-  const reorderResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleBlockDragStateChange = useCallback((dragging: boolean) => {
-    if (reorderResetTimerRef.current) {
-      clearTimeout(reorderResetTimerRef.current);
-      reorderResetTimerRef.current = null;
-    }
-    if (dragging) {
-      setIsBlockReordering(true);
-    } else {
-      reorderResetTimerRef.current = setTimeout(() => {
-        reorderResetTimerRef.current = null;
-        setIsBlockReordering(false);
-      }, 420);
-    }
-  }, []);
-
   const flushPendingUpstreamNotebooks = useCallback(() => {
     if (upstreamCommitTimerRef.current) {
       clearTimeout(upstreamCommitTimerRef.current);
@@ -7136,7 +7139,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       window.removeEventListener('pagehide', flushPendingUpstreamNotebooks);
       window.removeEventListener('beforeunload', flushPendingUpstreamNotebooks);
       document.removeEventListener('visibilitychange', handleVis);
-      if (reorderResetTimerRef.current) clearTimeout(reorderResetTimerRef.current);
       flushPendingUpstreamNotebooks();
     };
   }, [flushPendingUpstreamNotebooks]);
@@ -11027,7 +11029,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     ? { wordSpacing: `${currentPage.wordSpacingEm}em` }
                     : {}),
                 }}
-                className={`max-w-5xl xl:max-w-6xl mx-auto px-3 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 onenote-eclip5e-reactive${
+                className={`max-w-5xl xl:max-w-6xl mx-auto px-4 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 onenote-eclip5e-reactive${
                   typeof currentPage?.fontSizeScale === 'number' &&
                   Math.abs(currentPage.fontSizeScale - 1) > 0.001
                     ? ' onenote-scaled-canvas'
@@ -11188,8 +11190,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               isWorkspaceEntering={isWorkspaceEntering}
                               isNewlyAdded={block.id === newlyAddedBlockId}
                               isSearchHit={highlightedSearchBlockId === block.id}
-                              isBlockReordering={isBlockReordering}
-                              onBlockDragStateChange={handleBlockDragStateChange}
                               blockIndex={idx}
                               totalBlocks={currentPage.blocks.length}
                               numberedStartOffset={startOffset}
