@@ -4018,7 +4018,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       onContextMenu={(e) => onContextMenu?.(e, block)}
       initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
-      layout={isBlockReordering && !isWorkspaceEntering ? 'position' : undefined}
+      layout="position"
       exit={{
         opacity: 0,
         height: 0,
@@ -4038,15 +4038,28 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           ? ({ '--onenote-font-scale': String(block.fontSizeScale) } as React.CSSProperties)
           : {}),
       }}
+      dragElastic={0.12}
+      dragTransition={{ bounceStiffness: 420, bounceDamping: 28 }}
       whileDrag={{
         scale: 1.015,
         zIndex: 60,
+        boxShadow: darkMode
+          ? '0 14px 36px rgba(0, 0, 0, 0.45)'
+          : '0 14px 32px rgba(15, 23, 42, 0.14)',
       }}
-      transition={
-        isNewlyAdded && !isWorkspaceEntering
-          ? { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
-          : { duration: 0 }
-      }
+      transition={{
+        ...(isNewlyAdded && !isWorkspaceEntering
+          ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+          : { duration: 0 }),
+        layout: isWorkspaceEntering
+          ? { duration: 0 }
+          : {
+              type: 'spring',
+              stiffness: 320,
+              damping: 26,
+              mass: 0.85,
+            },
+      }}
     >
       <div
         className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-lg transition-colors ${
@@ -11250,6 +11263,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     axis="y"
                     values={currentPage.blocks}
                     onReorder={handleReorderBlocks}
+                    layoutScroll
                     className="space-y-2.5 md:space-y-0"
                     initial={false}
                   >
