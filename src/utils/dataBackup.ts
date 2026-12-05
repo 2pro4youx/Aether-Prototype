@@ -54,6 +54,7 @@ export interface AetherBackupData {
   };
   floatingChat: {
     messages: FloatingChatMessage[];
+    byWorkspace?: Record<string, FloatingChatMessage[]>;
   };
   preferences: AetherBackupPreferences;
 }
@@ -303,6 +304,17 @@ export function parseAndValidateBackupFile(rawText: string):
     },
     floatingChat: {
       messages: Array.isArray(rawFloating.messages) ? (rawFloating.messages as FloatingChatMessage[]) : [],
+      ...(rawFloating.byWorkspace &&
+      typeof rawFloating.byWorkspace === 'object' &&
+      !Array.isArray(rawFloating.byWorkspace)
+        ? {
+            byWorkspace: Object.fromEntries(
+              Object.entries(rawFloating.byWorkspace as Record<string, unknown>)
+                .filter(([, v]) => Array.isArray(v))
+                .map(([k, v]) => [k, v as FloatingChatMessage[]])
+            ),
+          }
+        : {}),
     },
     preferences: rawPrefs,
   };

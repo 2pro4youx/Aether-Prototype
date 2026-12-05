@@ -14,7 +14,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { getFirebaseConfig, isFirebaseConfigured } from './firebaseConfig';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AuditLog,
   CalendarEventEntry,
@@ -122,6 +122,7 @@ export interface PreferencesStatePayload {
 
 export interface FloatingChatStatePayload {
   messages: FloatingChatMessage[];
+  byWorkspace?: Record<string, FloatingChatMessage[]>;
 }
 
 export interface LoadedCloudState {
@@ -221,7 +222,41 @@ export function isQuotaExceededError(err: unknown): boolean {
   );
 }
 
+const SDK_READ_TIMEOUT_MS = 8_000;
+const SDK_WRITE_TIMEOUT_MS = 10_000;
+const REST_READ_TIMEOUT_MS = 15_000;
+const REST_WRITE_TIMEOUT_MS = 25_000;
 const FIRESTORE_OP_TIMEOUT_MS = 15_000;
+
+let preferRestTransport = false;
+
+export function isUsingRestSyncTransport(): boolean {
+  return preferRestTransport;
+}
+
+/**
+ * Executes async tasks with bounded concurrency so large multi-workspace sync bursts
+ * never saturate network sockets or push individual Firestore writes past their timeout.
+ */
+export async function runWithConcurrency<T>(
+  tasks: Array<() => Promise<T>>,
+  concurrency = 3
+): Promise<T[]> {
+  if (tasks.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, tasks.length));
+  const results = new Array<T>(tasks.length);
+  let cursor = 0;
+
+  const workers = Array.from({ length: limit }, async () => {
+    while (cursor < tasks.length) {
+      const idx = cursor++;
+      results[idx] = await tasks[idx]();
+    }
+  });
+
+  await Promise.all(workers);
+  return results;
+}
 
 export function withFirestoreTimeout<T>(
   promise: Promise<T>,
@@ -267,8 +302,402 @@ export function isOfflineSyncError(err: unknown): boolean {
     msg.includes('deadline-exceeded') ||
     msg.includes('failed to get document because the client is offline') ||
     msg.includes('network-request-failed') ||
-    msg.includes('failed to fetch')
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed')
   );
+}
+
+interface FirestoreRestError extends Error {
+  code?: string;
+  httpStatus?: number;
+}
+
+function makeFirestoreError(message: string, code?: string, httpStatus?: number): FirestoreRestError {
+  const err = new Error(message) as FirestoreRestError;
+  if (code) err.code = code;
+  if (httpStatus !== undefined) err.httpStatus = httpStatus;
+  return err;
+}
+
+function getFirestoreRestContext(): {
+  projectId: string;
+  dbId: string;
+  baseUrl: string;
+  docPrefix: string;
+} {
+  const cfg = getFirebaseConfig();
+  if (!cfg.projectId) {
+    throw makeFirestoreError('Firebase projectId is missing.', 'failed-precondition');
+  }
+  const dbId =
+    cfg.firestoreDatabaseId && cfg.firestoreDatabaseId !== '(default)'
+      ? cfg.firestoreDatabaseId
+      : '(default)';
+  const dbSegment = dbId === '(default)' ? '(default)' : encodeURIComponent(dbId);
+  const projectSegment = encodeURIComponent(cfg.projectId);
+  return {
+    projectId: cfg.projectId,
+    dbId,
+    baseUrl: `https://firestore.googleapis.com/v1/projects/${projectSegment}/databases/${dbSegment}/documents`,
+    docPrefix: `projects/${cfg.projectId}/databases/${dbId}/documents`,
+  };
+}
+
+async function getAuthBearerToken(explicitUser?: User | null, forceRefresh = false): Promise<string> {
+  const targetUser = explicitUser || auth.currentUser;
+  if (!targetUser) {
+    throw makeFirestoreError('Not signed in to Firebase Auth.', 'unauthenticated', 401);
+  }
+  if (!forceRefresh) {
+    return targetUser.getIdToken(false);
+  }
+  try {
+    return await Promise.race([
+      targetUser.getIdToken(true),
+      new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error('Token refresh timed out')), 6_000)
+      ),
+    ]);
+  } catch {
+    return targetUser.getIdToken(false);
+  }
+}
+
+function toFirestoreRestValue(value: unknown): Record<string, unknown> {
+  if (value === null || value === undefined) {
+    return { nullValue: null };
+  }
+  const t = typeof value;
+  if (t === 'boolean') {
+    return { booleanValue: value };
+  }
+  if (t === 'number') {
+    if (!Number.isFinite(value)) return { nullValue: null };
+    if (Number.isInteger(value) && Number.isSafeInteger(value)) {
+      return { integerValue: String(value) };
+    }
+    return { doubleValue: value };
+  }
+  if (t === 'string') {
+    return { stringValue: value };
+  }
+  if (Array.isArray(value)) {
+    return {
+      arrayValue: {
+        values: value.map((item) => toFirestoreRestValue(item)),
+      },
+    };
+  }
+  if (t === 'object') {
+    return {
+      mapValue: {
+        fields: toFirestoreRestFields(value as Record<string, unknown>),
+      },
+    };
+  }
+  return { nullValue: null };
+}
+
+function toFirestoreRestFields(obj: Record<string, unknown>): Record<string, Record<string, unknown>> {
+  const fields: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      fields[k] = toFirestoreRestValue(v);
+    }
+  }
+  return fields;
+}
+
+function fromFirestoreRestValue(fsVal: Record<string, unknown> | undefined): unknown {
+  if (!fsVal || typeof fsVal !== 'object') return null;
+  if ('nullValue' in fsVal) return null;
+  if ('booleanValue' in fsVal) return Boolean(fsVal.booleanValue);
+  if ('integerValue' in fsVal) {
+    const n = Number(fsVal.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('doubleValue' in fsVal) {
+    const n = Number(fsVal.doubleValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('stringValue' in fsVal) return String(fsVal.stringValue ?? '');
+  if ('timestampValue' in fsVal) return String(fsVal.timestampValue ?? '');
+  if ('arrayValue' in fsVal) {
+    const arr = fsVal.arrayValue as { values?: Array<Record<string, unknown>> } | undefined;
+    if (!arr || !Array.isArray(arr.values)) return [];
+    return arr.values.map((item) => fromFirestoreRestValue(item));
+  }
+  if ('mapValue' in fsVal) {
+    const map = fsVal.mapValue as
+      | { fields?: Record<string, Record<string, unknown>> }
+      | undefined;
+    return fromFirestoreRestFields(map?.fields);
+  }
+  return null;
+}
+
+function fromFirestoreRestFields(
+  fields?: Record<string, Record<string, unknown>>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = fromFirestoreRestValue(v);
+  }
+  return out;
+}
+
+function mapRestStatusToCode(httpStatus: number, grpcStatus?: string): string {
+  const s = (grpcStatus || '').toUpperCase();
+  if (s === 'RESOURCE_EXHAUSTED' || httpStatus === 429) return 'resource-exhausted';
+  if (s === 'PERMISSION_DENIED' || httpStatus === 403) return 'permission-denied';
+  if (s === 'NOT_FOUND' || httpStatus === 404) return 'not-found';
+  if (s === 'ALREADY_EXISTS' || httpStatus === 409) return 'already-exists';
+  if (s === 'FAILED_PRECONDITION') return 'failed-precondition';
+  if (s === 'UNAUTHENTICATED' || httpStatus === 401) return 'unauthenticated';
+  if (s === 'DEADLINE_EXCEEDED' || httpStatus === 504) return 'deadline-exceeded';
+  if (s === 'UNAVAILABLE' || httpStatus === 503 || httpStatus === 502) return 'unavailable';
+  return s ? s.toLowerCase().replace(/_/g, '-') : 'unknown';
+}
+
+async function firestoreRestFetch<T>(
+  url: string,
+  init: { method: 'GET' | 'POST' | 'DELETE'; body?: unknown },
+  opts: { label: string; timeoutMs: number; user?: User | null }
+): Promise<T> {
+  const attempt = async (forceRefreshToken: boolean): Promise<Response> => {
+    const token = await getAuthBearerToken(opts.user, forceRefreshToken);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+    try {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${token}`,
+      };
+      let serializedBody: string | undefined;
+      if (init.body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        serializedBody = JSON.stringify(init.body);
+      }
+      return await fetch(url, {
+        method: init.method,
+        headers,
+        body: serializedBody,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        throw makeFirestoreError(
+          `Cloud sync timed out (${opts.label}) — check your internet connection and click Retry Sync.`,
+          'deadline-exceeded'
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let res = await attempt(false);
+  if (res.status === 401) {
+    res = await attempt(true);
+  }
+
+  if (!res.ok) {
+    let errBody: { error?: { message?: string; status?: string } } | Array<{ error?: { message?: string; status?: string } }> | null = null;
+    try {
+      errBody = await res.json();
+    } catch {
+      errBody = null;
+    }
+    const errObj = Array.isArray(errBody) ? errBody[0]?.error : errBody?.error;
+    const code = mapRestStatusToCode(res.status, errObj?.status);
+    const message =
+      errObj?.message || `Firestore REST ${opts.label} failed with HTTP ${res.status}`;
+    throw makeFirestoreError(message, code, res.status);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  const text = await res.text();
+  if (!text) return undefined as T;
+  return JSON.parse(text) as T;
+}
+
+interface RestDocResult {
+  exists: boolean;
+  id: string;
+  data: Record<string, unknown>;
+  updateTimeMs: number;
+}
+
+async function restGetDocument(
+  docPath: string,
+  label: string,
+  user?: User | null
+): Promise<RestDocResult> {
+  const { baseUrl } = getFirestoreRestContext();
+  const id = docPath.split('/').pop() || '';
+  try {
+    const json = await firestoreRestFetch<{
+      name?: string;
+      fields?: Record<string, Record<string, unknown>>;
+      updateTime?: string;
+    }>(`${baseUrl}/${docPath}`, { method: 'GET' }, {
+      label,
+      timeoutMs: REST_READ_TIMEOUT_MS,
+      user,
+    });
+    const updateTimeMs = json.updateTime ? Date.parse(json.updateTime) : 0;
+    return {
+      exists: true,
+      id,
+      data: fromFirestoreRestFields(json.fields),
+      updateTimeMs: Number.isFinite(updateTimeMs) ? updateTimeMs : 0,
+    };
+  } catch (err) {
+    if ((err as FirestoreRestError)?.code === 'not-found') {
+      return { exists: false, id, data: {}, updateTimeMs: 0 };
+    }
+    throw err;
+  }
+}
+
+async function restQueryCollectionByUid(
+  parentDocPath: string,
+  collectionId: string,
+  uid: string,
+  label: string,
+  user?: User | null
+): Promise<Array<{ id: string; data: Record<string, unknown>; updateTimeMs: number }>> {
+  const { baseUrl } = getFirestoreRestContext();
+  const rows = await firestoreRestFetch<
+    Array<{
+      document?: {
+        name?: string;
+        fields?: Record<string, Record<string, unknown>>;
+        updateTime?: string;
+      };
+    }>
+  >(
+    `${baseUrl}/${parentDocPath}:runQuery`,
+    {
+      method: 'POST',
+      body: {
+        structuredQuery: {
+          from: [{ collectionId }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'uid' },
+              op: 'EQUAL',
+              value: { stringValue: uid },
+            },
+          },
+        },
+      },
+    },
+    { label, timeoutMs: REST_READ_TIMEOUT_MS, user }
+  );
+
+  const docs: Array<{ id: string; data: Record<string, unknown>; updateTimeMs: number }> = [];
+  if (!Array.isArray(rows)) return docs;
+  for (const row of rows) {
+    const docObj = row?.document;
+    if (!docObj?.name) continue;
+    const id = docObj.name.split('/').pop() || '';
+    if (!id) continue;
+    const parsedUpdateMs = docObj.updateTime ? Date.parse(docObj.updateTime) : 0;
+    docs.push({
+      id,
+      data: fromFirestoreRestFields(docObj.fields),
+      updateTimeMs: Number.isFinite(parsedUpdateMs) ? parsedUpdateMs : 0,
+    });
+  }
+  return docs;
+}
+
+async function restCommitDocument(params: {
+  docPath: string;
+  fields: Record<string, unknown>;
+  updateMaskPaths?: string[];
+  serverTimestampFields: string[];
+  existsPrecondition: boolean;
+  label: string;
+  user?: User | null;
+}): Promise<void> {
+  const { baseUrl, docPrefix } = getFirestoreRestContext();
+  const writeEntry: Record<string, unknown> = {
+    update: {
+      name: `${docPrefix}/${params.docPath}`,
+      fields: toFirestoreRestFields(params.fields),
+    },
+    updateTransforms: params.serverTimestampFields.map((fieldPath) => ({
+      fieldPath,
+      setToServerValue: 'REQUEST_TIME',
+    })),
+    currentDocument: {
+      exists: params.existsPrecondition,
+    },
+  };
+  if (params.updateMaskPaths) {
+    writeEntry.updateMask = {
+      fieldPaths: params.updateMaskPaths,
+    };
+  }
+  await firestoreRestFetch(
+    `${baseUrl}:commit`,
+    {
+      method: 'POST',
+      body: { writes: [writeEntry] },
+    },
+    { label: params.label, timeoutMs: REST_WRITE_TIMEOUT_MS, user: params.user }
+  );
+}
+
+async function restDeleteDocument(
+  docPath: string,
+  label: string,
+  user?: User | null
+): Promise<void> {
+  const { baseUrl } = getFirestoreRestContext();
+  try {
+    await firestoreRestFetch(
+      `${baseUrl}/${docPath}`,
+      { method: 'DELETE' },
+      { label, timeoutMs: REST_WRITE_TIMEOUT_MS, user }
+    );
+  } catch (err) {
+    if ((err as FirestoreRestError)?.code === 'not-found') {
+      return;
+    }
+    throw err;
+  }
+}
+
+async function runWithRestFallback<T>(
+  sdkOp: () => Promise<T>,
+  restOp: () => Promise<T>
+): Promise<T> {
+  if (!isFirebaseConfigured()) {
+    throw new Error(
+      'Firebase cloud sync is not configured in this environment (missing Firebase project settings).'
+    );
+  }
+  if (preferRestTransport) {
+    return restOp();
+  }
+  try {
+    return await sdkOp();
+  } catch (sdkErr) {
+    if (isQuotaExceededError(sdkErr) || !isOfflineSyncError(sdkErr)) {
+      throw sdkErr;
+    }
+    // Firestore JS SDK transport stalled or timed out (common in sandboxed iframes/proxies):
+    // immediately fall back to plain HTTPS Firestore REST API v1 and latch REST mode on success.
+    const restResult = await restOp();
+    preferRestTransport = true;
+    return restResult;
+  }
 }
 
 export function getQuotaUpgradeUrl(): string {
@@ -306,9 +735,14 @@ export function formatCloudSyncError(err: unknown): string {
     return 'Firestore daily free-tier quota exceeded. Changes remain saved locally; cloud auto-sync is paused and quota resets tomorrow.';
   }
   if (isOfflineSyncError(err)) {
-    const rawMsg = extractRawErrorMessage(err).toLowerCase();
-    if (rawMsg.includes('timed out') || rawMsg.includes('timeout')) {
-      return 'Cloud sync timed out — changes are saved locally. Check your network and click Retry Sync.';
+    const rawMsg = extractRawErrorMessage(err);
+    const lowerMsg = rawMsg.toLowerCase();
+    if (lowerMsg.includes('timed out') || lowerMsg.includes('timeout')) {
+      const stepMatch = rawMsg.match(/timed out\s*\(([^)]+)\)/i);
+      const stepLabel = stepMatch?.[1]?.trim();
+      return stepLabel
+        ? `Cloud sync timed out during ${stepLabel} — changes are saved locally. Check your network and click Retry Sync.`
+        : 'Cloud sync timed out — changes are saved locally. Check your network and click Retry Sync.';
     }
     return 'Device appears offline — changes are saved locally and will auto-sync when reconnected.';
   }
@@ -660,33 +1094,74 @@ export async function ensureUserProfile(user: User): Promise<void> {
   const displayName = clampString(user.displayName || email.split('@')[0] || 'Aether Learner', 160);
   const photoURL = user.photoURL ? clampString(user.photoURL, 1000) : undefined;
 
-  let existingSnap;
+  let existing: { exists: boolean; data?: Record<string, unknown> };
   try {
-    existingSnap = await withFirestoreTimeout(getDoc(userRef), 'read profile');
+    existing = await runWithRestFallback(
+      async () => {
+        const snap = await withFirestoreTimeout(
+          getDoc(userRef),
+          'read profile',
+          SDK_READ_TIMEOUT_MS
+        );
+        return {
+          exists: snap.exists(),
+          data: snap.exists() ? (snap.data() as Record<string, unknown>) : undefined,
+        };
+      },
+      async () => {
+        const res = await restGetDocument(path, 'read profile', user);
+        return {
+          exists: res.exists,
+          data: res.exists ? res.data : undefined,
+        };
+      }
+    );
   } catch (error) {
     if (isQuotaExceededError(error)) markSyncQuotaExceeded();
     handleFirestoreError(error, OperationType.GET, path);
   }
 
-  if (!existingSnap.exists()) {
-    const profileCreate: Record<string, unknown> = {
+  if (!existing.exists) {
+    const baseProfileFields: Record<string, unknown> = {
       uid: user.uid,
       email,
       displayName,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     };
     if (photoURL) {
-      profileCreate.photoURL = photoURL;
+      baseProfileFields.photoURL = photoURL;
     }
     try {
-      await withFirestoreTimeout(setDoc(userRef, profileCreate), 'create profile');
+      await runWithRestFallback(
+        () =>
+          withFirestoreTimeout(
+            setDoc(userRef, {
+              ...baseProfileFields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }),
+            'create profile',
+            SDK_WRITE_TIMEOUT_MS
+          ),
+        () =>
+          restCommitDocument({
+            docPath: path,
+            fields: baseProfileFields,
+            serverTimestampFields: ['createdAt', 'updatedAt'],
+            existsPrecondition: false,
+            label: 'create profile',
+            user,
+          })
+      );
     } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code === 'already-exists' || code === 'failed-precondition') {
+        return;
+      }
       if (isQuotaExceededError(error)) markSyncQuotaExceeded();
       handleFirestoreError(error, OperationType.CREATE, path);
     }
   } else {
-    const existingData = existingSnap.data() as Record<string, unknown> | undefined;
+    const existingData = existing.data;
     const needsProfileUpdate =
       existingData?.email !== email ||
       existingData?.displayName !== displayName ||
@@ -696,16 +1171,35 @@ export async function ensureUserProfile(user: User): Promise<void> {
       return;
     }
 
-    const profileUpdate: Record<string, unknown> = {
+    const mutableProfileFields: Record<string, unknown> = {
       email,
       displayName,
-      updatedAt: serverTimestamp(),
     };
     if (photoURL) {
-      profileUpdate.photoURL = photoURL;
+      mutableProfileFields.photoURL = photoURL;
     }
     try {
-      await withFirestoreTimeout(updateDoc(userRef, profileUpdate), 'update profile');
+      await runWithRestFallback(
+        () =>
+          withFirestoreTimeout(
+            updateDoc(userRef, {
+              ...mutableProfileFields,
+              updatedAt: serverTimestamp(),
+            }),
+            'update profile',
+            SDK_WRITE_TIMEOUT_MS
+          ),
+        () =>
+          restCommitDocument({
+            docPath: path,
+            fields: mutableProfileFields,
+            updateMaskPaths: Object.keys(mutableProfileFields),
+            serverTimestampFields: ['updatedAt'],
+            existsPrecondition: true,
+            label: 'update profile',
+            user,
+          })
+      );
     } catch (error) {
       if (isQuotaExceededError(error)) markSyncQuotaExceeded();
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -719,6 +1213,7 @@ export async function loadUserCloudData(
 ): Promise<LoadedCloudState> {
   await ensureUserProfile(user);
 
+  const userDocPath = `users/${user.uid}`;
   const workspacesPath = `users/${user.uid}/workspaces`;
   const appStatePath = `users/${user.uid}/appState`;
 
@@ -731,10 +1226,48 @@ export async function loadUserCloudData(
     where('uid', '==', user.uid)
   );
 
-  // Fetch workspaces and appState shards in parallel so cloud hydration is fast and bounded
+  type NormalizedDoc = { id: string; data: Record<string, unknown>; updateTimeMs: number };
+
+  // Fetch workspaces and appState shards in parallel, automatically falling back to REST on SDK stall
   const [wsResult, stateResult] = await Promise.allSettled([
-    withFirestoreTimeout(getDocs(wsQuery), 'load workspaces'),
-    withFirestoreTimeout(getDocs(stateQuery), 'load app state'),
+    runWithRestFallback<NormalizedDoc[]>(
+      async () => {
+        const snap = await withFirestoreTimeout(
+          getDocs(wsQuery),
+          'load workspaces',
+          SDK_READ_TIMEOUT_MS
+        );
+        const list: NormalizedDoc[] = [];
+        snap.forEach((docSnap) => {
+          list.push({
+            id: docSnap.id,
+            data: docSnap.data() as Record<string, unknown>,
+            updateTimeMs: 0,
+          });
+        });
+        return list;
+      },
+      () => restQueryCollectionByUid(userDocPath, 'workspaces', user.uid, 'load workspaces', user)
+    ),
+    runWithRestFallback<NormalizedDoc[]>(
+      async () => {
+        const snap = await withFirestoreTimeout(
+          getDocs(stateQuery),
+          'load app state',
+          SDK_READ_TIMEOUT_MS
+        );
+        const list: NormalizedDoc[] = [];
+        snap.forEach((docSnap) => {
+          list.push({
+            id: docSnap.id,
+            data: docSnap.data() as Record<string, unknown>,
+            updateTimeMs: 0,
+          });
+        });
+        return list;
+      },
+      () => restQueryCollectionByUid(userDocPath, 'appState', user.uid, 'load app state', user)
+    ),
   ]);
 
   if (wsResult.status === 'rejected') {
@@ -746,32 +1279,37 @@ export async function loadUserCloudData(
     handleFirestoreError(stateResult.reason, OperationType.LIST, appStatePath);
   }
 
-  const wsSnap = wsResult.value;
-  const stateSnap = stateResult.value;
+  const wsDocs = wsResult.value;
+  const stateDocs = stateResult.value;
 
-  const extractTimestampMs = (rawTs: unknown): number => {
-    if (!rawTs) return 0;
-    if (typeof rawTs === 'number' && Number.isFinite(rawTs)) return rawTs;
-    if (typeof rawTs === 'object') {
-      const obj = rawTs as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
-      if (typeof obj.toMillis === 'function') {
-        const ms = obj.toMillis();
-        return Number.isFinite(ms) ? ms : 0;
+  const extractTimestampMs = (rawTs: unknown, fallbackMs = 0): number => {
+    if (rawTs) {
+      if (typeof rawTs === 'number' && Number.isFinite(rawTs)) return rawTs;
+      if (typeof rawTs === 'string') {
+        const parsed = Date.parse(rawTs);
+        if (Number.isFinite(parsed)) return parsed;
       }
-      if (typeof obj.seconds === 'number') {
-        return obj.seconds * 1000 + Math.floor((obj.nanoseconds || 0) / 1_000_000);
+      if (typeof rawTs === 'object') {
+        const obj = rawTs as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+        if (typeof obj.toMillis === 'function') {
+          const ms = obj.toMillis();
+          return Number.isFinite(ms) ? ms : fallbackMs;
+        }
+        if (typeof obj.seconds === 'number') {
+          return obj.seconds * 1000 + Math.floor((obj.nanoseconds || 0) / 1_000_000);
+        }
       }
     }
-    return 0;
+    return fallbackMs;
   };
 
   let cloudLatestUpdatedAtMs = 0;
   const knownWorkspaceIds = new Set<string>();
   const workspaces: Workspace[] = [];
-  wsSnap.forEach((docSnap) => {
-    knownWorkspaceIds.add(docSnap.id);
-    const rawData = docSnap.data() as Record<string, unknown>;
-    const docTs = extractTimestampMs(rawData.updatedAt);
+  wsDocs.forEach((docItem) => {
+    knownWorkspaceIds.add(docItem.id);
+    const rawData = docItem.data;
+    const docTs = extractTimestampMs(rawData.updatedAt, docItem.updateTimeMs);
     if (docTs > cloudLatestUpdatedAtMs) {
       cloudLatestUpdatedAtMs = docTs;
     }
@@ -790,10 +1328,10 @@ export async function loadUserCloudData(
   let floatingChat: FloatingChatStatePayload | undefined;
   let cloudSyncMeta: CloudSyncMeta | undefined;
 
-  stateSnap.forEach((docSnap) => {
-    const key = docSnap.id as AppStateKey;
-    const raw = docSnap.data() as Record<string, unknown>;
-    const docTs = extractTimestampMs(raw.updatedAt);
+  stateDocs.forEach((docItem) => {
+    const key = docItem.id as AppStateKey;
+    const raw = docItem.data;
+    const docTs = extractTimestampMs(raw.updatedAt, docItem.updateTimeMs);
     if (docTs > cloudLatestUpdatedAtMs) {
       cloudLatestUpdatedAtMs = docTs;
     }
@@ -874,15 +1412,53 @@ export async function upsertWorkspaceDoc(
     writtenHashes.set(`ws:${safeId}`, hash);
   }
 
+  const runUpdate = () =>
+    runWithRestFallback(
+      () =>
+        withFirestoreTimeout(
+          updateDoc(docRef, {
+            ...mutableFields,
+            updatedAt: serverTimestamp(),
+          }),
+          `update workspace ${safeId}`,
+          SDK_WRITE_TIMEOUT_MS
+        ),
+      () =>
+        restCommitDocument({
+          docPath: path,
+          fields: mutableFields,
+          updateMaskPaths: Object.keys(mutableFields),
+          serverTimestampFields: ['updatedAt'],
+          existsPrecondition: true,
+          label: `update workspace ${safeId}`,
+        })
+    );
+
+  const runCreate = () =>
+    runWithRestFallback(
+      () =>
+        withFirestoreTimeout(
+          setDoc(docRef, {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          `save workspace ${safeId}`,
+          SDK_WRITE_TIMEOUT_MS
+        ),
+      () =>
+        restCommitDocument({
+          docPath: path,
+          fields: payload,
+          serverTimestampFields: ['createdAt', 'updatedAt'],
+          existsPrecondition: false,
+          label: `save workspace ${safeId}`,
+        })
+    );
+
   if (knownWorkspaceIds.has(safeId)) {
     try {
-      await withFirestoreTimeout(
-        updateDoc(docRef, {
-          ...mutableFields,
-          updatedAt: serverTimestamp(),
-        }),
-        `update workspace ${safeId}`
-      );
+      await runUpdate();
       return;
     } catch (error: unknown) {
       if (isQuotaExceededError(error)) {
@@ -891,7 +1467,7 @@ export async function upsertWorkspaceDoc(
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
       const code = (error as { code?: string })?.code;
-      if (code !== 'not-found') {
+      if (code !== 'not-found' && code !== 'failed-precondition') {
         restoreHash();
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -899,14 +1475,7 @@ export async function upsertWorkspaceDoc(
   }
 
   try {
-    await withFirestoreTimeout(
-      setDoc(docRef, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
-      `save workspace ${safeId}`
-    );
+    await runCreate();
     knownWorkspaceIds.add(safeId);
   } catch (error: unknown) {
     if (isQuotaExceededError(error)) {
@@ -915,16 +1484,14 @@ export async function upsertWorkspaceDoc(
       handleFirestoreError(error, OperationType.CREATE, path);
     }
     const code = (error as { code?: string })?.code;
-    // If doc already existed on server (stale knownWorkspaceIds from another session), setDoc hits update rule and rejects createdAt change; fallback cleanly to updateDoc
-    if (code === 'permission-denied' || code === 'already-exists') {
+    // If doc already existed on server (stale knownWorkspaceIds from another session), fallback cleanly to update
+    if (
+      code === 'permission-denied' ||
+      code === 'already-exists' ||
+      code === 'failed-precondition'
+    ) {
       try {
-        await withFirestoreTimeout(
-          updateDoc(docRef, {
-            ...mutableFields,
-            updatedAt: serverTimestamp(),
-          }),
-          `update workspace ${safeId}`
-        );
+        await runUpdate();
         knownWorkspaceIds.add(safeId);
         return;
       } catch (updateErr) {
@@ -951,9 +1518,14 @@ export async function deleteWorkspaceDoc(
   const safeId = sanitizeFirestoreId(workspaceId, 'ws');
   const path = `users/${uid}/workspaces/${safeId}`;
   try {
-    await withFirestoreTimeout(
-      deleteDoc(doc(db, 'users', uid, 'workspaces', safeId)),
-      `delete workspace ${safeId}`
+    await runWithRestFallback(
+      () =>
+        withFirestoreTimeout(
+          deleteDoc(doc(db, 'users', uid, 'workspaces', safeId)),
+          `delete workspace ${safeId}`,
+          SDK_WRITE_TIMEOUT_MS
+        ),
+      () => restDeleteDocument(path, `delete workspace ${safeId}`)
     );
     knownWorkspaceIds.delete(safeId);
     writtenHashes?.delete(`ws:${safeId}`);
@@ -985,11 +1557,31 @@ export async function upsertAppStateDoc(
         auditLogs: (sanitizedPayload.auditLogs as unknown[]).slice(0, 40),
       };
       hash = stableStringify(sanitizedPayload);
-    } else if (stateKey === 'floatingChat' && Array.isArray(sanitizedPayload.messages)) {
-      sanitizedPayload = {
+    } else if (stateKey === 'floatingChat') {
+      const trimmedMessages = Array.isArray(sanitizedPayload.messages)
+        ? (sanitizedPayload.messages as FloatingChatMessage[]).slice(-40).map((m) => ({
+            ...m,
+            attachments: trimAttachmentDataUrls(m.attachments, 0),
+          }))
+        : [];
+      const rawByWs = sanitizedPayload.byWorkspace;
+      let trimmedByWs: Record<string, unknown[]> | undefined;
+      if (rawByWs && typeof rawByWs === 'object' && !Array.isArray(rawByWs)) {
+        trimmedByWs = {};
+        for (const [wsKey, list] of Object.entries(rawByWs as Record<string, unknown>)) {
+          if (Array.isArray(list)) {
+            trimmedByWs[wsKey] = (list as FloatingChatMessage[]).slice(-40).map((m) => ({
+              ...m,
+              attachments: trimAttachmentDataUrls(m.attachments, 0),
+            }));
+          }
+        }
+      }
+      sanitizedPayload = stripUndefined({
         ...sanitizedPayload,
-        messages: (sanitizedPayload.messages as unknown[]).slice(-60),
-      };
+        messages: trimmedMessages,
+        ...(trimmedByWs ? { byWorkspace: trimmedByWs } : {}),
+      });
       hash = stableStringify(sanitizedPayload);
     }
   }
@@ -1016,15 +1608,59 @@ export async function upsertAppStateDoc(
     writtenHashes.set(`state:${stateKey}`, hash);
   }
 
+  const runUpdate = () =>
+    runWithRestFallback(
+      () =>
+        withFirestoreTimeout(
+          updateDoc(docRef, {
+            payload: sanitizedPayload,
+            updatedAt: serverTimestamp(),
+          }),
+          `update ${stateKey}`,
+          SDK_WRITE_TIMEOUT_MS
+        ),
+      () =>
+        restCommitDocument({
+          docPath: path,
+          fields: { payload: sanitizedPayload },
+          updateMaskPaths: ['payload'],
+          serverTimestampFields: ['updatedAt'],
+          existsPrecondition: true,
+          label: `update ${stateKey}`,
+        })
+    );
+
+  const runCreate = () =>
+    runWithRestFallback(
+      () =>
+        withFirestoreTimeout(
+          setDoc(docRef, {
+            uid,
+            stateKey,
+            payload: sanitizedPayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          `save ${stateKey}`,
+          SDK_WRITE_TIMEOUT_MS
+        ),
+      () =>
+        restCommitDocument({
+          docPath: path,
+          fields: {
+            uid,
+            stateKey,
+            payload: sanitizedPayload,
+          },
+          serverTimestampFields: ['createdAt', 'updatedAt'],
+          existsPrecondition: false,
+          label: `save ${stateKey}`,
+        })
+    );
+
   if (knownStateKeys.has(stateKey)) {
     try {
-      await withFirestoreTimeout(
-        updateDoc(docRef, {
-          payload: sanitizedPayload,
-          updatedAt: serverTimestamp(),
-        }),
-        `update ${stateKey}`
-      );
+      await runUpdate();
       return;
     } catch (error: unknown) {
       if (isQuotaExceededError(error)) {
@@ -1033,7 +1669,7 @@ export async function upsertAppStateDoc(
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
       const code = (error as { code?: string })?.code;
-      if (code !== 'not-found') {
+      if (code !== 'not-found' && code !== 'failed-precondition') {
         restoreHash();
         handleFirestoreError(error, OperationType.UPDATE, path);
       }
@@ -1041,16 +1677,7 @@ export async function upsertAppStateDoc(
   }
 
   try {
-    await withFirestoreTimeout(
-      setDoc(docRef, {
-        uid,
-        stateKey,
-        payload: sanitizedPayload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
-      `save ${stateKey}`
-    );
+    await runCreate();
     knownStateKeys.add(stateKey);
   } catch (error: unknown) {
     if (isQuotaExceededError(error)) {
@@ -1059,16 +1686,14 @@ export async function upsertAppStateDoc(
       handleFirestoreError(error, OperationType.CREATE, path);
     }
     const code = (error as { code?: string })?.code;
-    // Fallback to updateDoc if doc already existed on server despite stale knownStateKeys
-    if (code === 'permission-denied' || code === 'already-exists') {
+    // Fallback to update if doc already existed on server despite stale knownStateKeys
+    if (
+      code === 'permission-denied' ||
+      code === 'already-exists' ||
+      code === 'failed-precondition'
+    ) {
       try {
-        await withFirestoreTimeout(
-          updateDoc(docRef, {
-            payload: sanitizedPayload,
-            updatedAt: serverTimestamp(),
-          }),
-          `update ${stateKey}`
-        );
+        await runUpdate();
         knownStateKeys.add(stateKey);
         return;
       } catch (updateErr) {
@@ -1170,6 +1795,9 @@ export function subscribeToUserCloudData(
     },
     (error) => {
       if (isQuotaExceededError(error)) markSyncQuotaExceeded();
+      if (preferRestTransport && isOfflineSyncError(error) && !isQuotaExceededError(error)) {
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, wsPath);
       } catch (wrapped) {
@@ -1220,6 +1848,9 @@ export function subscribeToUserCloudData(
     },
     (error) => {
       if (isQuotaExceededError(error)) markSyncQuotaExceeded();
+      if (preferRestTransport && isOfflineSyncError(error) && !isQuotaExceededError(error)) {
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, statePath);
       } catch (wrapped) {

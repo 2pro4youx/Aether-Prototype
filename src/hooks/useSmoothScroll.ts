@@ -269,13 +269,21 @@ export function useChatSmoothScroll<
   const scrollToBottom = useCallback((immediate: boolean = false) => {
     if (lenisRef.current) {
       lenisRef.current.resize();
+      const target = Math.max(0, lenisRef.current.limit);
       wakeRef.current?.();
-      lenisRef.current.scrollTo(lenisRef.current.limit, { immediate });
+      lenisRef.current.scrollTo(target, { immediate, force: immediate });
+      if (wrapperRef.current && immediate) {
+        wrapperRef.current.scrollTop = wrapperRef.current.scrollHeight;
+      }
     } else if (wrapperRef.current) {
-      wrapperRef.current.scrollTo({
-        top: wrapperRef.current.scrollHeight,
-        behavior: immediate ? 'instant' : 'smooth',
-      });
+      if (immediate) {
+        wrapperRef.current.scrollTop = wrapperRef.current.scrollHeight;
+      } else {
+        wrapperRef.current.scrollTo({
+          top: wrapperRef.current.scrollHeight,
+          behavior: 'smooth',
+        });
+      }
     }
   }, []);
 

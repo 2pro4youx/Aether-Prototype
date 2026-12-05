@@ -726,35 +726,64 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     });
   }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery]);
 
-  // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces
+  // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces;
+  // when no chat scroll state is stored, default to the bottom (latest response).
   useEffect(() => {
     const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
-    if (!saved) return;
+    const hasSavedChatScroll = typeof saved?.chatScrollTop === 'number' && saved.chatScrollTop > 0;
+    const chatEl = chatScrollRef.current;
+
     isRestoringScrollRef.current = true;
+    let cancelled = false;
+    let raf2 = 0;
+
     const apply = () => {
-      if (typeof saved.chatScrollTop === 'number' && saved.chatScrollTop > 0) {
-        scrollToPosition(saved.chatScrollTop, true);
+      if (cancelled) return;
+      if (hasSavedChatScroll) {
+        scrollToPosition(saved!.chatScrollTop!, true);
+      } else {
+        scrollToBottom(true);
       }
-      if (sourcesScrollRef.current && typeof saved.sourcesScrollTop === 'number') {
+      if (sourcesScrollRef.current && typeof saved?.sourcesScrollTop === 'number') {
         sourcesScrollRef.current.scrollTop = saved.sourcesScrollTop;
       }
-      if (studioScrollRef.current && typeof saved.studioScrollTop === 'number') {
+      if (studioScrollRef.current && typeof saved?.studioScrollTop === 'number') {
         studioScrollRef.current.scrollTop = saved.studioScrollTop;
       }
     };
+
+    const cancelOnUserScroll = () => {
+      cancelled = true;
+      isRestoringScrollRef.current = false;
+    };
+
+    chatEl?.addEventListener('wheel', cancelOnUserScroll, { passive: true, once: true });
+    chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
+    chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
+
     apply();
     const raf1 = requestAnimationFrame(() => {
       apply();
-      requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
         apply();
-        isRestoringScrollRef.current = false;
       });
     });
+    const settleTimer = window.setTimeout(() => {
+      apply();
+      isRestoringScrollRef.current = false;
+    }, 140);
+
     return () => {
+      cancelled = true;
       cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(settleTimer);
+      chatEl?.removeEventListener('wheel', cancelOnUserScroll);
+      chatEl?.removeEventListener('touchstart', cancelOnUserScroll);
+      chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [workspaceId, scrollToPosition, smoothScroll]);
+  }, [workspaceId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
 
   // Passively record scroll positions for chat, sources, and studio panes
   useEffect(() => {
@@ -1915,7 +1944,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
-          style={{ willChange: 'width' }}
         >
           {/* Minimized Sources Strip (Animated Crossfade) */}
           <motion.div
@@ -1976,7 +2004,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               pointerEvents: isSourcesMinimized && !isMobileViewport ? 'none' : 'auto',
             }}
             transition={{ duration: 0.16 }}
-            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0 perf-contain-panel"
+            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0"
           >
             <div className="flex items-center justify-between pb-2 md:pb-3 shrink-0 border-b border-white/5">
               <div className="space-y-0.5">
@@ -2816,7 +2844,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
-          style={{ willChange: 'width' }}
         >
           {/* Minimized Studio Strip (Animated Crossfade) */}
           <motion.div

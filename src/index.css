@@ -253,11 +253,7 @@ nav.liquid-glass,
   transition: opacity 0.2s ease;
 }
 
-/* Pre-rasterized GPU spotlight disc for clipped capsules & studio tiles */
-.liquid-glass.overflow-hidden::before,
-nav.liquid-glass::before,
-.floating-gemini-tile::before,
-.gemini-workspace-bubble::before,
+/* Pre-rasterized GPU spotlight disc for non-backdrop-filter tiles (never on backdrop-filter panels to prevent Chromium Skia backdrop split seams) */
 .onenote-page-tile::before,
 .onenote-section-tile::before,
 .gemini-chat-tile::before,
@@ -2008,7 +2004,8 @@ html:not(.lenis) {
   pointer-events: none;
 }
 
-.workspace-studio-panel .liquid-glass-tile {
+.workspace-studio-panel .liquid-glass-tile,
+.liquid-glass .liquid-glass-tile {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

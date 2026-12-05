@@ -37,6 +37,7 @@ import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { extractFirstName } from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { getWorkspaceViewMemory, patchEclipseViewMemory } from '../utils/workspaceViewMemory';
 import type { FloatingChatMessage } from '../utils/firebaseSync';
 import {
   UNIVERSAL_FILE_ACCEPT,
@@ -82,7 +83,10 @@ interface FloatingGeminiChatProps {
   hidden?: boolean;
   smoothScroll?: boolean;
   messages?: FloatingChatMessage[];
-  onUpdateMessages?: (messages: FloatingChatMessage[]) => void;
+  onUpdateMessages?: (
+    messages: FloatingChatMessage[] | ((prev: FloatingChatMessage[]) => FloatingChatMessage[]),
+    targetWorkspaceId?: string
+  ) => void;
   userName?: string;
   settingsHiddenOnMobile?: boolean;
   workspaceId?: string;
@@ -144,6 +148,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       return false;
     }
   });
+  const [wasOpenBeforeTuck, setWasOpenBeforeTuck] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem('aether_assistant_was_open_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
@@ -173,6 +185,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const notebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   notebooksRef.current = oneNoteNotebooks;
+  const latestWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  latestWorkspaceIdRef.current = workspaceId;
 
   // Legacy default size (384x520) everywhere, including Aether-Note;
   // Aether-Note split-shift effects ONLY activate when the user enlarges Eclipse!
@@ -182,14 +196,29 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isDockedInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible && isEnlarged;
 
   const toggleTucked = (next: boolean) => {
-    setIsTucked(next);
     if (next) {
+      const shouldReopenOnUntuck = isOpen;
+      setWasOpenBeforeTuck(shouldReopenOnUntuck);
+      setIsTucked(true);
       setIsOpen(false);
-    }
-    try {
-      localStorage.setItem('aether_assistant_tucked_v1', next ? 'true' : 'false');
-    } catch {
-      // Ignore storage quota errors
+      try {
+        localStorage.setItem('aether_assistant_tucked_v1', 'true');
+        localStorage.setItem('aether_assistant_was_open_v1', shouldReopenOnUntuck ? 'true' : 'false');
+      } catch {
+        // Ignore storage quota errors
+      }
+    } else {
+      setIsTucked(false);
+      if (wasOpenBeforeTuck) {
+        setIsOpen(true);
+        setWasOpenBeforeTuck(false);
+      }
+      try {
+        localStorage.setItem('aether_assistant_tucked_v1', 'false');
+        localStorage.setItem('aether_assistant_was_open_v1', 'false');
+      } catch {
+        // Ignore storage quota errors
+      }
     }
   };
 
@@ -463,43 +492,152 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const setMessages = (updater: Message[] | ((prev: Message[]) => Message[])) => {
-    const next = typeof updater === 'function' ? updater(messagesRef.current) : updater;
+  const activeWsKey = workspaceId || '__global__';
+  const setMessages = (
+    updater: Message[] | ((prev: Message[]) => Message[]),
+    targetWorkspaceId?: string
+  ) => {
     if (onUpdateMessages) {
-      onUpdateMessages(next);
+      onUpdateMessages(updater, targetWorkspaceId ?? workspaceId);
     } else {
-      setInternalMessages(next);
+      setInternalMessages((prev) =>
+        typeof updater === 'function' ? updater(prev) : updater
+      );
     }
   };
   const [input, setInput] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [loadingByWorkspace, setLoadingByWorkspace] = useState<Record<string, boolean>>({});
+  const isLoading = Boolean(loadingByWorkspace[activeWsKey]);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const abortControllersByWsRef = useRef<Record<string, AbortController>>({});
+  const isRestoringScrollRef = useRef(false);
 
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
 
-  const { wrapperRef: chatScrollRef, scrollToBottom, scrollToElementTop } = useChatSmoothScroll<HTMLDivElement>({
+  const {
+    wrapperRef: chatScrollRef,
+    lenisRef: chatLenisRef,
+    scrollToBottom,
+    scrollToElementTop,
+    scrollToPosition,
+  } = useChatSmoothScroll<HTMLDivElement>({
     enabled: smoothScroll && isOpen,
-    deps: [messages, isLoading],
+    deps: [messages, isLoading, activeWsKey],
   });
 
+  // Reset transient composer state when switching workspaces so each workspace's Eclipse agent stays cleanly isolated
+  useEffect(() => {
+    setReplyingTo(null);
+    setAttachments([]);
+    setShowAttachMenu(false);
+    setSavedManualIds({});
+    wasLoadingRef.current = false;
+    pendingPromptIdRef.current = null;
+  }, [activeWsKey]);
+
   const handleStop = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+    const controller = abortControllersByWsRef.current[activeWsKey];
+    if (controller) {
+      controller.abort();
+      delete abortControllersByWsRef.current[activeWsKey];
     }
-    setIsLoading(false);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `stop-${Date.now()}`,
-        role: 'assistant',
-        text: '⏹️ *Response stopped by user.*',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    setLoadingByWorkspace((prev) => ({ ...prev, [activeWsKey]: false }));
+    setMessages(
+      (prev) => [
+        ...prev,
+        {
+          id: `stop-${Date.now()}`,
+          role: 'assistant',
+          text: '⏹️ *Response stopped by user.*',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ],
+      workspaceId
+    );
   };
+
+  // Restore saved Eclipse scroll position on open or workspace switch;
+  // when no scroll state is stored, default to scrolling all the way down to the latest response.
+  useEffect(() => {
+    if (!isOpen) return;
+    const savedTop = getWorkspaceViewMemory(activeWsKey).eclipse?.chatScrollTop;
+    const hasSavedScroll = typeof savedTop === 'number' && savedTop > 0;
+    const chatEl = chatScrollRef.current;
+
+    isRestoringScrollRef.current = true;
+    let cancelled = false;
+    let raf2 = 0;
+
+    const apply = () => {
+      if (cancelled) return;
+      if (hasSavedScroll) {
+        scrollToPosition(savedTop, true);
+      } else {
+        scrollToBottom(true);
+      }
+    };
+
+    const cancelOnUserScroll = () => {
+      cancelled = true;
+      isRestoringScrollRef.current = false;
+    };
+
+    chatEl?.addEventListener('wheel', cancelOnUserScroll, { passive: true, once: true });
+    chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
+    chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
+
+    apply();
+    const raf1 = requestAnimationFrame(() => {
+      apply();
+      raf2 = requestAnimationFrame(() => {
+        apply();
+      });
+    });
+    const settleTimer = window.setTimeout(() => {
+      apply();
+      isRestoringScrollRef.current = false;
+    }, 160);
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(settleTimer);
+      chatEl?.removeEventListener('wheel', cancelOnUserScroll);
+      chatEl?.removeEventListener('touchstart', cancelOnUserScroll);
+      chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
+      isRestoringScrollRef.current = false;
+    };
+  }, [isOpen, activeWsKey, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
+
+  // Passively record Eclipse scroll position per workspace
+  useEffect(() => {
+    if (!isOpen) return;
+    const chatEl = chatScrollRef.current;
+
+    const onChatScroll = () => {
+      if (isRestoringScrollRef.current || !chatEl) return;
+      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
+      patchEclipseViewMemory(activeWsKey, { chatScrollTop: Math.max(0, Math.round(top)) });
+    };
+
+    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+
+    const lenis = chatLenisRef.current;
+    const unsubLenis = lenis
+      ? lenis.on('scroll', (e: { scroll: number }) => {
+          if (!isRestoringScrollRef.current) {
+            patchEclipseViewMemory(activeWsKey, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
+          }
+        })
+      : undefined;
+
+    return () => {
+      chatEl?.removeEventListener('scroll', onChatScroll);
+      if (typeof unsubLenis === 'function') unsubLenis();
+    };
+  }, [isOpen, activeWsKey, chatScrollRef, chatLenisRef, smoothScroll]);
 
   // Auto-scroll: glide to bottom while waiting on prompt, then align top of answered prompt when response completes
   useEffect(() => {
@@ -727,16 +865,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         content: m.text,
       }));
 
+    const originWorkspaceId = workspaceId;
+    const originWsKey = activeWsKey;
+
     pendingPromptIdRef.current = userMsg.id;
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [...prev, userMsg], originWorkspaceId);
     setInput('');
     setAttachments([]);
     setReplyingTo(null);
     setShowAttachMenu(false);
-    setIsLoading(true);
+    setLoadingByWorkspace((prev) => ({ ...prev, [originWsKey]: true }));
 
     const ac = new AbortController();
-    abortControllerRef.current = ac;
+    abortControllersByWsRef.current[originWsKey] = ac;
 
     try {
       const currentNotebooks = notebooksRef.current || [];
@@ -793,7 +934,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       let savedOneNotePages: SavedOneNotePageRef[] | undefined;
       let pendingOneNoteSpecs: ParsedOneNoteSpec[] | undefined;
 
-      if (hasNoteWriter && onUpdateOneNoteNotebooks) {
+      if (hasNoteWriter && onUpdateOneNoteNotebooks && latestWorkspaceIdRef.current === originWorkspaceId) {
         const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
           extractOneNoteDirectives(workingReply);
 
@@ -804,7 +945,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
         if (wantsNoteAction) {
           const latestNotebooks = notebooksRef.current || [];
-          const activeCtx = getActiveOneNoteContext(workspaceId);
+          const activeCtx = getActiveOneNoteContext(originWorkspaceId);
           // Safety-net fallback if user explicitly asked to save/add/append/create notes and AI omitted tags
           if (
             extractedSpecs.length === 0 &&
@@ -834,14 +975,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               latestNotebooks,
               extractedSpecs,
               {
-                workspaceId,
+                workspaceId: originWorkspaceId,
                 activeContext: activeCtx,
                 userPrompt: userText,
               }
             );
             if (savedPages.length > 0) {
               onUpdateOneNoteNotebooks(updatedNotebooks);
-              focusOneNotePage(workspaceId, savedPages[0]);
+              focusOneNotePage(originWorkspaceId, savedPages[0]);
               savedOneNotePages = savedPages;
             }
 
@@ -877,22 +1018,27 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         pendingOneNoteSpecs,
       };
 
-      setMessages((prev) => [...prev, botMsg]);
+      setMessages((prev) => [...prev, botMsg], originWorkspaceId);
     } catch (err: unknown) {
       if (ac.signal.aborted) return;
       const errMsg = err instanceof Error ? err.message : 'Chat error';
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          text: `⚠️ **API Note**: ${errMsg}. Verify that GEMINI_API_KEY is available in .env or Settings.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
+      setMessages(
+        (prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            text: `⚠️ **API Note**: ${errMsg}. Verify that GEMINI_API_KEY is available in .env or Settings.`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ],
+        originWorkspaceId
+      );
     } finally {
-      abortControllerRef.current = null;
-      setIsLoading(false);
+      if (abortControllersByWsRef.current[originWsKey] === ac) {
+        delete abortControllersByWsRef.current[originWsKey];
+      }
+      setLoadingByWorkspace((prev) => ({ ...prev, [originWsKey]: false }));
     }
   };
 
@@ -934,8 +1080,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             className={`pointer-events-auto liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-all duration-200 flex items-center gap-1 cursor-pointer group ${
               darkMode ? 'text-slate-200 hover:text-white' : 'text-slate-700 hover:text-slate-950'
             }`}
-            title="Show Eclipse Assistant"
-            aria-label="Show Eclipse Assistant"
+            title={wasOpenBeforeTuck ? 'Reopen Eclipse Assistant' : 'Show Eclipse Assistant'}
+            aria-label={wasOpenBeforeTuck ? 'Reopen Eclipse Assistant' : 'Show Eclipse Assistant'}
           >
             <ChevronLeft
               className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5"
@@ -1182,6 +1328,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   whileTap={{ scale: 0.9 }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setWasOpenBeforeTuck(false);
+                    try {
+                      localStorage.setItem('aether_assistant_was_open_v1', 'false');
+                    } catch {
+                      // Ignore storage quota errors
+                    }
                     setIsOpen(false);
                   }}
                   className={`p-1.5 rounded-lg transition-colors cursor-pointer ${

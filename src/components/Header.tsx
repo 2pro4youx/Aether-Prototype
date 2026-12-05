@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus,
@@ -69,6 +69,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const suppressNextClickRef = useRef(false);
   const mobileSwipeStartYRef = useRef<number | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  const lastNavPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragContainerRef = useRef<HTMLDivElement | null>(null);
   const prevHiddenRef = useRef(false);
   const prevStudioModeRef = useRef(false);
@@ -293,6 +294,45 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, [isHeaderHidden]);
 
   const isWorkspaceHeader = isStudioMode && !showLegacyBar;
+
+  const syncNavSpotlight = useCallback(() => {
+    const nav = navRef.current;
+    if (!nav || isHeaderHidden) return;
+    const ptr = lastNavPointerRef.current;
+    if (!ptr) return;
+    const rect = nav.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      ptr.x >= rect.left &&
+      ptr.x <= rect.right &&
+      ptr.y >= rect.top &&
+      ptr.y <= rect.bottom
+    ) {
+      nav.style.setProperty('--pointer-x', `${Math.round(ptr.x - rect.left)}px`);
+      nav.style.setProperty('--pointer-y', `${Math.round(ptr.y - rect.top)}px`);
+    } else {
+      nav.style.setProperty('--pointer-x', '-999px');
+      nav.style.setProperty('--pointer-y', '-999px');
+    }
+  }, [isHeaderHidden]);
+
+  // Synchronously re-center spotlight glow when switching between Studio Header and Main Navigation Bar
+  useLayoutEffect(() => {
+    syncNavSpotlight();
+    const raf = requestAnimationFrame(syncNavSpotlight);
+    return () => cancelAnimationFrame(raf);
+  }, [isWorkspaceHeader, activeTab, workspaceMode, syncNavSpotlight]);
+
+  // Keep spotlight aligned if the nav capsule resizes dynamically
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      syncNavSpotlight();
+    });
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [syncNavSpotlight]);
 
   if (!isAuthenticated) return null;
 
@@ -649,10 +689,25 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               <nav
                 ref={navRef}
                 aria-label={isWorkspaceHeader ? 'Workspace Navigation' : 'Main Navigation'}
+                onPointerEnter={(e) => {
+                  lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
+                  syncNavSpotlight();
+                }}
+                onPointerMove={(e) => {
+                  lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
+                }}
+                onPointerLeave={() => {
+                  lastNavPointerRef.current = null;
+                }}
                 onPointerDown={
                   isWorkspaceHeader
-                    ? (e) => startHeaderExitDrag(e)
-                    : undefined
+                    ? (e) => {
+                        lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
+                        startHeaderExitDrag(e);
+                      }
+                    : (e) => {
+                        lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
+                      }
                 }
                 onFocusCapture={() => {
                   navHoveredRef.current = true;

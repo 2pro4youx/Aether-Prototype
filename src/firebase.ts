@@ -31,10 +31,10 @@ function initResilientFirestore(): Firestore {
     return normalizedDbId
       ? initializeFirestore(
           app,
-          { experimentalAutoDetectLongPolling: true },
+          { experimentalForceLongPolling: true },
           normalizedDbId
         )
-      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+      : initializeFirestore(app, { experimentalForceLongPolling: true });
   } catch {
     return normalizedDbId ? getFirestore(app, normalizedDbId) : getFirestore(app);
   }

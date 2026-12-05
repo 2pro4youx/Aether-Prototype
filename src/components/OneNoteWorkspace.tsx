@@ -124,7 +124,7 @@ function schedulePendingCaret(elId: string, rawOffset: number) {
   pendingCaretByElementId.set(elId, Math.max(0, rawOffset));
 }
 
-// Auto-expanding textarea with native crisp text editing (0px caret drift, zero phantom height gaps)
+// Auto-expanding textarea with native crisp text editing (0px caret drift, single-pass height sync)
 const AutoExpandingTextarea: React.FC<{
   id?: string;
   value: string;
@@ -143,7 +143,7 @@ const AutoExpandingTextarea: React.FC<{
   onBlur?: () => void;
   darkMode?: boolean;
   liveMarkdown?: boolean;
-}> = ({
+}> = React.memo(({
   id,
   value,
   onChange,
@@ -163,6 +163,7 @@ const AutoExpandingTextarea: React.FC<{
   liveMarkdown = true,
 }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const lastObservedWidthRef = useRef<number>(0);
 
   const syncHeight = useCallback(() => {
     const el = ref.current;
@@ -207,14 +208,23 @@ const AutoExpandingTextarea: React.FC<{
     }
   }, [id]);
 
-  useEffect(() => {
+  // Single-pass height sync before paint (eliminates double reflow on keystrokes)
+  useLayoutEffect(() => {
     syncHeight();
   }, [value, className, style?.fontFamily, style?.letterSpacing, style?.wordSpacing, syncHeight]);
 
+  // Only re-measure on WIDTH changes (container resize / split drag), never on height changes
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => syncHeight());
+    lastObservedWidthRef.current = el.clientWidth;
+    const ro = new ResizeObserver((entries) => {
+      const nextW = entries[0]?.contentRect?.width ?? el.clientWidth;
+      if (Math.abs(nextW - lastObservedWidthRef.current) > 1) {
+        lastObservedWidthRef.current = nextW;
+        syncHeight();
+      }
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [syncHeight]);
@@ -286,14 +296,13 @@ const AutoExpandingTextarea: React.FC<{
         onContextMenu={onContextMenu}
         onChange={(e) => {
           onChange(e.target.value);
-          e.target.style.height = '0px';
-          e.target.style.height = `${Math.max(22, e.target.scrollHeight)}px`;
         }}
         onKeyDown={onKeyDown}
       />
     </div>
   );
-};
+});
+AutoExpandingTextarea.displayName = 'AutoExpandingTextarea';
 
 // Single-line heading & table-header input with real-time Discord-style Markdown (0px caret drift)
 const LiveMarkdownInput: React.FC<{
@@ -312,7 +321,7 @@ const LiveMarkdownInput: React.FC<{
   onFocus?: () => void;
   onBlur?: () => void;
   darkMode?: boolean;
-}> = ({
+}> = React.memo(({
   id,
   value,
   onChange,
@@ -439,7 +448,8 @@ const LiveMarkdownInput: React.FC<{
       />
     </div>
   );
-};
+});
+LiveMarkdownInput.displayName = 'LiveMarkdownInput';
 
 // ============================================================================
 // Animated Liquid-Glass In-Between Block Inserter Line (+ Divider & Picker)
@@ -779,6 +789,8 @@ interface NoteBlockItemProps {
   themeColor?: string;
   userThemeColor?: string;
   isWorkspaceEntering?: boolean;
+  isBlockReordering?: boolean;
+  onBlockDragStateChange?: (dragging: boolean) => void;
   blockIndex?: number;
   totalBlocks?: number;
   onMoveBlock?: (id: string, direction: 'up' | 'down') => void;
@@ -816,6 +828,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   themeColor,
   userThemeColor,
   isWorkspaceEntering = false,
+  isBlockReordering = false,
+  onBlockDragStateChange,
   blockIndex = 0,
   totalBlocks = 1,
   onMoveBlock,
@@ -888,15 +902,32 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     }
   }, [isHighlighterActive]);
 
+  // Skip expensive full Markdown + KaTeX HTML compilation while the user is actively typing
+  // inside this block's textarea (the rendered HTML div isn't mounted during active typing).
+  const isActivelyEditingMain =
+    (block.type === 'paragraph' && isEditingParagraphMath) ||
+    (block.type === 'callout' && isEditingCalloutMath) ||
+    (block.type === 'quote' && isEditingQuoteMath) ||
+    ((block.type === 'h1' || block.type === 'h2' || block.type === 'h3' || block.type === 'h4') &&
+      editingField === block.type);
+
   // Memoized rich-text (Markdown + inline color/highlight + KaTeX math) rendering
   const richInfo = React.useMemo(() => {
+    const raw = block.content || '';
+    if (isActivelyEditingMain) {
+      return {
+        hasFormatting: hasRichFormatting(raw),
+        hasMath: raw.includes('$'),
+        html: '',
+      };
+    }
     if (
       block.type === 'h1' ||
       block.type === 'h2' ||
       block.type === 'h3' ||
       block.type === 'h4'
     ) {
-      return renderOneNoteRichText(block.content || '', darkMode, { inlineOnly: true });
+      return renderOneNoteRichText(raw, darkMode, { inlineOnly: true });
     }
     if (
       block.type === 'paragraph' ||
@@ -904,10 +935,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       block.type === 'quote' ||
       block.type === 'math'
     ) {
-      return renderOneNoteRichText(block.content || '', darkMode);
+      return renderOneNoteRichText(raw, darkMode);
     }
     return { hasFormatting: false, hasMath: false, html: '' };
-  }, [block.type, block.content, darkMode]);
+  }, [block.type, block.content, darkMode, isActivelyEditingMain]);
 
   // Subtle table column & row resizing (invisible hit-zones, faint 1px hairline only on hover/drag)
   const startTableColResize = (e: React.PointerEvent, colIdx: number) => {
@@ -2250,10 +2281,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     const companionType = block.sideBlockType || 'code';
     const companionMeta =
       PARALLEL_OPTIONS.find((opt) => opt.type === companionType) || PARALLEL_OPTIONS[0];
-    const CompanionIcon = companionMeta.Icon;
-    const companionLangTheme = getLanguageTheme(block.sideCodeLanguage || 'python');
 
-    // Distinct container backgrounds and borders per block type so text/headings look native rather than like code IDEs
+    // Card-wrapped styling applies ONLY to inherently card-based blocks (image, code, math).
+    // Text, headings, checklists, callouts, and quotes render identically to native Aether-Note blocks.
     const containerStyleMap: Record<string, string> = {
       image: darkMode
         ? 'border-cyan-500/25 bg-slate-900/80 text-slate-100 shadow-xl shadow-cyan-950/20'
@@ -2261,24 +2291,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       code: darkMode
         ? 'border-slate-700/80 bg-[#141722] text-slate-100 shadow-xl shadow-black/40'
         : 'border-slate-300 bg-white text-slate-900 shadow-slate-200/50',
-      paragraph: darkMode
-        ? 'border-white/10 bg-slate-900/40 text-slate-100 shadow-md'
-        : 'border-slate-200 bg-white/95 text-slate-800 shadow-slate-300/40',
-      h1: darkMode
-        ? 'border-amber-500/25 bg-amber-500/[0.04] text-slate-100 shadow-md'
-        : 'border-amber-300/70 bg-amber-50/60 text-slate-900 shadow-amber-500/10',
-      h2: darkMode
-        ? 'border-amber-500/20 bg-amber-500/[0.025] text-slate-100 shadow-md'
-        : 'border-slate-200 bg-white/90 text-slate-900 shadow-slate-200/50',
-      todo: darkMode
-        ? 'border-emerald-500/25 bg-emerald-950/20 text-slate-100 shadow-md'
-        : 'border-emerald-200/90 bg-emerald-50/60 text-slate-900 shadow-emerald-500/10',
-      callout: darkMode
-        ? 'border-amber-500/30 bg-gradient-to-br from-amber-500/15 via-amber-500/5 to-transparent text-amber-100 shadow-md shadow-amber-950/20'
-        : 'border-amber-300 bg-gradient-to-br from-amber-100/90 via-amber-50/80 to-white text-amber-950 shadow-amber-200/40',
-      quote: darkMode
-        ? 'border-rose-500/25 bg-gradient-to-br from-rose-950/25 via-rose-950/10 to-transparent text-rose-100 shadow-md'
-        : 'border-rose-200 bg-gradient-to-br from-rose-100/70 via-rose-50/60 to-white text-slate-800 shadow-rose-200/40',
       math: darkMode
         ? 'border-violet-500/25 bg-[#141722] text-slate-100 shadow-xl shadow-black/40'
         : 'border-violet-200 bg-white text-slate-900 shadow-violet-100/50',
@@ -2286,6 +2298,100 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     const containerClasses =
       containerStyleMap[companionType] ||
       (darkMode ? 'border-white/10 bg-slate-900/50' : 'border-slate-200 bg-white/90');
+
+    // Legacy compatibility helper: merge any legacy sideTitle/sideCitation into plain content smoothly
+    const resolvedSideHeadingText =
+      block.sideTitle !== undefined && block.sideTitle.trim().length > 0
+        ? block.sideContent && block.sideContent.trim() && block.sideContent.trim() !== block.sideTitle.trim()
+          ? `${block.sideTitle} — ${block.sideContent}`
+          : block.sideTitle
+        : block.sideContent || '';
+
+    const resolvedSideCalloutText =
+      block.sideTitle !== undefined && block.sideTitle.trim().length > 0
+        ? block.sideContent && block.sideContent.trim()
+          ? `**${block.sideTitle}**\n${block.sideContent}`
+          : block.sideTitle
+        : block.sideContent || '';
+
+    const resolvedSideQuoteText =
+      block.sideCitation !== undefined && block.sideCitation.trim().length > 0
+        ? block.sideContent && block.sideContent.trim()
+          ? `${block.sideContent}\n— ${block.sideCitation}`
+          : `— ${block.sideCitation}`
+        : block.sideContent || '';
+
+    // Focus helper for companion inputs after live prefix conversion or list item insertion
+    const focusCompanionElSoon = (elId: string, caretPos?: number) => {
+      const run = () => {
+        const el = document.getElementById(elId) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el) {
+          el.focus();
+          const pos = typeof caretPos === 'number' ? caretPos : el.value.length;
+          try {
+            el.setSelectionRange(pos, pos);
+          } catch {
+            // ignore
+          }
+        }
+      };
+      requestAnimationFrame(() => {
+        run();
+        setTimeout(run, 18);
+      });
+    };
+
+    // Inline Markdown keyboard shortcuts (Ctrl/Cmd+B/I/E/Shift+X/Shift+H) for companion fields
+    const handleCompanionShortcutKeyDown = (
+      e: React.KeyboardEvent<HTMLTextAreaElement>,
+      currentValue: string,
+      applyValue: (nextVal: string) => void
+    ): boolean => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod || e.altKey) return false;
+      const key = e.key.toLowerCase();
+      let wrapStart = '';
+      let wrapEnd = '';
+      if (key === 'b' && !e.shiftKey) {
+        wrapStart = '**';
+        wrapEnd = '**';
+      } else if (key === 'i' && !e.shiftKey) {
+        wrapStart = '*';
+        wrapEnd = '*';
+      } else if (key === 'e' && !e.shiftKey) {
+        wrapStart = '`';
+        wrapEnd = '`';
+      } else if (key === 'x' && e.shiftKey) {
+        wrapStart = '~~';
+        wrapEnd = '~~';
+      } else if (key === 'h' && e.shiftKey) {
+        wrapStart = '==';
+        wrapEnd = '==';
+      } else {
+        return false;
+      }
+
+      const el = e.currentTarget;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      if (end <= start) return false;
+
+      e.preventDefault();
+      const selected = currentValue.slice(start, end);
+      const nextVal = `${currentValue.slice(0, start)}${wrapStart}${selected}${wrapEnd}${currentValue.slice(end)}`;
+      applyValue(nextVal);
+      const newStart = start + wrapStart.length;
+      const newEnd = end + wrapStart.length;
+      requestAnimationFrame(() => {
+        el.focus();
+        try {
+          el.setSelectionRange(newStart, newEnd);
+        } catch {
+          // ignore
+        }
+      });
+      return true;
+    };
 
     // To-Do items multi-line interactive checklist parser
     const todoRawLines = (block.sideContent || '')
@@ -2300,15 +2406,15 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         })
       : [{ checked: !!block.sideChecked, text: '' }];
 
-    const completedTodoCount = todoItems.filter((item) => item.checked).length;
+    const serializeTodoItems = (items: Array<{ checked: boolean; text: string }>) =>
+      items.map((it) => `[${it.checked ? 'x' : ' '}] ${it.text}`).join('\n');
 
     const handleToggleTodoItem = (index: number) => {
       const updated = todoItems.map((item, i) =>
         i === index ? { ...item, checked: !item.checked } : item
       );
-      const serialized = updated.map((it) => `[${it.checked ? 'x' : ' '}] ${it.text}`).join('\n');
       onUpdateBlock(block.id, {
-        sideContent: serialized,
+        sideContent: serializeTodoItems(updated),
         sideChecked: updated.some((it) => it.checked),
       });
     };
@@ -2317,24 +2423,30 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       const updated = todoItems.map((item, i) =>
         i === index ? { ...item, text: newText } : item
       );
-      const serialized = updated.map((it) => `[${it.checked ? 'x' : ' '}] ${it.text}`).join('\n');
-      onUpdateBlock(block.id, { sideContent: serialized });
+      onUpdateBlock(block.id, { sideContent: serializeTodoItems(updated) });
     };
 
-    const handleAddTodoItem = () => {
-      const updated = [...todoItems, { checked: false, text: '' }];
-      const serialized = updated.map((it) => `[${it.checked ? 'x' : ' '}] ${it.text}`).join('\n');
-      onUpdateBlock(block.id, { sideContent: serialized });
+    const handleInsertTodoItemAt = (afterIndex: number) => {
+      const updated = [...todoItems];
+      updated.splice(afterIndex + 1, 0, { checked: false, text: '' });
+      onUpdateBlock(block.id, { sideContent: serializeTodoItems(updated) });
+      const nextIdx = afterIndex + 1;
+      setEditingField(`side:todo:${nextIdx}`);
+      focusCompanionElSoon(`side-todo-input-${block.id}-${nextIdx}`, 0);
     };
 
     const handleDeleteTodoItem = (index: number) => {
       if (todoItems.length <= 1) {
-        onUpdateBlock(block.id, { sideContent: '' });
+        onUpdateBlock(block.id, { sideBlockType: 'paragraph', sideContent: '', sideChecked: false });
+        setEditingField('side:paragraph');
+        focusCompanionElSoon(`side-para-input-${block.id}`, 0);
         return;
       }
       const updated = todoItems.filter((_, i) => i !== index);
-      const serialized = updated.map((it) => `[${it.checked ? 'x' : ' '}] ${it.text}`).join('\n');
-      onUpdateBlock(block.id, { sideContent: serialized });
+      onUpdateBlock(block.id, { sideContent: serializeTodoItems(updated) });
+      const prevIdx = Math.max(0, index - 1);
+      setEditingField(`side:todo:${prevIdx}`);
+      focusCompanionElSoon(`side-todo-input-${block.id}-${prevIdx}`);
     };
 
     // Split the companion block out of the parent block into its own native standalone child block below the parent
@@ -2386,6 +2498,30 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           width: 100,
           sideMode: 'none',
         };
+      } else if (targetType === 'h1' || targetType === 'h2') {
+        childBlock = {
+          id: childId,
+          type: targetType,
+          content: resolvedSideHeadingText,
+          width: 100,
+          sideMode: 'none',
+        };
+      } else if (targetType === 'callout') {
+        childBlock = {
+          id: childId,
+          type: 'callout',
+          content: resolvedSideCalloutText,
+          width: 100,
+          sideMode: 'none',
+        };
+      } else if (targetType === 'quote') {
+        childBlock = {
+          id: childId,
+          type: 'quote',
+          content: resolvedSideQuoteText,
+          width: 100,
+          sideMode: 'none',
+        };
       } else {
         childBlock = {
           id: childId,
@@ -2403,6 +2539,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         width: 100,
         sideBlockType: undefined,
         sideContent: '',
+        sideTitle: undefined,
+        sideCitation: undefined,
         sideCodeContent: '',
         sideImageUrl: '',
         sideCaption: '',
@@ -2419,13 +2557,23 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     };
 
     // Shared top controls for companion blocks (Standalone button: splits companion out as its own native block below parent)
-    const renderCompanionControls = () => (
-      <div className="flex items-center gap-1.5 shrink-0 select-none">
+    const renderCompanionControls = (floating = false) => (
+      <div
+        className={`flex items-center gap-1.5 shrink-0 select-none ${
+          floating
+            ? 'absolute top-0 right-0 z-20 opacity-0 group-hover/companion:opacity-100 focus-within:opacity-100 transition-opacity'
+            : ''
+        }`}
+      >
         <button
           type="button"
           onClick={handleKeepCompanionStandalone}
-          className={`px-2 py-0.5 rounded text-[10px] font-sans transition flex items-center gap-1 active:scale-95 ${
-            darkMode
+          className={`px-2 py-0.5 rounded-md text-[10px] font-sans transition flex items-center gap-1 active:scale-95 cursor-pointer ${
+            floating
+              ? darkMode
+                ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-white border border-white/10 shadow-sm'
+                : 'bg-white/95 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200 shadow-sm'
+              : darkMode
               ? 'bg-white/5 hover:bg-white/15 text-slate-300 hover:text-white'
               : 'bg-black/5 hover:bg-black/10 text-slate-700 hover:text-slate-900'
           }`}
@@ -2437,6 +2585,561 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       </div>
     );
 
+    // -------------------------------------------------------------------------
+    // NATIVE BORDERLESS / IDENTICAL COMPANION BLOCKS (paragraph, h1, h2, todo, callout, quote)
+    // -------------------------------------------------------------------------
+    if (companionType === 'paragraph') {
+      const sideText = block.sideContent || '';
+      const isEditingSidePara = editingField === 'side:paragraph';
+      const sideRichInfo =
+        !isEditingSidePara && sideText.trim()
+          ? renderOneNoteRichText(sideText, darkMode)
+          : { html: '', hasMath: false, hasFormatting: false };
+      const showRendered =
+        !isEditingSidePara &&
+        Boolean(sideText.trim()) &&
+        (sideRichInfo.hasFormatting || isHighlighterActive);
+
+      return (
+        <div className="relative group/companion w-full">
+          {renderCompanionControls(true)}
+          {showRendered ? (
+            <div
+              data-rich-block-id={`${block.id}-side`}
+              className={`text-sm leading-relaxed select-text py-0.5 whitespace-pre-wrap break-words ${
+                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+              } ${blockFontClass} ${darkMode ? 'text-slate-300' : 'text-slate-800'}`}
+              style={{ ...blockTextStyle, tabSize: 4 }}
+              onMouseDown={(e) =>
+                handleRichDivMouseDown(e, sideText, `side-para-input-${block.id}`)
+              }
+              onClick={(e) =>
+                handleRichDivClick(
+                  e,
+                  () => setEditingField('side:paragraph'),
+                  sideText,
+                  `side-para-input-${block.id}`
+                )
+              }
+              dangerouslySetInnerHTML={{ __html: sideRichInfo.html }}
+              title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit Markdown or text'}
+            />
+          ) : (
+            <AutoExpandingTextarea
+              id={`side-para-input-${block.id}`}
+              darkMode={darkMode}
+              liveMarkdown={true}
+              value={sideText}
+              autoFocus={isEditingSidePara}
+              onFocus={() => setEditingField('side:paragraph')}
+              onBlur={() => setEditingField((prev) => (prev === 'side:paragraph' ? null : prev))}
+              onChange={(val) => {
+                // Live Markdown block-prefix shortcuts inside split text blocks
+                const headingMatch = val.match(/^(#{1,2}) ([\s\S]*)$/);
+                if (headingMatch && !val.includes('\n')) {
+                  const nextType = headingMatch[1].length === 1 ? 'h1' : 'h2';
+                  setEditingField(`side:${nextType}`);
+                  onUpdateBlock(block.id, {
+                    sideBlockType: nextType,
+                    sideContent: headingMatch[2],
+                    sideTitle: undefined,
+                  });
+                  focusCompanionElSoon(`side-${nextType}-input-${block.id}`, headingMatch[2].length);
+                  return;
+                }
+                const todoMatch = val.match(/^(?:\[\] |\[ \] |- \[ \] )([\s\S]*)$/);
+                if (todoMatch && !val.includes('\n')) {
+                  setEditingField('side:todo:0');
+                  onUpdateBlock(block.id, {
+                    sideBlockType: 'todo',
+                    sideContent: `[ ] ${todoMatch[1]}`,
+                    sideChecked: false,
+                  });
+                  focusCompanionElSoon(`side-todo-input-${block.id}-0`, todoMatch[1].length);
+                  return;
+                }
+                const quoteMatch = val.match(/^> ([\s\S]*)$/);
+                if (quoteMatch && !val.includes('\n')) {
+                  setEditingField('side:quote');
+                  onUpdateBlock(block.id, {
+                    sideBlockType: 'quote',
+                    sideContent: quoteMatch[1],
+                    sideCitation: undefined,
+                  });
+                  focusCompanionElSoon(`side-quote-input-${block.id}`, quoteMatch[1].length);
+                  return;
+                }
+                onUpdateBlock(block.id, { sideContent: val });
+              }}
+              onKeyDown={(e) => {
+                if (
+                  handleCompanionShortcutKeyDown(e, sideText, (nextVal) =>
+                    onUpdateBlock(block.id, { sideContent: nextVal })
+                  )
+                ) {
+                  return;
+                }
+                if (e.key === 'Enter' && e.shiftKey) {
+                  e.preventDefault();
+                  onInsertBlockAfter?.(block.id, 'paragraph');
+                  return;
+                }
+                if (e.key === 'Tab') {
+                  e.preventDefault();
+                  const el = e.currentTarget;
+                  const start = el.selectionStart ?? sideText.length;
+                  const end = el.selectionEnd ?? start;
+                  const lineStart = sideText.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+                  const currentLine = sideText.slice(lineStart, start);
+                  const isInlineListLine = /^\s*(?:[-•*]|\d+\.)\s/.test(currentLine);
+
+                  if (e.shiftKey) {
+                    if (sideText.slice(lineStart, lineStart + 1) === '\t') {
+                      const nextVal = sideText.slice(0, lineStart) + sideText.slice(lineStart + 1);
+                      onUpdateBlock(block.id, { sideContent: nextVal });
+                      const nextPos = Math.max(lineStart, start - 1);
+                      requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos));
+                    } else if (sideText.slice(lineStart, lineStart + 2) === '  ') {
+                      const nextVal = sideText.slice(0, lineStart) + sideText.slice(lineStart + 2);
+                      onUpdateBlock(block.id, { sideContent: nextVal });
+                      const nextPos = Math.max(lineStart, start - 2);
+                      requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos));
+                    }
+                    return;
+                  }
+
+                  if (isInlineListLine) {
+                    const nextVal = sideText.slice(0, lineStart) + '  ' + sideText.slice(lineStart);
+                    onUpdateBlock(block.id, { sideContent: nextVal });
+                    const nextPos = start + 2;
+                    requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos));
+                    return;
+                  }
+
+                  const nextVal = sideText.slice(0, start) + '\t' + sideText.slice(end);
+                  onUpdateBlock(block.id, { sideContent: nextVal });
+                  const nextPos = start + 1;
+                  requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos));
+                  return;
+                }
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  const el = e.currentTarget;
+                  const start = el.selectionStart ?? sideText.length;
+                  const end = el.selectionEnd ?? start;
+                  const lineStart = sideText.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+                  const lineBeforeCaret = sideText.slice(lineStart, start);
+                  const bulletLineMatch = lineBeforeCaret.match(/^(\s*)([-•*])\s(.*)$/);
+                  if (bulletLineMatch) {
+                    e.preventDefault();
+                    const [, indent, marker, rest] = bulletLineMatch;
+                    if (rest.trim() === '') {
+                      const nextVal = sideText.slice(0, lineStart) + sideText.slice(end);
+                      onUpdateBlock(block.id, { sideContent: nextVal });
+                      requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
+                    } else {
+                      const insert = `\n${indent}${marker} `;
+                      const nextVal = sideText.slice(0, start) + insert + sideText.slice(end);
+                      onUpdateBlock(block.id, { sideContent: nextVal });
+                      const nextPos = start + insert.length;
+                      requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos));
+                    }
+                    return;
+                  }
+                  const numLineMatch = lineBeforeCaret.match(/^(\s*)(\d+)\.\s(.*)$/);
+                  if (numLineMatch) {
+                    e.preventDefault();
+                    const [, indent, numStr, rest] = numLineMatch;
+                    if (rest.trim() === '') {
+                      const nextVal = sideText.slice(0, lineStart) + sideText.slice(end);
+                      onUpdateBlock(block.id, { sideContent: nextVal });
+                      requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart));
+                    } else {
+                      const nextNum = parseInt(numStr, 10) + 1;
+                      const insert = `\n${indent}${nextNum}. `;
+                      const nextVal = sideText.slice(0, start) + insert + sideText.slice(end);
+                      onUpdateBlock(block.id, { sideContent: nextVal });
+                      const nextPos = start + insert.length;
+                      requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos));
+                    }
+                    return;
+                  }
+                }
+              }}
+              placeholder="Write something, or type '# ', '- ', '1. ', '[ ] ', '**bold**', '$math$'..."
+              style={{ ...blockTextStyle, tabSize: 4 }}
+              className={`text-sm leading-relaxed py-0.5 placeholder:opacity-40 ${blockFontClass} ${
+                darkMode
+                  ? 'text-slate-300 placeholder:text-slate-500'
+                  : 'text-slate-800 placeholder:text-slate-400'
+              }`}
+            />
+          )}
+        </div>
+      );
+    }
+
+    if (companionType === 'h1' || companionType === 'h2') {
+      const fieldKey = `side:${companionType}`;
+      const isEditingHeading = editingField === fieldKey;
+      const headingText = resolvedSideHeadingText;
+      const headingRichInfo =
+        !isEditingHeading && headingText.trim()
+          ? renderOneNoteRichText(headingText, darkMode)
+          : { html: '', hasMath: false, hasFormatting: false };
+      const showRendered =
+        !isEditingHeading &&
+        Boolean(headingText.trim()) &&
+        (headingRichInfo.hasFormatting || isHighlighterActive);
+      const isH1 = companionType === 'h1';
+
+      return (
+        <div className="relative group/companion w-full">
+          {renderCompanionControls(true)}
+          {showRendered ? (
+            <div
+              data-rich-block-id={`${block.id}-side`}
+              onMouseDown={(e) =>
+                handleRichDivMouseDown(e, headingText, `side-${companionType}-input-${block.id}`)
+              }
+              onClick={(e) =>
+                handleRichDivClick(
+                  e,
+                  () => setEditingField(fieldKey),
+                  headingText,
+                  `side-${companionType}-input-${block.id}`
+                )
+              }
+              style={blockTextStyle}
+              className={`w-full ${
+                isH1 ? 'text-xl sm:text-2xl font-bold' : 'text-lg sm:text-xl font-semibold'
+              } leading-snug whitespace-pre-wrap break-words select-text py-0.5 border-b border-transparent ${
+                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+              } ${blockFontClass} ${
+                darkMode ? (isH1 ? 'text-slate-100' : 'text-slate-200') : 'text-slate-900'
+              }`}
+              dangerouslySetInnerHTML={{ __html: headingRichInfo.html }}
+            />
+          ) : (
+            <AutoExpandingTextarea
+              id={`side-${companionType}-input-${block.id}`}
+              darkMode={darkMode}
+              liveMarkdown={true}
+              autoFocus={isEditingHeading}
+              value={headingText}
+              onFocus={() => setEditingField(fieldKey)}
+              onBlur={() => setEditingField((prev) => (prev === fieldKey ? null : prev))}
+              onChange={(val) =>
+                onUpdateBlock(block.id, {
+                  sideContent: val.replace(/\r?\n/g, ' '),
+                  sideTitle: undefined,
+                })
+              }
+              onKeyDown={(e) => {
+                if (
+                  handleCompanionShortcutKeyDown(e, headingText, (nextVal) =>
+                    onUpdateBlock(block.id, { sideContent: nextVal, sideTitle: undefined })
+                  )
+                ) {
+                  return;
+                }
+                if (e.key === 'Enter' && e.shiftKey) {
+                  e.preventDefault();
+                  onInsertBlockAfter?.(block.id, 'paragraph');
+                  return;
+                }
+                if (e.key === 'Backspace' && headingText === '') {
+                  e.preventDefault();
+                  onUpdateBlock(block.id, { sideBlockType: 'paragraph', sideContent: '', sideTitle: undefined });
+                  setEditingField('side:paragraph');
+                  focusCompanionElSoon(`side-para-input-${block.id}`, 0);
+                }
+              }}
+              placeholder={isH1 ? 'Heading 1...' : 'Sub-heading 2...'}
+              style={blockTextStyle}
+              className={`w-full ${
+                isH1 ? 'text-xl sm:text-2xl font-bold' : 'text-lg sm:text-xl font-semibold'
+              } leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                darkMode
+                  ? `${isH1 ? 'text-slate-100' : 'text-slate-200'} placeholder:text-slate-500`
+                  : 'text-slate-900 placeholder:text-slate-400'
+              }`}
+            />
+          )}
+        </div>
+      );
+    }
+
+    if (companionType === 'todo') {
+      return (
+        <div className="relative group/companion w-full space-y-1">
+          {renderCompanionControls(true)}
+          {todoItems.map((item, idx) => {
+            const fieldKey = `side:todo:${idx}`;
+            const isEditingItem = editingField === fieldKey;
+            const itemHasRich = !isEditingItem && Boolean(item.text.trim()) && hasRichFormatting(item.text);
+            const showRendered =
+              !isEditingItem &&
+              Boolean(item.text.trim()) &&
+              (itemHasRich || isHighlighterActive);
+
+            return (
+              <div key={idx} className="flex items-start gap-2.5 w-full">
+                <button
+                  type="button"
+                  onClick={() => handleToggleTodoItem(idx)}
+                  className="text-amber-500 shrink-0 mt-0.5 hover:opacity-80 transition cursor-pointer"
+                >
+                  {item.checked ? (
+                    <CheckSquare className="w-4 h-4 fill-amber-500/20 text-amber-500" />
+                  ) : (
+                    <Square className="w-4 h-4 text-slate-400 hover:text-amber-400" />
+                  )}
+                </button>
+                {showRendered ? (
+                  <div
+                    data-rich-block-id={`${block.id}-side-todo-${idx}`}
+                    onMouseDown={(e) =>
+                      handleRichDivMouseDown(e, item.text, `side-todo-input-${block.id}-${idx}`)
+                    }
+                    onClick={(e) =>
+                      handleRichDivClick(
+                        e,
+                        () => setEditingField(fieldKey),
+                        item.text,
+                        `side-todo-input-${block.id}-${idx}`
+                      )
+                    }
+                    style={blockTextStyle}
+                    className={`flex-1 text-sm leading-relaxed select-text break-words ${
+                      isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                    } ${blockFontClass} ${
+                      item.checked
+                        ? darkMode
+                          ? 'line-through text-slate-500'
+                          : 'line-through text-slate-400'
+                        : darkMode
+                        ? 'text-slate-200'
+                        : 'text-slate-900 font-medium'
+                    }`}
+                    dangerouslySetInnerHTML={{
+                      __html: renderOneNoteRichText(item.text, darkMode).html,
+                    }}
+                  />
+                ) : (
+                  <AutoExpandingTextarea
+                    id={`side-todo-input-${block.id}-${idx}`}
+                    darkMode={darkMode}
+                    liveMarkdown={true}
+                    autoFocus={isEditingItem}
+                    onFocus={() => setEditingField(fieldKey)}
+                    onBlur={() => setEditingField((prev) => (prev === fieldKey ? null : prev))}
+                    value={item.text}
+                    onChange={(val) => handleUpdateTodoText(idx, val)}
+                    onKeyDown={(e) => {
+                      if (
+                        handleCompanionShortcutKeyDown(e, item.text, (nextVal) =>
+                          handleUpdateTodoText(idx, nextVal)
+                        )
+                      ) {
+                        return;
+                      }
+                      if (e.key === 'Enter' && e.shiftKey) {
+                        e.preventDefault();
+                        onInsertBlockAfter?.(block.id, 'paragraph');
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleInsertTodoItemAt(idx);
+                        return;
+                      }
+                      if (e.key === 'Backspace' && item.text === '') {
+                        e.preventDefault();
+                        handleDeleteTodoItem(idx);
+                      }
+                    }}
+                    placeholder="Action item..."
+                    style={blockTextStyle}
+                    className={`flex-1 text-sm leading-relaxed ${blockFontClass} ${
+                      item.checked
+                        ? darkMode
+                          ? 'line-through text-slate-500'
+                          : 'line-through text-slate-400'
+                        : darkMode
+                        ? 'text-slate-200 placeholder:text-slate-500'
+                        : 'text-slate-900 font-medium placeholder:text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (companionType === 'callout') {
+      const calloutText = resolvedSideCalloutText;
+      const isEditingCallout = editingField === 'side:callout';
+      const calloutRichInfo =
+        !isEditingCallout && calloutText.trim()
+          ? renderOneNoteRichText(calloutText, darkMode)
+          : { html: '', hasMath: false, hasFormatting: false };
+      const showRendered =
+        !isEditingCallout &&
+        Boolean(calloutText.trim()) &&
+        (calloutRichInfo.hasFormatting || isHighlighterActive);
+
+      return (
+        <div
+          className={`p-3.5 rounded-xl border flex items-start gap-3 relative group/companion transition-all ${
+            darkMode
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            {showRendered ? (
+              <div
+                data-rich-block-id={`${block.id}-side`}
+                className={`text-xs sm:text-sm font-medium leading-relaxed select-text whitespace-pre-wrap break-words ${
+                  isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                } ${blockFontClass}`}
+                style={blockTextStyle}
+                onMouseDown={(e) =>
+                  handleRichDivMouseDown(e, calloutText, `side-callout-input-${block.id}`)
+                }
+                onClick={(e) =>
+                  handleRichDivClick(
+                    e,
+                    () => setEditingField('side:callout'),
+                    calloutText,
+                    `side-callout-input-${block.id}`
+                  )
+                }
+                dangerouslySetInnerHTML={{ __html: calloutRichInfo.html }}
+                title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit text or formula'}
+              />
+            ) : (
+              <AutoExpandingTextarea
+                id={`side-callout-input-${block.id}`}
+                darkMode={darkMode}
+                liveMarkdown={true}
+                value={calloutText}
+                autoFocus={isEditingCallout}
+                onFocus={() => setEditingField('side:callout')}
+                onBlur={() => setEditingField((prev) => (prev === 'side:callout' ? null : prev))}
+                onChange={(val) =>
+                  onUpdateBlock(block.id, { sideContent: val, sideTitle: undefined })
+                }
+                onKeyDown={(e) => {
+                  if (
+                    handleCompanionShortcutKeyDown(e, calloutText, (nextVal) =>
+                      onUpdateBlock(block.id, { sideContent: nextVal, sideTitle: undefined })
+                    )
+                  ) {
+                    return;
+                  }
+                  if (e.key === 'Enter' && e.shiftKey) {
+                    e.preventDefault();
+                    onInsertBlockAfter?.(block.id, 'paragraph');
+                  }
+                }}
+                placeholder="Highlighted principle, mathematical formula, or conceptual note..."
+                style={blockTextStyle}
+                className={`text-xs sm:text-sm font-medium leading-relaxed placeholder:opacity-40 ${blockFontClass} ${
+                  darkMode ? 'text-amber-200 placeholder:text-amber-200/40' : 'text-amber-950 placeholder:text-amber-950/40'
+                }`}
+              />
+            )}
+          </div>
+          <div className="opacity-0 group-hover/companion:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+            {renderCompanionControls(false)}
+          </div>
+        </div>
+      );
+    }
+
+    if (companionType === 'quote') {
+      const quoteText = resolvedSideQuoteText;
+      const isEditingQuote = editingField === 'side:quote';
+      const quoteRichInfo =
+        !isEditingQuote && quoteText.trim()
+          ? renderOneNoteRichText(quoteText, darkMode)
+          : { html: '', hasMath: false, hasFormatting: false };
+      const showRendered =
+        !isEditingQuote &&
+        Boolean(quoteText.trim()) &&
+        (quoteRichInfo.hasFormatting || isHighlighterActive);
+
+      return (
+        <div
+          className={`pl-4 border-l-2 border-amber-500 italic relative group/companion ${
+            darkMode ? 'text-slate-300' : 'text-slate-800'
+          }`}
+        >
+          {renderCompanionControls(true)}
+          {showRendered ? (
+            <div
+              data-rich-block-id={`${block.id}-side`}
+              className={`text-xs sm:text-sm leading-relaxed select-text py-0.5 whitespace-pre-wrap break-words ${
+                isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+              } ${blockFontClass}`}
+              style={blockTextStyle}
+              onMouseDown={(e) =>
+                handleRichDivMouseDown(e, quoteText, `side-quote-input-${block.id}`)
+              }
+              onClick={(e) =>
+                handleRichDivClick(
+                  e,
+                  () => setEditingField('side:quote'),
+                  quoteText,
+                  `side-quote-input-${block.id}`
+                )
+              }
+              dangerouslySetInnerHTML={{ __html: quoteRichInfo.html }}
+              title={isHighlighterActive ? 'Drag across text to highlight' : 'Click to edit quote'}
+            />
+          ) : (
+            <AutoExpandingTextarea
+              id={`side-quote-input-${block.id}`}
+              darkMode={darkMode}
+              liveMarkdown={true}
+              value={quoteText}
+              autoFocus={isEditingQuote}
+              onFocus={() => setEditingField('side:quote')}
+              onBlur={() => setEditingField((prev) => (prev === 'side:quote' ? null : prev))}
+              onChange={(val) =>
+                onUpdateBlock(block.id, { sideContent: val, sideCitation: undefined })
+              }
+              onKeyDown={(e) => {
+                if (
+                  handleCompanionShortcutKeyDown(e, quoteText, (nextVal) =>
+                    onUpdateBlock(block.id, { sideContent: nextVal, sideCitation: undefined })
+                  )
+                ) {
+                  return;
+                }
+                if (e.key === 'Enter' && e.shiftKey) {
+                  e.preventDefault();
+                  onInsertBlockAfter?.(block.id, 'paragraph');
+                }
+              }}
+              placeholder={companionMeta.placeholder || 'Insert notable quote or scholarly reference...'}
+              style={blockTextStyle}
+              className={`text-xs sm:text-sm leading-relaxed py-0.5 placeholder:opacity-40 ${blockFontClass} ${
+                darkMode ? 'text-slate-300 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
+              }`}
+            />
+          )}
+        </div>
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // CARD-WRAPPED COMPANION BLOCKS (code, image, math)
+    // -------------------------------------------------------------------------
     return (
       <div
         className={`liquid-glass-tile rounded-2xl border flex flex-col h-full transition-all duration-150 overflow-hidden ${containerClasses}`}
@@ -2463,307 +3166,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           </div>
         )}
 
-        {/* 2. TEXT / PARAGRAPH COMPANION (Authentic Note Canvas) */}
-        {companionType === 'paragraph' && (
-          <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2 font-mono">
-                <Type className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                <input
-                  type="text"
-                  value={block.sideBlockName ?? 'Document Note'}
-                  onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                  placeholder="Document Note"
-                  title="Click to edit block name"
-                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
-                  style={{ color: effectiveThemeColor }}
-                />
-              </div>
-              {renderCompanionControls()}
-            </div>
-
-            <textarea
-              rows={Math.max(6, (block.sideContent || '').split('\n').length)}
-              value={block.sideContent || ''}
-              onChange={(e) => onUpdateBlock(block.id, { sideContent: e.target.value })}
-              placeholder={companionMeta.placeholder}
-              className={`flex-1 w-full text-sm sm:text-base leading-relaxed bg-transparent focus:outline-none resize-none placeholder:opacity-30 min-h-[160px] ${
-                darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
-              }`}
-            />
-
-            <div className="mt-2 pt-2 border-t border-white/5 flex items-center justify-between text-[10px] text-slate-500">
-              <span>Aether-Note Page Canvas</span>
-              <span>{(block.sideContent || '').length} characters</span>
-            </div>
-          </div>
-        )}
-
-        {/* 3. HEADING 1 COMPANION (Authentic Section Header & Notes) */}
-        {companionType === 'h1' && (
-          <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 font-mono">
-                <Heading1 className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                <input
-                  type="text"
-                  value={block.sideBlockName ?? 'Heading 1'}
-                  onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                  placeholder="Heading 1"
-                  title="Click to edit block name"
-                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
-                  style={{ color: effectiveThemeColor }}
-                />
-              </div>
-              {renderCompanionControls()}
-            </div>
-
-            {/* Bold typographic heading title */}
-            <input
-              type="text"
-              value={block.sideTitle !== undefined ? block.sideTitle : (!block.sideContent || !block.sideContent.includes('\n') ? (block.sideContent || '') : '')}
-              onChange={(e) => onUpdateBlock(block.id, { sideTitle: e.target.value })}
-              placeholder={companionMeta.placeholder}
-              className={`w-full text-xl sm:text-2xl font-bold bg-transparent focus:outline-none border-b border-amber-500/20 pb-2 mb-3 placeholder:opacity-35 ${
-                darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
-              }`}
-            />
-
-            {/* Integrated section body notes */}
-            <textarea
-              rows={Math.max(4, (block.sideContent || '').split('\n').length)}
-              value={block.sideContent || ''}
-              onChange={(e) => onUpdateBlock(block.id, { sideContent: e.target.value })}
-              placeholder="Add section breakdown, details, or architectural observations for this diagram..."
-              className={`flex-1 w-full text-xs sm:text-sm leading-relaxed bg-transparent focus:outline-none resize-none placeholder:opacity-30 min-h-[120px] ${
-                darkMode ? 'text-slate-300 placeholder:text-slate-500' : 'text-slate-700 placeholder:text-slate-400'
-              }`}
-            />
-          </div>
-        )}
-
-        {/* 4. HEADING 2 COMPANION (Authentic Sub-section Title & Notes) */}
-        {companionType === 'h2' && (
-          <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="flex items-center gap-2 font-mono">
-                <Heading2 className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                <input
-                  type="text"
-                  value={block.sideBlockName ?? 'Heading 2'}
-                  onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                  placeholder="Heading 2"
-                  title="Click to edit block name"
-                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
-                  style={{ color: effectiveThemeColor }}
-                />
-              </div>
-              {renderCompanionControls()}
-            </div>
-
-            {/* Sub-heading title */}
-            <input
-              type="text"
-              value={block.sideTitle !== undefined ? block.sideTitle : (!block.sideContent || !block.sideContent.includes('\n') ? (block.sideContent || '') : '')}
-              onChange={(e) => onUpdateBlock(block.id, { sideTitle: e.target.value })}
-              placeholder={companionMeta.placeholder}
-              className={`w-full text-lg sm:text-xl font-semibold bg-transparent focus:outline-none border-b border-amber-500/15 pb-1.5 mb-2.5 placeholder:opacity-35 ${
-                darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
-              }`}
-            />
-
-            {/* Integrated subsection notes */}
-            <textarea
-              rows={Math.max(4, (block.sideContent || '').split('\n').length)}
-              value={block.sideContent || ''}
-              onChange={(e) => onUpdateBlock(block.id, { sideContent: e.target.value })}
-              placeholder="Add subsection context, details, or notes..."
-              className={`flex-1 w-full text-xs sm:text-sm leading-relaxed bg-transparent focus:outline-none resize-none placeholder:opacity-30 min-h-[120px] ${
-                darkMode ? 'text-slate-300 placeholder:text-slate-500' : 'text-slate-700 placeholder:text-slate-400'
-              }`}
-            />
-          </div>
-        )}
-
-        {/* 5. TO-DO COMPANION (Interactive Multi-item Checklist Panel) */}
-        {companionType === 'todo' && (
-          <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 font-mono">
-                <CheckSquare className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                <input
-                  type="text"
-                  value={block.sideBlockName ?? 'To-Do Checklist'}
-                  onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                  placeholder="To-Do Checklist"
-                  title="Click to edit block name"
-                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
-                  style={{ color: effectiveThemeColor }}
-                />
-                {todoItems.length > 0 && todoItems[0].text && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/20 font-mono">
-                    {completedTodoCount}/{todoItems.length}
-                  </span>
-                )}
-              </div>
-              {renderCompanionControls()}
-            </div>
-
-            {/* Checklist items list */}
-            <div className="flex-1 flex flex-col gap-2 overflow-y-auto no-scrollbar py-1">
-              {todoItems.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="group/item flex items-center gap-2.5 p-1 rounded-lg transition-colors hover:bg-white/[0.03]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTodoItem(idx)}
-                    className="text-emerald-500 hover:text-emerald-400 shrink-0 transition"
-                  >
-                    {item.checked ? (
-                      <CheckSquare className="w-4 h-4 fill-emerald-500/20 text-emerald-400" />
-                    ) : (
-                      <Square className="w-4 h-4 text-slate-400 hover:text-emerald-400" />
-                    )}
-                  </button>
-
-                  <input
-                    type="text"
-                    value={item.text}
-                    onChange={(e) => handleUpdateTodoText(idx, e.target.value)}
-                    placeholder={idx === 0 ? companionMeta.placeholder : 'Next action item...'}
-                    className={`flex-1 text-xs sm:text-sm bg-transparent focus:outline-none placeholder:opacity-30 ${
-                      item.checked
-                        ? 'line-through text-slate-500'
-                        : darkMode
-                        ? 'text-slate-100 placeholder:text-slate-500'
-                        : 'text-slate-800 placeholder:text-slate-400'
-                    }`}
-                  />
-
-                  {todoItems.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteTodoItem(idx)}
-                      className="opacity-0 group-hover/item:opacity-100 p-1 text-slate-500 hover:text-red-400 transition"
-                      title="Remove item"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              ))}
-
-              {/* Add item button */}
-              <button
-                type="button"
-                onClick={handleAddTodoItem}
-                className="mt-2 self-start flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/25 text-xs font-medium transition"
-              >
-                <Plus className="w-3 h-3" />
-                <span>Add Checklist Item</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 6. CALLOUT COMPANION (Authentic OneNote Highlight Card) */}
-        {companionType === 'callout' && (
-          <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 font-mono">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                <input
-                  type="text"
-                  value={block.sideBlockName ?? 'Callout Note'}
-                  onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                  placeholder="Callout Note"
-                  title="Click to edit block name"
-                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
-                  style={{ color: effectiveThemeColor }}
-                />
-              </div>
-              {renderCompanionControls()}
-            </div>
-
-            {/* Callout Header with Icon & Title */}
-            <div className="flex items-center gap-2.5 mb-2.5">
-              <div className="w-7 h-7 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
-                <AlertCircle className="w-4 h-4" />
-              </div>
-              <input
-                type="text"
-                value={block.sideTitle !== undefined ? block.sideTitle : ''}
-                onChange={(e) => onUpdateBlock(block.id, { sideTitle: e.target.value })}
-                placeholder="Important Insight / Key Takeaway..."
-                className="flex-1 font-bold text-sm sm:text-base text-amber-200 bg-transparent focus:outline-none placeholder:text-amber-300/30"
-              />
-            </div>
-
-            {/* Callout Description Textarea */}
-            <textarea
-              rows={Math.max(4, (block.sideContent || '').split('\n').length)}
-              value={block.sideContent || ''}
-              onChange={(e) => onUpdateBlock(block.id, { sideContent: e.target.value })}
-              placeholder={companionMeta.placeholder}
-              className="flex-1 w-full text-xs sm:text-sm leading-relaxed text-amber-100 placeholder:text-amber-200/35 bg-transparent focus:outline-none resize-none min-h-[120px]"
-            />
-          </div>
-        )}
-
-        {/* 7. QUOTE COMPANION (Authentic Blockquote & Citation) */}
-        {companionType === 'quote' && (
-          <div className="flex-1 flex flex-col p-4 sm:p-5 h-full relative overflow-hidden">
-            {/* Watermark Quote Character in Background */}
-            <span className="absolute right-4 top-2 text-7xl font-serif select-none pointer-events-none opacity-10 text-rose-300">
-              “
-            </span>
-
-            <div className="flex items-center justify-between mb-3 relative z-10">
-              <div className="flex items-center gap-2 font-mono">
-                <Quote className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                <input
-                  type="text"
-                  value={block.sideBlockName ?? 'Quote & Citation'}
-                  onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                  placeholder="Quote & Citation"
-                  title="Click to edit block name"
-                  className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 truncate max-w-[160px] sm:max-w-[220px]"
-                  style={{ color: effectiveThemeColor }}
-                />
-              </div>
-              {renderCompanionControls()}
-            </div>
-
-            {/* Blockquote with left accent border */}
-            <div className="border-l-4 border-rose-500/80 pl-4 py-1 flex-1 flex flex-col justify-center relative z-10">
-              <textarea
-                rows={Math.max(4, (block.sideContent || '').split('\n').length)}
-                value={block.sideContent || ''}
-                onChange={(e) => onUpdateBlock(block.id, { sideContent: e.target.value })}
-                placeholder={companionMeta.placeholder}
-                className={`w-full text-sm sm:text-base italic font-serif leading-relaxed bg-transparent focus:outline-none resize-none flex-1 min-h-[100px] ${
-                  darkMode ? 'text-rose-100 placeholder:text-rose-300/35' : 'text-slate-800 placeholder:text-slate-400'
-                }`}
-              />
-            </div>
-
-            {/* Attribution Input at Bottom */}
-            <div className="flex items-center gap-2 pt-3 border-t border-rose-500/15 text-xs text-rose-300/80 relative z-10">
-              <span className="font-serif select-none text-base">—</span>
-              <input
-                type="text"
-                value={block.sideCitation !== undefined ? block.sideCitation : ''}
-                onChange={(e) => onUpdateBlock(block.id, { sideCitation: e.target.value })}
-                placeholder="Author, paper, or theorem attribution..."
-                className="flex-1 bg-transparent focus:outline-none font-sans text-xs text-rose-200 placeholder:text-rose-300/30"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* 8. IMAGE COMPANION (Parallel Dual-Image / Diagram Comparison) */}
+        {/* 2. IMAGE COMPANION (Parallel Dual-Image / Diagram Comparison) */}
         {companionType === 'image' && (
           <div className="flex-1 flex flex-col h-full overflow-hidden relative rounded-2xl">
             {/* Hidden File Input for Side Image Upload */}
@@ -2863,7 +3266,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
                     {/* Hover overlay quick buttons (Icon-only: Bezel icon, Swap icon, Trash icon) */}
                     <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-85 md:opacity-0 md:group-hover/sideimg:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
-                      {/* 1. Bezel Icon (Icon-only) */}
                       <button
                         type="button"
                         onClick={() => setSideImageFitCover(!sideImageFitCover)}
@@ -2873,7 +3275,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         <Maximize2 className="w-3.5 h-3.5" />
                       </button>
 
-                      {/* 2. Swap Columns Icon (Icon-only) */}
                       <button
                         type="button"
                         onClick={handleSwapSides}
@@ -2889,7 +3290,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         />
                       </button>
 
-                      {/* 3. Trash Icon (Icon-only, returns to lander) */}
                       <button
                         type="button"
                         onClick={() => onUpdateBlock(block.id, { sideImageUrl: '' })}
@@ -2902,7 +3302,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   </div>
                 </div>
               ) : (
-                /* Empty Dropzone for Side Image — exactly mimics main image dropzone lander */
                 <div className="p-3">
                   <div
                     className="p-6 sm:p-8 rounded-xl border-2 border-dashed border-cyan-500/30 hover:border-cyan-500/60 transition-colors flex flex-col items-center justify-center gap-3 text-center bg-cyan-500/[0.03]"
@@ -2941,7 +3340,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       </button>
                     </div>
 
-                    {/* Quick Sample Diagrams */}
                     <div className="pt-2 border-t border-white/5 w-full flex flex-col sm:flex-row items-center justify-center gap-1.5 text-[11px] text-slate-400">
                       <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
                         Quick Sample Diagrams:
@@ -2980,7 +3378,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           </div>
         )}
 
-        {/* 9. MATH EQUATION COMPANION (Parallel Math with Diagram / Image) */}
+        {/* 3. MATH EQUATION COMPANION (Parallel Math with Diagram / Image) */}
         {companionType === 'math' && (
           <div className="flex-1 flex flex-col p-4 sm:p-5 h-full">
             <div className="flex items-center justify-between mb-3">
@@ -3513,10 +3911,12 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       data-block-id={block.id}
       dragListener={false}
       dragControls={dragControls}
+      onDragStart={() => onBlockDragStateChange?.(true)}
+      onDragEnd={() => onBlockDragStateChange?.(false)}
       onContextMenu={(e) => onContextMenu?.(e, block)}
       initial={isWorkspaceEntering ? false : { opacity: 0, y: 12, scale: 0.98 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      layout={isWorkspaceEntering ? undefined : 'position'}
+      layout={isBlockReordering && !isWorkspaceEntering ? 'position' : undefined}
       exit={{
         opacity: 0,
         scale: 0.94,
@@ -3648,7 +4048,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           <button
             data-lenis-prevent
             type="button"
-            onPointerDown={(e) => dragControls.start(e)}
+            onPointerDown={(e) => {
+              onBlockDragStateChange?.(true);
+              dragControls.start(e);
+            }}
             className="p-0.5 rounded cursor-grab active:cursor-grabbing hover:text-amber-400 hover:bg-white/5 transition touch-none select-none outline-none focus:outline-none focus:ring-0 active:outline-none"
             title="Drag up or down to reorder block"
           >
@@ -6224,11 +6627,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           return (
             <div ref={containerRef} className="w-full">
               <motion.div
-                layout={isResizing ? false : 'position'}
+                layout={isSwapping ? 'position' : false}
                 transition={
-                  isResizing
-                    ? { duration: 0 }
-                    : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                  isSwapping
+                    ? { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                    : { duration: 0 }
                 }
                 className={`flex flex-col lg:flex-row gap-3 items-stretch w-full max-w-full ${
                   block.sideMode === 'right' ? 'lg:flex-row-reverse' : ''
@@ -6236,11 +6639,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               >
                 {/* Resizable Primary Block Column */}
                 <motion.div
-                  layout={isResizing ? false : 'position'}
+                  layout={isSwapping ? 'position' : false}
                   transition={
-                    isResizing
-                      ? { duration: 0 }
-                      : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                    isSwapping
+                      ? { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                      : { duration: 0 }
                   }
                   className={`relative flex flex-col shrink-0 min-w-0 w-full lg:w-[var(--split-primary-w)] max-w-full rounded-2xl ${
                     isSwapping
@@ -6264,11 +6667,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
                 {/* Vertical Divider / Split Resizer Handle */}
                 <motion.div
-                  layout={isResizing ? false : 'position'}
+                  layout={isSwapping ? 'position' : false}
                   transition={
-                    isResizing
-                      ? { duration: 0 }
-                      : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                    isSwapping
+                      ? { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                      : { duration: 0 }
                   }
                   onMouseDown={handleResizeMouseDown}
                   className="hidden lg:flex w-3 cursor-col-resize items-center justify-center -mx-1 group z-10 select-none shrink-0"
@@ -6289,11 +6692,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
                 {/* Opposite Split Companion Column */}
                 <motion.div
-                  layout={isResizing ? false : 'position'}
+                  layout={isSwapping ? 'position' : false}
                   transition={
-                    isResizing
-                      ? { duration: 0 }
-                      : { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                    isSwapping
+                      ? { duration: 0.42, ease: [0.16, 1, 0.3, 1] }
+                      : { duration: 0 }
                   }
                   className={`flex-1 min-w-0 max-w-full rounded-2xl ${
                     isSwapping
@@ -6565,7 +6968,7 @@ function resolveInitialOneNoteSelection(
 
 export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   workspaceId,
-  notebooks,
+  notebooks: propNotebooks,
   isOpen,
   onCloseBack,
   onUpdateNotebooks,
@@ -6574,6 +6977,109 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   smoothScroll = true,
   standalone = false,
 }) => {
+  // Local instant draft state isolates rapid typing from App.tsx's root tree & localStorage serialization.
+  // Typing updates local state in <1ms and flushes upstream to App.tsx after 220ms idle (or immediately on
+  // structural edits, page/workspace switches, close, tab hide, or unmount).
+  const [notebooks, setLocalNotebooks] = useState<OneNoteNotebook[]>(propNotebooks);
+  const lastCommittedNotebooksRef = useRef<OneNoteNotebook[]>(propNotebooks);
+  const pendingUpstreamNotebooksRef = useRef<OneNoteNotebook[] | null>(null);
+  const upstreamCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onUpdateNotebooksRef = useRef(onUpdateNotebooks);
+  onUpdateNotebooksRef.current = onUpdateNotebooks;
+
+  const [isBlockReordering, setIsBlockReordering] = useState(false);
+  const reorderResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleBlockDragStateChange = useCallback((dragging: boolean) => {
+    if (reorderResetTimerRef.current) {
+      clearTimeout(reorderResetTimerRef.current);
+      reorderResetTimerRef.current = null;
+    }
+    if (dragging) {
+      setIsBlockReordering(true);
+    } else {
+      reorderResetTimerRef.current = setTimeout(() => {
+        reorderResetTimerRef.current = null;
+        setIsBlockReordering(false);
+      }, 420);
+    }
+  }, []);
+
+  const flushPendingUpstreamNotebooks = useCallback(() => {
+    if (upstreamCommitTimerRef.current) {
+      clearTimeout(upstreamCommitTimerRef.current);
+      upstreamCommitTimerRef.current = null;
+    }
+    const pending = pendingUpstreamNotebooksRef.current;
+    if (pending) {
+      pendingUpstreamNotebooksRef.current = null;
+      lastCommittedNotebooksRef.current = pending;
+      onUpdateNotebooksRef.current(pending);
+    }
+  }, []);
+
+  const commitNotebooksImmediate = useCallback((next: OneNoteNotebook[]) => {
+    if (upstreamCommitTimerRef.current) {
+      clearTimeout(upstreamCommitTimerRef.current);
+      upstreamCommitTimerRef.current = null;
+    }
+    pendingUpstreamNotebooksRef.current = null;
+    lastCommittedNotebooksRef.current = next;
+    setLocalNotebooks(next);
+    onUpdateNotebooksRef.current(next);
+  }, []);
+
+  const commitNotebooksDebounced = useCallback((next: OneNoteNotebook[]) => {
+    setLocalNotebooks(next);
+    pendingUpstreamNotebooksRef.current = next;
+    if (upstreamCommitTimerRef.current) {
+      clearTimeout(upstreamCommitTimerRef.current);
+    }
+    upstreamCommitTimerRef.current = setTimeout(() => {
+      upstreamCommitTimerRef.current = null;
+      const pending = pendingUpstreamNotebooksRef.current;
+      if (pending) {
+        pendingUpstreamNotebooksRef.current = null;
+        lastCommittedNotebooksRef.current = pending;
+        onUpdateNotebooksRef.current(pending);
+      }
+    }, 220);
+  }, []);
+
+  // Adopt external notebook changes (AI note writes, cloud sync, workspace switch, backup restore) immediately
+  useEffect(() => {
+    if (propNotebooks === lastCommittedNotebooksRef.current) return;
+    if (upstreamCommitTimerRef.current) {
+      clearTimeout(upstreamCommitTimerRef.current);
+      upstreamCommitTimerRef.current = null;
+    }
+    pendingUpstreamNotebooksRef.current = null;
+    lastCommittedNotebooksRef.current = propNotebooks;
+    setLocalNotebooks(propNotebooks);
+  }, [propNotebooks]);
+
+  // Flush any pending typed edits whenever closing Aether-Note, switching workspace, hiding tab, or unmounting
+  useEffect(() => {
+    if (!isOpen) {
+      flushPendingUpstreamNotebooks();
+    }
+  }, [isOpen, flushPendingUpstreamNotebooks]);
+
+  useEffect(() => {
+    const handleVis = () => {
+      if (document.visibilityState === 'hidden') flushPendingUpstreamNotebooks();
+    };
+    window.addEventListener('pagehide', flushPendingUpstreamNotebooks);
+    window.addEventListener('beforeunload', flushPendingUpstreamNotebooks);
+    document.addEventListener('visibilitychange', handleVis);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingUpstreamNotebooks);
+      window.removeEventListener('beforeunload', flushPendingUpstreamNotebooks);
+      document.removeEventListener('visibilitychange', handleVis);
+      if (reorderResetTimerRef.current) clearTimeout(reorderResetTimerRef.current);
+      flushPendingUpstreamNotebooks();
+    };
+  }, [flushPendingUpstreamNotebooks]);
+
   const initialSelection = resolveInitialOneNoteSelection(workspaceId, notebooks);
   const [selectedNotebookId, setSelectedNotebookId] = useState<string>(initialSelection.notebookId);
   const [selectedSectionId, setSelectedSectionId] = useState<string>(initialSelection.sectionId);
@@ -6632,7 +7138,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleSaveRenameNotebook = (nbId: string) => {
     const trimmed = editingNotebookTitle.trim();
     if (trimmed) {
-      onUpdateNotebooks(
+      commitNotebooksImmediate(
         notebooks.map((nb) => (nb.id === nbId ? { ...nb, title: trimmed } : nb))
       );
     }
@@ -6647,7 +7153,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleSaveRenameSection = (secId: string) => {
     const trimmed = editingSectionTitle.trim();
     if (trimmed && currentNotebook) {
-      onUpdateNotebooks(
+      commitNotebooksImmediate(
         notebooks.map((nb) => {
           if (nb.id !== currentNotebook.id) return nb;
           return {
@@ -6664,7 +7170,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleRenamePage = (pageId: string, newTitle: string) => {
     if (!currentNotebook || !currentSection) return;
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) => {
         if (nb.id !== currentNotebook.id) return nb;
         return {
@@ -7010,6 +7516,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (!notebookId || !sectionId || !pageId) return;
       const historyKind = options?.historyKind ?? 'structural';
       let didMutate = false;
+      let resolvedKind: 'typing' | 'structural' | 'skip' = historyKind;
       const nextNotebooks = notebooksRef.current.map((nb) => {
         if (nb.id !== notebookId) return nb;
         return {
@@ -7029,6 +7536,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     historyKind === 'structural' || p.blocks.length !== nextPage.blocks.length
                       ? 'structural'
                       : 'typing';
+                  resolvedKind = effectiveKind;
                   const lastSnap = lastHistorySnapRef.current;
                   const shouldCoalesce =
                     effectiveKind === 'typing' &&
@@ -7055,12 +7563,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       });
       if (!didMutate) return;
       notebooksRef.current = nextNotebooks;
-      onUpdateNotebooks(nextNotebooks);
+      if (resolvedKind === 'typing') {
+        commitNotebooksDebounced(nextNotebooks);
+      } else {
+        commitNotebooksImmediate(nextNotebooks);
+      }
       if (historyKind !== 'skip') {
         syncHistoryUi(pageId);
       }
     },
-    [onUpdateNotebooks, syncHistoryUi]
+    [commitNotebooksDebounced, commitNotebooksImmediate, syncHistoryUi]
   );
 
   const handleUndo = useCallback(() => {
@@ -7105,9 +7617,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     if (!applied) return;
     lastHistorySnapRef.current = null;
     notebooksRef.current = nextNotebooks;
-    onUpdateNotebooks(nextNotebooks);
+    commitNotebooksImmediate(nextNotebooks);
     syncHistoryUi(pageId);
-  }, [onUpdateNotebooks, syncHistoryUi]);
+  }, [commitNotebooksImmediate, syncHistoryUi]);
 
   const handleRedo = useCallback(() => {
     const { notebookId, sectionId, pageId } = activeIdsRef.current;
@@ -7151,9 +7663,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     if (!applied) return;
     lastHistorySnapRef.current = null;
     notebooksRef.current = nextNotebooks;
-    onUpdateNotebooks(nextNotebooks);
+    commitNotebooksImmediate(nextNotebooks);
     syncHistoryUi(pageId);
-  }, [onUpdateNotebooks, syncHistoryUi]);
+  }, [commitNotebooksImmediate, syncHistoryUi]);
 
   // Global keyboard shortcuts for Undo (Ctrl/Cmd+Z) & Redo (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y) inside Aether-Note
   useEffect(() => {
@@ -7595,12 +8107,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       ],
     };
 
-    onUpdateNotebooks([...notebooks, newNotebook]);
+    commitNotebooksImmediate([...notebooks, newNotebook]);
     setSelectedNotebookId(newNbId);
     setSelectedSectionId(newSecId);
     setSelectedPageId(newPageId);
     setIsNotebookDropdownOpen(false);
-  }, [notebooks, activePalette.primary, onUpdateNotebooks]);
+  }, [notebooks, activePalette.primary, commitNotebooksImmediate]);
 
   // Add new Section with fast immutable update
   const handleAddSection = React.useCallback(() => {
@@ -7639,7 +8151,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       ],
     };
 
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) =>
         nb.id === targetNotebookId
           ? { ...nb, sections: [...(nb.sections || []), newSec] }
@@ -7649,7 +8161,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     setSelectedNotebookId(targetNotebookId);
     setSelectedSectionId(newSecId);
     setSelectedPageId(newPageId);
-  }, [notebooks, currentNotebook, handleAddNotebook, onUpdateNotebooks]);
+  }, [notebooks, currentNotebook, handleAddNotebook, commitNotebooksImmediate]);
 
   // Notebook, Section & Page deletion state (full-viewport confirmation modals)
   const [notebookToDelete, setNotebookToDelete] = useState<OneNoteNotebook | null>(null);
@@ -8280,7 +8792,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       newPageId = finalSections[0].pages[0]?.id || '';
     }
 
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) =>
         nb.id === currentNotebook.id ? { ...nb, sections: finalSections } : nb
       )
@@ -8314,7 +8826,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       newPageId = finalPages[0].id;
     }
 
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) => {
         if (nb.id !== currentNotebook.id) return nb;
         return {
@@ -8374,14 +8886,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       setSelectedPageId(finalNotebooks[0].sections[0]?.pages[0]?.id || '');
     }
 
-    onUpdateNotebooks(finalNotebooks);
+    commitNotebooksImmediate(finalNotebooks);
     setSelectedNotebookId(newNotebookId);
     setNotebookToDelete(null);
   };
 
   const handleReorderSections = (newSections: OneNoteSection[]) => {
     if (!currentNotebook) return;
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) =>
         nb.id === currentNotebook.id ? { ...nb, sections: newSections } : nb
       )
@@ -8390,7 +8902,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleReorderPages = (newPages: OneNotePage[]) => {
     if (!currentNotebook || !currentSection) return;
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) => {
         if (nb.id !== currentNotebook.id) return nb;
         return {
@@ -8420,7 +8932,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       ],
     };
 
-    onUpdateNotebooks(
+    commitNotebooksImmediate(
       notebooks.map((nb) => {
         if (nb.id !== currentNotebook.id) return nb;
         return {
@@ -8436,7 +8948,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       })
     );
     setSelectedPageId(newPageId);
-  }, [notebooks, currentNotebook?.id, currentSection?.id, onUpdateNotebooks]);
+  }, [notebooks, currentNotebook?.id, currentSection?.id, commitNotebooksImmediate]);
 
   const handleCopyPageText = () => {
     if (!currentPage) return;
@@ -10300,6 +10812,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               themeColor={currentSection?.color || activePalette.primary}
                               userThemeColor={activePalette.primary}
                               isWorkspaceEntering={isWorkspaceEntering}
+                              isBlockReordering={isBlockReordering}
+                              onBlockDragStateChange={handleBlockDragStateChange}
                               blockIndex={idx}
                               totalBlocks={currentPage.blocks.length}
                               numberedStartOffset={startOffset}

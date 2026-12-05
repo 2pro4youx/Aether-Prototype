@@ -38,6 +38,7 @@ import {
   loadUserCloudData,
   markSyncQuotaExceeded,
   migrateAnalyticsRecord,
+  runWithConcurrency,
   sanitizeFirestoreId,
   stableStringify,
   subscribeToUserCloudData,
@@ -141,6 +142,29 @@ const DEFAULT_FLOATING_MESSAGES: FloatingChatMessage[] = [
     timestamp: 'Just now',
   },
 ];
+
+function mergeFloatingChatByWorkspace(
+  base?: Record<string, FloatingChatMessage[]>,
+  incoming?: Record<string, FloatingChatMessage[]>
+): Record<string, FloatingChatMessage[]> {
+  const result: Record<string, FloatingChatMessage[]> = {};
+  const keys = new Set([
+    ...Object.keys(base || {}),
+    ...Object.keys(incoming || {}),
+  ]);
+  for (const key of keys) {
+    const a = Array.isArray(base?.[key]) ? base![key] : [];
+    const b = Array.isArray(incoming?.[key]) ? incoming![key] : [];
+    if (a.length > 0 && b.length > 0) {
+      result[key] = mergeById(a, b);
+    } else if (b.length > 0) {
+      result[key] = [...b];
+    } else if (a.length > 0) {
+      result[key] = [...a];
+    }
+  }
+  return result;
+}
 
 interface SavedAuthProfile {
   email?: string;
@@ -692,7 +716,7 @@ export default function App() {
         }> = [];
 
         if (flushedSlices.includes('workspaces')) {
-          const wsOps: Promise<unknown>[] = [];
+          const wsTasks: Array<() => Promise<unknown>> = [];
           // ONLY delete workspace IDs explicitly deleted by this user session — NEVER infer deletions
           // from stale local workspace lists, which previously deleted workspaces created in other sessions!
           const deletedWsIds = Array.from(pendingDeletedWorkspaceIdsRef.current);
@@ -704,7 +728,7 @@ export default function App() {
                 (inFlightWorkspaceIdsRef.current.get(safeId) || 0) + 1
               );
               trackedInFlightWsIds.push(safeId);
-              wsOps.push(
+              wsTasks.push(() =>
                 deleteWorkspaceDoc(
                   uid,
                   delId,
@@ -728,7 +752,7 @@ export default function App() {
               (inFlightWorkspaceIdsRef.current.get(safeId) || 0) + 1
             );
             trackedInFlightWsIds.push(safeId);
-            wsOps.push(
+            wsTasks.push(() =>
               upsertWorkspaceDoc(
                 uid,
                 ws,
@@ -741,7 +765,7 @@ export default function App() {
 
           sliceTasks.push({
             slice: 'workspaces',
-            promise: Promise.all(wsOps),
+            promise: runWithConcurrency(wsTasks, 3),
             pushedWsIds,
             deletedWsIds,
           });
@@ -960,6 +984,7 @@ export default function App() {
         'aether_folders_v3',
         'aether_library_v2',
         'aether_floating_chat_v1',
+        'aether_floating_chat_by_workspace_v1',
         'aether_local_dirty_slices_v1',
         LAST_SYNCED_UID_KEY,
         PERSONALIZATION_STORAGE_KEY,
@@ -991,6 +1016,7 @@ export default function App() {
       setWorkspaceInteractions({});
       setAuditLogs([]);
       setFloatingChatMessages(DEFAULT_FLOATING_MESSAGES);
+      setFloatingChatByWorkspace({});
 
       setIsAuthenticated(false);
       setActiveTab('lander');
@@ -1144,7 +1170,7 @@ export default function App() {
     safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(localCalendarEvents));
   }, [localCalendarEvents]);
 
-  // Lifted Floating Gemini Neural Assistant conversation history
+  // Lifted Floating Gemini Neural Assistant (Eclipse) conversation history — unique per workspace
   const [floatingChatMessages, setFloatingChatMessages] = useState<FloatingChatMessage[]>(() => {
     try {
       const saved = localStorage.getItem('aether_floating_chat_v1');
@@ -1157,6 +1183,32 @@ export default function App() {
     }
     return DEFAULT_FLOATING_MESSAGES;
   });
+  const [floatingChatByWorkspace, setFloatingChatByWorkspace] = useState<
+    Record<string, FloatingChatMessage[]>
+  >(() => {
+    try {
+      const savedMap = localStorage.getItem('aether_floating_chat_by_workspace_v1');
+      if (savedMap) {
+        const parsed = JSON.parse(savedMap);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, FloatingChatMessage[]>;
+        }
+      }
+      // One-time migration: carry legacy Eclipse chat history into the active workspace only
+      // so existing conversation isn't lost while every other workspace gets its own fresh Eclipse agent.
+      const legacyRaw = localStorage.getItem('aether_floating_chat_v1');
+      const activeId = localStorage.getItem('aether_active_workspace_v2');
+      if (legacyRaw && activeId) {
+        const legacyParsed = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyParsed) && legacyParsed.length > 1) {
+          return { [activeId]: legacyParsed as FloatingChatMessage[] };
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return {};
+  });
   useEffect(() => {
     try {
       localStorage.setItem('aether_floating_chat_v1', JSON.stringify(floatingChatMessages));
@@ -1164,6 +1216,12 @@ export default function App() {
       // ignore quota issues
     }
   }, [floatingChatMessages]);
+  useEffect(() => {
+    safeSetLocalStorage(
+      'aether_floating_chat_by_workspace_v1',
+      JSON.stringify(floatingChatByWorkspace)
+    );
+  }, [floatingChatByWorkspace]);
 
   // Reactive Gemini API key tracker so Settings or Onboarding key updates sync to cloud preferences immediately
   const [syncedGeminiKey, setSyncedGeminiKey] = useState<string>(() => getActiveGeminiApiKey());
@@ -1260,8 +1318,8 @@ export default function App() {
   });
   const [isWorkspaceSelectorOpen, setIsWorkspaceSelectorOpen] = useState(false);
 
-  const persistWorkspacesToLocalStorage = useCallback((wsList: Workspace[]) => {
-    // Remove legacy duplicate keys that previously doubled localStorage usage
+  // Clean up legacy duplicate localStorage keys once on mount instead of on every save
+  useEffect(() => {
     try {
       localStorage.removeItem('aether_sources');
       localStorage.removeItem('aether_onenote');
@@ -1269,7 +1327,9 @@ export default function App() {
     } catch {
       // ignore
     }
+  }, []);
 
+  const persistWorkspacesToLocalStorage = useCallback((wsList: Workspace[]) => {
     try {
       localStorage.setItem('aether_workspaces_v2', JSON.stringify(wsList));
       return;
@@ -1334,9 +1394,54 @@ export default function App() {
     }
   }, []);
 
+  // Debounce multi-MB workspace localStorage serialization so rapid typing never freezes the UI thread,
+  // while guaranteeing an immediate synchronous flush on tab hide / pagehide / reload.
+  const pendingLocalPersistRef = useRef<Workspace[] | null>(null);
+  const localPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isFirstWorkspacePersistRef = useRef(true);
+
   useEffect(() => {
-    persistWorkspacesToLocalStorage(workspaces);
+    if (isFirstWorkspacePersistRef.current) {
+      isFirstWorkspacePersistRef.current = false;
+      return;
+    }
+    pendingLocalPersistRef.current = workspaces;
+    if (localPersistTimerRef.current) clearTimeout(localPersistTimerRef.current);
+    localPersistTimerRef.current = setTimeout(() => {
+      localPersistTimerRef.current = null;
+      const latest = pendingLocalPersistRef.current;
+      pendingLocalPersistRef.current = null;
+      if (latest) {
+        persistWorkspacesToLocalStorage(latest);
+      }
+    }, 450);
   }, [workspaces, persistWorkspacesToLocalStorage]);
+
+  useEffect(() => {
+    const flushPendingLocalPersist = () => {
+      if (localPersistTimerRef.current) {
+        clearTimeout(localPersistTimerRef.current);
+        localPersistTimerRef.current = null;
+      }
+      const latest = pendingLocalPersistRef.current;
+      if (latest) {
+        pendingLocalPersistRef.current = null;
+        persistWorkspacesToLocalStorage(latest);
+      }
+    };
+    const handleVisChange = () => {
+      if (document.visibilityState === 'hidden') flushPendingLocalPersist();
+    };
+    window.addEventListener('pagehide', flushPendingLocalPersist);
+    window.addEventListener('beforeunload', flushPendingLocalPersist);
+    document.addEventListener('visibilitychange', handleVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingLocalPersist);
+      window.removeEventListener('beforeunload', flushPendingLocalPersist);
+      document.removeEventListener('visibilitychange', handleVisChange);
+      flushPendingLocalPersist();
+    };
+  }, [persistWorkspacesToLocalStorage]);
 
   // Hydrate any locally cached uploaded PDF/document binaries from IndexedDB on mount
   const hydratedBinariesRef = useRef(false);
@@ -1395,6 +1500,12 @@ export default function App() {
   const sources = activeWorkspace?.sources || [];
   const oneNoteNotebooks = activeWorkspace?.notebooks || [];
   const geminiConversations = activeWorkspace?.conversations || [];
+  const activeFloatingChatMessages = useMemo(() => {
+    const wsId = activeWorkspace?.id;
+    if (!wsId) return floatingChatMessages;
+    const wsMsgs = floatingChatByWorkspace[wsId];
+    return Array.isArray(wsMsgs) && wsMsgs.length > 0 ? wsMsgs : DEFAULT_FLOATING_MESSAGES;
+  }, [activeWorkspace?.id, floatingChatByWorkspace, floatingChatMessages]);
 
   const [libraryItems, setLibraryItems] = useState<LibraryItem[]>(() => {
     try {
@@ -2310,11 +2421,12 @@ export default function App() {
       activeHoverTileRef.current = tile;
 
       if (tile) {
-        // Reuse cached DOMRect while hovering the same stationary card; refresh on scroll/resize
-        if (forceFreshRect || !cachedTileRect || cachedTileEl !== tile) {
+        // Reuse cached DOMRect while hovering the same stationary card; always measure fresh on NAV (which resizes dynamically across header modes) or scroll/resize/click
+        const isDynamicNav = tile.tagName === 'NAV';
+        if (forceFreshRect || isDynamicNav || !cachedTileRect || cachedTileEl !== tile) {
           cachedTileEl = tile;
           cachedTileRect = tile.getBoundingClientRect();
-          if (!forceFreshRect) {
+          if (!forceFreshRect && !isDynamicNav) {
             lastTileX = -9999;
             lastTileY = -9999;
           }
@@ -2363,6 +2475,41 @@ export default function App() {
 
     const invalidateCachedRects = () => {
       cachedTileRect = null;
+    };
+
+    let clickGlowRaf1: number | null = null;
+    let clickGlowRaf2: number | null = null;
+    const handleClickInvalidateRect = (e: MouseEvent) => {
+      cachedTileRect = null;
+      if (activeTabRef.current === 'lander') return;
+      if (e.clientX !== 0 || e.clientY !== 0) {
+        lastPointerPosRef.current = {
+          clientX: e.clientX,
+          clientY: e.clientY,
+          target: resolveTargetElement(e.target),
+          buttons: e.buttons ?? 0,
+        };
+      }
+      const refreshUnderPointer = () => {
+        cachedTileRect = null;
+        const pos = lastPointerPosRef.current;
+        if (!pos) return;
+        const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
+        if (hitEl) {
+          pos.target = hitEl;
+          updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, 0, true);
+        }
+      };
+      if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
+      if (clickGlowRaf2) cancelAnimationFrame(clickGlowRaf2);
+      clickGlowRaf1 = requestAnimationFrame(() => {
+        clickGlowRaf1 = null;
+        refreshUnderPointer();
+        clickGlowRaf2 = requestAnimationFrame(() => {
+          clickGlowRaf2 = null;
+          refreshUnderPointer();
+        });
+      });
     };
 
     let lastScrollGlowAt = 0;
@@ -2519,6 +2666,7 @@ export default function App() {
 
     window.addEventListener('pointerdown', handlePointerDown, { capture: true });
     window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
+    window.addEventListener('click', handleClickInvalidateRect, { capture: true, passive: true });
     window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
     window.addEventListener('resize', invalidateCachedRects, { passive: true });
     window.addEventListener('pointerup', handlePointerUp, { capture: true });
@@ -2530,6 +2678,7 @@ export default function App() {
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('pointermove', handlePointerMove, { capture: true });
+      window.removeEventListener('click', handleClickInvalidateRect, { capture: true });
       window.removeEventListener('scroll', handleScrollGlow, { capture: true });
       window.removeEventListener('resize', invalidateCachedRects);
       window.removeEventListener('pointerup', handlePointerUp, { capture: true });
@@ -2542,6 +2691,8 @@ export default function App() {
       if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
       if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
       if (scrollGlowRafRef.current) cancelAnimationFrame(scrollGlowRafRef.current);
+      if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
+      if (clickGlowRaf2) cancelAnimationFrame(clickGlowRaf2);
     };
   }, []);
 
@@ -2609,6 +2760,7 @@ export default function App() {
     } as PreferencesStatePayload,
     floatingChat: {
       messages: floatingChatMessages,
+      byWorkspace: floatingChatByWorkspace,
     } as FloatingChatStatePayload,
   });
   latestSlicesRef.current = {
@@ -2648,6 +2800,7 @@ export default function App() {
     },
     floatingChat: {
       messages: floatingChatMessages,
+      byWorkspace: floatingChatByWorkspace,
     },
   };
 
@@ -2895,12 +3048,27 @@ export default function App() {
   }, []);
 
   const applyFloatingChatRemote = useCallback((f: FloatingChatStatePayload) => {
-    if (Array.isArray(f.messages) && f.messages.length > 0) {
-      if (stableStringify(f.messages) === stableStringify(latestSlicesRef.current.floatingChat.messages)) {
-        return;
-      }
-      suppressNextSyncRef.current.floatingChat = true;
+    const cur = latestSlicesRef.current.floatingChat;
+    const msgsChanged =
+      Array.isArray(f.messages) &&
+      f.messages.length > 0 &&
+      stableStringify(f.messages) !== stableStringify(cur.messages);
+    const hasRemoteByWs = Boolean(f.byWorkspace && typeof f.byWorkspace === 'object' && !Array.isArray(f.byWorkspace));
+    const byWsChanged =
+      hasRemoteByWs &&
+      stableStringify(f.byWorkspace) !== stableStringify(cur.byWorkspace || {});
+
+    if (!msgsChanged && !byWsChanged) return;
+    suppressNextSyncRef.current.floatingChat = true;
+    if (msgsChanged) {
       setFloatingChatMessages([...f.messages]);
+    }
+    if (byWsChanged && f.byWorkspace) {
+      const cloned: Record<string, FloatingChatMessage[]> = {};
+      for (const [k, v] of Object.entries(f.byWorkspace)) {
+        if (Array.isArray(v)) cloned[k] = [...v];
+      }
+      setFloatingChatByWorkspace(cloned);
     }
   }, []);
 
@@ -3120,11 +3288,18 @@ export default function App() {
               loaded.floatingChat.messages || [],
               latestSlicesRef.current.floatingChat.messages || []
             ),
+            byWorkspace: mergeFloatingChatByWorkspace(
+              loaded.floatingChat.byWorkspace,
+              latestSlicesRef.current.floatingChat.byWorkspace
+            ),
           };
           applyFloatingChatRemote(finalFloatingChat);
         } else {
-          finalFloatingChat = loaded.floatingChat;
-          applyFloatingChatRemote(loaded.floatingChat);
+          finalFloatingChat = {
+            messages: loaded.floatingChat.messages || [],
+            byWorkspace: loaded.floatingChat.byWorkspace || {},
+          };
+          applyFloatingChatRemote(finalFloatingChat);
         }
       }
 
@@ -3225,7 +3400,7 @@ export default function App() {
               currentWsList.map((w) => sanitizeFirestoreId(w.id, 'ws'))
             );
 
-            const writeOps: Promise<unknown>[] = [];
+            const writeTasks: Array<() => Promise<unknown>> = [];
 
             // In Replace mode (default for fresh backup sync), remove any obsolete cloud workspaces not in the backup
             const shouldPruneRemoteWs =
@@ -3240,7 +3415,7 @@ export default function App() {
                 }
               }
               for (const delId of idsToDelete) {
-                writeOps.push(
+                writeTasks.push(() =>
                   deleteWorkspaceDoc(
                     user.uid,
                     delId,
@@ -3253,7 +3428,7 @@ export default function App() {
             }
 
             for (const ws of currentWsList) {
-              writeOps.push(
+              writeTasks.push(() =>
                 upsertWorkspaceDoc(
                   user.uid,
                   ws,
@@ -3279,42 +3454,46 @@ export default function App() {
             };
             latestSlicesRef.current.preferences = prefsWithFreshMeta;
 
-            writeOps.push(
-              upsertAppStateDoc(
-                user.uid,
-                'dashboard',
-                latestSlicesRef.current.dashboard,
-                knownStateKeysRef.current,
-                writtenHashesRef.current,
-                { force: true }
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'analytics',
-                latestSlicesRef.current.analytics,
-                knownStateKeysRef.current,
-                writtenHashesRef.current,
-                { force: true }
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'preferences',
-                prefsWithFreshMeta,
-                knownStateKeysRef.current,
-                writtenHashesRef.current,
-                { force: true }
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'floatingChat',
-                latestSlicesRef.current.floatingChat,
-                knownStateKeysRef.current,
-                writtenHashesRef.current,
-                { force: true }
-              )
+            writeTasks.push(
+              () =>
+                upsertAppStateDoc(
+                  user.uid,
+                  'dashboard',
+                  latestSlicesRef.current.dashboard,
+                  knownStateKeysRef.current,
+                  writtenHashesRef.current,
+                  { force: true }
+                ),
+              () =>
+                upsertAppStateDoc(
+                  user.uid,
+                  'analytics',
+                  latestSlicesRef.current.analytics,
+                  knownStateKeysRef.current,
+                  writtenHashesRef.current,
+                  { force: true }
+                ),
+              () =>
+                upsertAppStateDoc(
+                  user.uid,
+                  'preferences',
+                  prefsWithFreshMeta,
+                  knownStateKeysRef.current,
+                  writtenHashesRef.current,
+                  { force: true }
+                ),
+              () =>
+                upsertAppStateDoc(
+                  user.uid,
+                  'floatingChat',
+                  latestSlicesRef.current.floatingChat,
+                  knownStateKeysRef.current,
+                  writtenHashesRef.current,
+                  { force: true }
+                )
             );
 
-            await Promise.all(writeOps);
+            await runWithConcurrency(writeTasks, 3);
 
             prevSyncedWorkspaceIdsRef.current = new Set(currentWsList.map((w) => w.id));
             savePreviouslySyncedWsIds(user.uid, currentWsList.map((w) => w.id));
@@ -3358,15 +3537,16 @@ export default function App() {
               }
 
               if (cloudPrune.changed) {
-                await Promise.all(
-                  applied.workspaces.map((ws) =>
+                await runWithConcurrency(
+                  applied.workspaces.map((ws) => () =>
                     upsertWorkspaceDoc(
                       user.uid,
                       ws,
                       knownWorkspaceIdsRef.current,
                       writtenHashesRef.current
                     )
-                  )
+                  ),
+                  3
                 );
               }
 
@@ -3429,8 +3609,8 @@ export default function App() {
                 },
               };
 
-              const pushOps: Promise<unknown>[] = [
-                ...Array.from(deletedWsIdsSnapshot).map((delId) =>
+              const pushTasks: Array<() => Promise<unknown>> = [
+                ...Array.from(deletedWsIdsSnapshot).map((delId) => () =>
                   deleteWorkspaceDoc(
                     user.uid,
                     delId,
@@ -3438,7 +3618,7 @@ export default function App() {
                     writtenHashesRef.current
                   )
                 ),
-                ...toPush.map((ws) =>
+                ...toPush.map((ws) => () =>
                   upsertWorkspaceDoc(
                     user.uid,
                     ws,
@@ -3446,17 +3626,18 @@ export default function App() {
                     writtenHashesRef.current
                   )
                 ),
-                upsertAppStateDoc(
-                  user.uid,
-                  'preferences',
-                  prefsWithMeta,
-                  knownStateKeysRef.current,
-                  writtenHashesRef.current
-                ),
+                () =>
+                  upsertAppStateDoc(
+                    user.uid,
+                    'preferences',
+                    prefsWithMeta,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  ),
               ];
 
               if (pushAll || dirtySnapshot.has('dashboard')) {
-                pushOps.push(
+                pushTasks.push(() =>
                   upsertAppStateDoc(
                     user.uid,
                     'dashboard',
@@ -3467,7 +3648,7 @@ export default function App() {
                 );
               }
               if (pushAll || dirtySnapshot.has('analytics')) {
-                pushOps.push(
+                pushTasks.push(() =>
                   upsertAppStateDoc(
                     user.uid,
                     'analytics',
@@ -3478,7 +3659,7 @@ export default function App() {
                 );
               }
               if (pushAll || dirtySnapshot.has('floatingChat')) {
-                pushOps.push(
+                pushTasks.push(() =>
                   upsertAppStateDoc(
                     user.uid,
                     'floatingChat',
@@ -3489,7 +3670,7 @@ export default function App() {
                 );
               }
 
-              await Promise.all(pushOps);
+              await runWithConcurrency(pushTasks, 3);
 
               prevSyncedWorkspaceIdsRef.current = new Set(effectiveWorkspaces.map((w) => w.id));
               savePreviouslySyncedWsIds(user.uid, effectiveWorkspaces.map((w) => w.id));
@@ -3498,53 +3679,60 @@ export default function App() {
               clearAllDirtySlices();
             }
           } else {
-            // First-ever cloud login for this Google user: upload local workspaces/notes/settings in parallel
+            // First-ever cloud login for this Google user: upload local workspaces/notes/settings with bounded concurrency
             const seedTs = Math.max(Date.now(), localModAt || 0);
-            await Promise.all([
-              ...workspacesRef.current.map((ws) =>
-                upsertWorkspaceDoc(
-                  user.uid,
-                  ws,
-                  knownWorkspaceIdsRef.current,
-                  writtenHashesRef.current
-                )
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'dashboard',
-                latestSlicesRef.current.dashboard,
-                knownStateKeysRef.current,
-                writtenHashesRef.current
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'analytics',
-                latestSlicesRef.current.analytics,
-                knownStateKeysRef.current,
-                writtenHashesRef.current
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'preferences',
-                {
-                  ...latestSlicesRef.current.preferences,
-                  syncMeta: {
-                    updatedAtMs: seedTs,
-                    deviceId,
-                    revision: seedTs,
-                  },
-                },
-                knownStateKeysRef.current,
-                writtenHashesRef.current
-              ),
-              upsertAppStateDoc(
-                user.uid,
-                'floatingChat',
-                latestSlicesRef.current.floatingChat,
-                knownStateKeysRef.current,
-                writtenHashesRef.current
-              ),
-            ]);
+            await runWithConcurrency(
+              [
+                ...workspacesRef.current.map((ws) => () =>
+                  upsertWorkspaceDoc(
+                    user.uid,
+                    ws,
+                    knownWorkspaceIdsRef.current,
+                    writtenHashesRef.current
+                  )
+                ),
+                () =>
+                  upsertAppStateDoc(
+                    user.uid,
+                    'dashboard',
+                    latestSlicesRef.current.dashboard,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  ),
+                () =>
+                  upsertAppStateDoc(
+                    user.uid,
+                    'analytics',
+                    latestSlicesRef.current.analytics,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  ),
+                () =>
+                  upsertAppStateDoc(
+                    user.uid,
+                    'preferences',
+                    {
+                      ...latestSlicesRef.current.preferences,
+                      syncMeta: {
+                        updatedAtMs: seedTs,
+                        deviceId,
+                        revision: seedTs,
+                      },
+                    },
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  ),
+                () =>
+                  upsertAppStateDoc(
+                    user.uid,
+                    'floatingChat',
+                    latestSlicesRef.current.floatingChat,
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  ),
+              ],
+              3
+            );
             prevSyncedWorkspaceIdsRef.current = new Set(workspacesRef.current.map((w) => w.id));
             savePreviouslySyncedWsIds(user.uid, workspacesRef.current.map((w) => w.id));
             setLocalModifiedAt(seedTs);
@@ -3949,7 +4137,7 @@ export default function App() {
           'Cloud sync took too long to respond — changes are saved locally. Check your connection and click Retry Sync.'
         );
       }
-    }, 25_000);
+    }, 45_000);
     return () => clearTimeout(watchdog);
   }, [cloudSyncStatus]);
 
@@ -4079,7 +4267,10 @@ export default function App() {
     syncedGeminiKey,
     geminiPersonalization,
   });
-  const prevFloatingChatSyncRef = useRef(floatingChatMessages);
+  const prevFloatingChatSyncRef = useRef({
+    messages: floatingChatMessages,
+    byWorkspace: floatingChatByWorkspace,
+  });
 
   // Reconcile any remote slice payload that arrived while this session was mid-write
   const applyDeferredRemoteSliceIfIdle = useCallback(
@@ -4590,10 +4781,15 @@ export default function App() {
     markCloudSyncOk,
   ]);
 
-  // Continuous debounced Cloud Sync: Floating Gemini Neural Assistant chats
+  // Continuous debounced Cloud Sync: Floating Gemini Neural Assistant (Eclipse) chats
   useEffect(() => {
-    const didChange = prevFloatingChatSyncRef.current !== floatingChatMessages;
-    prevFloatingChatSyncRef.current = floatingChatMessages;
+    const didChange =
+      prevFloatingChatSyncRef.current.messages !== floatingChatMessages ||
+      prevFloatingChatSyncRef.current.byWorkspace !== floatingChatByWorkspace;
+    prevFloatingChatSyncRef.current = {
+      messages: floatingChatMessages,
+      byWorkspace: floatingChatByWorkspace,
+    };
 
     if (didChange) {
       if (suppressNextSyncRef.current.floatingChat) {
@@ -4655,6 +4851,7 @@ export default function App() {
     };
   }, [
     floatingChatMessages,
+    floatingChatByWorkspace,
     firebaseUser,
     isCloudSyncReady,
     clearSliceDirty,
@@ -5303,6 +5500,33 @@ export default function App() {
     [activeWorkspace?.id, activeWorkspaceId, logAudit]
   );
 
+  const handleUpdateActiveFloatingMessages = useCallback(
+    (
+      updater: FloatingChatMessage[] | ((prev: FloatingChatMessage[]) => FloatingChatMessage[]),
+      targetWorkspaceId?: string
+    ) => {
+      const wsId = targetWorkspaceId ?? activeWorkspace?.id ?? activeWorkspaceIdRef.current;
+      if (!wsId) {
+        setFloatingChatMessages((prev) =>
+          typeof updater === 'function' ? updater(prev) : updater
+        );
+        return;
+      }
+      setFloatingChatByWorkspace((prev) => {
+        const existing =
+          Array.isArray(prev[wsId]) && prev[wsId].length > 0
+            ? prev[wsId]
+            : DEFAULT_FLOATING_MESSAGES;
+        const nextMsgs = typeof updater === 'function' ? updater(existing) : updater;
+        return {
+          ...prev,
+          [wsId]: nextMsgs.length > 0 ? nextMsgs : DEFAULT_FLOATING_MESSAGES,
+        };
+      });
+    },
+    [activeWorkspace?.id]
+  );
+
   const handleUpdateWorkspace = useCallback((workspaceId: string, updates: Partial<Workspace>) => {
     setWorkspaces((prev) =>
       prev.map((w) => (w.id === workspaceId ? { ...w, ...updates, updatedAt: 'Just now' } : w))
@@ -5350,6 +5574,12 @@ export default function App() {
       return next;
     });
     setLibraryItems((prev) => prev.filter((it) => it.workspaceId !== workspaceId));
+    setFloatingChatByWorkspace((prev) => {
+      if (!(workspaceId in prev)) return prev;
+      const next = { ...prev };
+      delete next[workspaceId];
+      return next;
+    });
     logAudit('Workspace Deleted', `Permanently deleted workspace from Library`, 'system');
   }, [activeWorkspaceId, markWorkspaceDeleted]);
 
@@ -5673,6 +5903,16 @@ export default function App() {
             ? latestSlicesRef.current.floatingChat.messages
             : DEFAULT_FLOATING_MESSAGES;
 
+        const incomingByWs = incoming.floatingChat.byWorkspace;
+        const nextFloatingByWorkspace: Record<string, FloatingChatMessage[]> = isMerge
+          ? mergeFloatingChatByWorkspace(
+              latestSlicesRef.current.floatingChat.byWorkspace,
+              incomingByWs
+            )
+          : incomingByWs
+          ? { ...incomingByWs }
+          : {};
+
         // Apply preferences if provided (never overwrites user's Gemini API key)
         const p = incoming.preferences || {};
         const nextPrefs: PreferencesStatePayload = {
@@ -5736,7 +5976,10 @@ export default function App() {
             activeWorkspaceId: nextActiveWorkspaceId,
           },
           preferences: nextPrefsWithSyncMeta,
-          floatingChat: { messages: nextFloatingMessages },
+          floatingChat: {
+            messages: nextFloatingMessages,
+            byWorkspace: nextFloatingByWorkspace,
+          },
         };
 
         // Mark this imported backup as the fresh authoritative sync BEFORE updating React state / pushing to cloud
@@ -5760,6 +6003,10 @@ export default function App() {
         safeSetLocalStorage('aether_workspace_interactions_v1', JSON.stringify(nextInteractions));
         safeSetLocalStorage('aether_audit_logs_v2', JSON.stringify(nextAuditLogs));
         safeSetLocalStorage('aether_floating_chat_v1', JSON.stringify(nextFloatingMessages));
+        safeSetLocalStorage(
+          'aether_floating_chat_by_workspace_v1',
+          JSON.stringify(nextFloatingByWorkspace)
+        );
 
         // Suppress duplicate debounced pushes while our authoritative backup sync commits cleanly
         suppressNextSyncRef.current = {
@@ -5787,6 +6034,7 @@ export default function App() {
         setWorkspaceInteractions(nextInteractions);
         setAuditLogs(nextAuditLogs);
         setFloatingChatMessages(nextFloatingMessages);
+        setFloatingChatByWorkspace(nextFloatingByWorkspace);
 
         if (typeof nextPrefs.darkMode === 'boolean') setDarkMode(nextPrefs.darkMode);
         if (typeof nextPrefs.activePaletteId === 'string') setActivePaletteId(nextPrefs.activePaletteId);
@@ -5891,6 +6139,7 @@ export default function App() {
     setWorkspaceInteractions({});
     setAuditLogs([]);
     setFloatingChatMessages(DEFAULT_FLOATING_MESSAGES);
+    setFloatingChatByWorkspace({});
     setActivePaletteId('gold-obsidian');
     setDarkMode(true);
     setCursorStyle('circle');
@@ -6407,8 +6656,8 @@ export default function App() {
           darkMode={darkMode}
           hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSelectorOpen}
           settingsHiddenOnMobile={activeTab === 'notebooklm' || isOneNoteOpen}
-          messages={floatingChatMessages}
-          onUpdateMessages={setFloatingChatMessages}
+          messages={activeFloatingChatMessages}
+          onUpdateMessages={handleUpdateActiveFloatingMessages}
           userName={activeUserName}
           workspaceId={activeWorkspace?.id}
           oneNoteNotebooks={oneNoteNotebooks}

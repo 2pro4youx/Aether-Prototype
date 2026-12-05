@@ -426,38 +426,65 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     enableWebSearch,
   ]);
 
-  // Restore saved chat & sidebar scroll positions on open / workspace switch / conversation switch
+  // Restore saved chat & sidebar scroll positions on open / workspace switch / conversation switch;
+  // when no scroll state is stored for the active conversation, scroll all the way down to the latest response.
   useEffect(() => {
     if (!isOpen || !workspaceId) return;
     const saved = getWorkspaceViewMemory(workspaceId).gemini;
     const convId = currentConversation?.id || selectedConvId;
-    const targetChatTop = (convId && saved?.convScrollById?.[convId]) || 0;
+    const savedChatTop = convId ? saved?.convScrollById?.[convId] : undefined;
+    const hasSavedChatScroll = typeof savedChatTop === 'number' && savedChatTop > 0;
     const targetSidebarTop = saved?.sidebarScrollTop || 0;
+    const chatEl = chatScrollContainerRef.current;
 
     isRestoringScrollRef.current = true;
+    let cancelled = false;
+    let raf2 = 0;
+
     const apply = () => {
-      if (targetChatTop > 0) {
-        scrollToPosition(targetChatTop, true);
-      } else if (chatScrollContainerRef.current) {
-        scrollToPosition(0, true);
+      if (cancelled) return;
+      if (hasSavedChatScroll) {
+        scrollToPosition(savedChatTop, true);
+      } else {
+        scrollToBottom(true);
       }
       if (sidebarScrollRef.current && targetSidebarTop > 0) {
         sidebarScrollRef.current.scrollTop = targetSidebarTop;
       }
     };
+
+    const cancelOnUserScroll = () => {
+      cancelled = true;
+      isRestoringScrollRef.current = false;
+    };
+
+    chatEl?.addEventListener('wheel', cancelOnUserScroll, { passive: true, once: true });
+    chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
+    chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
+
     apply();
     const raf1 = requestAnimationFrame(() => {
       apply();
-      requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
         apply();
-        isRestoringScrollRef.current = false;
       });
     });
+    const settleTimer = window.setTimeout(() => {
+      apply();
+      isRestoringScrollRef.current = false;
+    }, 140);
+
     return () => {
+      cancelled = true;
       cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(settleTimer);
+      chatEl?.removeEventListener('wheel', cancelOnUserScroll);
+      chatEl?.removeEventListener('touchstart', cancelOnUserScroll);
+      chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, workspaceId, currentConversation?.id, selectedConvId, scrollToPosition, smoothScroll, chatScrollContainerRef]);
+  }, [isOpen, workspaceId, currentConversation?.id, selectedConvId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollContainerRef]);
 
   // Passively record chat & sidebar scroll positions per workspace/conversation
   useEffect(() => {

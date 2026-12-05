@@ -35,11 +35,16 @@ export interface GeminiViewMemory {
   enableWebSearch?: boolean;
 }
 
+export interface EclipseViewMemory {
+  chatScrollTop?: number;
+}
+
 export interface WorkspaceViewMemory {
   activeSurface?: 'notebooklm' | 'onenote' | 'gemini';
   oneNote?: OneNoteViewMemory;
   notebookLM?: NotebookLMViewMemory;
   gemini?: GeminiViewMemory;
+  eclipse?: EclipseViewMemory;
   updatedAt?: number;
 }
 
@@ -244,6 +249,24 @@ export function setGeminiConvScroll(
     gemini: {
       ...prevGemini,
       convScrollById: pruneRecord({ ...prevMap, [convId]: clamped }),
+    },
+    updatedAt: Date.now(),
+  };
+  scheduleFlush();
+}
+
+export function patchEclipseViewMemory(
+  workspaceId: string | null | undefined,
+  patch: Partial<EclipseViewMemory>
+): void {
+  if (!workspaceId) return;
+  const cache = loadCache();
+  const prev = cache[workspaceId] || {};
+  cache[workspaceId] = {
+    ...prev,
+    eclipse: {
+      ...(prev.eclipse || {}),
+      ...patch,
     },
     updatedAt: Date.now(),
   };
