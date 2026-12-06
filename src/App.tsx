@@ -48,6 +48,7 @@ import {
 import {
   AetherBackupFileV1,
   BackupSummary,
+  WorkspaceExportOptions,
   buildBackupFile,
   downloadBackupJson,
   downloadScopedBackupJson,
@@ -221,12 +222,14 @@ function savePreviouslySyncedWsIds(uid: string, ids: Iterable<string>): void {
 }
 
 /**
- * Keeps heavy fullscreen slide-over workspaces unmounted while closed,
- * while preserving the full two-frame enter animation and exit slide-out duration.
+ * Keeps heavy fullscreen slide-over workspaces unmounted while outside Studio,
+ * warm-cached with content-visibility:hidden while inside Studio for 0ms side-button
+ * switching, and frame-locked on both enter and exit transitions.
  */
-function useDelayedPresence(isOpen: boolean, exitDelayMs = 420) {
+function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false) {
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isVisible, setIsVisible] = useState(isOpen);
+  const [isDormant, setIsDormant] = useState(false);
 
   useEffect(() => {
     let raf1: number | null = null;
@@ -235,6 +238,7 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 420) {
 
     if (isOpen) {
       setShouldRender(true);
+      setIsDormant(false);
       raf1 = requestAnimationFrame(() => {
         raf2 = requestAnimationFrame(() => {
           setIsVisible(true);
@@ -243,7 +247,12 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 420) {
     } else {
       setIsVisible(false);
       exitTimer = setTimeout(() => {
-        setShouldRender(false);
+        if (keepWarm) {
+          setIsDormant(true);
+        } else {
+          setIsDormant(false);
+          setShouldRender(false);
+        }
       }, exitDelayMs);
     }
 
@@ -252,9 +261,20 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 420) {
       if (raf2 !== null) cancelAnimationFrame(raf2);
       if (exitTimer !== null) clearTimeout(exitTimer);
     };
-  }, [isOpen, exitDelayMs]);
+  }, [isOpen, exitDelayMs, keepWarm]);
 
-  return { shouldRender, isVisible };
+  // If user leaves Studio while a closed surface was warm-cached, release it cleanly
+  useEffect(() => {
+    if (!keepWarm && !isOpen && shouldRender) {
+      const timer = setTimeout(() => {
+        setIsDormant(false);
+        setShouldRender(false);
+      }, exitDelayMs);
+      return () => clearTimeout(timer);
+    }
+  }, [keepWarm, isOpen, shouldRender, exitDelayMs]);
+
+  return { shouldRender, isVisible, isDormant };
 }
 
 export default function App() {
@@ -300,8 +320,10 @@ export default function App() {
 
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
-  const oneNotePresence = useDelayedPresence(isOneNoteOpen, 420);
-  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, 420);
+  const [surfaceTransitionMode, setSurfaceTransitionMode] = useState<'slide' | 'frost'>('slide');
+  const keepStudiosWarm = activeTab === 'notebooklm';
+  const oneNotePresence = useDelayedPresence(isOneNoteOpen, 340, keepStudiosWarm);
+  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, 340, keepStudiosWarm);
   const [isMetaverseEdit, setIsMetaverseEdit] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -2145,17 +2167,17 @@ export default function App() {
     }
   }, [activePaletteId, activePalette, darkMode]);
 
-  // Pause hover spotlight overlays briefly during Hyprland window slides for locked 120 FPS compositing
+  // Pause hover spotlight overlays & heavy nested blurs briefly during window/slide transitions for locked 120 FPS compositing
   useEffect(() => {
     document.documentElement.setAttribute('data-window-transitioning', 'true');
     const timer = setTimeout(() => {
       document.documentElement.removeAttribute('data-window-transitioning');
-    }, 360);
+    }, 340);
     return () => {
       clearTimeout(timer);
       document.documentElement.removeAttribute('data-window-transitioning');
     };
-  }, [isOneNoteOpen, isGeminiWorkspaceOpen, activeTab]);
+  }, [isOneNoteOpen, isGeminiWorkspaceOpen, activeTab, transitionNonce]);
 
   // Interactive Pointer Spotlight Glow, Right-Click Drag Opacity Calibrator & Windows Start Menu Hit Animation
   useEffect(() => {
@@ -2387,36 +2409,51 @@ export default function App() {
           const targetEl = resolveTargetElement(pos.target);
           if (!targetEl) return;
 
-          updateSpotlightForTarget(targetEl, pos.clientX, pos.clientY, pos.buttons ?? 0, false);
+          const isActivelyScrolling = performance.now() - lastScrollEventAt < 90;
+          updateSpotlightForTarget(
+            targetEl,
+            pos.clientX,
+            pos.clientY,
+            pos.buttons ?? 0,
+            isActivelyScrolling
+          );
         });
       }
     };
 
-    let cachedTileEl: HTMLElement | null = null;
-    let cachedTileRect: DOMRect | null = null;
-    let lastTileX = -9999;
-    let lastTileY = -9999;
+    type CachedTileMetric = { rect: DOMRect; lastX: number; lastY: number };
+    const cachedRectMap = new Map<HTMLElement, CachedTileMetric>();
+    let activeGlowChain: HTMLElement[] = [];
     let isTileTilted = false;
 
-    const resolveEligibleGlowTile = (targetEl: HTMLElement | null): HTMLElement | null => {
-      if (!targetEl) return null;
-      const rawTile = targetEl.closest?.(
-        '.liquid-glass-tile, .liquid-glass, .glow-button'
-      ) as HTMLElement | null;
-      if (!rawTile) return null;
-      if (
-        rawTile.classList.contains('gemini-conv-tile') ||
-        rawTile.classList.contains('onenote-editor-canvas') ||
-        rawTile.classList.contains('gemini-chat-canvas') ||
-        (rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas') &&
-          !rawTile.classList.contains('onenote-page-tile') &&
-          !rawTile.classList.contains('onenote-section-tile') &&
-          !rawTile.classList.contains('gemini-chat-tile') &&
-          !rawTile.classList.contains('gemini-button-tile'))
-      ) {
-        return null;
+    const resolveEligibleGlowChain = (targetEl: HTMLElement | null): HTMLElement[] => {
+      if (!targetEl) return [];
+      const chain: HTMLElement[] = [];
+      let cursor: HTMLElement | null = targetEl;
+
+      while (cursor) {
+        const rawTile = cursor.closest?.(
+          '.liquid-glass-tile, .liquid-glass, .glow-button'
+        ) as HTMLElement | null;
+        if (!rawTile) break;
+
+        const isDisallowed =
+          rawTile.classList.contains('gemini-conv-tile') ||
+          rawTile.classList.contains('onenote-editor-canvas') ||
+          rawTile.classList.contains('gemini-chat-canvas') ||
+          (Boolean(rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')) &&
+            !rawTile.classList.contains('onenote-page-tile') &&
+            !rawTile.classList.contains('onenote-section-tile') &&
+            !rawTile.classList.contains('gemini-chat-tile') &&
+            !rawTile.classList.contains('gemini-button-tile'));
+
+        if (!isDisallowed) {
+          chain.push(rawTile);
+        }
+        cursor = rawTile.parentElement;
       }
-      return rawTile;
+
+      return chain;
     };
 
     const updateSpotlightForTarget = (
@@ -2426,53 +2463,78 @@ export default function App() {
       buttons: number,
       forceFreshRect: boolean
     ) => {
-      const tile = resolveEligibleGlowTile(targetEl);
+      const chain = resolveEligibleGlowChain(targetEl);
+      const primaryTile = chain[0] ?? null;
 
-      if (activeHoverTileRef.current && activeHoverTileRef.current !== tile) {
+      // Reset 3D tilt when moving off the previously tilted primary tile
+      if (activeHoverTileRef.current && activeHoverTileRef.current !== primaryTile) {
         if (isTileTilted) {
           activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
           activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
           isTileTilted = false;
         }
-        cachedTileRect = null;
-        lastTileX = -9999;
-        lastTileY = -9999;
       }
-      activeHoverTileRef.current = tile;
+      activeHoverTileRef.current = primaryTile;
 
-      if (tile) {
-        // Reuse cached DOMRect while hovering the same stationary card; always measure fresh on NAV (which resizes dynamically across header modes) or scroll/resize/click
-        const isDynamicNav = tile.tagName === 'NAV';
-        if (forceFreshRect || isDynamicNav || !cachedTileRect || cachedTileEl !== tile) {
-          cachedTileEl = tile;
-          cachedTileRect = tile.getBoundingClientRect();
-          if (!forceFreshRect && !isDynamicNav) {
-            lastTileX = -9999;
-            lastTileY = -9999;
+      // Prune cached rects for ancestors that are no longer hovered
+      if (activeGlowChain.length > 0) {
+        for (let i = 0; i < activeGlowChain.length; i++) {
+          const prevEl = activeGlowChain[i];
+          if (!chain.includes(prevEl)) {
+            cachedRectMap.delete(prevEl);
           }
         }
-        const rect = cachedTileRect;
+      }
+      activeGlowChain = chain;
+
+      // Update EVERY hovered glow surface in the ancestor chain in lockstep so parent panels never freeze when hovering child cards
+      for (let i = 0; i < chain.length; i++) {
+        const tile = chain[i];
+        const isDynamicNav = tile.tagName === 'NAV';
+        let metric = cachedRectMap.get(tile);
+
+        if (forceFreshRect || isDynamicNav || !metric) {
+          const rect = tile.getBoundingClientRect();
+          if (metric) {
+            metric.rect = rect;
+          } else {
+            metric = { rect, lastX: -9999, lastY: -9999 };
+            cachedRectMap.set(tile, metric);
+          }
+        }
+
+        const { rect } = metric;
         const x = Math.round(clientX - rect.left);
         const y = Math.round(clientY - rect.top);
 
-        if (forceFreshRect || Math.abs(x - lastTileX) >= 2 || Math.abs(y - lastTileY) >= 2) {
-          lastTileX = x;
-          lastTileY = y;
+        if (forceFreshRect || x !== metric.lastX || y !== metric.lastY) {
+          metric.lastX = x;
+          metric.lastY = y;
           tile.style.setProperty('--pointer-x', `${x}px`);
           tile.style.setProperty('--pointer-y', `${y}px`);
+          if (tile.classList.contains('glow-button') && rect.width > 0) {
+            const ratio = Math.round(Math.max(0, Math.min(1, x / rect.width)) * 100) / 100;
+            tile.style.setProperty('--pointer-ratio', String(ratio));
+          }
         }
+      }
 
-        // 3D Fluent Tilt Displacement: only takes place when the user is HOLDING left click
+      // 3D Fluent Tilt Displacement: strictly on the innermost pressed tile while holding left click
+      if (primaryTile) {
         const isLeftClickHeld = Boolean(
-          (buttons & 1) && tile.classList.contains('card-pressed')
+          (buttons & 1) && primaryTile.classList.contains('card-pressed')
         );
 
         if (
           isLeftClickHeld &&
-          !tile.classList.contains('no-lift') &&
-          !tile.classList.contains('no-tilt') &&
-          !tile.closest('.onenote-editor-canvas, .gemini-chat-canvas')
+          !primaryTile.classList.contains('no-lift') &&
+          !primaryTile.classList.contains('no-tilt') &&
+          !primaryTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')
         ) {
+          const metric = cachedRectMap.get(primaryTile);
+          const rect = metric ? metric.rect : primaryTile.getBoundingClientRect();
+          const x = clientX - rect.left;
+          const y = clientY - rect.top;
           const centerX = rect.width / 2;
           const centerY = rect.height / 2;
           const normX = Math.max(-1, Math.min(1, (x - centerX) / (centerX || 1)));
@@ -2482,25 +2544,25 @@ export default function App() {
           const tiltX = Math.round(normY * maxAngle * 1000) / 1000;
           const tiltY = Math.round(-normX * maxAngle * 1000) / 1000;
 
-          tile.style.setProperty('--tilt-x', `${tiltX}deg`);
-          tile.style.setProperty('--tilt-y', `${tiltY}deg`);
+          primaryTile.style.setProperty('--tilt-x', `${tiltX}deg`);
+          primaryTile.style.setProperty('--tilt-y', `${tiltY}deg`);
           isTileTilted = true;
         } else if (isTileTilted) {
-          tile.style.setProperty('--tilt-x', '0deg');
-          tile.style.setProperty('--tilt-y', '0deg');
+          primaryTile.style.setProperty('--tilt-x', '0deg');
+          primaryTile.style.setProperty('--tilt-y', '0deg');
           isTileTilted = false;
         }
       }
     };
 
     const invalidateCachedRects = () => {
-      cachedTileRect = null;
+      cachedRectMap.clear();
     };
 
     let clickGlowRaf1: number | null = null;
     let clickGlowRaf2: number | null = null;
     const handleClickInvalidateRect = (e: MouseEvent) => {
-      cachedTileRect = null;
+      cachedRectMap.clear();
       if (activeTabRef.current === 'lander') return;
       const targetEl = resolveTargetElement(e.target);
       // Skip double synchronous elementFromPoint layout flushes when clicking inside the Aether-Note blocks canvas
@@ -2514,7 +2576,7 @@ export default function App() {
         };
       }
       const refreshUnderPointer = () => {
-        cachedTileRect = null;
+        cachedRectMap.clear();
         const pos = lastPointerPosRef.current;
         if (!pos) return;
         const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
@@ -2535,7 +2597,26 @@ export default function App() {
       });
     };
 
-    let lastScrollGlowAt = 0;
+    let lastScrollEventAt = 0;
+    const runReactiveScrollGlowFrame = () => {
+      scrollGlowRafRef.current = null;
+      if (activeTabRef.current === 'lander') return;
+      const pos = lastPointerPosRef.current;
+      if (!pos) return;
+
+      cachedRectMap.clear();
+      const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
+      if (hitEl) {
+        pos.target = hitEl;
+        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
+      }
+
+      // Stay vsync-locked through smooth scroll deceleration frames, then sleep at 0% idle CPU
+      if (performance.now() - lastScrollEventAt < 75) {
+        scrollGlowRafRef.current = requestAnimationFrame(runReactiveScrollGlowFrame);
+      }
+    };
+
     const handleScrollGlow = (e: Event) => {
       // Skip expensive synchronous elementFromPoint hit-testing when scrolling Aether-Note blocks or Eclipse messages
       const scrollTarget = e.target instanceof HTMLElement ? e.target : null;
@@ -2546,26 +2627,16 @@ export default function App() {
       ) {
         return;
       }
-      cachedTileRect = null;
+      cachedRectMap.clear();
       if (activeTabRef.current === 'lander') return;
-      const now = performance.now();
-      if (now - lastScrollGlowAt < 48) return;
-      lastScrollGlowAt = now;
-      if (scrollGlowRafRef.current) return;
-      scrollGlowRafRef.current = requestAnimationFrame(() => {
-        scrollGlowRafRef.current = null;
-        const pos = lastPointerPosRef.current;
-        if (!pos) return;
-        const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
-        if (hitEl) {
-          pos.target = hitEl;
-          updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
-        }
-      });
+      lastScrollEventAt = performance.now();
+      if (!scrollGlowRafRef.current) {
+        scrollGlowRafRef.current = requestAnimationFrame(runReactiveScrollGlowFrame);
+      }
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
-      cachedTileRect = null;
+      cachedRectMap.clear();
       if (leftClickHoldTimerRef.current) {
         clearTimeout(leftClickHoldTimerRef.current);
         leftClickHoldTimerRef.current = null;
@@ -5740,6 +5811,8 @@ export default function App() {
           : w
       );
     });
+    setSurfaceTransitionMode('frost');
+    setTransitionNonce((c) => c + 1);
     setActiveWorkspaceId(workspaceId);
     setActiveTab('notebooklm');
     setIsWorkspaceSelectorOpen(false);
@@ -5914,49 +5987,89 @@ export default function App() {
     );
   }, []);
 
-  // Export a single Workspace (project) as a self-contained, importable Aether JSON package
+  // Export a single Workspace (project) as a standalone, selective Aether JSON package
+  // - Never leaks the sender's folder hierarchy (imports cleanly as a standalone workspace)
+  // - Filters strictly to the 4 user-chosen categories (Gemini chats, Aether-Notebook chats, sources, Aether-Notes)
+  // - Eclipse chats stay strictly private and unsharable
   const handleExportWorkspace = useCallback(
-    (workspaceId: string): { filename: string; sizeBytes: number } | null => {
+    (
+      workspaceId: string,
+      options?: WorkspaceExportOptions
+    ): { filename: string; sizeBytes: number } | null => {
       const ws = workspacesRef.current.find((w) => w.id === workspaceId);
       if (!ws) return null;
-      const wsEclipseMsgs = latestSlicesRef.current.floatingChat.byWorkspace?.[ws.id] || [];
-      const matchingLibraryItems = libraryItemsRef.current.filter(
-        (it) => it.workspaceId === ws.id || it.id === `item-ws-${ws.id}`
+
+      const opts: WorkspaceExportOptions = options ?? {
+        includeGeminiChats: true,
+        includeNotebookChats: true,
+        includeNotebookSources: true,
+        includeAetherNotes: true,
+      };
+
+      const filteredWorkspace: Workspace = {
+        ...ws,
+        folder: 'Assorted Workspaces',
+        conversations: opts.includeGeminiChats ? ws.conversations || [] : [],
+        chatMessages: opts.includeNotebookChats ? ws.chatMessages || [] : [],
+        sources: opts.includeNotebookSources ? ws.sources || [] : [],
+        notebooks: opts.includeAetherNotes ? ws.notebooks || [] : [],
+      };
+
+      const matchingLibraryItems = libraryItemsRef.current
+        .filter((it) => it.workspaceId === ws.id || it.id === `item-ws-${ws.id}`)
+        .map((it) => ({
+          ...it,
+          folder: 'Assorted Workspaces',
+        }));
+
+      const { backup } = buildBackupFile(
+        {
+          workspaces: [filteredWorkspace],
+          activeWorkspaceId: ws.id,
+          folders: ['Assorted Workspaces'],
+          libraryItems: matchingLibraryItems,
+          dashboard: {
+            cards: [],
+            tasks: [],
+            planners: [],
+            syllabusCourses: [],
+            examSchedules: [],
+            timetableSlots: [],
+            localCalendarEvents: [],
+          },
+          analytics: {
+            dailyStudySeconds: {},
+            workspaceSeconds:
+              liveWorkspaceSecondsRef.current[ws.id] !== undefined
+                ? { [ws.id]: liveWorkspaceSecondsRef.current[ws.id] }
+                : {},
+            workspaceInteractions:
+              latestSlicesRef.current.analytics.workspaceInteractions[ws.id] !== undefined
+                ? { [ws.id]: latestSlicesRef.current.analytics.workspaceInteractions[ws.id] }
+                : {},
+            auditLogs: [],
+          },
+          // Eclipse chats stay strictly unsharable
+          floatingChat: {
+            messages: [],
+          },
+          preferences: {},
+        },
+        'workspace'
       );
-      const { backup } = buildBackupFile({
-        workspaces: [ws],
-        activeWorkspaceId: ws.id,
-        folders: Array.from(new Set(['Assorted Workspaces', ws.folder].filter(Boolean))),
-        libraryItems: matchingLibraryItems,
-        dashboard: {
-          cards: [],
-          tasks: [],
-          planners: [],
-          syllabusCourses: [],
-          examSchedules: [],
-          timetableSlots: [],
-          localCalendarEvents: [],
-        },
-        analytics: {
-          dailyStudySeconds: {},
-          workspaceSeconds:
-            liveWorkspaceSecondsRef.current[ws.id] !== undefined
-              ? { [ws.id]: liveWorkspaceSecondsRef.current[ws.id] }
-              : {},
-          workspaceInteractions:
-            latestSlicesRef.current.analytics.workspaceInteractions[ws.id] !== undefined
-              ? { [ws.id]: latestSlicesRef.current.analytics.workspaceInteractions[ws.id] }
-              : {},
-          auditLogs: [],
-        },
-        floatingChat: {
-          messages: [],
-          ...(wsEclipseMsgs.length > 0 ? { byWorkspace: { [ws.id]: wsEclipseMsgs } } : {}),
-        },
-        preferences: {},
-      });
+
+      const includedParts: string[] = [];
+      if (opts.includeGeminiChats) includedParts.push('Gemini Chats');
+      if (opts.includeNotebookChats) includedParts.push('Aether-Notebook Chats');
+      if (opts.includeNotebookSources) includedParts.push('Aether-Notebook Sources');
+      if (opts.includeAetherNotes) includedParts.push('Aether-Notes');
+
       const res = downloadScopedBackupJson(backup, `workspace-${ws.name}`);
-      logAudit('Workspace Exported', `Exported workspace "${ws.name}" to ${res.filename}`, 'system');
+      logAudit(
+        'Workspace Exported',
+        `Exported standalone workspace "${ws.name}" (${includedParts.join(', ') || 'Metadata only'}) to ${res.filename}`,
+        'system'
+      );
       return res;
     },
     []
@@ -5992,14 +6105,9 @@ export default function App() {
             ])
           );
 
-      const floatingByWs: Record<string, FloatingChatMessage[]> = {};
-      const allFloatingByWs = latestSlicesRef.current.floatingChat.byWorkspace || {};
       const wsSeconds: Record<string, number> = {};
       const wsInteractions: Record<string, number> = {};
       for (const ws of folderWorkspaces) {
-        if (Array.isArray(allFloatingByWs[ws.id]) && allFloatingByWs[ws.id].length > 0) {
-          floatingByWs[ws.id] = allFloatingByWs[ws.id];
-        }
         if (liveWorkspaceSecondsRef.current[ws.id] !== undefined) {
           wsSeconds[ws.id] = liveWorkspaceSecondsRef.current[ws.id];
         }
@@ -6008,32 +6116,35 @@ export default function App() {
         }
       }
 
-      const { backup } = buildBackupFile({
-        workspaces: folderWorkspaces,
-        activeWorkspaceId: folderWorkspaces[0]?.id || '',
-        folders: exportedFolders,
-        libraryItems: folderLibraryItems,
-        dashboard: {
-          cards: [],
-          tasks: [],
-          planners: [],
-          syllabusCourses: [],
-          examSchedules: [],
-          timetableSlots: [],
-          localCalendarEvents: [],
+      const { backup } = buildBackupFile(
+        {
+          workspaces: folderWorkspaces,
+          activeWorkspaceId: folderWorkspaces[0]?.id || '',
+          folders: exportedFolders,
+          libraryItems: folderLibraryItems,
+          dashboard: {
+            cards: [],
+            tasks: [],
+            planners: [],
+            syllabusCourses: [],
+            examSchedules: [],
+            timetableSlots: [],
+            localCalendarEvents: [],
+          },
+          analytics: {
+            dailyStudySeconds: {},
+            workspaceSeconds: wsSeconds,
+            workspaceInteractions: wsInteractions,
+            auditLogs: [],
+          },
+          // Eclipse chats remain private and unsharable across folder exports too
+          floatingChat: {
+            messages: [],
+          },
+          preferences: {},
         },
-        analytics: {
-          dailyStudySeconds: {},
-          workspaceSeconds: wsSeconds,
-          workspaceInteractions: wsInteractions,
-          auditLogs: [],
-        },
-        floatingChat: {
-          messages: [],
-          ...(Object.keys(floatingByWs).length > 0 ? { byWorkspace: floatingByWs } : {}),
-        },
-        preferences: {},
-      });
+        'folder'
+      );
 
       const res = downloadScopedBackupJson(backup, `folder-${folderName}`);
       logAudit(
@@ -6058,6 +6169,13 @@ export default function App() {
         const targetFolder = options?.targetFolder?.trim() || '';
         const existingIds = new Set(workspacesRef.current.map((w) => w.id));
 
+        const incomingCustomFoldersRaw = incoming.folders.filter(
+          (f) => f && f !== 'Assorted Workspaces' && f !== 'Starred'
+        );
+        const isStandaloneWorkspacePkg =
+          backup.exportScope === 'workspace' ||
+          (incoming.workspaces.length === 1 && incomingCustomFoldersRaw.length === 0);
+
         const idMap = new Map<string, string>();
         const preparedWorkspaces: Workspace[] = incoming.workspaces.map((ws, idx) => {
           let nextId = ws.id;
@@ -6067,7 +6185,9 @@ export default function App() {
             nextName = `${ws.name} (Imported)`;
           }
           idMap.set(ws.id, nextId);
-          const resolvedFolder = targetFolder
+          const resolvedFolder = isStandaloneWorkspacePkg
+            ? targetFolder || 'Assorted Workspaces'
+            : targetFolder
             ? ws.folder && ws.folder !== 'Assorted Workspaces' && ws.folder !== 'Starred'
               ? `${targetFolder} / ${ws.folder}`
               : targetFolder
@@ -6080,17 +6200,18 @@ export default function App() {
           };
         });
 
-        const incomingFoldersRaw = incoming.folders.filter(
-          (f) => f && f !== 'Assorted Workspaces' && f !== 'Starred'
-        );
-        const mappedFolders = incomingFoldersRaw.map((f) =>
-          targetFolder ? `${targetFolder} / ${f}` : f
-        );
+        const mappedFolders = isStandaloneWorkspacePkg
+          ? targetFolder
+            ? [targetFolder]
+            : []
+          : incomingCustomFoldersRaw.map((f) => (targetFolder ? `${targetFolder} / ${f}` : f));
         const importedFolderSet = new Set<string>([
           ...mappedFolders,
-          ...preparedWorkspaces
-            .map((w) => w.folder)
-            .filter((f): f is string => Boolean(f && f !== 'Assorted Workspaces' && f !== 'Starred')),
+          ...(isStandaloneWorkspacePkg
+            ? []
+            : preparedWorkspaces
+                .map((w) => w.folder)
+                .filter((f): f is string => Boolean(f && f !== 'Assorted Workspaces' && f !== 'Starred'))),
         ]);
 
         const nextWorkspaces = mergeById(workspacesRef.current, preparedWorkspaces);
@@ -6108,7 +6229,9 @@ export default function App() {
             remappedWsId && remappedWsId !== it.workspaceId
               ? `item-ws-${remappedWsId}`
               : it.id || `item-imp-${Date.now()}-${idx}`;
-          const resolvedFolder = targetFolder
+          const resolvedFolder = isStandaloneWorkspacePkg
+            ? targetFolder || 'Assorted Workspaces'
+            : targetFolder
             ? it.folder && it.folder !== 'Assorted Workspaces' && it.folder !== 'Starred'
               ? `${targetFolder} / ${it.folder}`
               : targetFolder
@@ -6142,9 +6265,9 @@ export default function App() {
         }
         const nextLibrary = mergeById(libraryItemsRef.current, preparedLibraryItems);
 
-        // Merge per-workspace Eclipse chats & analytics using remapped workspace IDs
+        // Eclipse chats stay unsharable — never import them from standalone workspace exports
         const remappedFloatingByWs: Record<string, FloatingChatMessage[]> = {};
-        if (incoming.floatingChat?.byWorkspace) {
+        if (!isStandaloneWorkspacePkg && incoming.floatingChat?.byWorkspace) {
           for (const [oldWsId, msgs] of Object.entries(incoming.floatingChat.byWorkspace)) {
             const mappedId = idMap.get(oldWsId) || oldWsId;
             if (Array.isArray(msgs) && msgs.length > 0) {
@@ -6657,25 +6780,44 @@ export default function App() {
   const handleOpenCreateModal = useCallback(() => setIsCreateModalOpen(true), []);
   const handleOpenNotebookLMTab = useCallback(() => setActiveTab('notebooklm'), []);
   const handleOpenOneNoteModal = useCallback(() => {
+    setSurfaceTransitionMode('slide');
     setIsGeminiWorkspaceOpen(false);
     setIsOneNoteOpen(true);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
   }, []);
   const handleCloseOneNoteModal = useCallback(() => {
+    setSurfaceTransitionMode('slide');
     setIsOneNoteOpen(false);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
   }, []);
   const handleOpenGeminiModal = useCallback(() => {
+    setSurfaceTransitionMode('slide');
     setIsOneNoteOpen(false);
     setIsGeminiWorkspaceOpen(true);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
   }, []);
   const handleCloseGeminiModal = useCallback(() => {
+    setSurfaceTransitionMode('slide');
     setIsGeminiWorkspaceOpen(false);
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
   }, []);
   const handleSelectStudioSurface = useCallback((surface: 'gemini' | 'notebooklm' | 'onenote') => {
     const activeWs = workspacesRef.current.find((w) => w.id === activeWorkspaceIdRef.current);
+    const currentSurface: 'gemini' | 'notebooklm' | 'onenote' =
+      activeWs?.mode === 'onenote-only'
+        ? 'onenote'
+        : isGeminiOpenRef.current
+        ? 'gemini'
+        : isOneNoteOpenRef.current
+        ? 'onenote'
+        : 'notebooklm';
+
+    // Top-header studio navigation uses the seamless fullscreen frosted window-change blur animation
+    setSurfaceTransitionMode('frost');
+    if (currentSurface !== surface || activeTabRef.current !== 'notebooklm') {
+      setTransitionNonce((c) => c + 1);
+    }
+
     if (activeTabRef.current !== 'notebooklm') {
       setActiveTab('notebooklm');
     }
@@ -6697,8 +6839,21 @@ export default function App() {
     }
     patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: surface });
   }, []);
-  const handleBackToLibraryFromOneNote = useCallback(() => setActiveTab('library'), []);
+  const handleSlideExitWorkspace = useCallback(() => {
+    // Slide-to-exit header triggers the full frosted window-change blur cleanly back to Dashboard
+    setSurfaceTransitionMode('frost');
+    setTransitionNonce((c) => c + 1);
+    setIsOneNoteOpen(false);
+    setIsGeminiWorkspaceOpen(false);
+    setIsWorkspaceSelectorOpen(false);
+    setActiveTab('dashboard');
+  }, []);
+  const handleBackToLibraryFromOneNote = useCallback(() => {
+    setSurfaceTransitionMode('frost');
+    setActiveTab('library');
+  }, []);
   const handleBackFromNotebookLM = useCallback(() => {
+    setSurfaceTransitionMode('frost');
     const prev = previousTabBeforeWorkspaceRef.current;
     setActiveTab(prev && prev !== 'notebooklm' ? prev : 'dashboard');
   }, []);
@@ -6724,6 +6879,10 @@ export default function App() {
     if (tab === 'notebooklm' && cur !== 'notebooklm') {
       previousTabBeforeWorkspaceRef.current =
         cur === 'lander' || cur === 'settings' ? 'dashboard' : cur;
+    }
+    setSurfaceTransitionMode('frost');
+    if (isOneNoteOpenRef.current || isGeminiOpenRef.current || cur !== tab) {
+      setTransitionNonce((c) => c + 1);
     }
     setActiveTab(tab);
     if (tab !== 'onenote') setIsOneNoteOpen(false);
@@ -6797,6 +6956,7 @@ export default function App() {
         isGeminiWorkspaceOpen={isGeminiWorkspaceOpen}
         activeWorkspaceId={activeWorkspaceId}
         transitionNonce={transitionNonce}
+        transitionMode={surfaceTransitionMode}
       />
 
       {/* Top-to-Bottom Glowing Blur Morph Animation on Color Theme Change (Disabled on lander page) */}
@@ -6854,16 +7014,26 @@ export default function App() {
         darkMode={darkMode}
       />
 
-      {/* Primary Workspace Stage (Slides out full-width during OneNote / Gemini workspace transition) */}
+      {/* Primary Workspace Stage (Frame-locked horizontal slide on side-button switches, clean frost cut on top-header navigation) */}
       <div
-        aria-hidden={isOneNoteOpen || isGeminiWorkspaceOpen}
+        aria-hidden={
+          surfaceTransitionMode === 'frost'
+            ? isOneNoteOpen || isGeminiWorkspaceOpen
+            : oneNotePresence.isVisible || geminiPresence.isVisible
+        }
         className={`${
           activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-[100dvh] md:h-screen overflow-hidden' : 'min-h-[100dvh] md:min-h-screen'
-        } flex flex-col w-full hyprland-slide relative z-10 origin-top ${
-          isOneNoteOpen
-            ? '-translate-x-[100%] opacity-0 pointer-events-none select-none invisible'
-            : isGeminiWorkspaceOpen
-            ? 'translate-x-[100%] opacity-0 pointer-events-none select-none invisible'
+        } flex flex-col w-full ${
+          surfaceTransitionMode === 'frost' ? 'hyprland-frost-cut' : 'hyprland-slide'
+        } relative z-10 origin-top ${
+          (surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible)
+            ? `${
+                surfaceTransitionMode === 'frost' ? 'translate-x-0' : '-translate-x-[100%]'
+              } opacity-0 pointer-events-none select-none invisible`
+            : (surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible)
+            ? `${
+                surfaceTransitionMode === 'frost' ? 'translate-x-0' : 'translate-x-[100%]'
+              } opacity-0 pointer-events-none select-none invisible`
             : 'translate-x-0 opacity-100 pointer-events-auto visible'
         }`}
       >
@@ -6872,6 +7042,7 @@ export default function App() {
           isAuthenticated={isAuthenticated}
           activeTab={activeTab}
           onSelectTab={handleSelectHeaderTab}
+          onSlideExitWorkspace={handleSlideExitWorkspace}
           onToggleMobileSettings={handleToggleMobileSettingsTab}
           onOpenCreate={handleOpenCreateModal}
           onOpenNotebookLM={handleToggleWorkspaceSelector}
@@ -7083,23 +7254,30 @@ export default function App() {
         </main>
       </div>
 
-      {/* Workspace Transition Scrim Curtain */}
-      {(isOneNoteOpen || isGeminiWorkspaceOpen) && (
+      {/* Workspace Transition Scrim Curtain — smooth opacity fade without DOM pop */}
+      {(oneNotePresence.shouldRender || geminiPresence.shouldRender) && (
         <div
           onClick={() => {
+            setSurfaceTransitionMode('slide');
             setIsOneNoteOpen(false);
             setIsGeminiWorkspaceOpen(false);
           }}
-          className="fixed inset-0 z-40 bg-slate-950/40 pointer-events-auto transition-opacity duration-[360ms] ease-out"
+          className={`fixed inset-0 z-40 bg-slate-950/35 transition-opacity duration-[280ms] ease-out ${
+            oneNotePresence.isVisible || geminiPresence.isVisible
+              ? 'opacity-100 pointer-events-auto'
+              : 'opacity-0 pointer-events-none'
+          }`}
         />
       )}
 
-      {/* FULLSCREEN ONENOTE WORKSPACE (LAZY-MOUNTED WITH PRESERVED 360ms HYPRLAND SLIDE ANIMATION) */}
+      {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED HYPRLAND SLIDE) */}
       {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
         <OneNoteWorkspace
           workspaceId={activeWorkspace?.id}
           notebooks={oneNoteNotebooks}
-          isOpen={oneNotePresence.isVisible}
+          isOpen={surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible}
+          transitionMode={surfaceTransitionMode}
+          isDormant={oneNotePresence.isDormant}
           onCloseBack={handleCloseOneNoteModal}
           onUpdateNotebooks={handleUpdateActiveNotebooks}
           activePalette={activePalette}
@@ -7108,11 +7286,13 @@ export default function App() {
         />
       )}
 
-      {/* FULLSCREEN GEMINI WORKSPACE (LAZY-MOUNTED WITH PRESERVED 360ms HYPRLAND SLIDE ANIMATION) */}
+      {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED HYPRLAND SLIDE) */}
       {geminiPresence.shouldRender && (
         <GeminiWorkspace
           workspaceId={activeWorkspace?.id}
-          isOpen={geminiPresence.isVisible}
+          isOpen={surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible}
+          transitionMode={surfaceTransitionMode}
+          isDormant={geminiPresence.isDormant}
           onCloseBack={handleCloseGeminiModal}
           activePalette={activePalette}
           darkMode={darkMode}

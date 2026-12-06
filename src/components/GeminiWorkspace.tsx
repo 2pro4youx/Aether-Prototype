@@ -72,6 +72,8 @@ interface GeminiWorkspaceProps {
   userName?: string;
   hasGeminiApiKey?: boolean;
   onOpenSettings?: () => void;
+  transitionMode?: 'slide' | 'frost';
+  isDormant?: boolean;
 }
 
 const SUPPORTED_MODELS: GeminiModelInfo[] = AVAILABLE_GEMINI_MODELS;
@@ -121,6 +123,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   userName,
   hasGeminiApiKey = true,
   onOpenSettings,
+  transitionMode = 'slide',
+  isDormant = false,
 }) => {
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
@@ -929,10 +933,16 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   return (
     <div
       aria-hidden={!isOpen}
-      className={`fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex hyprland-slide overflow-hidden ${
+      className={`fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex ${
+        transitionMode === 'frost' ? 'hyprland-frost-cut' : 'hyprland-slide'
+      } ${isDormant && !isOpen ? 'hyprland-dormant' : ''} overflow-hidden ${
         isOpen
-          ? 'translate-x-0 opacity-100 pointer-events-auto visible frost-edge'
-          : '-translate-x-[100%] opacity-0 pointer-events-none invisible'
+          ? `translate-x-0 opacity-100 pointer-events-auto visible ${
+              transitionMode === 'slide' ? 'frost-edge' : ''
+            }`
+          : `${
+              transitionMode === 'frost' ? 'translate-x-0' : '-translate-x-[100%]'
+            } opacity-0 pointer-events-none invisible`
       } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
       style={{ backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc' }}
     >

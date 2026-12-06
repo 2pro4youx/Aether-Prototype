@@ -7040,6 +7040,8 @@ interface OneNoteWorkspaceProps {
   darkMode: boolean;
   smoothScroll?: boolean;
   standalone?: boolean;
+  transitionMode?: 'slide' | 'frost';
+  isDormant?: boolean;
 }
 
 function resolveInitialOneNoteSelection(
@@ -7075,6 +7077,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   darkMode,
   smoothScroll = true,
   standalone = false,
+  transitionMode = 'slide',
+  isDormant = false,
 }) => {
   // Local instant draft state isolates rapid typing from App.tsx's root tree & localStorage serialization.
   // Typing updates local state in <1ms and flushes upstream to App.tsx after 220ms idle (or immediately on
@@ -7397,7 +7401,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
       const x = Math.round(clientX - cachedRect.left);
       const y = Math.round(clientY - cachedRect.top);
-      if (!forceFreshRect && Math.abs(x - lastX) < 2 && Math.abs(y - lastY) < 2) return;
+      if (!forceFreshRect && x === lastX && y === lastY) return;
       lastX = x;
       lastY = y;
       tile.style.setProperty('--pointer-x', `${x}px`);
@@ -7440,6 +7444,21 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
 
     let lastScrollAt = 0;
+    const runScrollSpotlightFrame = () => {
+      scrollRafId = null;
+      const lastEv = lastEvent;
+      if (!lastEv) return;
+      cachedRect = null;
+      const hit = document.elementFromPoint(lastEv.clientX, lastEv.clientY);
+      if (hit) {
+        lastEv.target = hit;
+        applyTileSpotlight(hit, lastEv.clientX, lastEv.clientY, true);
+      }
+      if (performance.now() - lastScrollAt < 75) {
+        scrollRafId = requestAnimationFrame(runScrollSpotlightFrame);
+      }
+    };
+
     const handleScroll = (ev: Event) => {
       // Skip expensive synchronous elementFromPoint hit-testing while scrolling the blocks canvas or Eclipse chat
       const targetEl = ev.target instanceof HTMLElement ? ev.target : null;
@@ -7451,20 +7470,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         return;
       }
       cachedRect = null;
-      const now = performance.now();
-      if (now - lastScrollAt < 48) return;
-      lastScrollAt = now;
-      if (scrollRafId !== null) return;
-      scrollRafId = requestAnimationFrame(() => {
-        scrollRafId = null;
-        const lastEv = lastEvent;
-        if (!lastEv) return;
-        const hit = document.elementFromPoint(lastEv.clientX, lastEv.clientY);
-        if (hit) {
-          lastEv.target = hit;
-          applyTileSpotlight(hit, lastEv.clientX, lastEv.clientY, true);
-        }
-      });
+      lastScrollAt = performance.now();
+      if (scrollRafId === null) {
+        scrollRafId = requestAnimationFrame(runScrollSpotlightFrame);
+      }
     };
 
     const invalidateRect = () => {
@@ -9523,10 +9532,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       className={`${
         standalone
           ? 'relative flex-1 min-h-0 w-full h-full flex overflow-hidden'
-          : `fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex hyprland-slide ${
+          : `fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex ${
+              transitionMode === 'frost' ? 'hyprland-frost-cut' : 'hyprland-slide'
+            } ${isDormant && !isOpen ? 'hyprland-dormant' : ''} ${
               isOpen
-                ? 'translate-x-0 opacity-100 pointer-events-auto visible frost-edge'
-                : 'translate-x-[100%] opacity-0 pointer-events-none invisible'
+                ? `translate-x-0 opacity-100 pointer-events-auto visible ${
+                    transitionMode === 'slide' ? 'frost-edge' : ''
+                  }`
+                : `${
+                    transitionMode === 'frost' ? 'translate-x-0' : 'translate-x-[100%]'
+                  } opacity-0 pointer-events-none invisible`
             }`
       } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
       style={standalone ? undefined : { backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc' }}

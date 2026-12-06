@@ -464,7 +464,9 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
       if (!el) return;
       const handleWheel = (e: WheelEvent) => {
         if (el.scrollWidth <= el.clientWidth + 1) return;
-        const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        const isHorizontalIntent = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+        if (!isHorizontalIntent) return;
+        const primaryDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
         if (primaryDelta === 0) return;
         e.preventDefault();
         e.stopPropagation();
@@ -477,8 +479,7 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
     return (
       <div
         ref={heatmapScrollRef}
-        data-lenis-prevent="true"
-        className="overflow-x-auto no-scrollbar pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center"
+        className="overflow-x-auto overscroll-x-contain no-scrollbar pb-0.5 md:pb-1 pt-0.5 flex-1 min-h-0 flex flex-col justify-center"
       >
         <div className="min-w-[640px] md:min-w-[760px]">
           {/* GitHub-style Month Labels Row aligned to exact week columns */}
@@ -1583,7 +1584,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   }, [studyDays]);
 
   return (
-    <div className="relative min-h-[100dvh] md:min-h-screen pt-4 pb-24 md:pt-28 md:pb-16 px-3.5 md:px-8 lg:px-12 max-w-[1720px] w-full mx-auto space-y-4 md:space-y-8 transition-colors duration-300">
+    <div
+      data-dashboard-root="true"
+      className="relative min-h-[100dvh] md:min-h-screen pt-4 pb-24 md:pt-28 md:pb-16 px-3.5 md:px-8 lg:px-12 max-w-[1720px] w-full mx-auto space-y-4 md:space-y-8 transition-colors duration-300"
+    >
       {/* Dark Spatial Metaverse Depth Scrim (dims entire background, header & heatmap cleanly) */}
       <AnimatePresence>
         {isMetaverseEdit && (

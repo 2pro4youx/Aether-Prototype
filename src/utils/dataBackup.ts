@@ -59,11 +59,21 @@ export interface AetherBackupData {
   preferences: AetherBackupPreferences;
 }
 
+export type BackupExportScope = 'full' | 'folder' | 'workspace';
+
+export interface WorkspaceExportOptions {
+  includeGeminiChats: boolean;
+  includeNotebookChats: boolean;
+  includeNotebookSources: boolean;
+  includeAetherNotes: boolean;
+}
+
 export interface AetherBackupFileV1 {
   format: typeof BACKUP_FORMAT_ID;
   version: typeof BACKUP_FORMAT_VERSION;
   appName: string;
   exportedAt: string;
+  exportScope?: BackupExportScope;
   data: AetherBackupData;
 }
 
@@ -138,7 +148,10 @@ export function summarizeBackupData(
   };
 }
 
-export function buildBackupFile(data: AetherBackupData): {
+export function buildBackupFile(
+  data: AetherBackupData,
+  exportScope?: BackupExportScope
+): {
   backup: AetherBackupFileV1;
   summary: BackupSummary;
 } {
@@ -153,6 +166,7 @@ export function buildBackupFile(data: AetherBackupData): {
     version: BACKUP_FORMAT_VERSION,
     appName: 'Aether Study OS',
     exportedAt,
+    ...(exportScope ? { exportScope } : {}),
     data: safeData,
   };
   return {
@@ -307,12 +321,32 @@ export function parseAndValidateBackupFile(rawText: string):
   // Strip any accidental secret fields if someone hand-edited the JSON
   delete (rawPrefs as Record<string, unknown>).geminiApiKey;
 
+  const rawExportScope =
+    root.exportScope === 'workspace' || root.exportScope === 'folder' || root.exportScope === 'full'
+      ? (root.exportScope as BackupExportScope)
+      : undefined;
+
+  const isStandaloneWorkspaceExport = rawExportScope === 'workspace';
+  const normalizedWorkspaces: Workspace[] = isStandaloneWorkspaceExport
+    ? workspaces.map((w) => ({ ...w, folder: 'Assorted Workspaces' }))
+    : workspaces;
+  const normalizedFolders: string[] = isStandaloneWorkspaceExport
+    ? ['Assorted Workspaces']
+    : folders;
+  const normalizedLibraryItems: LibraryItem[] = Array.isArray(rawData.libraryItems)
+    ? (rawData.libraryItems as LibraryItem[]).map((it) =>
+        isStandaloneWorkspaceExport ? { ...it, folder: 'Assorted Workspaces' } : it
+      )
+    : [];
+
   const normalizedData: AetherBackupData = {
-    workspaces,
+    workspaces: normalizedWorkspaces,
     activeWorkspaceId:
-      typeof rawData.activeWorkspaceId === 'string' ? rawData.activeWorkspaceId : workspaces[0]?.id || '',
-    folders,
-    libraryItems: Array.isArray(rawData.libraryItems) ? (rawData.libraryItems as LibraryItem[]) : [],
+      typeof rawData.activeWorkspaceId === 'string'
+        ? rawData.activeWorkspaceId
+        : normalizedWorkspaces[0]?.id || '',
+    folders: normalizedFolders,
+    libraryItems: normalizedLibraryItems,
     dashboard: {
       cards: Array.isArray(rawDash.cards) ? (rawDash.cards as DashboardCardInstance[]) : [],
       tasks: Array.isArray(rawDash.tasks) ? (rawDash.tasks as TaskItem[]) : [],
@@ -338,7 +372,8 @@ export function parseAndValidateBackupFile(rawText: string):
     },
     floatingChat: {
       messages: Array.isArray(rawFloating.messages) ? (rawFloating.messages as FloatingChatMessage[]) : [],
-      ...(rawFloating.byWorkspace &&
+      ...(!isStandaloneWorkspaceExport &&
+      rawFloating.byWorkspace &&
       typeof rawFloating.byWorkspace === 'object' &&
       !Array.isArray(rawFloating.byWorkspace)
         ? {
@@ -363,6 +398,7 @@ export function parseAndValidateBackupFile(rawText: string):
     version: BACKUP_FORMAT_VERSION,
     appName: typeof root.appName === 'string' ? root.appName : 'Aether Study OS',
     exportedAt,
+    ...(rawExportScope ? { exportScope: rawExportScope } : {}),
     data: normalizedData,
   };
 

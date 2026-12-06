@@ -15,7 +15,7 @@ import {
   FileText,
   AppWindow,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ActiveTab, ColorPalette } from '../types';
 
 export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
@@ -23,6 +23,7 @@ export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
 interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  onSlideExitWorkspace?: () => void;
   onOpenCreate: () => void;
   onOpenNotebookLM: () => void;
   darkMode: boolean;
@@ -41,6 +42,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = React.memo(({
   activeTab,
   onSelectTab,
+  onSlideExitWorkspace,
   onOpenCreate,
   onOpenNotebookLM,
   darkMode,
@@ -69,6 +71,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const suppressNextClickRef = useRef(false);
   const mobileSwipeStartYRef = useRef<number | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  const activeContentRef = useRef<HTMLDivElement | null>(null);
+  const [measuredNavWidth, setMeasuredNavWidth] = useState<number | null>(null);
   const lastNavPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragContainerRef = useRef<HTMLDivElement | null>(null);
   const prevHiddenRef = useRef(false);
@@ -161,7 +165,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         if (didExit) {
           suppressNextClickRef.current = true;
           setShowLegacyBar(false);
-          onSelectTab('dashboard');
+          if (onSlideExitWorkspace) {
+            onSlideExitWorkspace();
+          } else {
+            onSelectTab('dashboard');
+          }
           window.setTimeout(() => {
             suppressNextClickRef.current = false;
           }, 120);
@@ -179,7 +187,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       window.addEventListener('pointerup', handlePointerUp);
       window.addEventListener('pointercancel', handlePointerCancel);
     },
-    [onSelectTab]
+    [onSelectTab, onSlideExitWorkspace]
   );
 
   // Trigger blur spinning animation on '+' icon when theme palette changes via lander/home interactions
@@ -294,6 +302,22 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, [isHeaderHidden]);
 
   const isWorkspaceHeader = isStudioMode && !showLegacyBar;
+  const headerVariantKey = isWorkspaceHeader
+    ? 'workspace'
+    : isStudioMode
+    ? 'main-studio'
+    : 'main';
+
+  const measureActiveBarWidth = useCallback(() => {
+    const contentEl = activeContentRef.current;
+    if (!contentEl) return;
+    const rawWidth = Math.ceil(contentEl.getBoundingClientRect().width);
+    if (rawWidth > 0) {
+      // Account for nav horizontal padding (px-5 = 20px * 2 = 40px) + 2px border safety
+      const targetWidth = rawWidth + 42;
+      setMeasuredNavWidth((prev) => (prev === targetWidth ? prev : targetWidth));
+    }
+  }, []);
 
   const syncNavSpotlight = useCallback(() => {
     const nav = navRef.current;
@@ -316,23 +340,30 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     }
   }, [isHeaderHidden]);
 
-  // Synchronously re-center spotlight glow when switching between Studio Header and Main Navigation Bar
+  // Synchronously measure pill target width & re-center spotlight glow when switching across any of the 3 header variants
   useLayoutEffect(() => {
+    measureActiveBarWidth();
     syncNavSpotlight();
-    const raf = requestAnimationFrame(syncNavSpotlight);
-    return () => cancelAnimationFrame(raf);
-  }, [isWorkspaceHeader, activeTab, workspaceMode, syncNavSpotlight]);
-
-  // Keep spotlight aligned if the nav capsule resizes dynamically
-  useEffect(() => {
-    const nav = navRef.current;
-    if (!nav || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
+    const raf = requestAnimationFrame(() => {
+      measureActiveBarWidth();
       syncNavSpotlight();
     });
-    ro.observe(nav);
+    return () => cancelAnimationFrame(raf);
+  }, [headerVariantKey, activeTab, workspaceMode, measureActiveBarWidth, syncNavSpotlight]);
+
+  // Observe active inner content & outer nav capsule so responsive resizing and morphing stay locked and centered
+  useEffect(() => {
+    const nav = navRef.current;
+    const contentEl = activeContentRef.current;
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      measureActiveBarWidth();
+      syncNavSpotlight();
+    });
+    if (nav) ro.observe(nav);
+    if (contentEl) ro.observe(contentEl);
     return () => ro.disconnect();
-  }, [syncNavSpotlight]);
+  }, [headerVariantKey, measureActiveBarWidth, syncNavSpotlight]);
 
   if (!isAuthenticated) return null;
 
@@ -685,10 +716,24 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 }}
                 className="flex flex-col items-center pointer-events-none select-none"
               >
-              {/* Floating Pill Container with Frosted Liquid Glass - exact same dimensions & style for both main and workspace headers */}
-              <nav
+              {/* Floating Pill Container with Frosted Liquid Glass - smoothly morphs width & crossfades across all 3 header states */}
+              <motion.nav
                 ref={navRef}
                 aria-label={isWorkspaceHeader ? 'Workspace Navigation' : 'Main Navigation'}
+                initial={false}
+                animate={
+                  measuredNavWidth !== null
+                    ? { width: measuredNavWidth }
+                    : undefined
+                }
+                transition={{
+                  width: {
+                    type: 'spring',
+                    stiffness: 410,
+                    damping: 35,
+                    mass: 0.68,
+                  },
+                }}
                 onPointerEnter={(e) => {
                   lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
                   syncNavSpotlight();
@@ -737,311 +782,470 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   isHeaderHidden ? 'pointer-events-none' : 'pointer-events-auto'
                 } ${
                   isPoppingOut ? 'header-popping-out' : ''
-                } rounded-full px-5 py-2 gap-2 sm:gap-3 min-h-[60px] flex items-center shadow-2xl transition-[border-color,box-shadow,background-color] duration-200 liquid-glass no-lift overflow-hidden ${
+                } relative rounded-full px-5 py-2 min-h-[60px] flex items-center justify-center shadow-2xl transition-[border-color,box-shadow,background-color] duration-200 liquid-glass no-lift overflow-hidden ${
                   isWorkspaceHeader && isDraggingExit ? 'cursor-grabbing' : ''
                 } ${
                   darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
               >
-                {isWorkspaceHeader ? (
-                  <>
-                    {/* Back arrow button to the left of Workspace button (click returns to main bar; drag header down exits to Dashboard) */}
-                    <button
-                      type="button"
-                      onClick={() => setShowLegacyBar(true)}
-                      className={`w-7 h-7 rounded-full flex items-center justify-center transition shrink-0 cursor-pointer border border-transparent ${
-                        darkMode
-                          ? 'text-slate-300 hover:text-white hover:bg-white/10'
-                          : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/8'
-                      }`}
-                      title="Show main navigation bar (or drag header down to return to Dashboard)"
-                      aria-label="Back to main navigation bar"
+                <AnimatePresence mode="popLayout" initial={false}>
+                  {isWorkspaceHeader ? (
+                    <motion.div
+                      key="workspace-header-bar"
+                      ref={activeContentRef}
+                      initial={{ opacity: 0, x: 18, scale: 0.97, filter: 'blur(6px)' }}
+                      animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+                      exit={{ opacity: 0, x: 18, scale: 0.97, filter: 'blur(6px)' }}
+                      transition={{
+                        duration: 0.24,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
                     >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                    </button>
+                      {/* Back arrow button to the left of Workspace button (click returns to main bar; drag header down exits to Dashboard) */}
+                      <button
+                        type="button"
+                        onClick={() => setShowLegacyBar(true)}
+                        className={`w-7 h-7 rounded-full flex items-center justify-center transition shrink-0 cursor-pointer border border-transparent ${
+                          darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                            : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/8'
+                        }`}
+                        title="Show main navigation bar (or drag header down to return to Dashboard)"
+                        aria-label="Back to main navigation bar"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                      </button>
 
-                    {/* Workspace anchor (in place of Aether Lander anchor) */}
-                    <button
-                      type="button"
-                      onClick={onOpenNotebookLM}
-                      className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
-                      title="View & switch active workspaces (drag header down to exit to Dashboard)"
-                    >
+                      {/* Workspace anchor (in place of Aether Lander anchor) */}
+                      <button
+                        type="button"
+                        onClick={onOpenNotebookLM}
+                        className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
+                        title="View & switch active workspaces (drag header down to exit to Dashboard)"
+                      >
+                        <div
+                          className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform"
+                          style={
+                            isWorkspaceSelectorOpen
+                              ? {
+                                  backgroundColor: `${activePalette.primary}35`,
+                                  borderColor: `${activePalette.primary}85`,
+                                }
+                              : undefined
+                          }
+                        >
+                          <Layers className="w-3 h-3 text-white" />
+                        </div>
+                        <span
+                          className={`hidden md:inline font-sans text-[11px] uppercase tracking-wider font-extrabold ${
+                            darkMode ? 'text-white' : 'text-slate-900'
+                          }`}
+                        >
+                          WORKSPACE
+                        </span>
+                      </button>
+
+                      {/* Thin vertical divider matching original header */}
                       <div
-                        className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform"
+                        className={`w-px h-3.5 shrink-0 rounded-full ${
+                          darkMode ? 'bg-white/20' : 'bg-slate-900/15'
+                        }`}
+                        aria-hidden="true"
+                      />
+
+                      {/* Gemini Workspace */}
+                      {workspaceMode !== 'onenote-only' && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudioSurface?.('gemini')}
+                          className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                            activeStudioSurface === 'gemini'
+                              ? 'font-bold'
+                              : darkMode
+                              ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                          style={
+                            activeStudioSurface === 'gemini'
+                              ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                              : undefined
+                          }
+                        >
+                          {activeStudioSurface === 'gemini' && (
+                            <motion.span
+                              layoutId="studio-header-active-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                              className="absolute inset-0 rounded-full border pointer-events-none"
+                              style={getStudioTabStyle('gemini')}
+                            />
+                          )}
+                          <Bot className="w-3.5 h-3.5 relative z-10" />
+                          <span className="relative z-10">Gemini Workspace</span>
+                        </button>
+                      )}
+
+                      {/* Aether Notebook */}
+                      {workspaceMode !== 'onenote-only' && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudioSurface?.('notebooklm')}
+                          className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                            activeStudioSurface === 'notebooklm'
+                              ? 'font-bold'
+                              : darkMode
+                              ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                          style={
+                            activeStudioSurface === 'notebooklm'
+                              ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                              : undefined
+                          }
+                        >
+                          {activeStudioSurface === 'notebooklm' && (
+                            <motion.span
+                              layoutId="studio-header-active-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                              className="absolute inset-0 rounded-full border pointer-events-none"
+                              style={getStudioTabStyle('notebooklm')}
+                            />
+                          )}
+                          <BookOpen className="w-3.5 h-3.5 relative z-10" />
+                          <span className="relative z-10">Aether Notebook</span>
+                        </button>
+                      )}
+
+                      {/* Aether Notes */}
+                      <button
+                        type="button"
+                        onClick={() => onSelectStudioSurface?.('onenote')}
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          activeStudioSurface === 'onenote'
+                            ? 'font-bold'
+                            : darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
                         style={
-                          isWorkspaceSelectorOpen
-                            ? {
-                                backgroundColor: `${activePalette.primary}35`,
-                                borderColor: `${activePalette.primary}85`,
-                              }
+                          activeStudioSurface === 'onenote'
+                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
                       >
-                        <Layers className="w-3 h-3 text-white" />
-                      </div>
-                      <span
-                        className={`hidden md:inline font-sans text-[11px] uppercase tracking-wider font-extrabold ${
-                          darkMode ? 'text-white' : 'text-slate-900'
-                        }`}
-                      >
-                        WORKSPACE
-                      </span>
-                    </button>
-
-                    {/* Thin vertical divider matching original header */}
-                    <div
-                      className={`w-px h-3.5 shrink-0 rounded-full ${
-                        darkMode ? 'bg-white/20' : 'bg-slate-900/15'
-                      }`}
-                      aria-hidden="true"
-                    />
-
-                    {/* Gemini Workspace (in place of Dashboard) */}
-                    {workspaceMode !== 'onenote-only' && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectStudioSurface?.('gemini')}
-                        style={getStudioTabStyle('gemini')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
-                          activeStudioSurface === 'gemini'
-                            ? 'font-bold'
-                            : darkMode
-                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                        }`}
-                      >
-                        <Bot className="w-3.5 h-3.5" />
-                        <span>Gemini Workspace</span>
+                        {activeStudioSurface === 'onenote' && (
+                          <motion.span
+                            layoutId="studio-header-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                            className="absolute inset-0 rounded-full border pointer-events-none"
+                            style={getStudioTabStyle('onenote')}
+                          />
+                        )}
+                        <FileText className="w-3.5 h-3.5 relative z-10" />
+                        <span className="relative z-10">Aether Notes</span>
                       </button>
-                    )}
-
-                    {/* Aether Notebook (in place of My Library) */}
-                    {workspaceMode !== 'onenote-only' && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectStudioSurface?.('notebooklm')}
-                        style={getStudioTabStyle('notebooklm')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
-                          activeStudioSurface === 'notebooklm'
-                            ? 'font-bold'
-                            : darkMode
-                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                        }`}
-                      >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        <span>Aether Notebook</span>
-                      </button>
-                    )}
-
-                    {/* Aether Notes (in place of Workspace) */}
-                    <button
-                      type="button"
-                      onClick={() => onSelectStudioSurface?.('onenote')}
-                      style={getStudioTabStyle('onenote')}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
-                        activeStudioSurface === 'onenote'
-                          ? 'font-bold'
-                          : darkMode
-                          ? 'text-slate-300 hover:text-white hover:bg-white/5'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                      }`}
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="main-header-bar"
+                      ref={activeContentRef}
+                      initial={{ opacity: 0, x: -18, scale: 0.97, filter: 'blur(6px)' }}
+                      animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+                      exit={{ opacity: 0, x: -18, scale: 0.97, filter: 'blur(6px)' }}
+                      transition={{
+                        duration: 0.24,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
                     >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>Aether Notes</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-        {/* Brand / Home anchor with clean white A icon */}
-        <button
-          onClick={() => onSelectTab('lander')}
-          className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10"
-          title="Return to Lander & Polygon Mesh"
-        >
-          <div className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform">
-            <span className="text-[11px] font-black text-white leading-none tracking-normal font-sans">A</span>
-          </div>
-          <span className="hidden md:inline font-sans text-[11px] uppercase tracking-wider font-extrabold text-white">
-            AETHER
-          </span>
-        </button>
+                      {/* Brand / Home anchor with clean white A icon */}
+                      <button
+                        onClick={() => onSelectTab('lander')}
+                        className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
+                        title="Return to Lander & Polygon Mesh"
+                      >
+                        <div className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform">
+                          <span className="text-[11px] font-black text-white leading-none tracking-normal font-sans">A</span>
+                        </div>
+                        <span className="hidden md:inline font-sans text-[11px] uppercase tracking-wider font-extrabold text-white">
+                          AETHER
+                        </span>
+                      </button>
 
-        {/* Small thin line dividing Brand and Navigation links */}
-        <div
-          className={`w-px h-3.5 shrink-0 rounded-full ${
-            darkMode ? 'bg-white/20' : 'bg-slate-900/15'
-          }`}
-          aria-hidden="true"
-        />
+                      {/* Small thin line dividing Brand and Navigation links */}
+                      <div
+                        className={`w-px h-3.5 shrink-0 rounded-full ${
+                          darkMode ? 'bg-white/20' : 'bg-slate-900/15'
+                        }`}
+                        aria-hidden="true"
+                      />
 
-        {/* Dashboard Link */}
-        <button
-          onClick={() => onSelectTab('dashboard')}
-          style={getTabStyle('dashboard')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent ${
-            activeTab === 'dashboard'
-              ? 'font-bold'
-              : darkMode
-              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <LayoutDashboard className="w-3.5 h-3.5" />
-          <span>Dashboard</span>
-        </button>
+                      {/* Dashboard Link */}
+                      <button
+                        onClick={() => onSelectTab('dashboard')}
+                        style={
+                          activeTab === 'dashboard'
+                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          activeTab === 'dashboard'
+                            ? 'font-bold'
+                            : darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                      >
+                        {activeTab === 'dashboard' && (
+                          <motion.span
+                            layoutId="main-header-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                            className="absolute inset-0 rounded-full border pointer-events-none"
+                            style={getTabStyle('dashboard')}
+                          />
+                        )}
+                        <LayoutDashboard className="w-3.5 h-3.5 relative z-10" />
+                        <span className="relative z-10">Dashboard</span>
+                      </button>
 
-        {/* My Library Link */}
-        <button
-          onClick={() => onSelectTab('library')}
-          style={getTabStyle('library')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent ${
-            activeTab === 'library'
-              ? 'font-bold'
-              : darkMode
-              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Library className="w-3.5 h-3.5" />
-          <span>My Library</span>
-        </button>
+                      {/* My Library Link */}
+                      <button
+                        onClick={() => onSelectTab('library')}
+                        style={
+                          activeTab === 'library'
+                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          activeTab === 'library'
+                            ? 'font-bold'
+                            : darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                      >
+                        {activeTab === 'library' && (
+                          <motion.span
+                            layoutId="main-header-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                            className="absolute inset-0 rounded-full border pointer-events-none"
+                            style={getTabStyle('library')}
+                          />
+                        )}
+                        <Library className="w-3.5 h-3.5 relative z-10" />
+                        <span className="relative z-10">My Library</span>
+                      </button>
 
-        {/* DOMINATING '+' ICON (Gold/Palette and Black with Theme Change Blur Spinning Animation) */}
-        <div className="relative px-1 shrink-0 flex items-center justify-center">
-          {/* Animated Glow Aura when theme changes */}
-          <motion.div
-            key={`pulse-${spinCount}`}
-            initial={false}
-            animate={
-              spinCount > 0
-                ? {
-                    opacity: [0, 0.85, 0],
-                    scale: [0.9, 1.4, 1.65],
-                  }
-                : { opacity: 0 }
-            }
-            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute inset-0 rounded-2xl pointer-events-none -z-10"
-            style={{
-              boxShadow: `0 0 24px 6px ${activePalette.primary}88`,
-            }}
-          />
+                      {/* DOMINATING '+' ICON (Gold/Palette and Black with Theme Change Blur Spinning Animation) */}
+                      <div className="relative px-1 shrink-0 flex items-center justify-center">
+                        {/* Animated Glow Aura when theme changes */}
+                        <motion.div
+                          key={`pulse-${spinCount}`}
+                          initial={false}
+                          animate={
+                            spinCount > 0
+                              ? {
+                                  opacity: [0, 0.85, 0],
+                                  scale: [0.9, 1.4, 1.65],
+                                }
+                              : { opacity: 0 }
+                          }
+                          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                          className="absolute inset-0 rounded-2xl pointer-events-none -z-10"
+                          style={{
+                            boxShadow: `0 0 24px 6px ${activePalette.primary}88`,
+                          }}
+                        />
 
-          <button
-            onClick={onOpenCreate}
-            style={{
-              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-            }}
-            className={`group relative flex items-center justify-center w-11 h-11 rounded-2xl text-slate-950 shadow-lg hover:scale-105 active:scale-95 transition-all duration-200 border-2 focus:outline-none ${
-              darkMode ? 'border-slate-950 shadow-black/40' : 'border-white shadow-slate-400/40'
-            }`}
-            title="Create new note, project, notebook, document, or planner"
-            aria-label="Create New Item"
-          >
-            {/* Concentric inner border matching outer 16px curve with 2px inset = 14px radius */}
-            <div className="absolute inset-0.5 rounded-[14px] border border-white/40 pointer-events-none" />
-            <motion.div
-              animate={
-                spinCount > 0
-                  ? {
-                      rotate: spinCount * 360,
-                      filter: ['blur(0px)', 'blur(5px)', 'blur(0px)'],
-                      scale: [1, 1.22, 1],
+                        <button
+                          onClick={onOpenCreate}
+                          style={{
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }}
+                          className={`group relative flex items-center justify-center w-11 h-11 rounded-2xl text-slate-950 shadow-lg hover:scale-105 active:scale-95 transition-all duration-200 border-2 focus:outline-none cursor-pointer ${
+                            darkMode ? 'border-slate-950 shadow-black/40' : 'border-white shadow-slate-400/40'
+                          }`}
+                          title="Create new note, project, notebook, document, or planner"
+                          aria-label="Create New Item"
+                        >
+                          {/* Concentric inner border matching outer 16px curve with 2px inset = 14px radius */}
+                          <div className="absolute inset-0.5 rounded-[14px] border border-white/40 pointer-events-none" />
+                          <motion.div
+                            animate={
+                              spinCount > 0
+                                ? {
+                                    rotate: spinCount * 360,
+                                    filter: ['blur(0px)', 'blur(5px)', 'blur(0px)'],
+                                    scale: [1, 1.22, 1],
+                                  }
+                                : { rotate: 0, filter: 'blur(0px)', scale: 1 }
+                            }
+                            whileHover={{ rotate: spinCount * 360 + 90 }}
+                            transition={{
+                              rotate: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
+                              filter: { duration: 0.42, times: [0, 0.35, 1], ease: 'easeInOut' },
+                              scale: { duration: 0.42, times: [0, 0.3, 1], ease: [0.16, 1, 0.3, 1] },
+                            }}
+                            className="flex items-center justify-center pointer-events-none"
+                          >
+                            <Plus className="w-6 h-6 stroke-[3] text-slate-950" />
+                          </motion.div>
+                        </button>
+                      </div>
+
+                      {/* Workspace Tab */}
+                      <button
+                        onClick={onOpenNotebookLM}
+                        style={
+                          activeTab === 'notebooklm'
+                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          activeTab === 'notebooklm'
+                            ? 'font-bold'
+                            : darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                        title="Switch Workspaces & Open Knowledge Studio"
+                      >
+                        {activeTab === 'notebooklm' && (
+                          <motion.span
+                            layoutId="main-header-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                            className="absolute inset-0 rounded-full border pointer-events-none"
+                            style={getTabStyle('notebooklm')}
+                          />
+                        )}
+                        <Layers className="w-3.5 h-3.5 text-white relative z-10" />
+                        <span className="relative z-10">Workspace</span>
+                      </button>
+
+                      {/* Analytics Link */}
+                      <button
+                        onClick={() => onSelectTab('analytics')}
+                        style={
+                          activeTab === 'analytics'
+                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          activeTab === 'analytics'
+                            ? 'font-bold'
+                            : darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                      >
+                        {activeTab === 'analytics' && (
+                          <motion.span
+                            layoutId="main-header-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                            className="absolute inset-0 rounded-full border pointer-events-none"
+                            style={getTabStyle('analytics')}
+                          />
+                        )}
+                        <BarChart3 className="w-3.5 h-3.5 relative z-10" />
+                        <span className="relative z-10">Analytics</span>
+                      </button>
+
+                      {/* Settings Link */}
+                      <button
+                        onClick={() => onSelectTab('settings')}
+                        style={
+                          activeTab === 'settings'
+                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          activeTab === 'settings'
+                            ? 'font-bold'
+                            : darkMode
+                            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                      >
+                        {activeTab === 'settings' && (
+                          <motion.span
+                            layoutId="main-header-active-pill"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.7 }}
+                            className="absolute inset-0 rounded-full border pointer-events-none"
+                            style={getTabStyle('settings')}
+                          />
+                        )}
+                        <Settings className="w-3.5 h-3.5 relative z-10" />
+                        <span className="relative z-10">Settings</span>
+                      </button>
+
+                      {/* Quick return to compact Studio Bar when inside a workspace (Variant 1 <-> Variant 2 smooth morph) */}
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {isStudioMode && (
+                          <motion.div
+                            key="studios-return-segment"
+                            initial={{ opacity: 0, x: -10, scale: 0.94, filter: 'blur(4px)' }}
+                            animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+                            exit={{ opacity: 0, x: -10, scale: 0.94, filter: 'blur(4px)' }}
+                            transition={{
+                              duration: 0.22,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="flex items-center gap-2 sm:gap-3 shrink-0"
+                          >
+                            <div
+                              className={`w-px h-3.5 shrink-0 rounded-full ${
+                                darkMode ? 'bg-white/20' : 'bg-slate-900/15'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowLegacyBar(false)}
+                              style={{
+                                backgroundColor: `${activePalette.primary}20`,
+                                borderColor: `${activePalette.primary}50`,
+                                color: darkMode ? '#ffffff' : activePalette.primary,
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap shrink-0 border cursor-pointer hover:brightness-110 active:scale-95"
+                              title="Return to Studio Switcher header"
+                            >
+                              <AppWindow className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                              <span>Studios</span>
+                            </button>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.nav>
+
+              {/* Subtle pull-to-exit frosted hint while dragging Workspace header down */}
+              <AnimatePresence>
+                {isWorkspaceHeader && isDraggingExit && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 8, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.95 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold border backdrop-blur-xl shadow-lg pointer-events-none ${
+                      darkMode
+                        ? 'bg-slate-950/85 text-slate-200 border-white/15'
+                        : 'bg-white/90 text-slate-700 border-slate-200'
+                    }`}
+                    style={
+                      isDragExitReady
+                        ? {
+                            borderColor: `${activePalette.primary}80`,
+                            color: darkMode ? '#ffffff' : activePalette.primary,
+                          }
+                        : undefined
                     }
-                  : { rotate: 0, filter: 'blur(0px)', scale: 1 }
-              }
-              whileHover={{ rotate: spinCount * 360 + 90 }}
-              transition={{
-                rotate: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
-                filter: { duration: 0.42, times: [0, 0.35, 1], ease: 'easeInOut' },
-                scale: { duration: 0.42, times: [0, 0.3, 1], ease: [0.16, 1, 0.3, 1] },
-              }}
-              className="flex items-center justify-center pointer-events-none"
-            >
-              <Plus className="w-6 h-6 stroke-[3] text-slate-950" />
-            </motion.div>
-          </button>
-        </div>
-
-        {/* Workspace Tab */}
-        <button
-          onClick={onOpenNotebookLM}
-          style={getTabStyle('notebooklm')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent ${
-            activeTab === 'notebooklm'
-              ? 'font-bold'
-              : darkMode
-              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-          title="Switch Workspaces & Open Knowledge Studio"
-        >
-          <Layers className="w-3.5 h-3.5 text-white" />
-          <span>Workspace</span>
-        </button>
-
-        {/* Analytics Link */}
-        <button
-          onClick={() => onSelectTab('analytics')}
-          style={getTabStyle('analytics')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent ${
-            activeTab === 'analytics'
-              ? 'font-bold'
-              : darkMode
-              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <BarChart3 className="w-3.5 h-3.5" />
-          <span>Analytics</span>
-        </button>
-
-        {/* Settings Link */}
-        <button
-          onClick={() => onSelectTab('settings')}
-          style={getTabStyle('settings')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition whitespace-nowrap shrink-0 border border-transparent ${
-            activeTab === 'settings'
-              ? 'font-bold'
-              : darkMode
-              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-          }`}
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>Settings</span>
-        </button>
-
-        {/* Quick return to compact Studio Bar when inside a workspace */}
-        {isStudioMode && (
-          <>
-            <div
-              className={`w-px h-3.5 shrink-0 rounded-full ${
-                darkMode ? 'bg-white/20' : 'bg-slate-900/15'
-              }`}
-              aria-hidden="true"
-            />
-            <button
-              type="button"
-              onClick={() => setShowLegacyBar(false)}
-              style={{
-                backgroundColor: `${activePalette.primary}20`,
-                borderColor: `${activePalette.primary}50`,
-                color: darkMode ? '#ffffff' : activePalette.primary,
-              }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap shrink-0 border cursor-pointer"
-              title="Return to Studio Switcher header"
-            >
-              <AppWindow className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              <span>Studios</span>
-            </button>
-          </>
-        )}
-                  </>
+                  >
+                    {isDragExitReady ? 'Release to return to Dashboard' : 'Drag down to exit workspace'}
+                  </motion.div>
                 )}
-              </nav>
+              </AnimatePresence>
               </div>
             </motion.header>
           </>,

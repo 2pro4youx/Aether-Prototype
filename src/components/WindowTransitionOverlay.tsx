@@ -6,6 +6,7 @@ interface WindowTransitionOverlayProps {
   isGeminiWorkspaceOpen: boolean;
   activeWorkspaceId: string;
   transitionNonce: number;
+  transitionMode?: 'slide' | 'frost';
 }
 
 type TransitionVariant = 'window' | 'onenote' | 'gemini';
@@ -21,7 +22,14 @@ interface ActiveEffect {
  * so zero inactive overlay layers remain in the DOM.
  */
 export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = React.memo(
-  ({ activeTab, isOneNoteOpen, isGeminiWorkspaceOpen, activeWorkspaceId, transitionNonce }) => {
+  ({
+    activeTab,
+    isOneNoteOpen,
+    isGeminiWorkspaceOpen,
+    activeWorkspaceId,
+    transitionNonce,
+    transitionMode = 'slide',
+  }) => {
     const [effect, setEffect] = useState<ActiveEffect | null>(null);
     const counterRef = useRef(0);
     const prevRef = useRef({
@@ -64,20 +72,27 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
         transitionNonce,
       };
 
-      if (enteredOneNote) {
+      // Top-header workspace switches, slide-to-exit, tab changes, or explicit nonce triggers
+      // always render the full seamless frosted blur window-change sweep
+      if (transitionMode === 'frost' || tabChanged || workspaceChanged || nonceChanged) {
+        setEffect({ key: ++counterRef.current, variant: 'window' });
+      } else if (enteredOneNote) {
         setEffect({ key: ++counterRef.current, variant: 'onenote' });
       } else if (enteredGemini) {
         setEffect({ key: ++counterRef.current, variant: 'gemini' });
-      } else if (
-        tabChanged ||
-        exitedOneNote ||
-        exitedGemini ||
-        workspaceChanged ||
-        nonceChanged
-      ) {
-        setEffect({ key: ++counterRef.current, variant: 'window' });
+      } else if (exitedOneNote) {
+        setEffect({ key: ++counterRef.current, variant: 'gemini' });
+      } else if (exitedGemini) {
+        setEffect({ key: ++counterRef.current, variant: 'onenote' });
       }
-    }, [activeTab, isOneNoteOpen, isGeminiWorkspaceOpen, activeWorkspaceId, transitionNonce]);
+    }, [
+      activeTab,
+      isOneNoteOpen,
+      isGeminiWorkspaceOpen,
+      activeWorkspaceId,
+      transitionNonce,
+      transitionMode,
+    ]);
 
     // Safety cleanup if CSS animations are reduced/disabled by OS accessibility settings
     useEffect(() => {
@@ -85,7 +100,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       const activeKey = effect.key;
       const timer = window.setTimeout(() => {
         setEffect((cur) => (cur?.key === activeKey ? null : cur));
-      }, 560);
+      }, 540);
       return () => window.clearTimeout(timer);
     }, [effect]);
 

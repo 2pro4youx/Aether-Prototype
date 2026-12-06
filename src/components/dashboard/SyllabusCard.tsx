@@ -43,6 +43,7 @@ import {
   mergeGoogleAndLocalEvents,
 } from '../../utils/googleCalendarSync';
 import { streamSyllabusFromImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
+import { isDashboardPageScrolling } from '../../hooks/useSmoothScroll';
 
 interface SyllabusCardProps {
   courses: SyllabusCourse[];
@@ -380,13 +381,16 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   const highlightTimersRef = useRef<number[]>([]);
   const seqRef = useRef(0);
 
-  // Convert mouse wheel vertical scroll to horizontal scroll over the course chips strip
+  // Convert mouse wheel scroll to horizontal scroll over the course chips strip without hijacking active Dashboard page scroll
   useEffect(() => {
     const el = courseChipsScrollRef.current;
     if (!el) return;
     const handleWheel = (e: WheelEvent) => {
       if (el.scrollWidth <= el.clientWidth + 1) return;
-      const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      const isHorizontalIntent = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey;
+      // While the outer Dashboard page is mid-scroll, never steal vertical wheel events
+      if (!isHorizontalIntent && isDashboardPageScrolling()) return;
+      const primaryDelta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (primaryDelta === 0) return;
       e.preventDefault();
       e.stopPropagation();
@@ -2029,8 +2033,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         <>
           <div
             ref={courseChipsScrollRef}
-            data-lenis-prevent="true"
-            className="flex items-center gap-1.5 relative overflow-x-auto no-scrollbar pb-0.5 shrink-0"
+            className="flex items-center gap-1.5 relative overflow-x-auto overscroll-x-contain no-scrollbar pb-0.5 shrink-0"
           >
             <AnimatePresence mode="popLayout" initial={false}>
               {courses.map((c) => {
@@ -2171,7 +2174,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 </button>
               </form>
 
-              <div className="flex flex-col gap-1.5 relative flex-1 min-h-0 overflow-y-auto pr-1">
+              <div data-dashboard-scroll="true" className="flex flex-col gap-1.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
                 <AnimatePresence mode="popLayout" initial={false}>
                   {visibleTopics.map((topic) => {
                     const isLiveNew = Boolean(liveHighlightIds[topic.id]);

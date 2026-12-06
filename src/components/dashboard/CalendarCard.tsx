@@ -760,7 +760,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
               </div>
             )}
 
-            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 relative pr-1">
+            <div data-dashboard-scroll="true" className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-1.5 relative pr-1">
               <AnimatePresence mode="popLayout" initial={false}>
                 {selectedDayEvents.map((ev) => (
                   <motion.div

@@ -4,6 +4,16 @@ import 'lenis/dist/lenis.css';
 
 let activeLenisInstance: Lenis | null = null;
 let wakeActiveLenis: (() => void) | null = null;
+let lastDashboardPageScrollAtGlobal = 0;
+
+/**
+ * Returns true while the user is actively scrolling the Dashboard page (momentum or recent wheel),
+ * so horizontal strips inside cards don't hijack vertical page scrolling.
+ */
+export function isDashboardPageScrolling(): boolean {
+  const lenisVel = Math.abs(activeLenisInstance?.velocity || 0);
+  return lenisVel > 0.35 || performance.now() - lastDashboardPageScrollAtGlobal < 460;
+}
 
 /**
  * Returns the currently active Lenis smooth scroll instance, if enabled.
@@ -111,7 +121,7 @@ function attachOnDemandLenisRaf(
 /**
  * useSmoothScroll
  * Implements Studio Freight / Darkroom Engineering Lenis for ultra-smooth momentum scrolling
- * with zero-idle-cost on-demand RAF scheduling.
+ * with zero-idle-cost on-demand RAF scheduling and smart Dashboard card scroll arbitration.
  */
 export function useSmoothScroll(enabled: boolean = true) {
   const lenisRef = useRef<Lenis | null>(null);
@@ -128,6 +138,74 @@ export function useSmoothScroll(enabled: boolean = true) {
       document.documentElement.classList.remove('lenis', 'lenis-smooth', 'smooth-scroll');
       return;
     }
+
+    // Smart Intent-Aware Dashboard Scroll Arbitration:
+    // 1. Page-scroll momentum glides seamlessly past scrollable cards without stopping or snagging.
+    // 2. Deliberately scrolling inside a card list scrolls smoothly and latches strictly at top/bottom
+    //    boundaries so reaching the end of a card NEVER bleeds into scrolling the whole Dashboard page.
+    let intentMode: 'idle' | 'page' | 'card' = 'idle';
+    let lockedCardEl: HTMLElement | null = null;
+    let lastPageScrollAt = 0;
+    let lastCardScrollAt = 0;
+
+    let smoothCardEl: HTMLElement | null = null;
+    let smoothCardTarget = 0;
+    let smoothCardCurrent = 0;
+    let smoothCardRaf: number | null = null;
+
+    const stopCardSmoothScroll = () => {
+      if (smoothCardRaf !== null) {
+        cancelAnimationFrame(smoothCardRaf);
+        smoothCardRaf = null;
+      }
+      smoothCardEl = null;
+    };
+
+    const tickCardSmoothScroll = () => {
+      if (!smoothCardEl || !smoothCardEl.isConnected) {
+        smoothCardRaf = null;
+        smoothCardEl = null;
+        return;
+      }
+      const maxScroll = Math.max(0, smoothCardEl.scrollHeight - smoothCardEl.clientHeight);
+      smoothCardTarget = Math.max(0, Math.min(maxScroll, smoothCardTarget));
+      const diff = smoothCardTarget - smoothCardCurrent;
+      if (Math.abs(diff) <= 0.45) {
+        smoothCardCurrent = smoothCardTarget;
+        smoothCardEl.scrollTop = smoothCardCurrent;
+        smoothCardRaf = null;
+        return;
+      }
+      smoothCardCurrent += diff * 0.24;
+      smoothCardEl.scrollTop = smoothCardCurrent;
+      smoothCardRaf = requestAnimationFrame(tickCardSmoothScroll);
+    };
+
+    const driveCardSmoothScroll = (el: HTMLElement, deltaY: number) => {
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (smoothCardEl !== el || Math.abs(el.scrollTop - smoothCardCurrent) > 14) {
+        smoothCardEl = el;
+        smoothCardCurrent = el.scrollTop;
+        smoothCardTarget = el.scrollTop;
+      }
+      smoothCardTarget = Math.max(0, Math.min(maxScroll, smoothCardTarget + deltaY));
+      if (smoothCardRaf === null) {
+        smoothCardRaf = requestAnimationFrame(tickCardSmoothScroll);
+      }
+    };
+
+    const handlePointerMoveArbitration = (e: PointerEvent) => {
+      if (lockedCardEl && e.target instanceof Node && !lockedCardEl.contains(e.target)) {
+        lockedCardEl = null;
+        if (intentMode === 'card') {
+          intentMode = 'idle';
+        }
+      }
+    };
+    window.addEventListener('pointermove', handlePointerMoveArbitration, {
+      capture: true,
+      passive: true,
+    });
 
     // Initialize ultra-smooth Lenis instance with pure frame-rate independent physics
     // driven by an idle-sleeping on-demand RAF loop (identical momentum feel, 0% idle overhead).
@@ -146,6 +224,115 @@ export function useSmoothScroll(enabled: boolean = true) {
       allowNestedScroll: true,
       overscroll: true,
       respectReducedMotion: false,
+      virtualScroll: ({ deltaX, deltaY, event }) => {
+        if (event.type !== 'wheel') return true;
+        const wheelEv = event as WheelEvent;
+        if (wheelEv.ctrlKey || wheelEv.shiftKey) return true;
+        if (deltaY === 0 || Math.abs(deltaX) > Math.abs(deltaY)) return true;
+
+        const targetEl =
+          wheelEv.target instanceof HTMLElement
+            ? wheelEv.target
+            : (wheelEv.target as Node | null)?.parentElement || null;
+        if (!targetEl) return true;
+
+        const isInDashboard = Boolean(targetEl.closest('[data-dashboard-root="true"]'));
+        if (!isInDashboard) return true;
+
+        // Ignore wheel events inside open modals over the dashboard
+        if (targetEl.closest('[data-lenis-prevent], .lenis-prevent')) return true;
+
+        const now = performance.now();
+        const cardScrollEl = targetEl.closest('[data-dashboard-scroll="true"]') as HTMLElement | null;
+
+        // 1) Scrolling over Dashboard background, card headers, padding, or non-scrollable regions -> Page scroll
+        if (!cardScrollEl) {
+          intentMode = 'page';
+          lockedCardEl = null;
+          lastPageScrollAt = now;
+          lastDashboardPageScrollAtGlobal = now;
+          return true;
+        }
+
+        const maxScroll = Math.max(0, cardScrollEl.scrollHeight - cardScrollEl.clientHeight);
+        const hasOverflow = maxScroll > 2;
+
+        // 2) Card list fits completely without scrolling -> pass straight through to Dashboard page
+        if (!hasOverflow) {
+          intentMode = 'page';
+          lockedCardEl = null;
+          lastPageScrollAt = now;
+          lastDashboardPageScrollAtGlobal = now;
+          return true;
+        }
+
+        // 3) Seamless Page-Scroll Pass-Through: while the Dashboard page is actively scrolling,
+        //    cards gliding beneath the cursor NEVER stop or hijack page momentum
+        const isPageMomentumActive =
+          (intentMode === 'page' && now - lastPageScrollAt < 480) ||
+          Math.abs(lenis.velocity || 0) > 0.35;
+
+        if (isPageMomentumActive) {
+          intentMode = 'page';
+          lockedCardEl = null;
+          lastPageScrollAt = now;
+          lastDashboardPageScrollAtGlobal = now;
+          if (wheelEv.cancelable) wheelEv.preventDefault();
+          wakeActiveLenis?.();
+          lenis.scrollTo(lenis.targetScroll + deltaY, {
+            programmatic: false,
+            lerp: lenis.options.lerp,
+          });
+          return false;
+        }
+
+        const currentTop =
+          smoothCardEl === cardScrollEl ? smoothCardTarget : cardScrollEl.scrollTop;
+        const canScrollUp = currentTop > 0.5;
+        const canScrollDown = currentTop < maxScroll - 0.5;
+        const canScrollInDir = (deltaY > 0 && canScrollDown) || (deltaY < 0 && canScrollUp);
+
+        // 4) Active Card Scroll with Hard End-of-Card Containment:
+        //    Reaching the very top or bottom of a card strictly absorbs wheel & trackpad inertia
+        //    so the outer Dashboard page NEVER jumps or scrolls accidentally.
+        if (intentMode === 'card' && lockedCardEl === cardScrollEl) {
+          lastCardScrollAt = now;
+          if (canScrollInDir) {
+            driveCardSmoothScroll(cardScrollEl, deltaY);
+          }
+          if (wheelEv.cancelable) wheelEv.preventDefault();
+          return false;
+        }
+
+        // 5) Fresh gesture starting inside a stationary scrollable card
+        if (canScrollInDir) {
+          intentMode = 'card';
+          lockedCardEl = cardScrollEl;
+          lastCardScrollAt = now;
+          driveCardSmoothScroll(cardScrollEl, deltaY);
+          if (wheelEv.cancelable) wheelEv.preventDefault();
+          return false;
+        }
+
+        // Card is already at boundary: absorb lingering inertia tail after card scrolling,
+        // otherwise hand off smoothly to the Dashboard page so the user is never trapped.
+        if (lockedCardEl === cardScrollEl && now - lastCardScrollAt < 1100) {
+          if (wheelEv.cancelable) wheelEv.preventDefault();
+          return false;
+        }
+
+        intentMode = 'page';
+        lockedCardEl = null;
+        lastPageScrollAt = now;
+        lastDashboardPageScrollAtGlobal = now;
+        if (wheelEv.cancelable) wheelEv.preventDefault();
+        wakeActiveLenis?.();
+        lenis.scrollTo(lenis.targetScroll + deltaY, {
+          programmatic: false,
+          lerp: lenis.options.lerp,
+        });
+        return false;
+      },
       prevent: (node: HTMLElement) => {
         return (
           node.hasAttribute('data-lenis-prevent') ||
@@ -180,6 +367,8 @@ export function useSmoothScroll(enabled: boolean = true) {
     return () => {
       if (resizeTimer) clearTimeout(resizeTimer);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('pointermove', handlePointerMoveArbitration, { capture: true });
+      stopCardSmoothScroll();
       rafController.cleanup();
       lenis.destroy();
       lenisRef.current = null;

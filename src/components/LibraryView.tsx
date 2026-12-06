@@ -23,12 +23,15 @@ import {
   GitBranch,
   ChevronRight,
   Loader2,
+  MessageSquare,
+  Lock,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { LibraryItem, Workspace, ColorPalette } from '../types';
 import {
   AetherBackupFileV1,
   BackupSummary,
+  WorkspaceExportOptions,
   parseAndValidateBackupFile,
 } from '../utils/dataBackup';
 
@@ -74,7 +77,10 @@ interface LibraryViewProps {
   onRemoveWorkspaceFromFolder?: (workspaceId: string) => void;
   onDeleteWorkspacePermanently?: (workspaceId: string) => void;
   onCreateWorkspaceInFolder?: (folder: string) => void;
-  onExportWorkspace?: (workspaceId: string) => { filename: string; sizeBytes: number } | null;
+  onExportWorkspace?: (
+    workspaceId: string,
+    options?: WorkspaceExportOptions
+  ) => { filename: string; sizeBytes: number } | null;
   onExportFolder?: (folderName: string) => { filename: string; sizeBytes: number } | null;
   onImportLibraryPackage?: (
     backup: AetherBackupFileV1,
@@ -144,6 +150,19 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
   // Visual export feedback badge (stores exported key for 1.6s)
   const [exportedKey, setExportedKey] = useState<string | null>(null);
+
+  // Selective Workspace Export Modal
+  const [workspaceExportTarget, setWorkspaceExportTarget] = useState<{
+    workspace: Workspace;
+    itemId: string;
+  } | null>(null);
+  const [exportOptions, setExportOptions] = useState<WorkspaceExportOptions>({
+    includeGeminiChats: true,
+    includeNotebookChats: true,
+    includeNotebookSources: true,
+    includeAetherNotes: true,
+  });
+  const [exportCompleteInfo, setExportCompleteInfo] = useState<string | null>(null);
 
   // Deletion Confirmation Modals
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
@@ -244,6 +263,18 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const handleExportItemClick = (e: React.MouseEvent, item: LibraryItem) => {
     e.stopPropagation();
     if (item.type === 'workspace' && item.workspaceId && onExportWorkspace) {
+      const targetWs = workspaces.find((w) => w.id === item.workspaceId);
+      if (targetWs) {
+        setExportCompleteInfo(null);
+        setExportOptions({
+          includeGeminiChats: true,
+          includeNotebookChats: true,
+          includeNotebookSources: true,
+          includeAetherNotes: true,
+        });
+        setWorkspaceExportTarget({ workspace: targetWs, itemId: item.id });
+        return;
+      }
       const res = onExportWorkspace(item.workspaceId);
       if (res) triggerExportFeedback(`item:${item.id}`);
       return;
@@ -261,6 +292,26 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     triggerExportFeedback(`item:${item.id}`);
+  };
+
+  const handleConfirmWorkspaceExport = () => {
+    if (!workspaceExportTarget || !onExportWorkspace) return;
+    const anySelected =
+      exportOptions.includeGeminiChats ||
+      exportOptions.includeNotebookChats ||
+      exportOptions.includeNotebookSources ||
+      exportOptions.includeAetherNotes;
+    if (!anySelected) return;
+
+    const res = onExportWorkspace(workspaceExportTarget.workspace.id, exportOptions);
+    if (res) {
+      triggerExportFeedback(`item:${workspaceExportTarget.itemId}`);
+      setExportCompleteInfo(res.filename);
+      window.setTimeout(() => {
+        setWorkspaceExportTarget(null);
+        setExportCompleteInfo(null);
+      }, 650);
+    }
   };
 
   const resetImportModalState = () => {
@@ -1870,17 +1921,23 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     <span>Valid Export Ready to Import</span>
                   </span>
                   <span className={`text-[10px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {parsedImport.backup.data.workspaces.length} workspace{parsedImport.backup.data.workspaces.length === 1 ? '' : 's'}
-                    {parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length > 0
-                      ? ` · ${parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length} folder${
-                          parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length === 1 ? '' : 's'
-                        }`
-                      : ''}
+                    {parsedImport.backup.exportScope === 'workspace'
+                      ? 'Standalone Workspace'
+                      : `${parsedImport.backup.data.workspaces.length} workspace${
+                          parsedImport.backup.data.workspaces.length === 1 ? '' : 's'
+                        }${
+                          parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length > 0
+                            ? ` · ${parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length} folder${
+                                parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length === 1 ? '' : 's'
+                              }`
+                            : ''
+                        }`}
                   </span>
                 </div>
 
-                {/* Folder preview chips */}
-                {parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length > 0 && (
+                {/* Folder preview chips (hidden for standalone workspace exports) */}
+                {parsedImport.backup.exportScope !== 'workspace' &&
+                  parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {parsedImport.backup.data.folders
                       .filter((f) => !isReservedFolder(f))
@@ -2045,6 +2102,376 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           </div>
         </div>
       )}
+      {/* Selective Workspace Export Modal (4 granular categories; Eclipse chats remain unsharable) */}
+      <AnimatePresence>
+        {workspaceExportTarget && (() => {
+          const ws = workspaceExportTarget.workspace;
+          const geminiConvCount = ws.conversations?.length || 0;
+          const geminiMsgCount = (ws.conversations || []).reduce(
+            (sum, c) => sum + (c.messages?.length || 0),
+            0
+          );
+          const notebookChatCount = ws.chatMessages?.length || 0;
+          const notebookSourceCount = ws.sources?.length || 0;
+          const aetherNotebookCount = ws.notebooks?.length || 0;
+          const aetherPageCount = (ws.notebooks || []).reduce(
+            (sum, nb) =>
+              sum +
+              (nb.sections || []).reduce((secSum, sec) => secSum + (sec.pages?.length || 0), 0),
+            0
+          );
+
+          const selectedCount = [
+            exportOptions.includeGeminiChats,
+            exportOptions.includeNotebookChats,
+            exportOptions.includeNotebookSources,
+            exportOptions.includeAetherNotes,
+          ].filter(Boolean).length;
+
+          const allSelected = selectedCount === 4;
+
+          const optionRows: Array<{
+            key: keyof WorkspaceExportOptions;
+            title: string;
+            subtitle: string;
+            countLabel: string;
+            icon: React.ReactNode;
+          }> = [
+            {
+              key: 'includeGeminiChats',
+              title: 'Gemini Chats',
+              subtitle: 'Full AI conversations & prompt threads',
+              countLabel:
+                geminiConvCount > 0
+                  ? `${geminiConvCount} chat${geminiConvCount === 1 ? '' : 's'} · ${geminiMsgCount} msg${geminiMsgCount === 1 ? '' : 's'}`
+                  : 'Empty',
+              icon: <Bot className="w-4 h-4" />,
+            },
+            {
+              key: 'includeNotebookChats',
+              title: 'Aether-Notebook Chats',
+              subtitle: 'Grounded Q&A history in Notebook studio',
+              countLabel:
+                notebookChatCount > 0
+                  ? `${notebookChatCount} message${notebookChatCount === 1 ? '' : 's'}`
+                  : 'Empty',
+              icon: <MessageSquare className="w-4 h-4" />,
+            },
+            {
+              key: 'includeNotebookSources',
+              title: 'Aether-Notebook Sources',
+              subtitle: 'Uploaded PDFs, documents, excerpts & references',
+              countLabel:
+                notebookSourceCount > 0
+                  ? `${notebookSourceCount} source${notebookSourceCount === 1 ? '' : 's'}`
+                  : 'Empty',
+              icon: <BookOpen className="w-4 h-4" />,
+            },
+            {
+              key: 'includeAetherNotes',
+              title: 'Aether-Notes',
+              subtitle: 'Notebooks, sections, pages, tables & canvas blocks',
+              countLabel:
+                aetherPageCount > 0
+                  ? `${aetherNotebookCount} notebook${aetherNotebookCount === 1 ? '' : 's'} · ${aetherPageCount} page${aetherPageCount === 1 ? '' : 's'}`
+                  : 'Empty',
+              icon: <FileText className="w-4 h-4" />,
+            },
+          ];
+
+          return (
+            <div className="fixed inset-0 z-[85] flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="fixed inset-0 bg-black/72 backdrop-blur-md"
+                onClick={() => {
+                  if (!exportCompleteInfo) setWorkspaceExportTarget(null);
+                }}
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 14, filter: 'blur(6px)' }}
+                animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, scale: 0.96, y: 8, filter: 'blur(4px)' }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.72 }}
+                className={`relative w-full max-w-md rounded-3xl p-6 border shadow-2xl z-10 space-y-4 acrylic-glass-panel ${
+                  darkMode
+                    ? 'bg-slate-900/95 border-white/15 text-slate-100'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+                style={{
+                  borderColor: `${activePalette.primary}45`,
+                  boxShadow: darkMode
+                    ? `0 28px 70px -16px rgba(0,0,0,0.75), 0 0 0 1px ${activePalette.primary}20`
+                    : `0 24px 60px -14px rgba(15,23,42,0.18), 0 0 0 1px ${activePalette.primary}25`,
+                }}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: `${activePalette.primary}20`,
+                        color: activePalette.primary,
+                      }}
+                    >
+                      <Download className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold leading-tight">Export Workspace</h3>
+                      <p
+                        className={`text-xs truncate ${
+                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                        title={ws.name}
+                      >
+                        {ws.name}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceExportTarget(null)}
+                    className={`p-1.5 rounded-xl transition cursor-pointer shrink-0 ${
+                      darkMode
+                        ? 'text-slate-400 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                    aria-label="Close export modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Selection Header */}
+                <div className="flex items-center justify-between text-[11px] pt-0.5">
+                  <span className={darkMode ? 'text-slate-400 font-medium' : 'text-slate-500 font-medium'}>
+                    Choose what to include
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className={`font-mono tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {selectedCount}/4 selected
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextVal = !allSelected;
+                        setExportOptions({
+                          includeGeminiChats: nextVal,
+                          includeNotebookChats: nextVal,
+                          includeNotebookSources: nextVal,
+                          includeAetherNotes: nextVal,
+                        });
+                      }}
+                      className="font-semibold transition hover:underline cursor-pointer"
+                      style={{ color: activePalette.primary }}
+                    >
+                      {allSelected ? 'Clear all' : 'Select all'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 Selective Export Options */}
+                <div className="space-y-2">
+                  {optionRows.map((opt, idx) => {
+                    const checked = exportOptions[opt.key];
+                    return (
+                      <motion.button
+                        key={opt.key}
+                        type="button"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          delay: idx * 0.035,
+                          duration: 0.2,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        onClick={() =>
+                          setExportOptions((prev) => ({
+                            ...prev,
+                            [opt.key]: !prev[opt.key],
+                          }))
+                        }
+                        className={`w-full p-3 rounded-2xl border text-left flex items-center gap-3 transition-all duration-150 cursor-pointer active:scale-[0.99] ${
+                          checked
+                            ? darkMode
+                              ? 'bg-white/[0.06] text-white'
+                              : 'bg-slate-50 text-slate-900'
+                            : darkMode
+                            ? 'bg-slate-950/35 border-white/8 text-slate-400 hover:border-white/20 hover:bg-white/[0.03]'
+                            : 'bg-white/60 border-slate-200/80 text-slate-500 hover:border-slate-300 hover:bg-slate-50/70'
+                        }`}
+                        style={
+                          checked
+                            ? {
+                                borderColor: `${activePalette.primary}65`,
+                                boxShadow: `0 6px 20px -10px ${activePalette.primary}55`,
+                              }
+                            : undefined
+                        }
+                      >
+                        {/* Icon Container */}
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                            checked
+                              ? ''
+                              : darkMode
+                              ? 'bg-white/5 text-slate-400'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                          style={
+                            checked
+                              ? {
+                                  backgroundColor: `${activePalette.primary}22`,
+                                  color: activePalette.primary,
+                                }
+                              : undefined
+                          }
+                        >
+                          {opt.icon}
+                        </div>
+
+                        {/* Label & Live Count */}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold truncate">{opt.title}</span>
+                            <span
+                              className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                                checked
+                                  ? darkMode
+                                    ? 'text-slate-300'
+                                    : 'text-slate-600'
+                                  : darkMode
+                                  ? 'text-slate-500'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {opt.countLabel}
+                            </span>
+                          </div>
+                          <p
+                            className={`text-[11px] truncate mt-0.5 ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            {opt.subtitle}
+                          </p>
+                        </div>
+
+                        {/* Animated Selection Checkbox */}
+                        <div
+                          className={`w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 transition-all duration-150 ${
+                            checked
+                              ? 'border-transparent'
+                              : darkMode
+                              ? 'border-white/20 bg-transparent'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                          style={
+                            checked
+                              ? {
+                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                  color: '#0f172a',
+                                }
+                              : undefined
+                          }
+                        >
+                          <AnimatePresence initial={false}>
+                            {checked && (
+                              <motion.span
+                                initial={{ scale: 0.4, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                exit={{ scale: 0.4, opacity: 0 }}
+                                transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+                                className="flex items-center justify-center"
+                              >
+                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                {/* Privacy & Standalone Scope Note */}
+                <div
+                  className={`rounded-2xl border px-3.5 py-2.5 flex items-start gap-2.5 text-[11px] leading-relaxed ${
+                    darkMode
+                      ? 'bg-slate-950/50 border-white/8 text-slate-400'
+                      : 'bg-slate-50 border-slate-200/80 text-slate-600'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400" />
+                  <span>
+                    Eclipse chats stay private and are never shared. Exports as a standalone workspace without your folder structure.
+                  </span>
+                </div>
+
+                {/* Export Success Banner */}
+                <AnimatePresence>
+                  {exportCompleteInfo && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2"
+                    >
+                      <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+                      <span className="truncate">Exported {exportCompleteInfo}</span>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Actions */}
+                <div
+                  className={`flex items-center justify-end gap-2.5 pt-3 border-t ${
+                    darkMode ? 'border-white/10' : 'border-slate-200'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceExportTarget(null)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      darkMode
+                        ? 'border-white/10 text-slate-300 hover:bg-white/5'
+                        : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedCount === 0 || Boolean(exportCompleteInfo)}
+                    onClick={handleConfirmWorkspaceExport}
+                    className="px-4 py-2 rounded-xl text-xs font-bold shadow-lg transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-105 active:scale-[0.98]"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      color: '#0f172a',
+                    }}
+                  >
+                    {exportCompleteInfo ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>Exported</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Export Workspace</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
+      </AnimatePresence>
     </div>
   );
 });

@@ -361,7 +361,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
       </div>
 
       {/* Task List */}
-      <div className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto pr-1">
+      <div data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
         <AnimatePresence mode="popLayout" initial={false}>
           {filteredTasks.map((task) => {
             const countdown = task.dueAt

@@ -312,7 +312,7 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
-      <div className="flex flex-col gap-3 relative flex-1 min-h-0 overflow-y-auto pr-1">
+      <div data-dashboard-scroll="true" className="flex flex-col gap-3 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
         <AnimatePresence mode="popLayout" initial={false}>
           {filtered.map((p) => (
             <motion.div
