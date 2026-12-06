@@ -2102,6 +2102,9 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                   <motion.div
                     key={c.id}
                     ref={courseDrag.registerItem(c.id)}
+                    data-subcard-drag="true"
+                    draggable={false}
+                    onDragStart={(e) => e.preventDefault()}
                     layout="position"
                     initial={CARD_CHIP_INITIAL}
                     animate={CARD_CHIP_ANIMATE}
@@ -2112,7 +2115,11 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                   >
                     <button
                       type="button"
-                      onClick={() => setSelectedCourseId(c.id)}
+                      draggable={false}
+                      onClick={() => {
+                        if (courseDrag.wasJustDragged()) return;
+                        setSelectedCourseId(c.id);
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition flex items-center gap-1.5 cursor-grab active:cursor-grabbing ${
                         completedCourse
                           ? active
@@ -2271,6 +2278,9 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                       <motion.div
                         key={topic.id}
                         ref={topicDrag.registerItem(topic.id)}
+                        data-subcard-drag="true"
+                        draggable={false}
+                        onDragStart={(e) => e.preventDefault()}
                         layout="position"
                         initial={CARD_ITEM_INITIAL}
                         animate={CARD_ITEM_ANIMATE}
@@ -2280,7 +2290,10 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                         className={`dashboard-item-motion ${isDraggingTopic ? 'opacity-35' : ''}`}
                       >
                         <div
-                          onClick={() => handleToggleTopic(activeCourse.id, topic.id)}
+                          onClick={() => {
+                            if (topicDrag.wasJustDragged()) return;
+                            handleToggleTopic(activeCourse.id, topic.id);
+                          }}
                           className={`group/item flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border cursor-pointer transition liquid-glass-tile ${
                             topic.completed
                               ? darkMode
@@ -2473,25 +2486,29 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
       {/* Floating Drag Ghost for Course or Topic Reorder */}
       {(courseDrag.ghost || topicDrag.ghost) &&
         typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={courseDrag.ghost ? courseDrag.ghostNodeRef : topicDrag.ghostNodeRef}
-            className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
-              darkMode
-                ? 'bg-slate-900/95 border-white/25 text-white'
-                : 'bg-white/95 border-slate-300 text-slate-900'
-            }`}
-            style={{
-              width: (courseDrag.ghost || topicDrag.ghost)?.width,
-              borderColor: `${activePalette.primary}70`,
-              willChange: 'transform',
-            }}
-          >
-            <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
-            <span className="truncate">{(courseDrag.ghost || topicDrag.ghost)?.label}</span>
-          </div>,
-          document.body
-        )}
+        (() => {
+          const activeGhost = (courseDrag.ghost || topicDrag.ghost)!;
+          return createPortal(
+            <div
+              ref={courseDrag.ghost ? courseDrag.ghostNodeRef : topicDrag.ghostNodeRef}
+              className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
+                darkMode
+                  ? 'bg-slate-900/95 border-white/25 text-white'
+                  : 'bg-white/95 border-slate-300 text-slate-900'
+              }`}
+              style={{
+                width: activeGhost.width,
+                borderColor: `${activePalette.primary}70`,
+                transform: `translate3d(${activeGhost.initialX}px, ${activeGhost.initialY}px, 0) scale(1.015)`,
+                willChange: 'transform',
+              }}
+            >
+              <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
+              <span className="truncate">{activeGhost.label}</span>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 });

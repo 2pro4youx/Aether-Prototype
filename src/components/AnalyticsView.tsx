@@ -461,7 +461,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
 
       {/* KPI Cards Strip (2x2 compact on mobile, 4-col on desktop) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-4">
-        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-hidden">
+        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-clip">
           <div className="flex items-center justify-between gap-1">
             <span className={`text-[10px] md:text-xs font-mono uppercase truncate ${darkMode ? 'text-slate-300' : 'text-slate-500'}`}>
               Active Study Time
@@ -479,7 +479,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
           </span>
         </div>
 
-        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-hidden">
+        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-clip">
           <div className="flex items-center justify-between gap-1">
             <span className={`text-[10px] md:text-xs font-mono uppercase truncate ${darkMode ? 'text-slate-300' : 'text-slate-500'}`}>
               Top {breakdownMode === 'workspaces' ? 'Workspace' : 'Folder'}
@@ -507,7 +507,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
           </span>
         </div>
 
-        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-hidden">
+        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-clip">
           <div className="flex items-center justify-between gap-1">
             <span className={`text-[10px] md:text-xs font-mono uppercase truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               Audit Records
@@ -526,7 +526,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
           </span>
         </div>
 
-        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-hidden">
+        <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-clip">
           <div className="flex items-center justify-between gap-1">
             <span className={`text-[10px] md:text-xs font-mono uppercase truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               Interactions
@@ -551,7 +551,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
       </div>
 
       {/* Sleek Work Timeline Area Graph Analytic (Y = hours, X = months, Day/Month/Year icons + small year switcher) */}
-      <div className="liquid-glass no-tilt rounded-2xl p-4 md:p-6 shadow-xl overflow-hidden">
+      <div className="liquid-glass no-tilt rounded-2xl p-4 md:p-6 shadow-xl overflow-clip">
         <div className="h-[240px] md:h-[290px] flex flex-col">
           <StudyTimelineGraph
             dailyStudySeconds={dailyStudySeconds}
@@ -563,7 +563,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
       </div>
 
       {/* Time Spent Across Workspaces / Folders Breakdown with Inline Word Toggle & 3x3 Pagination */}
-      <div className="liquid-glass no-tilt rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-5 overflow-hidden">
+      <div className="liquid-glass no-tilt rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-5 overflow-clip">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 md:gap-4">
           <div className="space-y-0.5">
             <h3
@@ -817,7 +817,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
       </div>
 
       {/* Interaction Audit Ledger */}
-      <div className="liquid-glass no-tilt rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4 overflow-hidden">
+      <div className="liquid-glass no-tilt rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4 overflow-clip">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 md:gap-3">
           <div className="space-y-0.5">
             <h3

@@ -219,7 +219,7 @@ nav.liquid-glass,
 
 /* Keep layout containment from splitting backdrop-filter blur boundaries on glass panels */
 .liquid-glass.perf-contain-panel {
-  contain: style;
+  contain: none;
 }
 
 /* Standalone Liquid Glass Frost Component */
@@ -258,7 +258,7 @@ nav.liquid-glass,
   inset: 0;
 }
 
-/* Interactive Pointer Spotlight Glow (isolated full-bounds GPU layer prevents Skia backdrop-filter split seams along inner padding/scroll edges) */
+/* Interactive Pointer Spotlight Glow (paints in the unified glass layer to prevent Chromium Skia backdrop-filter split seams along inner padding/scroll edges) */
 .liquid-glass::before,
 .liquid-glass-tile::before {
   content: '';
@@ -276,8 +276,6 @@ nav.liquid-glass,
     transparent 100%
   );
   opacity: 0;
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
   transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -334,8 +332,6 @@ nav.liquid-glass,
   pointer-events: none;
   z-index: 15;
   opacity: 0;
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
   transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 

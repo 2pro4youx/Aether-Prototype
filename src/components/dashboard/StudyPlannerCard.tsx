@@ -390,6 +390,9 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
               <motion.div
                 key={p.id}
                 ref={plannerDrag.registerItem(p.id)}
+                data-subcard-drag="true"
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
                 layout="position"
                 initial={CARD_ITEM_INITIAL}
                 animate={CARD_ITEM_ANIMATE}
@@ -536,6 +539,7 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
             style={{
               width: plannerDrag.ghost.width,
               borderColor: `${activePalette.primary}70`,
+              transform: `translate3d(${plannerDrag.ghost.initialX}px, ${plannerDrag.ghost.initialY}px, 0) scale(1.015)`,
               willChange: 'transform',
             }}
           >

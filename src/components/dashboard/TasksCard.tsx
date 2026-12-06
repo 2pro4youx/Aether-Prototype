@@ -435,6 +435,9 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
               <motion.div
                 key={task.id}
                 ref={taskDrag.registerItem(task.id)}
+                data-subcard-drag="true"
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
                 layout="position"
                 initial={CARD_ITEM_INITIAL}
                 animate={CARD_ITEM_ANIMATE}
@@ -446,7 +449,10 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                 className={`dashboard-item-motion ${isDragging ? 'opacity-35' : ''}`}
               >
                 <div
-                  onClick={() => handleTaskCheck(task.id, task.completed)}
+                  onClick={() => {
+                    if (taskDrag.wasJustDragged()) return;
+                    handleTaskCheck(task.id, task.completed);
+                  }}
                   className={`group/item flex items-start justify-between gap-2.5 p-3.5 rounded-xl border transition cursor-pointer select-none liquid-glass-tile ${
                     task.completed ? 'opacity-65' : ''
                   }`}
@@ -801,6 +807,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
             style={{
               width: taskDrag.ghost.width,
               borderColor: `${activePalette.primary}70`,
+              transform: `translate3d(${taskDrag.ghost.initialX}px, ${taskDrag.ghost.initialY}px, 0) scale(1.015)`,
               willChange: 'transform',
             }}
           >

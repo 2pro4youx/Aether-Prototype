@@ -8,6 +8,8 @@ export interface CardDragGhostState {
   height: number;
   offsetX: number;
   offsetY: number;
+  initialX: number;
+  initialY: number;
 }
 
 export interface UseCardListDragOptions {
@@ -43,8 +45,10 @@ export function applySubsetOrder<T extends { id: string }>(
 
 /**
  * Smooth, pointer-driven drag-to-reorder hook for items inside dashboard cards.
- * Uses a GPU-composited floating ghost, a 6px drag threshold (so clicks still work),
- * edge auto-scrolling inside the card's scroll container, and 115ms anti-jitter throttling.
+ * - Uses stable cached ref callbacks so React never detaches item DOM nodes mid-drag.
+ * - Stops propagation to parent Dashboard card drag/free-drag handlers.
+ * - Suppresses the trailing click event after a real drag so items never accidentally toggle.
+ * - Uses a GPU-composited floating ghost, 5px drag threshold, edge auto-scroll, and anti-jitter throttling.
  */
 export function useCardListDrag({
   axis = 'y',
@@ -57,9 +61,11 @@ export function useCardListDrag({
   const [ghost, setGhost] = useState<CardDragGhostState | null>(null);
   const ghostNodeRef = useRef<HTMLDivElement | null>(null);
   const itemNodeMapRef = useRef<Map<string, HTMLElement>>(new Map());
+  const refCallbacksRef = useRef<Map<string, (node: HTMLElement | null) => void>>(new Map());
   const itemIdsRef = useRef<string[]>(itemIds);
   const onReorderRef = useRef(onReorder);
   const lastSwapAtRef = useRef(0);
+  const lastDragEndAtRef = useRef(0);
   const activePointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const rafRef = useRef<number | null>(null);
 
@@ -71,14 +77,24 @@ export function useCardListDrag({
     onReorderRef.current = onReorder;
   }, [onReorder]);
 
+  // Stable cached ref callback per item ID so re-renders never unmount/detach registrations mid-drag
   const registerItem = useCallback((id: string) => {
-    return (node: HTMLElement | null) => {
-      if (node) {
-        itemNodeMapRef.current.set(id, node);
-      } else {
-        itemNodeMapRef.current.delete(id);
-      }
-    };
+    let cb = refCallbacksRef.current.get(id);
+    if (!cb) {
+      cb = (node: HTMLElement | null) => {
+        if (node) {
+          itemNodeMapRef.current.set(id, node);
+        } else {
+          itemNodeMapRef.current.delete(id);
+        }
+      };
+      refCallbacksRef.current.set(id, cb);
+    }
+    return cb;
+  }, []);
+
+  const wasJustDragged = useCallback(() => {
+    return performance.now() - lastDragEndAtRef.current < 260;
   }, []);
 
   const stopAutoScroll = useCallback(() => {
@@ -105,7 +121,11 @@ export function useCardListDrag({
         return;
       }
 
-      const sourceNode = itemNodeMapRef.current.get(id);
+      // Always prevent parent Dashboard card drag / free-drag from hijacking sub-card drags
+      e.stopPropagation();
+
+      const sourceNode =
+        itemNodeMapRef.current.get(id) ?? (e.currentTarget as HTMLElement | null);
       if (!sourceNode) return;
 
       const rect = sourceNode.getBoundingClientRect();
@@ -125,7 +145,7 @@ export function useCardListDrag({
 
       const checkSwap = (cx: number, cy: number) => {
         const now = performance.now();
-        if (now - lastSwapAtRef.current < 115) return;
+        if (now - lastSwapAtRef.current < 95) return;
 
         const currentIds = itemIdsRef.current;
         const fromIdx = currentIds.indexOf(id);
@@ -137,6 +157,7 @@ export function useCardListDrag({
           const node = itemNodeMapRef.current.get(candidateId);
           if (!node) continue;
           const r = node.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
 
           if (axis === 'y') {
             const mid = r.top + r.height / 2;
@@ -191,13 +212,17 @@ export function useCardListDrag({
         rafRef.current = requestAnimationFrame(runAutoScroll);
       };
 
+      const preventNativeDrag = (ev: DragEvent) => {
+        ev.preventDefault();
+      };
+
       const onPointerMove = (ev: PointerEvent) => {
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
         activePointerRef.current = { x: ev.clientX, y: ev.clientY };
 
         if (!dragActivated) {
-          if (Math.hypot(dx, dy) < 6) return;
+          if (Math.hypot(dx, dy) < 5) return;
           dragActivated = true;
           document.body.style.userSelect = 'none';
           document.body.style.cursor = 'grabbing';
@@ -210,6 +235,8 @@ export function useCardListDrag({
             height: rect.height,
             offsetX,
             offsetY,
+            initialX: ev.clientX - offsetX,
+            initialY: ev.clientY - offsetY,
           });
           requestAnimationFrame(() => updateGhostTransform(ev.clientX, ev.clientY));
           if (scrollContainerRef?.current) {
@@ -226,18 +253,30 @@ export function useCardListDrag({
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', cleanup);
         window.removeEventListener('pointercancel', cleanup);
+        window.removeEventListener('dragstart', preventNativeDrag, true);
         stopAutoScroll();
         if (dragActivated) {
+          lastDragEndAtRef.current = performance.now();
           document.body.style.userSelect = '';
           document.body.style.cursor = '';
           setDraggingId(null);
           setGhost(null);
+          // Swallow the immediate post-drag click so dragging a task/topic/chip never toggles it
+          const swallowClick = (ev: MouseEvent) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+          };
+          window.addEventListener('click', swallowClick, true);
+          window.setTimeout(() => {
+            window.removeEventListener('click', swallowClick, true);
+          }, 80);
         }
       };
 
       window.addEventListener('pointermove', onPointerMove, { passive: false });
       window.addEventListener('pointerup', cleanup);
       window.addEventListener('pointercancel', cleanup);
+      window.addEventListener('dragstart', preventNativeDrag, true);
     },
     [axis, disabled, scrollContainerRef, stopAutoScroll]
   );
@@ -252,5 +291,6 @@ export function useCardListDrag({
     ghostNodeRef,
     registerItem,
     startDrag,
+    wasJustDragged,
   };
 }

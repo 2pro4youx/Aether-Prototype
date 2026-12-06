@@ -18,7 +18,6 @@ interface DataPoint {
   label: string;
   fullLabel: string;
   hours: number;
-  segmentBreakAfter?: boolean;
 }
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -43,16 +42,17 @@ function formatHoursCompact(hours: number): string {
     const mins = Math.max(1, Math.round(hours * 60));
     return `${mins}m`;
   }
-  return `${hours.toFixed(1)}h`;
+  return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
 }
 
 /**
- * Generates a smooth Catmull-Rom cubic Bezier SVG path through points,
- * clamped so curves never dip below the baseline or overshoot unnaturally.
+ * Generates a smooth monotone-clamped cubic Bezier SVG path through points
+ * so curves never dip below the baseline or overshoot peaks unnaturally.
  */
 function buildSmoothSplinePath(
   pts: Array<{ x: number; y: number }>,
-  baselineY: number
+  baselineY: number,
+  topY: number
 ): string {
   if (pts.length === 0) return '';
   if (pts.length === 1) return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
@@ -64,18 +64,28 @@ function buildSmoothSplinePath(
     const p2 = pts[i + 1];
     const p3 = pts[Math.min(pts.length - 1, i + 2)];
 
-    const tension = 0.22;
-    let cp1x = p1.x + (p2.x - p0.x) * tension;
-    let cp1y = p1.y + (p2.y - p0.y) * tension;
-    let cp2x = p2.x - (p3.x - p1.x) * tension;
-    let cp2y = p2.y - (p3.y - p1.y) * tension;
-
-    cp1y = Math.min(baselineY, cp1y);
-    cp2y = Math.min(baselineY, cp2y);
+    const tension = 0.2;
+    const cp1x = p1.x + (p2.x - p0.x) * tension;
+    const cp2x = p2.x - (p3.x - p1.x) * tension;
+    const cp1y = Math.max(topY, Math.min(baselineY, p1.y + (p2.y - p0.y) * tension));
+    const cp2y = Math.max(topY, Math.min(baselineY, p2.y - (p3.y - p1.y) * tension));
 
     d += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
   }
   return d;
+}
+
+/**
+ * Picks a clean Y-axis ceiling that divides evenly into 3 intervals (4 ticks),
+ * avoiding awkward decimals like 8.3h or 17h.
+ */
+function computeCleanAxisCeiling(rawMax: number, granularity: TimelineGranularity): number {
+  if (rawMax <= 0) return granularity === 'day' ? 6 : granularity === 'month' ? 24 : 90;
+  const target = rawMax * 1.15;
+  const niceSteps = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200];
+  const desiredStep = target / 3;
+  const step = niceSteps.find((s) => s >= desiredStep) ?? Math.ceil(desiredStep / 50) * 50;
+  return step * 3;
 }
 
 export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
@@ -94,11 +104,34 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [chartSize, setChartSize] = useState<{ width: number; height: number }>({
+    width: compact ? 520 : 880,
+    height: compact ? 156 : 210,
+  });
+
   const yearBtnRef = useRef<HTMLDivElement | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const uid = useRef(`stg-${Math.random().toString(36).slice(2, 8)}`).current;
 
-  // Build available years list (current year + past 4 years + any historical year in data)
+  // Measure real container pixel dimensions so SVG renders 1:1 with zero text or stroke stretching
+  useEffect(() => {
+    const el = svgContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const w = Math.max(240, Math.round(rect.width));
+      const h = Math.max(124, Math.round(rect.height));
+      setChartSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    };
+
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Build available years list (current year + past 3 years + any historical year in data)
   const availableYears = useMemo(() => {
     const set = new Set<number>([
       currentYear,
@@ -115,7 +148,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
     return Array.from(set).sort((a, b) => b - a);
   }, [dailyStudySeconds, currentYear]);
 
-  // Close tiny year popover on outside click
+  // Close small year popover on outside click
   useEffect(() => {
     if (!yearMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
@@ -144,29 +177,25 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
         label: shortLabel,
         fullLabel: `${MONTH_FULL[idx]} ${selectedYear}`,
         hours: +totals[idx].toFixed(2),
-        segmentBreakAfter: idx === 2 || idx === 5 || idx === 8,
       }));
     }
 
     if (granularity === 'day') {
-      const monthIndex = selectedYear === currentYear ? selectedMonth : selectedMonth;
-      const daysInMonth = new Date(selectedYear, monthIndex + 1, 0).getDate();
+      const daysInMonth = new Date(selectedYear, selectedMonth + 1, 0).getDate();
       const points: DataPoint[] = [];
       for (let d = 1; d <= daysInMonth; d++) {
-        const key = `${selectedYear}-${String(monthIndex + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const key = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         const secs = dailyStudySeconds[key] || 0;
         points.push({
           key,
           label: d === 1 || d % 5 === 0 || d === daysInMonth ? String(d) : '',
-          fullLabel: `${MONTH_SHORT[monthIndex]} ${d}, ${selectedYear}`,
+          fullLabel: `${MONTH_SHORT[selectedMonth]} ${d}, ${selectedYear}`,
           hours: +(secs / 3600).toFixed(2),
-          segmentBreakAfter: d === 7 || d === 14 || d === 21,
         });
       }
       return points;
     }
 
-    // Year view: compare up to 6 years chronologically ending at currentYear
     const sortedYears = [...availableYears].sort((a, b) => a - b).slice(-6);
     const yearTotals = new Map<number, number>();
     for (const y of sortedYears) yearTotals.set(y, 0);
@@ -183,7 +212,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
       fullLabel: `Year ${y}`,
       hours: +(yearTotals.get(y) || 0).toFixed(2),
     }));
-  }, [dailyStudySeconds, granularity, selectedYear, selectedMonth, currentYear, availableYears]);
+  }, [dailyStudySeconds, granularity, selectedYear, selectedMonth, availableYears]);
 
   const totalHours = useMemo(
     () => dataPoints.reduce((sum, p) => sum + p.hours, 0),
@@ -195,33 +224,27 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
     return dataPoints.reduce((best, cur) => (cur.hours > best.hours ? cur : best), dataPoints[0]);
   }, [dataPoints]);
 
-  // SVG coordinate system
-  const svgW = compact ? 540 : 760;
-  const svgH = compact ? 168 : 224;
-  const padLeft = 40;
-  const padRight = 14;
+  // 1:1 true pixel coordinate system (zero aspect distortion)
+  const svgW = chartSize.width;
+  const svgH = chartSize.height;
+  const padLeft = 38;
+  const padRight = 16;
   const padTop = 18;
   const padBottom = 26;
-  const plotW = svgW - padLeft - padRight;
-  const plotH = svgH - padTop - padBottom;
+  const plotW = Math.max(60, svgW - padLeft - padRight);
+  const plotH = Math.max(60, svgH - padTop - padBottom);
   const baselineY = padTop + plotH;
 
-  // Compute clean Y-axis ceiling in hours
   const maxDataHours = useMemo(() => {
     const rawMax = Math.max(...dataPoints.map((p) => p.hours), 0);
-    if (rawMax <= 0) return granularity === 'day' ? 4 : granularity === 'month' ? 20 : 100;
-    const step = rawMax <= 4 ? 1 : rawMax <= 12 ? 2 : rawMax <= 40 ? 5 : rawMax <= 120 ? 20 : 50;
-    return Math.ceil((rawMax * 1.18) / step) * step;
+    return computeCleanAxisCeiling(rawMax, granularity);
   }, [dataPoints, granularity]);
 
   const yTicks = useMemo(() => {
-    return [0, 0.33, 0.66, 1].map((ratio) => {
-      const value = maxDataHours * ratio;
+    return [0, 1 / 3, 2 / 3, 1].map((ratio) => {
+      const value = Math.round(maxDataHours * ratio);
       const y = baselineY - ratio * plotH;
-      return {
-        y,
-        label: value === 0 ? '0h' : value < 10 && !Number.isInteger(value) ? `${value.toFixed(1)}h` : `${Math.round(value)}h`,
-      };
+      return { y, label: `${value}h` };
     });
   }, [maxDataHours, baselineY, plotH]);
 
@@ -230,13 +253,16 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
     return dataPoints.map((pt, idx) => {
       const x = count <= 1 ? padLeft + plotW / 2 : padLeft + (idx / (count - 1)) * plotW;
       const ratio = maxDataHours > 0 ? Math.min(1, pt.hours / maxDataHours) : 0;
-      // Subtle floor elevation (1.5px) so zero baseline still gleams crisply like the reference waveform
-      const y = pt.hours > 0 ? baselineY - Math.max(3, ratio * plotH) : baselineY - 1;
+      const y = pt.hours > 0 ? baselineY - Math.max(2.5, ratio * plotH) : baselineY - 0.75;
       return { ...pt, x, y };
     });
   }, [dataPoints, padLeft, plotW, maxDataHours, baselineY, plotH]);
 
-  const strokePath = useMemo(() => buildSmoothSplinePath(plotted, baselineY), [plotted, baselineY]);
+  const strokePath = useMemo(
+    () => buildSmoothSplinePath(plotted, baselineY, padTop),
+    [plotted, baselineY, padTop]
+  );
+
   const areaPath = useMemo(() => {
     if (plotted.length === 0) return '';
     const first = plotted[0];
@@ -244,23 +270,12 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
     return `${strokePath} L ${last.x.toFixed(2)} ${baselineY.toFixed(2)} L ${first.x.toFixed(2)} ${baselineY.toFixed(2)} Z`;
   }, [strokePath, plotted, baselineY]);
 
-  // Subtle vertical segment slit positions (matching the reference image's sleek quarter/week slits)
-  const slitXs = useMemo(() => {
-    const xs: number[] = [];
-    for (let i = 0; i < plotted.length - 1; i++) {
-      if (plotted[i].segmentBreakAfter) {
-        xs.push((plotted[i].x + plotted[i + 1].x) / 2);
-      }
-    }
-    return xs;
-  }, [plotted]);
-
   const activePoint = hoveredIdx !== null ? plotted[hoveredIdx] : null;
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (plotted.length === 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * svgW;
+    const relX = e.clientX - rect.left;
     let nearestIdx = 0;
     let bestDist = Infinity;
     for (let i = 0; i < plotted.length; i++) {
@@ -290,35 +305,42 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
       ? `${MONTH_FULL[selectedMonth]} ${selectedYear} · Daily hours`
       : `${availableYears[availableYears.length - 1] ?? currentYear}–${availableYears[0] ?? currentYear} · Yearly hours`;
 
+  const modernSans = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+
   return (
-    <div className="flex flex-col h-full min-h-0 w-full select-none">
+    <div className="flex flex-col h-full min-h-0 w-full select-none font-sans">
       {/* Header Row */}
       <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
         <div className="min-w-0 flex items-baseline gap-2.5 flex-wrap">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h3
-                className={`${compact ? 'text-sm' : 'text-base'} font-bold tracking-tight truncate ${
-                  darkMode ? 'text-white' : 'text-slate-900'
+                className={`${compact ? 'text-sm' : 'text-[15px]'} font-semibold tracking-tight truncate ${
+                  darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
                 {title}
               </h3>
+
               {/* Single small year switcher button */}
               {granularity !== 'year' && (
                 <div ref={yearBtnRef} className="relative">
                   <button
                     type="button"
                     onClick={() => setYearMenuOpen((o) => !o)}
-                    className={`h-6 px-2 rounded-lg border text-[11px] font-mono font-semibold tabular-nums flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`h-6 px-2 rounded-lg border text-[11px] font-medium tabular-nums flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
                       darkMode
-                        ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.1]'
+                        ? 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.09]'
                         : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
                     }`}
                     title="Switch analytics year"
                   >
                     <span>{selectedYear}</span>
-                    <ChevronDown className={`w-3 h-3 opacity-70 transition-transform ${yearMenuOpen ? 'rotate-180' : ''}`} />
+                    <ChevronDown
+                      className={`w-3 h-3 opacity-65 transition-transform ${
+                        yearMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
                   </button>
 
                   <AnimatePresence>
@@ -344,9 +366,9 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                                 setSelectedYear(yr);
                                 setYearMenuOpen(false);
                               }}
-                              className={`w-full px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums text-left transition cursor-pointer flex items-center justify-between ${
+                              className={`w-full px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums text-left transition cursor-pointer flex items-center justify-between ${
                                 isSelected
-                                  ? 'font-bold'
+                                  ? 'font-semibold'
                                   : darkMode
                                   ? 'hover:bg-white/10 text-slate-300'
                                   : 'hover:bg-slate-100 text-slate-700'
@@ -374,9 +396,9 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 <select
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                  className={`h-6 px-1.5 rounded-lg border text-[11px] font-mono font-medium cursor-pointer focus:outline-none ${
+                  className={`h-6 px-2 rounded-lg border text-[11px] font-medium cursor-pointer focus:outline-none ${
                     darkMode
-                      ? 'bg-white/[0.05] border-white/12 text-slate-200'
+                      ? 'bg-white/[0.04] border-white/10 text-slate-200'
                       : 'bg-slate-100 border-slate-300 text-slate-800'
                   }`}
                   aria-label="Select month"
@@ -393,10 +415,20 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 </select>
               )}
             </div>
-            <p className={`text-[11px] font-mono mt-0.5 tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {subtitleText} · <span className={darkMode ? 'text-slate-200 font-semibold' : 'text-slate-800 font-semibold'}>{formatHoursCompact(totalHours)}</span>
+            <p
+              className={`text-[11px] font-normal tracking-tight mt-0.5 tabular-nums ${
+                darkMode ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
+              {subtitleText} ·{' '}
+              <span className={darkMode ? 'text-slate-100 font-medium' : 'text-slate-800 font-medium'}>
+                {formatHoursCompact(totalHours)}
+              </span>
               {peakPoint && peakPoint.hours > 0 && !compact && (
-                <span> · Peak {peakPoint.label || peakPoint.fullLabel} ({formatHoursCompact(peakPoint.hours)})</span>
+                <span>
+                  {' '}
+                  · Peak {peakPoint.label || peakPoint.fullLabel} ({formatHoursCompact(peakPoint.hours)})
+                </span>
               )}
             </p>
           </div>
@@ -406,7 +438,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
         <div
           className={`flex items-center gap-0.5 p-0.5 rounded-xl border shrink-0 ${
             darkMode
-              ? 'bg-white/[0.04] border-white/10'
+              ? 'bg-white/[0.035] border-white/10'
               : 'bg-slate-100/90 border-slate-200'
           }`}
           role="tablist"
@@ -442,8 +474,8 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                     className="absolute inset-0 rounded-lg border"
                     style={{
-                      backgroundColor: `${activePalette.primary}28`,
-                      borderColor: `${activePalette.primary}60`,
+                      backgroundColor: `${activePalette.primary}26`,
+                      borderColor: `${activePalette.primary}58`,
                     }}
                   />
                 )}
@@ -454,46 +486,82 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
         </div>
       </div>
 
-      {/* Main Luminous Area Curve Graphic */}
+      {/* Seamless 1:1 Pixel Luminous Textured Area Curve */}
       <div
         ref={svgContainerRef}
-        className={`relative flex-1 min-h-[132px] w-full rounded-xl border overflow-hidden ${
+        className={`relative flex-1 min-h-[132px] w-full rounded-xl border overflow-clip ${
           darkMode
-            ? 'bg-black/45 border-white/[0.07]'
-            : 'bg-slate-950/[0.03] border-slate-200/90'
+            ? 'bg-slate-950/30 border-white/[0.06]'
+            : 'bg-slate-900/[0.025] border-slate-200/80'
         }`}
       >
         <svg
+          width={svgW}
+          height={svgH}
           viewBox={`0 0 ${svgW} ${svgH}`}
-          preserveAspectRatio="none"
-          className="w-full h-full block overflow-visible"
+          className="w-full h-full block"
           onPointerMove={handlePointerMove}
           onPointerLeave={() => setHoveredIdx(null)}
         >
           <defs>
-            {/* Theme-colored vertical luminance gradient matching the sleek reference graphic */}
+            {/* Theme-colored vertical luminance gradient */}
             <linearGradient id={`${uid}-area-fill`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={activePalette.primary} stopOpacity={darkMode ? 0.56 : 0.44} />
-              <stop offset="45%" stopColor={activePalette.accent || activePalette.primary} stopOpacity={darkMode ? 0.22 : 0.16} />
+              <stop offset="0%" stopColor={activePalette.primary} stopOpacity={darkMode ? 0.36 : 0.30} />
+              <stop offset="48%" stopColor={activePalette.accent || activePalette.primary} stopOpacity={darkMode ? 0.14 : 0.11} />
               <stop offset="100%" stopColor={activePalette.primary} stopOpacity={0.01} />
             </linearGradient>
 
+            {/* Fine diagonal + micro-dot architectural line texture clipped inside area */}
+            <pattern
+              id={`${uid}-area-texture`}
+              width="8"
+              height="8"
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 0 8 L 8 0"
+                stroke={activePalette.primary}
+                strokeOpacity={darkMode ? 0.13 : 0.11}
+                strokeWidth="0.7"
+              />
+              <circle
+                cx="2"
+                cy="2"
+                r="0.55"
+                fill={activePalette.accent || activePalette.primary}
+                fillOpacity={darkMode ? 0.22 : 0.16}
+              />
+            </pattern>
+
+            {/* Primary luminous crest stroke */}
             <linearGradient id={`${uid}-stroke`} x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor={activePalette.primary} stopOpacity={0.85} />
+              <stop offset="0%" stopColor={activePalette.primary} stopOpacity={0.82} />
               <stop offset="50%" stopColor={activePalette.accent || activePalette.primary} stopOpacity={1} />
-              <stop offset="100%" stopColor={activePalette.primary} stopOpacity={0.85} />
+              <stop offset="100%" stopColor={activePalette.primary} stopOpacity={0.82} />
             </linearGradient>
 
-            <filter id={`${uid}-glow`} x="-10%" y="-30%" width="120%" height="160%">
-              <feGaussianBlur stdDeviation="2.6" result="blur" />
+            {/* Crisp specular highlight ridge */}
+            <linearGradient id={`${uid}-specular`} x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity={darkMode ? 0.18 : 0.32} />
+              <stop offset="50%" stopColor="#ffffff" stopOpacity={darkMode ? 0.62 : 0.55} />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity={darkMode ? 0.18 : 0.32} />
+            </linearGradient>
+
+            {/* Soft atmospheric glow filter (true 1:1 pixel blur, never stretched) */}
+            <filter id={`${uid}-glow`} x="-6%" y="-40%" width="112%" height="180%">
+              <feGaussianBlur stdDeviation="3.2" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
               </feMerge>
             </filter>
+
+            <clipPath id={`${uid}-area-clip`}>
+              <path d={areaPath} />
+            </clipPath>
           </defs>
 
-          {/* Subtle horizontal Y-axis gridlines & hour labels */}
+          {/* Subtle horizontal Y-axis hairlines & crisp minimal sans labels */}
           {yTicks.map((tick, idx) => (
             <g key={idx}>
               <line
@@ -501,93 +569,174 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 y1={tick.y}
                 x2={svgW - padRight}
                 y2={tick.y}
-                stroke={darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.08)'}
+                stroke={
+                  idx === 0
+                    ? darkMode
+                      ? 'rgba(255,255,255,0.09)'
+                      : 'rgba(15,23,42,0.11)'
+                    : darkMode
+                    ? 'rgba(255,255,255,0.05)'
+                    : 'rgba(15,23,42,0.065)'
+                }
                 strokeWidth="1"
-                strokeDasharray={idx === 0 ? undefined : '3 4'}
+                strokeDasharray={idx === 0 ? undefined : '2 5'}
               />
               <text
-                x={padLeft - 8}
+                x={padLeft - 9}
                 y={tick.y + 3.5}
                 textAnchor="end"
-                fontSize="9.5"
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-                fill={darkMode ? 'rgba(148,163,184,0.72)' : 'rgba(71,85,105,0.82)'}
+                fontSize="10"
+                fontWeight="400"
+                fontFamily={modernSans}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                fill={darkMode ? 'rgba(148,163,184,0.68)' : 'rgba(71,85,105,0.78)'}
               >
                 {tick.label}
               </text>
             </g>
           ))}
 
-          {/* Filled Area Curve */}
+          {/* Very faint vertical cadence guide ticks aligned to labeled X-axis points */}
+          {plotted.map((pt) => {
+            if (!pt.label) return null;
+            return (
+              <line
+                key={`vguide-${pt.key}`}
+                x1={pt.x}
+                y1={padTop}
+                x2={pt.x}
+                y2={baselineY}
+                stroke={darkMode ? 'rgba(255,255,255,0.025)' : 'rgba(15,23,42,0.035)'}
+                strokeWidth="1"
+              />
+            );
+          })}
+
+          {/* Layer 1: Smooth gradient fill under the curve */}
           <motion.path
             key={`${granularity}-${selectedYear}-${selectedMonth}-area`}
             d={areaPath}
             fill={`url(#${uid}-area-fill)`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
+            transition={{ duration: 0.32, ease: 'easeOut' }}
           />
 
-          {/* Glowing Spline Crest Stroke */}
+          {/* Layer 2: Fine architectural woven line + micro-dot texture clipped inside area */}
+          <rect
+            x={padLeft}
+            y={padTop}
+            width={plotW}
+            height={plotH}
+            fill={`url(#${uid}-area-texture)`}
+            clipPath={`url(#${uid}-area-clip)`}
+            pointerEvents="none"
+          />
+
+          {/* Layer 3: Soft atmospheric bloom under-ribbon */}
+          <motion.path
+            key={`${granularity}-${selectedYear}-${selectedMonth}-bloom`}
+            d={strokePath}
+            fill="none"
+            stroke={activePalette.primary}
+            strokeOpacity={darkMode ? 0.28 : 0.2}
+            strokeWidth="6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            filter={`url(#${uid}-glow)`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.45, ease: 'easeOut' }}
+          />
+
+          {/* Layer 4: Delicate textured filament dash halo along the spline */}
+          <path
+            d={strokePath}
+            fill="none"
+            stroke={activePalette.accent || activePalette.primary}
+            strokeOpacity={darkMode ? 0.48 : 0.36}
+            strokeWidth="3.2"
+            strokeDasharray="1.4 4.2"
+            strokeLinecap="round"
+            pointerEvents="none"
+          />
+
+          {/* Layer 5: Primary crisp theme-gradient spline stroke */}
           <motion.path
             key={`${granularity}-${selectedYear}-${selectedMonth}-stroke`}
             d={strokePath}
             fill="none"
             stroke={`url(#${uid}-stroke)`}
-            strokeWidth="2.1"
+            strokeWidth="2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            filter={`url(#${uid}-glow)`}
-            initial={{ pathLength: 0.15, opacity: 0.3 }}
+            initial={{ pathLength: 0.12, opacity: 0.35 }}
             animate={{ pathLength: 1, opacity: 1 }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
           />
 
-          {/* Crisp dark-surface vertical timeline slits matching the reference waveform aesthetic */}
-          {slitXs.map((sx, idx) => (
-            <line
-              key={idx}
-              x1={sx}
-              y1={padTop}
-              x2={sx}
-              y2={baselineY + 1}
-              stroke={darkMode ? 'rgba(3,7,18,0.88)' : 'rgba(248,250,252,0.92)'}
-              strokeWidth={compact ? '2.5' : '3.5'}
-            />
-          ))}
+          {/* Layer 6: Ultra-fine luminous specular ridge for sculpted tactile line texture */}
+          <path
+            d={strokePath}
+            fill="none"
+            stroke={`url(#${uid}-specular)`}
+            strokeWidth="0.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            transform="translate(0, -0.55)"
+            pointerEvents="none"
+          />
 
-          {/* Interactive Hover Hairline & Active Node */}
+          {/* Subtle circular micro-nodes on non-zero data points */}
+          {plotted.map((pt, idx) => {
+            if (pt.hours <= 0 || hoveredIdx === idx) return null;
+            return (
+              <circle
+                key={`node-${pt.key}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={granularity === 'day' ? 1.8 : 2.3}
+                fill={darkMode ? '#0b1120' : '#ffffff'}
+                stroke={activePalette.primary}
+                strokeWidth="1.35"
+                strokeOpacity={0.85}
+                pointerEvents="none"
+              />
+            );
+          })}
+
+          {/* Interactive Hover Hairline & Crisp Circular Active Node */}
           {activePoint && (
-            <g>
+            <g pointerEvents="none">
               <line
                 x1={activePoint.x}
                 y1={padTop}
                 x2={activePoint.x}
                 y2={baselineY}
                 stroke={activePalette.primary}
-                strokeOpacity="0.45"
-                strokeWidth="1.2"
-                strokeDasharray="2 3"
+                strokeOpacity="0.42"
+                strokeWidth="1"
+                strokeDasharray="2.5 3.5"
               />
               <circle
                 cx={activePoint.x}
                 cy={activePoint.y}
-                r="6.5"
+                r="7.5"
                 fill={activePalette.primary}
-                fillOpacity="0.22"
+                fillOpacity="0.18"
               />
               <circle
                 cx={activePoint.x}
                 cy={activePoint.y}
-                r="3.4"
+                r="3.5"
                 fill={darkMode ? '#ffffff' : activePalette.primary}
                 stroke={activePalette.primary}
-                strokeWidth="1.8"
+                strokeWidth="1.75"
               />
             </g>
           )}
 
-          {/* X-axis Labels (Months / Days / Years) */}
+          {/* Crisp Modern Minimal X-axis Labels */}
           {plotted.map((pt, idx) => {
             if (!pt.label) return null;
             const isHovered = hoveredIdx === idx;
@@ -595,19 +744,20 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
               <text
                 key={pt.key}
                 x={pt.x}
-                y={svgH - 7}
+                y={svgH - 8}
                 textAnchor="middle"
-                fontSize={compact ? '9' : '10'}
-                fontWeight={isHovered ? '700' : '500'}
-                fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                fontSize={compact ? '10' : '10.5'}
+                fontWeight={isHovered ? '600' : '400'}
+                fontFamily={modernSans}
+                style={{ fontVariantNumeric: 'tabular-nums', letterSpacing: '0.01em' }}
                 fill={
                   isHovered
                     ? darkMode
                       ? '#ffffff'
                       : activePalette.primary
                     : darkMode
-                    ? 'rgba(148,163,184,0.72)'
-                    : 'rgba(71,85,105,0.85)'
+                    ? 'rgba(148,163,184,0.68)'
+                    : 'rgba(71,85,105,0.82)'
                 }
               >
                 {pt.label}
@@ -626,7 +776,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
               transition={{ duration: 0.12 }}
               className={`pointer-events-none absolute top-2.5 z-20 px-2.5 py-1.5 rounded-xl border shadow-lg backdrop-blur-xl ${
                 darkMode
-                  ? 'bg-slate-950/90 border-white/15 text-slate-100'
+                  ? 'bg-slate-950/90 border-white/12 text-slate-100'
                   : 'bg-white/95 border-slate-200 text-slate-900'
               }`}
               style={{
@@ -634,10 +784,10 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 transform: 'translateX(-50%)',
               }}
             >
-              <div className="text-[10px] font-mono opacity-75 whitespace-nowrap">
+              <div className="text-[10px] font-medium opacity-70 whitespace-nowrap">
                 {activePoint.fullLabel}
               </div>
-              <div className="text-xs font-mono font-bold tabular-nums flex items-center gap-1.5 mt-0.5">
+              <div className="text-xs font-semibold tabular-nums flex items-center gap-1.5 mt-0.5">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: activePalette.primary }}

@@ -1918,6 +1918,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 }}
                 draggable={!isMetaverseEdit && !isPinned && dragReadyCardId === card.id && resizingCardId === null}
                 onPointerDown={(e) => {
+                  if ((e.target as HTMLElement | null)?.closest?.('[data-subcard-drag]')) {
+                    return;
+                  }
                   if (isMetaverseEdit && !isPinned) {
                     startFreeDrag(e, card);
                   }
@@ -1930,7 +1933,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   const target = e.target as HTMLElement;
                   if (
                     target.closest(
-                      'button, input, textarea, select, label, a, [data-resize-corner], [data-resize-edge], [data-no-drag]'
+                      'button, input, textarea, select, label, a, [data-resize-corner], [data-resize-edge], [data-no-drag], [data-subcard-drag]'
                     )
                   ) {
                     setDragReadyCardId(null);
@@ -1939,7 +1942,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   }
                 }}
                 onDragStart={(e: any) => {
-                  if (isMetaverseEdit || isPinned || resizingCardId !== null) {
+                  if (
+                    isMetaverseEdit ||
+                    isPinned ||
+                    resizingCardId !== null ||
+                    (e.target as HTMLElement | null)?.closest?.('[data-subcard-drag]')
+                  ) {
                     e.preventDefault();
                     return;
                   }
@@ -2010,7 +2018,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               >
                 <div
                   style={depthVisualStyle}
-                  className={`w-full group/card relative liquid-glass perf-contain-panel rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-hidden ${
+                  className={`w-full group/card relative liquid-glass perf-contain-panel rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-clip ${
                     isResizing || activeFreeDragId === card.id ? 'select-none no-tilt' : ''
                   }`}
                 >
