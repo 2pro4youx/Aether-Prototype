@@ -1978,6 +1978,20 @@ html:not(.lenis) {
   pointer-events: none;
 }
 
+/* When Eclipse floats/docks over the live Aether-Note canvas, swap expensive per-frame cross-layer GPU backdrop readbacks for a crisp layered frosted glass surface (preserves edge glow, specular rim, and spotlight at 60fps) */
+.floating-gemini-tile[data-over-onenote="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 247, 253, 0.92) 100%) !important;
+  contain: layout style paint;
+}
+
+.dark .floating-gemini-tile[data-over-onenote="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(155deg, rgba(13, 20, 36, 0.94) 0%, rgba(8, 13, 25, 0.96) 100%) !important;
+}
+
 /* Ensure all text and interactable content inside liquid-glass and floating-gemini-tile always sits crisp above glass/spotlight layers without overriding Tailwind z-* utilities */
 .floating-gemini-tile > *:not(.liquidglass):not(.absolute):not(.fixed):not(.sticky),
 .liquid-glass > *:not(.liquidglass):not(.absolute):not(.fixed):not(.sticky),
@@ -2322,9 +2336,21 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   contain: layout style;
 }
 
-/* Note blocks must measure their real height on frame 1 so switching pages & scrolling to newly inserted bottom blocks never jitters */
+/* Isolate per-block layout/style recalculation so editing one block never reflows sibling blocks */
 .perf-virtual-block {
-  contain: style;
+  contain: layout style;
+}
+
+/* On large pages (28+ blocks), skip offscreen paint/layout while preserving measured intrinsic height */
+.perf-virtual-block-offscreen {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+  contain: layout style;
+}
+
+/* Isolate the Aether-Note scroll canvas so edits/scrolling never dirty outer chrome or floating overlays */
+.onenote-scroll-stage {
+  contain: layout style paint;
 }
 
 .perf-virtual-card {

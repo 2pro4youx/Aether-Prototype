@@ -339,6 +339,40 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
     }
   };
 
+  // Allow entering Aether Studio without a Gemini API key (works for both Google Sign-In and Guest mode; AI features stay disabled)
+  const handleContinueWithoutKey = () => {
+    setActiveGeminiApiKey('');
+    try {
+      localStorage.removeItem('aether_gemini_api_key');
+    } catch {
+      // ignore storage errors
+    }
+    const email = signedInUser?.email || 'guest@local.aether';
+    const displayName = signedInUser?.displayName || guestNameInput.trim() || 'Guest';
+    try {
+      localStorage.setItem(
+        'aether_auth_user',
+        JSON.stringify({
+          uid: signedInUser?.uid,
+          email,
+          name: displayName,
+          photoURL: signedInUser?.photoURL,
+          isGuest: !signedInUser,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    onComplete({
+      email,
+      apiKey: '',
+      uid: signedInUser?.uid,
+      displayName,
+      photoURL: signedInUser?.photoURL,
+      isGuest: !signedInUser,
+    });
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
@@ -453,7 +487,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                     : 'border-slate-300 bg-slate-100/80 hover:bg-slate-200/80 text-slate-700 hover:text-slate-900'
                 }`}
               >
-                <span>Continue as Guest / Enter API Key Directly</span>
+                <span>Continue as Guest</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -613,13 +647,22 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               <h3 className="text-xl sm:text-2xl font-bold tracking-tight flex items-center gap-2">
                 <Key className="w-5 h-5" style={{ color: activePalette.primary }} />
                 <span>Connect Your Gemini API Key</span>
+                <span
+                  className={`text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    darkMode
+                      ? 'bg-white/5 border-white/15 text-slate-400'
+                      : 'bg-slate-100 border-slate-300 text-slate-500'
+                  }`}
+                >
+                  Optional
+                </span>
               </h3>
-              <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                 {(() => {
                   const firstName = extractFirstName(signedInUser?.displayName || guestNameInput.trim());
                   return firstName
-                    ? `Hi ${firstName}, enter your Google Gemini API key to activate grounded Aether-Notebook reasoning, mathematical derivations, and multi-source synthesis.`
-                    : 'Enter your Google Gemini API key to activate grounded Aether-Notebook reasoning, mathematical derivations, and multi-source synthesis.';
+                    ? `Hi ${firstName}, add your Google Gemini API key to activate Eclipse, Gemini Workspace, and Aether-Notebook AI. You can also continue without a key — AI features will stay disabled until you add one in Settings.`
+                    : 'Add your Google Gemini API key to activate Eclipse, Gemini Workspace, and Aether-Notebook AI. You can also continue without a key — AI features will stay disabled until you add one in Settings.';
                 })()}
               </p>
             </div>
@@ -768,8 +811,29 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               </p>
             )}
 
-            {/* Bottom Actions - Mandatory API Key (No Skip Allowed) */}
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+            {/* Bottom Actions - Optional API Key (Skip Allowed with AI Disabled) */}
+            <div
+              className={`flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-3 border-t ${
+                darkMode ? 'border-white/10' : 'border-slate-200'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={handleContinueWithoutKey}
+                disabled={isTestingKey}
+                className={`w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold border transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  darkMode
+                    ? 'border-white/15 bg-white/[0.04] hover:bg-white/10 text-slate-300 hover:text-white'
+                    : 'border-slate-300 bg-slate-100/80 hover:bg-slate-200/80 text-slate-700 hover:text-slate-900'
+                }`}
+                title="Enter Aether Studio without an API key (AI features will be disabled until you add a key in Settings)"
+              >
+                <span>Continue without API Key</span>
+                <span className={`text-[10px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                  (AI off)
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleSaveAndTestKey}

@@ -42,7 +42,7 @@ import {
   pullGoogleCalendarEvents,
   mergeGoogleAndLocalEvents,
 } from '../../utils/googleCalendarSync';
-import { streamSyllabusFromImage } from '../../utils/geminiClient';
+import { streamSyllabusFromImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
 
 interface SyllabusCardProps {
   courses: SyllabusCourse[];
@@ -617,6 +617,25 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           queueTotal: 1,
           mode: modeOverride || 'auto',
           error: 'Only image and PDF files can be scanned into syllabus cards.',
+        });
+        return;
+      }
+
+      if (!getActiveGeminiApiKey().trim()) {
+        setLiveFeed({
+          status: 'error',
+          fileName: validFiles[0]?.name || 'Syllabus scan',
+          isPdf: Boolean(
+            validFiles[0]?.type === 'application/pdf' ||
+              validFiles[0]?.name.toLowerCase().endsWith('.pdf')
+          ),
+          statusMessage: 'AI syllabus scanning is disabled',
+          coursesAdded: 0,
+          topicsAdded: 0,
+          queueIndex: 1,
+          queueTotal: validFiles.length,
+          mode: modeOverride || 'auto',
+          error: 'AI syllabus scanning is disabled because no Gemini API key is configured. Add your key in Settings to enable AI scan.',
         });
         return;
       }

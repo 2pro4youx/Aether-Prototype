@@ -18,12 +18,19 @@ import {
   AlertTriangle,
   FolderMinus,
   Download,
+  Upload,
   Pencil,
   GitBranch,
   ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { LibraryItem, Workspace, ColorPalette } from '../types';
+import {
+  AetherBackupFileV1,
+  BackupSummary,
+  parseAndValidateBackupFile,
+} from '../utils/dataBackup';
 
 const ASSORTED_FOLDER = 'Assorted Workspaces';
 const STARRED_FOLDER = 'Starred';
@@ -69,6 +76,10 @@ interface LibraryViewProps {
   onCreateWorkspaceInFolder?: (folder: string) => void;
   onExportWorkspace?: (workspaceId: string) => { filename: string; sizeBytes: number } | null;
   onExportFolder?: (folderName: string) => { filename: string; sizeBytes: number } | null;
+  onImportLibraryPackage?: (
+    backup: AetherBackupFileV1,
+    options?: { targetFolder?: string; conflictMode?: 'merge' | 'duplicate' }
+  ) => Promise<{ ok: boolean; importedWorkspaces: number; importedFolders: number; error?: string }>;
   folderSignal?: { folder: string; nonce: number } | null;
   activePalette: ColorPalette;
   darkMode: boolean;
@@ -92,6 +103,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onCreateWorkspaceInFolder,
   onExportWorkspace,
   onExportFolder,
+  onImportLibraryPackage,
   folderSignal,
   activePalette,
   darkMode,
@@ -114,6 +126,21 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [showAddWorkspaceModal, setShowAddWorkspaceModal] = useState(false);
   const [folderSortMode, setFolderSortMode] = useState<FolderSortMode>('name-asc');
   const [folderTransitionCount, setFolderTransitionCount] = useState(0);
+
+  // Import Exported Folder / Workspace Modal
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importFileName, setImportFileName] = useState<string>('');
+  const [parsedImport, setParsedImport] = useState<{
+    backup: AetherBackupFileV1;
+    summary: BackupSummary;
+  } | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccessMsg, setImportSuccessMsg] = useState<string | null>(null);
+  const [isImportingFile, setIsImportingFile] = useState(false);
+  const [isImportDragOver, setIsImportDragOver] = useState(false);
+  const [importIntoCurrentFolder, setImportIntoCurrentFolder] = useState(false);
+  const [importConflictMode, setImportConflictMode] = useState<'merge' | 'duplicate'>('merge');
+  const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Visual export feedback badge (stores exported key for 1.6s)
   const [exportedKey, setExportedKey] = useState<string | null>(null);
@@ -235,6 +262,90 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     triggerExportFeedback(`item:${item.id}`);
   };
+
+  const resetImportModalState = () => {
+    setImportFileName('');
+    setParsedImport(null);
+    setImportError(null);
+    setImportSuccessMsg(null);
+    setIsImportingFile(false);
+    setIsImportDragOver(false);
+    setImportIntoCurrentFolder(false);
+    setImportConflictMode('merge');
+  };
+
+  const openImportModal = () => {
+    resetImportModalState();
+    setShowImportModal(true);
+  };
+
+  const handleReadImportFile = async (file: File) => {
+    setImportError(null);
+    setImportSuccessMsg(null);
+    setParsedImport(null);
+    setImportFileName(file.name);
+    if (!file.name.toLowerCase().endsWith('.json') && file.type && !file.type.includes('json')) {
+      setImportError('Please select a valid Aether .json export file.');
+      return;
+    }
+    try {
+      const rawText = await file.text();
+      const validated = parseAndValidateBackupFile(rawText);
+      if (!validated.ok) {
+        setImportError(validated.error || 'This file is not a valid Aether folder or workspace export.');
+        return;
+      }
+      if (validated.backup.data.workspaces.length === 0 && validated.backup.data.folders.length === 0) {
+        setImportError('This export file does not contain any folders or workspaces to import.');
+        return;
+      }
+      setParsedImport({ backup: validated.backup, summary: validated.summary });
+    } catch {
+      setImportError('Failed to read the selected file. Please try again.');
+    }
+  };
+
+  const handleConfirmLibraryImport = async () => {
+    if (!parsedImport || !onImportLibraryPackage || isImportingFile) return;
+    setIsImportingFile(true);
+    setImportError(null);
+    try {
+      const targetFolder =
+        importIntoCurrentFolder && activeFolder !== 'all' && !isReservedFolder(activeFolder)
+          ? activeFolder
+          : undefined;
+      const result = await onImportLibraryPackage(parsedImport.backup, {
+        targetFolder,
+        conflictMode: importConflictMode,
+      });
+      if (!result.ok) {
+        setImportError(result.error || 'Import failed.');
+      } else {
+        setImportSuccessMsg(
+          `Imported ${result.importedWorkspaces} workspace${result.importedWorkspaces === 1 ? '' : 's'}${
+            result.importedFolders > 0
+              ? ` across ${result.importedFolders} folder${result.importedFolders === 1 ? '' : 's'}`
+              : ''
+          } into your Library.`
+        );
+        setFolderTransitionCount((c) => c + 1);
+        window.setTimeout(() => {
+          setShowImportModal(false);
+          resetImportModalState();
+        }, 1200);
+      }
+    } catch (err: unknown) {
+      setImportError(err instanceof Error ? err.message : 'Unable to import file.');
+    } finally {
+      setIsImportingFile(false);
+    }
+  };
+
+  const importedConflictCount = useMemo(() => {
+    if (!parsedImport) return 0;
+    const existingIds = new Set(workspaces.map((w) => w.id));
+    return parsedImport.backup.data.workspaces.filter((w) => existingIds.has(w.id)).length;
+  }, [parsedImport, workspaces]);
 
   // Trigger smooth blur animation when switching folders or sorting
   const handleSelectFolder = (folderName: string) => {
@@ -627,6 +738,22 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               style={{ borderColor: `${activePalette.primary}30` }}
             />
           </div>
+
+          {onImportLibraryPackage && (
+            <button
+              type="button"
+              onClick={openImportModal}
+              className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shadow-sm cursor-pointer ${
+                darkMode
+                  ? 'bg-slate-900/60 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
+                  : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white hover:text-slate-950'
+              }`}
+              title="Import exported folder or workspace (.json)"
+            >
+              <Upload className="w-4 h-4" />
+              <span className="hidden sm:inline">Import</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1617,6 +1744,302 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-900/50 transition cursor-pointer"
               >
                 Delete Permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Import Exported Folder / Workspace Modal */}
+      {showImportModal && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/75 backdrop-blur-md"
+            onClick={() => {
+              if (!isImportingFile) {
+                setShowImportModal(false);
+                resetImportModalState();
+              }
+            }}
+          />
+          <div
+            className={`relative w-full max-w-lg rounded-3xl p-6 border shadow-2xl z-10 space-y-4 acrylic-glass-panel ${
+              darkMode ? 'bg-slate-900/95 border-white/15 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+            style={{
+              borderColor: `${activePalette.primary}45`,
+            }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: `${activePalette.primary}20`,
+                    color: activePalette.primary,
+                  }}
+                >
+                  <Upload className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold">Import Folder or Workspace</h3>
+                  <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Restore exported projects, nested branches, notes &amp; sources (.json)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isImportingFile}
+                onClick={() => {
+                  setShowImportModal(false);
+                  resetImportModalState();
+                }}
+                className={`p-1.5 rounded-xl transition cursor-pointer ${
+                  darkMode ? 'text-slate-400 hover:bg-white/10 hover:text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+                aria-label="Close import modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              ref={importFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void handleReadImportFile(file);
+              }}
+            />
+
+            {/* Dropzone */}
+            <div
+              onClick={() => importFileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isImportDragOver) setIsImportDragOver(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                setIsImportDragOver(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsImportDragOver(false);
+                const file = e.dataTransfer?.files?.[0];
+                if (file) void handleReadImportFile(file);
+              }}
+              className={`rounded-2xl border-2 border-dashed p-5 text-center transition cursor-pointer ${
+                isImportDragOver
+                  ? darkMode
+                    ? 'bg-white/10 border-amber-400'
+                    : 'bg-amber-50/70 border-amber-500'
+                  : darkMode
+                  ? 'bg-slate-950/40 border-white/15 hover:border-white/30'
+                  : 'bg-slate-50 border-slate-300 hover:border-slate-400'
+              }`}
+              style={isImportDragOver ? { borderColor: activePalette.primary } : undefined}
+            >
+              <Upload
+                className="w-6 h-6 mx-auto mb-2"
+                style={{ color: activePalette.primary }}
+              />
+              <p className="text-xs font-semibold">
+                {importFileName ? `Selected: ${importFileName}` : 'Click to choose or drop an exported .json file'}
+              </p>
+              <p className={`text-[11px] mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                Supports exported workspaces, folders, branch folders, and Aether backups
+              </p>
+            </div>
+
+            {/* Validation Preview */}
+            {parsedImport && (
+              <div
+                className={`rounded-2xl border p-3.5 space-y-2.5 text-xs ${
+                  darkMode ? 'bg-slate-950/55 border-white/10' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold flex items-center gap-1.5 text-emerald-400">
+                    <Check className="w-4 h-4" />
+                    <span>Valid Export Ready to Import</span>
+                  </span>
+                  <span className={`text-[10px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {parsedImport.backup.data.workspaces.length} workspace{parsedImport.backup.data.workspaces.length === 1 ? '' : 's'}
+                    {parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length > 0
+                      ? ` · ${parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length} folder${
+                          parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length === 1 ? '' : 's'
+                        }`
+                      : ''}
+                  </span>
+                </div>
+
+                {/* Folder preview chips */}
+                {parsedImport.backup.data.folders.filter((f) => !isReservedFolder(f)).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {parsedImport.backup.data.folders
+                      .filter((f) => !isReservedFolder(f))
+                      .slice(0, 6)
+                      .map((f) => (
+                        <span
+                          key={f}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono border ${
+                            darkMode
+                              ? 'bg-white/5 border-white/10 text-slate-300'
+                              : 'bg-white border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <Folder className="w-2.5 h-2.5" style={{ color: activePalette.primary }} />
+                          <span className="truncate max-w-[180px]">{f}</span>
+                        </span>
+                      ))}
+                  </div>
+                )}
+
+                {/* Workspace preview chips */}
+                {parsedImport.backup.data.workspaces.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {parsedImport.backup.data.workspaces.slice(0, 6).map((ws) => (
+                      <span
+                        key={ws.id}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold border ${
+                          darkMode
+                            ? 'bg-cyan-500/10 border-cyan-500/25 text-cyan-200'
+                            : 'bg-cyan-50 border-cyan-200 text-cyan-900'
+                        }`}
+                      >
+                        <Layers className="w-2.5 h-2.5" />
+                        <span className="truncate max-w-[160px]">{ws.name}</span>
+                      </span>
+                    ))}
+                    {parsedImport.backup.data.workspaces.length > 6 && (
+                      <span className="text-[10px] font-mono text-slate-400 self-center">
+                        +{parsedImport.backup.data.workspaces.length - 6} more
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Optional placement inside current folder */}
+                {activeFolder !== 'all' && !isReservedFolder(activeFolder) && (
+                  <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={importIntoCurrentFolder}
+                      onChange={(e) => setImportIntoCurrentFolder(e.target.checked)}
+                      className="rounded border-white/20 accent-amber-500"
+                    />
+                    <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>
+                      Place imported items inside <strong className="font-semibold">"{activeFolder}"</strong>
+                    </span>
+                  </label>
+                )}
+
+                {/* Conflict mode if matching workspace IDs already exist */}
+                {importedConflictCount > 0 && (
+                  <div className="pt-1.5 border-t border-white/10 space-y-1.5">
+                    <p className={`text-[11px] ${darkMode ? 'text-amber-300' : 'text-amber-800'}`}>
+                      {importedConflictCount} imported workspace{importedConflictCount === 1 ? '' : 's'} already exist in your Library:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setImportConflictMode('merge')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                          importConflictMode === 'merge'
+                            ? 'border-transparent text-slate-950'
+                            : darkMode
+                            ? 'border-white/15 text-slate-300 hover:bg-white/10'
+                            : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                        style={
+                          importConflictMode === 'merge'
+                            ? { backgroundColor: activePalette.primary }
+                            : undefined
+                        }
+                      >
+                        Update Existing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setImportConflictMode('duplicate')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                          importConflictMode === 'duplicate'
+                            ? 'border-transparent text-slate-950'
+                            : darkMode
+                            ? 'border-white/15 text-slate-300 hover:bg-white/10'
+                            : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                        style={
+                          importConflictMode === 'duplicate'
+                            ? { backgroundColor: activePalette.primary }
+                            : undefined
+                        }
+                      >
+                        Import as New Copy
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {importError && (
+              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                <span>{importError}</span>
+              </div>
+            )}
+
+            {importSuccessMsg && (
+              <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+                <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>{importSuccessMsg}</span>
+              </div>
+            )}
+
+            <div className={`flex items-center justify-end gap-2.5 pt-3 border-t ${darkMode ? 'border-white/10' : 'border-slate-200'}`}>
+              <button
+                type="button"
+                disabled={isImportingFile}
+                onClick={() => {
+                  setShowImportModal(false);
+                  resetImportModalState();
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                  darkMode
+                    ? 'border-white/10 text-slate-300 hover:bg-white/5'
+                    : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!parsedImport || isImportingFile || Boolean(importSuccessMsg)}
+                onClick={handleConfirmLibraryImport}
+                className="px-4 py-2 rounded-xl text-xs font-bold shadow-lg transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  color: '#0f172a',
+                }}
+              >
+                {isImportingFile ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Importing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import to Library</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

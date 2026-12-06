@@ -70,6 +70,8 @@ interface GeminiWorkspaceProps {
   onChangeModel?: (model: string) => void;
   smoothScroll?: boolean;
   userName?: string;
+  hasGeminiApiKey?: boolean;
+  onOpenSettings?: () => void;
 }
 
 const SUPPORTED_MODELS: GeminiModelInfo[] = AVAILABLE_GEMINI_MODELS;
@@ -117,6 +119,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   onChangeModel,
   smoothScroll = true,
   userName,
+  hasGeminiApiKey = true,
+  onOpenSettings,
 }) => {
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
@@ -737,6 +741,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   // Send message (supports text query, attachments, or both, auto-creating conversation if needed)
   const handleSendMessage = async (textToSend?: string) => {
+    if (!hasGeminiApiKey) return;
     const query = (textToSend ?? inputMessage).trim();
     if ((!query && attachments.length === 0) || isLoading) return;
 
@@ -2204,10 +2209,38 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   </div>
                 )}
 
+                {!hasGeminiApiKey && (
+                  <div
+                    className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      darkMode
+                        ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                        : 'bg-amber-50 border-amber-300 text-amber-900'
+                    }`}
+                  >
+                    <span>
+                      AI chat is disabled because no Gemini API key is configured.
+                    </span>
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="px-3 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          color: '#0f172a',
+                        }}
+                      >
+                        Add Key in Settings
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Clean, low-profile autosizing textarea with clipboard paste support (15px on mobile prevents iOS Safari zoom) */}
                 <textarea
                   ref={textareaRef}
                   rows={1}
+                  disabled={!hasGeminiApiKey}
                   value={inputMessage}
                   onChange={(e) => {
                     setInputMessage(e.target.value);
@@ -2215,6 +2248,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     e.target.style.height = `${Math.min(140, Math.max(36, e.target.scrollHeight))}px`;
                   }}
                   onPaste={(e) => {
+                    if (!hasGeminiApiKey) return;
                     const items = e.clipboardData?.items;
                     if (!items) return;
                     const pastedFiles: File[] = [];
@@ -2236,13 +2270,15 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }
                   }}
                   placeholder={
-                    replyingTo
+                    !hasGeminiApiKey
+                      ? 'Add a Gemini API key in Settings to enable Gemini Workspace...'
+                      : replyingTo
                       ? 'Ask a follow-up about the selected message...'
                       : attachments.length > 0
                       ? `Ask about ${attachments.length} file${attachments.length > 1 ? 's' : ''}...`
                       : 'Ask Gemini anything...'
                   }
-                  className="w-full bg-transparent text-[15px] md:text-sm focus:outline-none resize-none px-1 py-1 leading-relaxed min-h-[36px]"
+                  className="w-full bg-transparent text-[15px] md:text-sm focus:outline-none resize-none px-1 py-1 leading-relaxed min-h-[36px] disabled:opacity-50 disabled:cursor-not-allowed"
                 />
 
                 <div className="flex items-center justify-between gap-2 pt-1.5">
@@ -2250,8 +2286,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     {/* + Option on left side of chat input */}
                     <button
                       type="button"
+                      disabled={!hasGeminiApiKey}
                       onClick={() => fileInputRef.current?.click()}
-                      className={`h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
+                      className={`h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                         attachments.length > 0
                           ? 'border-transparent shadow-xs'
                           : darkMode
@@ -2366,21 +2403,21 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleSendMessage()}
-                        disabled={!inputMessage.trim() && attachments.length === 0}
+                        disabled={!hasGeminiApiKey || (!inputMessage.trim() && attachments.length === 0)}
                         className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
-                          inputMessage.trim() || attachments.length > 0
+                          hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0)
                             ? 'opacity-100 cursor-pointer scale-100 hover:scale-105 active:scale-95'
                             : 'opacity-40 cursor-not-allowed'
                         }`}
                         style={{
-                          background: (inputMessage.trim() || attachments.length > 0)
+                          background: hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0)
                             ? `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`
                             : undefined,
                           borderColor: `${activePalette.primary}80`,
-                          color: (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
-                          boxShadow: (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
+                          color: hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
+                          boxShadow: hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
                         }}
-                        title="Send to Gemini"
+                        title={hasGeminiApiKey ? 'Send to Gemini' : 'Add a Gemini API key in Settings to send'}
                       >
                         <ArrowUp className="w-4 h-4 stroke-[2.5] text-slate-200" />
                       </button>

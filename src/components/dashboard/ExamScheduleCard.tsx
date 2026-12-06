@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { ExamScheduleEntry, ColorPalette } from '../../types';
 import { DashboardModal } from './DashboardModal';
-import { decodeExamScheduleImage } from '../../utils/geminiClient';
+import { decodeExamScheduleImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
 import {
   CARD_ITEM_INITIAL,
   CARD_ITEM_ANIMATE,
@@ -141,6 +141,10 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
 
     setDecodeError(null);
     setDecodeInfo(null);
+    if (!getActiveGeminiApiKey().trim()) {
+      setDecodeError('AI exam photo scanning is disabled because no Gemini API key is configured. Add your key in Settings to enable AI scan.');
+      return;
+    }
     setIsDecoding(true);
 
     try {

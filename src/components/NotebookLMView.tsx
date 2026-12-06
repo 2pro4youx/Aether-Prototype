@@ -107,6 +107,8 @@ interface NotebookLMViewProps {
   darkMode: boolean;
   smoothScroll?: boolean;
   userName?: string;
+  hasGeminiApiKey?: boolean;
+  onOpenSettings?: () => void;
 }
 
 export interface ChatMessage {
@@ -545,6 +547,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   darkMode,
   smoothScroll = true,
   userName,
+  hasGeminiApiKey = true,
+  onOpenSettings,
 }) => {
   const initialWsMem = getWorkspaceViewMemory(workspaceId).notebookLM;
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
@@ -1329,6 +1333,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   );
 
   const handleSendMessage = async (customPrompt?: string) => {
+    if (!hasGeminiApiKey) return;
     const textToSend = (customPrompt || inputQuery).trim();
     if ((!textToSend && attachments.length === 0) || isLoading) return;
 
@@ -1668,6 +1673,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const handleStudioAction = async (type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered') => {
     setSavedStudioToSources(false);
     setSavedStudioToOneNote(null);
+    if (!hasGeminiApiKey) {
+      setStudioOutput({
+        title: 'AI Studio Disabled · No API Key',
+        content: 'Add your Gemini API key in **Settings** to generate Study Guides, Briefing Docs, FAQs, Topic Breakdowns, and Audio Overviews.',
+      });
+      return;
+    }
     if (effectiveGroundingSources.length === 0) {
       setStudioOutput({
         title: '⚠️ Grounding Source Required',
@@ -2609,12 +2621,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           <div className="flex items-center gap-1.5 md:gap-2 py-1.5 md:py-2 overflow-x-auto no-scrollbar shrink-0 text-[11px] md:text-xs">
             {onUpdateOneNoteNotebooks && (
               <button
+                disabled={!hasGeminiApiKey}
                 onClick={() =>
                   handleSendMessage(
                     'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to Aether-Note.'
                   )
                 }
-                className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-semibold flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
                     : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-sm'
@@ -2625,8 +2638,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
             )}
             <button
+              disabled={!hasGeminiApiKey}
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -2635,8 +2649,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               Summarize sources
             </button>
             <button
+              disabled={!hasGeminiApiKey}
               onClick={() => handleSendMessage('Create a structured, bulleted list of all the key topics and subtopics covered across all active sources.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -2645,8 +2660,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               List all topics covered
             </button>
             <button
+              disabled={!hasGeminiApiKey}
               onClick={() => handleSendMessage('Generate a 3-question conceptual quiz on these documents.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -2757,6 +2773,33 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
             )}
 
+            {!hasGeminiApiKey && (
+              <div
+                className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  darkMode
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                    : 'bg-amber-50 border-amber-300 text-amber-900'
+                }`}
+              >
+                <span>
+                  Aether-Notebook AI is disabled because no Gemini API key is configured. Your sources &amp; notes still work normally.
+                </span>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="px-3 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      color: '#0f172a',
+                    }}
+                  >
+                    Add Key in Settings
+                  </button>
+                )}
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -2767,8 +2810,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               {/* + Option on left side of chat input */}
               <button
                 type="button"
+                disabled={!hasGeminiApiKey}
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm active:scale-95 ${
+                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                   attachments.length > 0
                     ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-xs'
                     : darkMode
@@ -2784,9 +2828,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <input
                   ref={chatInputRef}
                   type="text"
+                  disabled={!hasGeminiApiKey}
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
                   onPaste={(e) => {
+                    if (!hasGeminiApiKey) return;
                     const items = e.clipboardData?.items;
                     if (!items) return;
                     const pastedFiles: File[] = [];
@@ -2802,7 +2848,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }
                   }}
                   placeholder={
-                    unhingedMode
+                    !hasGeminiApiKey
+                      ? 'Add a Gemini API key in Settings to enable Aether-Notebook AI...'
+                      : unhingedMode
                       ? 'Unhinged Mode — ask anything...'
                       : attachments.length > 0
                       ? `Ask about ${attachments.length} attached file${attachments.length > 1 ? 's' : ''}...`
@@ -2814,7 +2862,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }
                   className={`w-full pl-3.5 ${
                     (chatMessages?.length ?? 0) > 0 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
-                  } py-2.5 md:pl-4 md:py-3.5 rounded-xl border text-[15px] md:text-sm shadow-inner transition focus:outline-none focus:ring-2 ${
+                  } py-2.5 md:pl-4 md:py-3.5 rounded-xl border text-[15px] md:text-sm shadow-inner transition focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-950/35 md:bg-slate-950/25 border-white/12 text-slate-100 placeholder-slate-500'
                       : 'bg-white/95 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
@@ -2856,12 +2904,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   ) : (
                     <button
                       type="submit"
-                      disabled={!inputQuery.trim() && attachments.length === 0}
+                      disabled={!hasGeminiApiKey || (!inputQuery.trim() && attachments.length === 0)}
                       style={{
                         background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                       }}
-                      className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
-                      title="Send message"
+                      className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
+                      title={hasGeminiApiKey ? 'Send message' : 'Add a Gemini API key in Settings to send'}
                       aria-label="Send message"
                     >
                       <Send className="w-4 h-4 stroke-[2.5]" />

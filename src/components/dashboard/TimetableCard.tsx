@@ -31,7 +31,7 @@ import {
   TaskItem,
 } from '../../types';
 import { DashboardModal } from './DashboardModal';
-import { decodeTimetableImage } from '../../utils/geminiClient';
+import { decodeTimetableImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
 import {
   extractTimedTasksForCalendar,
   getGoogleCalendarAccessToken,
@@ -305,6 +305,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
     setDecodeError(null);
     setDecodeInfo(null);
+    if (!getActiveGeminiApiKey().trim()) {
+      setDecodeError('AI timetable scanning is disabled because no Gemini API key is configured. Add your key in Settings to enable AI scan.');
+      return;
+    }
     setIsDecoding(true);
 
     try {

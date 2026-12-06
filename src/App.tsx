@@ -275,14 +275,24 @@ export default function App() {
   const [isSigningOut, setIsSigningOut] = useState(false);
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    const savedUser = localStorage.getItem('aether_auth_user');
-    const savedKey = localStorage.getItem('aether_gemini_api_key');
-    return Boolean(savedUser && savedKey);
+    try {
+      const raw = localStorage.getItem('aether_auth_user');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && (parsed.email || parsed.name || parsed.uid));
+    } catch {
+      return false;
+    }
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
-    const savedUser = localStorage.getItem('aether_auth_user');
-    const savedKey = localStorage.getItem('aether_gemini_api_key');
-    return savedUser && savedKey ? 'dashboard' : 'lander';
+    try {
+      const raw = localStorage.getItem('aether_auth_user');
+      if (!raw) return 'lander';
+      const parsed = JSON.parse(raw);
+      return parsed && (parsed.email || parsed.name || parsed.uid) ? 'dashboard' : 'lander';
+    } catch {
+      return 'lander';
+    }
   });
   const activeTabRef = useRef(activeTab);
   const previousTabBeforeSettingsRef = useRef<ActiveTab>('dashboard');
@@ -1500,6 +1510,15 @@ export default function App() {
 
   const sources = activeWorkspace?.sources || [];
   const oneNoteNotebooks = activeWorkspace?.notebooks || [];
+  const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
+  oneNoteNotebooksRef.current = oneNoteNotebooks;
+  const getOneNoteNotebooks = useCallback(() => oneNoteNotebooksRef.current, []);
+  const hasGeminiApiKey = Boolean(syncedGeminiKey.trim());
+  const handleOpenSettingsFromAi = useCallback(() => {
+    setIsOneNoteOpen(false);
+    setIsGeminiWorkspaceOpen(false);
+    setActiveTab('settings');
+  }, []);
   const geminiConversations = activeWorkspace?.conversations || [];
   const activeFloatingChatMessages = useMemo(() => {
     const wsId = activeWorkspace?.id;
@@ -2483,11 +2502,14 @@ export default function App() {
     const handleClickInvalidateRect = (e: MouseEvent) => {
       cachedTileRect = null;
       if (activeTabRef.current === 'lander') return;
+      const targetEl = resolveTargetElement(e.target);
+      // Skip double synchronous elementFromPoint layout flushes when clicking inside the Aether-Note blocks canvas
+      if (targetEl?.closest?.('[data-onenote-canvas="true"]')) return;
       if (e.clientX !== 0 || e.clientY !== 0) {
         lastPointerPosRef.current = {
           clientX: e.clientX,
           clientY: e.clientY,
-          target: resolveTargetElement(e.target),
+          target: targetEl,
           buttons: e.buttons ?? 0,
         };
       }
@@ -2514,7 +2536,16 @@ export default function App() {
     };
 
     let lastScrollGlowAt = 0;
-    const handleScrollGlow = () => {
+    const handleScrollGlow = (e: Event) => {
+      // Skip expensive synchronous elementFromPoint hit-testing when scrolling Aether-Note blocks or Eclipse messages
+      const scrollTarget = e.target instanceof HTMLElement ? e.target : null;
+      if (
+        scrollTarget &&
+        (scrollTarget.hasAttribute('data-onenote-canvas') ||
+          scrollTarget.closest?.('[data-onenote-canvas="true"], .floating-gemini-tile'))
+      ) {
+        return;
+      }
       cachedTileRect = null;
       if (activeTabRef.current === 'lander') return;
       const now = performance.now();
@@ -3957,9 +3988,11 @@ export default function App() {
           getRememberedGoogleApiKey(user.uid) ||
           getActiveGeminiApiKey();
 
-        if (!isAuthModalOpenRef.current && restoredKey) {
-          setRememberedGoogleApiKey(user.uid, restoredKey);
-          setActiveGeminiApiKey(restoredKey);
+        if (!isAuthModalOpenRef.current) {
+          if (restoredKey) {
+            setRememberedGoogleApiKey(user.uid, restoredKey);
+            setActiveGeminiApiKey(restoredKey);
+          }
           setIsAuthenticated(true);
           if (activeTabRef.current === 'lander') {
             setActiveTab('dashboard');
@@ -3978,8 +4011,7 @@ export default function App() {
         // Keep the user inside their active workspace with all local data intact instead of
         // forcibly kicking them out to the Lander page after reload or idle browser suspension.
         const saved = getSavedAuthProfile();
-        const hasLocalKey = Boolean(getActiveGeminiApiKey());
-        if (!saved.isGuest && saved.email && hasLocalKey) {
+        if (!saved.isGuest && saved.email) {
           setCloudSyncStatus('error');
           setCloudSyncError(
             'Cloud session paused after reload or idle. Your work is saved locally — click Retry Sync in Settings to reconnect Google.'
@@ -6014,6 +6046,189 @@ export default function App() {
     []
   );
 
+  // Import exported folders & workspaces directly into the Library (preserves dashboard, tasks, preferences & API keys)
+  const handleImportLibraryPackage = useCallback(
+    async (
+      backup: AetherBackupFileV1,
+      options?: { targetFolder?: string; conflictMode?: 'merge' | 'duplicate' }
+    ): Promise<{ ok: boolean; importedWorkspaces: number; importedFolders: number; error?: string }> => {
+      try {
+        const incoming = backup.data;
+        const conflictMode = options?.conflictMode || 'merge';
+        const targetFolder = options?.targetFolder?.trim() || '';
+        const existingIds = new Set(workspacesRef.current.map((w) => w.id));
+
+        const idMap = new Map<string, string>();
+        const preparedWorkspaces: Workspace[] = incoming.workspaces.map((ws, idx) => {
+          let nextId = ws.id;
+          let nextName = ws.name;
+          if (conflictMode === 'duplicate' && existingIds.has(ws.id)) {
+            nextId = `ws-imp-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+            nextName = `${ws.name} (Imported)`;
+          }
+          idMap.set(ws.id, nextId);
+          const resolvedFolder = targetFolder
+            ? ws.folder && ws.folder !== 'Assorted Workspaces' && ws.folder !== 'Starred'
+              ? `${targetFolder} / ${ws.folder}`
+              : targetFolder
+            : ws.folder || 'Assorted Workspaces';
+          return {
+            ...ws,
+            id: nextId,
+            name: nextName,
+            folder: resolvedFolder,
+          };
+        });
+
+        const incomingFoldersRaw = incoming.folders.filter(
+          (f) => f && f !== 'Assorted Workspaces' && f !== 'Starred'
+        );
+        const mappedFolders = incomingFoldersRaw.map((f) =>
+          targetFolder ? `${targetFolder} / ${f}` : f
+        );
+        const importedFolderSet = new Set<string>([
+          ...mappedFolders,
+          ...preparedWorkspaces
+            .map((w) => w.folder)
+            .filter((f): f is string => Boolean(f && f !== 'Assorted Workspaces' && f !== 'Starred')),
+        ]);
+
+        const nextWorkspaces = mergeById(workspacesRef.current, preparedWorkspaces);
+        const nextFolders = Array.from(
+          new Set([
+            'Assorted Workspaces',
+            ...foldersRef.current,
+            ...Array.from(importedFolderSet),
+          ])
+        );
+
+        const preparedLibraryItems: LibraryItem[] = incoming.libraryItems.map((it, idx) => {
+          const remappedWsId = it.workspaceId ? idMap.get(it.workspaceId) || it.workspaceId : undefined;
+          const remappedId =
+            remappedWsId && remappedWsId !== it.workspaceId
+              ? `item-ws-${remappedWsId}`
+              : it.id || `item-imp-${Date.now()}-${idx}`;
+          const resolvedFolder = targetFolder
+            ? it.folder && it.folder !== 'Assorted Workspaces' && it.folder !== 'Starred'
+              ? `${targetFolder} / ${it.folder}`
+              : targetFolder
+            : it.folder || 'Assorted Workspaces';
+          return {
+            ...it,
+            id: remappedId,
+            workspaceId: remappedWsId,
+            folder: resolvedFolder,
+          };
+        });
+        // Ensure every imported workspace has a Library card entry
+        for (const ws of preparedWorkspaces) {
+          const exists = preparedLibraryItems.some(
+            (i) => i.workspaceId === ws.id || i.id === `item-ws-${ws.id}`
+          );
+          if (!exists) {
+            preparedLibraryItems.push({
+              id: `item-ws-${ws.id}`,
+              title: ws.name,
+              type: 'workspace',
+              folder: ws.folder || 'Assorted Workspaces',
+              updatedAt: ws.updatedAt || 'Just now',
+              tags: ['Workspace', 'Imported'],
+              description:
+                ws.description || 'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
+              star: Boolean(ws.starred),
+              workspaceId: ws.id,
+            });
+          }
+        }
+        const nextLibrary = mergeById(libraryItemsRef.current, preparedLibraryItems);
+
+        // Merge per-workspace Eclipse chats & analytics using remapped workspace IDs
+        const remappedFloatingByWs: Record<string, FloatingChatMessage[]> = {};
+        if (incoming.floatingChat?.byWorkspace) {
+          for (const [oldWsId, msgs] of Object.entries(incoming.floatingChat.byWorkspace)) {
+            const mappedId = idMap.get(oldWsId) || oldWsId;
+            if (Array.isArray(msgs) && msgs.length > 0) {
+              remappedFloatingByWs[mappedId] = msgs;
+            }
+          }
+        }
+        const nextFloatingByWs =
+          Object.keys(remappedFloatingByWs).length > 0
+            ? mergeFloatingChatByWorkspace(
+                latestSlicesRef.current.floatingChat.byWorkspace,
+                remappedFloatingByWs
+              )
+            : latestSlicesRef.current.floatingChat.byWorkspace;
+
+        const remappedWsSec: Record<string, number> = {};
+        for (const [oldWsId, sec] of Object.entries(incoming.analytics?.workspaceSeconds || {})) {
+          const mappedId = idMap.get(oldWsId) || oldWsId;
+          if (typeof sec === 'number' && Number.isFinite(sec)) {
+            remappedWsSec[mappedId] = sec;
+          }
+        }
+        const remappedWsInt: Record<string, number> = {};
+        for (const [oldWsId, count] of Object.entries(incoming.analytics?.workspaceInteractions || {})) {
+          const mappedId = idMap.get(oldWsId) || oldWsId;
+          if (typeof count === 'number' && Number.isFinite(count)) {
+            remappedWsInt[mappedId] = count;
+          }
+        }
+
+        const nextWsSec = mergeNumberRecordMax(liveWorkspaceSecondsRef.current, remappedWsSec);
+        const nextWsInt = mergeNumberRecordMax(
+          latestSlicesRef.current.analytics.workspaceInteractions,
+          remappedWsInt
+        );
+
+        // Persist immediately locally and update React state (which triggers normal cloud sync cleanly)
+        workspacesRef.current = nextWorkspaces;
+        foldersRef.current = nextFolders;
+        libraryItemsRef.current = nextLibrary;
+        liveWorkspaceSecondsRef.current = nextWsSec;
+
+        persistWorkspacesToLocalStorage(nextWorkspaces);
+        safeSetLocalStorage('aether_folders_v3', JSON.stringify(nextFolders));
+        safeSetLocalStorage('aether_library_v2', JSON.stringify(nextLibrary));
+        safeSetLocalStorage('aether_workspace_seconds_v1', JSON.stringify(nextWsSec));
+        safeSetLocalStorage('aether_workspace_interactions_v1', JSON.stringify(nextWsInt));
+        if (nextFloatingByWs) {
+          safeSetLocalStorage('aether_floating_chat_by_workspace_v1', JSON.stringify(nextFloatingByWs));
+        }
+
+        setWorkspaces(nextWorkspaces);
+        setFolders(nextFolders);
+        setLibraryItems(nextLibrary);
+        setWorkspaceSeconds(nextWsSec);
+        setWorkspaceInteractions(nextWsInt);
+        if (nextFloatingByWs) {
+          setFloatingChatByWorkspace(nextFloatingByWs);
+        }
+
+        const importedFoldersCount = importedFolderSet.size;
+        logAudit(
+          'Library Imported',
+          `Imported ${preparedWorkspaces.length} workspace(s) and ${importedFoldersCount} folder(s) into Library`,
+          'system'
+        );
+
+        return {
+          ok: true,
+          importedWorkspaces: preparedWorkspaces.length,
+          importedFolders: importedFoldersCount,
+        };
+      } catch (err: unknown) {
+        return {
+          ok: false,
+          importedWorkspaces: 0,
+          importedFolders: 0,
+          error: err instanceof Error ? err.message : 'Unable to import Library package.',
+        };
+      }
+    },
+    []
+  );
+
   const handleOpenLibraryItem = (item: LibraryItem) => {
     if (item.type === 'workspace' && item.workspaceId) {
       handleSelectWorkspace(item.workspaceId);
@@ -6686,8 +6901,8 @@ export default function App() {
                   isLoggedIn={Boolean(firebaseUser) || (isAuthenticated && Boolean(authProfile.isGuest))}
                   onEnterApp={() => {
                     if (
-                      (firebaseUser && getActiveGeminiApiKey()) ||
-                      (isAuthenticated && authProfile.isGuest && getActiveGeminiApiKey())
+                      Boolean(firebaseUser) ||
+                      (isAuthenticated && Boolean(authProfile.isGuest))
                     ) {
                       setIsAuthenticated(true);
                       setActiveTab('dashboard');
@@ -6774,6 +6989,8 @@ export default function App() {
                     darkMode={darkMode}
                     smoothScroll={smoothScroll}
                     userName={activeUserName}
+                    hasGeminiApiKey={hasGeminiApiKey}
+                    onOpenSettings={handleOpenSettingsFromAi}
                   />
                 ))}
 
@@ -6795,6 +7012,7 @@ export default function App() {
                   onCreateWorkspaceInFolder={(folder) => handleCreateNewWorkspace(folder)}
                   onExportWorkspace={handleExportWorkspace}
                   onExportFolder={handleExportFolder}
+                  onImportLibraryPackage={handleImportLibraryPackage}
                   folderSignal={libraryFolderSignal}
                   activePalette={activePalette}
                   darkMode={darkMode}
@@ -6904,6 +7122,8 @@ export default function App() {
           onChangeModel={handleChangeModelGlobal}
           smoothScroll={smoothScroll}
           userName={activeUserName}
+          hasGeminiApiKey={hasGeminiApiKey}
+          onOpenSettings={handleOpenSettingsFromAi}
         />
       )}
 
@@ -6921,13 +7141,15 @@ export default function App() {
           onUpdateMessages={handleUpdateActiveFloatingMessages}
           userName={activeUserName}
           workspaceId={activeWorkspace?.id}
-          oneNoteNotebooks={oneNoteNotebooks}
+          getOneNoteNotebooks={getOneNoteNotebooks}
           onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
           onOpenOneNoteNotes={handleOpenOneNoteModal}
           isOneNoteVisible={
             isOneNoteOpen ||
             (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
           }
+          hasGeminiApiKey={hasGeminiApiKey}
+          onOpenSettings={handleOpenSettingsFromAi}
         />
       )}
 
@@ -6946,12 +7168,13 @@ export default function App() {
         onClose={() => setIsAuthModalOpen(false)}
         onGoogleAuthenticated={(user) => hydrateAndSubscribeUser(user, { force: true, preserveLocal: true })}
         onComplete={(authData) => {
-          if (authData?.apiKey) {
-            const cleanKey = authData.apiKey.trim();
+          const cleanKey = authData?.apiKey?.trim() || '';
+          if (cleanKey) {
             setSyncedGeminiKey(cleanKey);
+            setActiveGeminiApiKey(cleanKey);
             latestSlicesRef.current.preferences.geminiApiKey = cleanKey;
-            const targetUid = authData.uid || firebaseUser?.uid || auth.currentUser?.uid;
-            if (targetUid && !authData.isGuest) {
+            const targetUid = authData?.uid || firebaseUser?.uid || auth.currentUser?.uid;
+            if (targetUid && !authData?.isGuest) {
               setRememberedGoogleApiKey(targetUid, cleanKey);
               void upsertAppStateDoc(
                 targetUid,
@@ -6964,6 +7187,10 @@ export default function App() {
                 writtenHashesRef.current
               ).catch(() => {});
             }
+          } else {
+            setSyncedGeminiKey('');
+            setActiveGeminiApiKey('');
+            latestSlicesRef.current.preferences.geminiApiKey = '';
           }
           if (authData) {
             setAuthProfile({

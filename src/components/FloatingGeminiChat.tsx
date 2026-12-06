@@ -96,9 +96,12 @@ interface FloatingGeminiChatProps {
   settingsHiddenOnMobile?: boolean;
   workspaceId?: string;
   oneNoteNotebooks?: OneNoteNotebook[];
+  getOneNoteNotebooks?: () => OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
   onOpenOneNoteNotes?: () => void;
   isOneNoteVisible?: boolean;
+  hasGeminiApiKey?: boolean;
+  onOpenSettings?: () => void;
 }
 
 type Message = FloatingChatMessage;
@@ -483,9 +486,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   settingsHiddenOnMobile = false,
   workspaceId,
   oneNoteNotebooks = [],
+  getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
   onOpenOneNoteNotes,
   isOneNoteVisible = false,
+  hasGeminiApiKey = true,
+  onOpenSettings,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isTucked, setIsTucked] = useState<boolean>(() => {
@@ -533,6 +539,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const notebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   notebooksRef.current = oneNoteNotebooks;
+  const getOneNoteNotebooksRef = useRef(getOneNoteNotebooks);
+  getOneNoteNotebooksRef.current = getOneNoteNotebooks;
+  const readLatestNotebooks = useCallback(
+    (): OneNoteNotebook[] => getOneNoteNotebooksRef.current?.() ?? notebooksRef.current ?? [],
+    []
+  );
   const latestWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   latestWorkspaceIdRef.current = workspaceId;
 
@@ -1081,7 +1093,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(msg.text, prevUserPrompt);
       const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
-        notebooksRef.current || [],
+        readLatestNotebooks(),
         workspaceId,
         msg.text,
         {
@@ -1105,7 +1117,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         )
       );
     },
-    [onUpdateOneNoteNotebooks, workspaceId, setMessages]
+    [onUpdateOneNoteNotebooks, workspaceId, setMessages, readLatestNotebooks]
   );
 
   const handleOpenSavedNote = useCallback(
@@ -1120,7 +1132,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-        notebooksRef.current || [],
+        readLatestNotebooks(),
         specs,
         { workspaceId }
       );
@@ -1258,6 +1270,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!hasGeminiApiKey) return;
     if ((!input.trim() && attachments.length === 0) || isLoading || isProcessingFiles) return;
 
     const currentAttachments = [...attachments];
@@ -1311,7 +1324,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     abortControllersByWsRef.current[originWsKey] = ac;
 
     try {
-      const currentNotebooks = notebooksRef.current || [];
+      const currentNotebooks = readLatestNotebooks();
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
       const referencesNotes =
@@ -1375,7 +1388,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }));
 
         if (wantsNoteAction) {
-          const latestNotebooks = notebooksRef.current || [];
+          const latestNotebooks = readLatestNotebooks();
           const activeCtx = getActiveOneNoteContext(originWorkspaceId);
           // Safety-net fallback if user explicitly asked to save/add/append/create notes and AI omitted tags
           if (
@@ -1535,6 +1548,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               borderColor: `${activePalette.primary}60`,
               boxShadow: `0 8px 32px ${activePalette.primary}25`,
             }}
+            data-over-onenote={isOneNoteVisible ? 'true' : undefined}
             className={`pointer-events-auto acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl transition-all duration-300 flex items-stretch ${
               darkMode ? 'text-slate-100' : 'text-slate-900'
             }`}
@@ -1557,14 +1571,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 }}
               >
                 <Sparkles className="w-4 h-4 fill-slate-950" />
-                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950 animate-pulse" />
+                <span
+                  className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-slate-950 ${
+                    hasGeminiApiKey
+                      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                      : 'bg-slate-400'
+                  }`}
+                />
               </div>
               <div className="text-left pr-1 hidden md:block">
                 <p className="text-xs font-bold transition flex items-center gap-1.5" style={{ color: activePalette.primary }}>
                   <span>Eclipse</span>
                 </p>
                 <p className={`text-[10px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                  {enableThinking ? 'High Thinking' : selectedModel}
+                  {!hasGeminiApiKey ? 'AI Disabled · No Key' : enableThinking ? 'High Thinking' : selectedModel}
                 </p>
               </div>
             </button>
@@ -1618,6 +1638,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 void processFiles(e.dataTransfer.files);
               }
             }}
+            data-over-onenote={isOneNoteVisible ? 'true' : undefined}
             className={`group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
               isResizing
                 ? 'select-none'
@@ -1671,7 +1692,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   }}
                 >
                   <Bot className="w-4 h-4" />
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-1 ring-slate-950 animate-pulse" />
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-slate-950 ${
+                      hasGeminiApiKey
+                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                        : 'bg-slate-400'
+                    }`}
+                  />
                 </div>
                 <div className="min-w-0 truncate">
                   <h4
@@ -1944,6 +1971,37 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </div>
               )}
 
+              {/* No API Key Disabled AI Banner */}
+              {!hasGeminiApiKey && (
+                <div
+                  className={`mx-3 mb-2 px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] relative z-10 ${
+                    darkMode
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <span className="leading-snug">
+                    Eclipse AI is disabled because no Gemini API key is configured.
+                  </span>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
+                      style={{
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }}
+                    >
+                      Add Key
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Translucent Frosted Acrylic Input Bar with Attachment Dropdown */}
               <form
                 onSubmit={handleSend}
@@ -1956,16 +2014,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 {/* Attachment Dropdown Trigger & Menu */}
                 <div ref={attachMenuRef} className="relative shrink-0">
                   <motion.button
-                    whileHover={{ scale: 1.06 }}
-                    whileTap={{ scale: 0.94 }}
+                    whileHover={hasGeminiApiKey ? { scale: 1.06 } : undefined}
+                    whileTap={hasGeminiApiKey ? { scale: 0.94 } : undefined}
                     type="button"
+                    disabled={!hasGeminiApiKey}
                     onClick={() => setShowAttachMenu((v) => !v)}
-                    className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-center ${
+                    className={`p-2 rounded-xl border transition flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed ${
                       showAttachMenu
-                        ? 'text-slate-950 border-transparent shadow-md'
+                        ? 'text-slate-950 border-transparent shadow-md cursor-pointer'
                         : darkMode
-                        ? 'bg-slate-950/60 border-white/14 text-slate-200 hover:text-white hover:bg-white/10'
-                        : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-100'
+                        ? 'bg-slate-950/60 border-white/14 text-slate-200 hover:text-white hover:bg-white/10 cursor-pointer'
+                        : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer'
                     }`}
                     style={
                       showAttachMenu
@@ -2062,17 +2121,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 <input
                   ref={inputRef}
                   type="text"
+                  disabled={!hasGeminiApiKey}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPaste={handleInputPaste}
                   placeholder={
-                    replyingTo
+                    !hasGeminiApiKey
+                      ? 'Add a Gemini API key in Settings to enable Eclipse...'
+                      : replyingTo
                       ? 'Ask a follow-up about the selected message...'
                       : attachments.length > 0
                       ? 'Ask about attached files or press Enter...'
                       : "Ask Eclipse or attach images / PDF / DOCX..."
                   }
-                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 transition ${
+                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 transition disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-950/50 border-white/14 text-slate-100 placeholder-slate-400 focus:border-amber-400/80 focus:ring-amber-400/20'
                       : 'bg-white/90 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500/20 shadow-inner'
@@ -2115,10 +2177,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </motion.button>
                 ) : (
                   <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
+                    whileHover={hasGeminiApiKey ? { scale: 1.05 } : undefined}
+                    whileTap={hasGeminiApiKey ? { scale: 0.95 } : undefined}
                     type="submit"
-                    disabled={(!input.trim() && attachments.length === 0) || isProcessingFiles}
+                    disabled={!hasGeminiApiKey || (!input.trim() && attachments.length === 0) || isProcessingFiles}
                     className="p-2 rounded-xl text-slate-950 disabled:opacity-40 transition font-bold shadow-md cursor-pointer disabled:cursor-not-allowed shrink-0"
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,

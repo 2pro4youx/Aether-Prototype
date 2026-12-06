@@ -495,9 +495,11 @@ const INLINE_BLOCK_OPTIONS: Array<{
 
 interface BlockInserterLineProps {
   inserterId: string;
+  afterBlockId?: string;
   darkMode: boolean;
   accentColor: string;
-  onInsert: (type: BlockType) => void;
+  onInsert?: (type: BlockType) => void;
+  onInsertAfter?: (afterBlockId: string, type: BlockType) => void;
   subtleAlways?: boolean;
 }
 
@@ -505,9 +507,11 @@ const FLOW_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   inserterId,
+  afterBlockId,
   darkMode,
   accentColor,
   onInsert,
+  onInsertAfter,
   subtleAlways = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -525,7 +529,9 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     };
   }, []);
 
+  // Only subscribe to global close broadcasts while this specific inserter is open (0 listeners at rest)
   useEffect(() => {
+    if (!isOpen) return;
     const onOtherOpen = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
       if (detail !== inserterId) {
@@ -534,7 +540,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     };
     window.addEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
     return () => window.removeEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
-  }, [inserterId]);
+  }, [isOpen, inserterId]);
 
   // Guarantee hover state always clears when pointer moves outside the inserter, leaves the main canvas/window, or scrolls
   useEffect(() => {
@@ -637,92 +643,79 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
         onMouseLeave={handleMouseLeave}
         className="relative w-full"
       >
-        {/* Flowy Collapsible Divider Row: comfortable 9px breathing room at rest -> 26px smoothly on hover/open */}
-        <motion.div
-          initial={false}
-          animate={{
+        {/* Flowy Collapsible Divider Row: lightweight 9px CSS hit-strip at rest -> smooth 26px reveal on hover/open */}
+        <div
+          onClick={handleToggle}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              handleToggle(e as unknown as React.MouseEvent);
+            }
+          }}
+          aria-label="Insert block here"
+          title="Insert block here"
+          className="relative flex items-center justify-center w-full cursor-pointer outline-none overflow-hidden transition-[height,margin] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+          style={{
             height: isExpanded ? 26 : 9,
             marginTop: isOpen ? 4 : isHovered ? 2 : 0,
             marginBottom: isOpen ? 2 : isHovered ? 2 : 0,
           }}
-          transition={{ duration: 0.34, ease: FLOW_EASE }}
-          onClick={handleToggle}
-          role="button"
-          tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleToggle(e as unknown as React.MouseEvent);
-          }
-        }}
-        aria-label="Insert block here"
-        title="Insert block here"
-        className="relative flex items-center justify-center w-full cursor-pointer outline-none overflow-hidden"
-      >
-        {/* Left flowing gradient hairline */}
-        <motion.div
-          initial={false}
-          animate={{
-            opacity: isOpen ? 0.95 : isHovered ? 0.88 : subtleAlways ? 0.3 : 0,
-            scaleX: isActive ? 1 : subtleAlways ? 0.85 : 0.25,
-          }}
-          transition={{ duration: 0.36, ease: FLOW_EASE }}
-          className="flex-1 h-[1.5px] rounded-full origin-right will-change-transform"
-          style={{
-            background: `linear-gradient(90deg, transparent 0%, ${accentColor}50 55%, ${accentColor}cc 100%)`,
-            boxShadow: isOpen ? `0 0 10px ${accentColor}55` : undefined,
-          }}
-        />
-
-        {/* Center Liquid-Glass + Orb */}
-        <motion.span
-          initial={false}
-          animate={{
-            rotate: isOpen ? 45 : 0,
-            scale: isOpen ? 1.04 : isHovered ? 1 : subtleAlways ? 0.9 : 0.5,
-            opacity: isOpen ? 1 : isHovered ? 1 : subtleAlways ? 0.65 : 0,
-          }}
-          transition={{ duration: 0.32, ease: FLOW_EASE }}
-          className="mx-2 w-[22px] h-[22px] rounded-full border flex items-center justify-center shrink-0 will-change-transform"
-          style={{
-            background: isOpen
-              ? `linear-gradient(135deg, ${accentColor}ee 0%, ${accentColor}cc 100%)`
-              : darkMode
-              ? 'linear-gradient(135deg, rgba(255,255,255,0.10) 0%, rgba(13,20,36,0.72) 55%, rgba(10,16,28,0.88) 100%)'
-              : 'linear-gradient(135deg, rgba(255,255,255,0.88) 0%, rgba(255,255,255,0.62) 100%)',
-            backdropFilter: 'blur(14px) saturate(1.3)',
-            WebkitBackdropFilter: 'blur(14px) saturate(1.3)',
-            borderColor: isOpen
-              ? accentColor
-              : darkMode
-              ? `${accentColor}70`
-              : `${accentColor}65`,
-            color: isOpen ? '#ffffff' : accentColor,
-            boxShadow: isOpen
-              ? `0 0 16px ${accentColor}75, inset 0 1px 1px rgba(255,255,255,0.42)`
-              : darkMode
-              ? `inset 0 0 2px 1px rgba(255,255,255,0.20), 0 4px 12px -2px rgba(0,0,0,0.45), 0 0 10px ${accentColor}28`
-              : `inset 0 0 2px 1px rgba(255,255,255,0.6), 0 4px 12px -2px rgba(15,23,42,0.12)`,
-          }}
         >
-          <Plus className="w-3 h-3 stroke-[2.5]" />
-        </motion.span>
+          {isExpanded && (
+            <>
+              {/* Left flowing gradient hairline */}
+              <div
+                className="flex-1 h-[1.5px] rounded-full origin-right transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{
+                  opacity: isOpen ? 0.95 : isHovered ? 0.88 : subtleAlways ? 0.3 : 0,
+                  transform: `scaleX(${isActive ? 1 : subtleAlways ? 0.85 : 0.25})`,
+                  background: `linear-gradient(90deg, transparent 0%, ${accentColor}50 55%, ${accentColor}cc 100%)`,
+                  boxShadow: isOpen ? `0 0 10px ${accentColor}55` : undefined,
+                }}
+              />
 
-        {/* Right flowing gradient hairline */}
-        <motion.div
-          initial={false}
-          animate={{
-            opacity: isOpen ? 0.95 : isHovered ? 0.88 : subtleAlways ? 0.3 : 0,
-            scaleX: isActive ? 1 : subtleAlways ? 0.85 : 0.25,
-          }}
-          transition={{ duration: 0.36, ease: FLOW_EASE }}
-          className="flex-1 h-[1.5px] rounded-full origin-left will-change-transform"
-          style={{
-            background: `linear-gradient(270deg, transparent 0%, ${accentColor}50 55%, ${accentColor}cc 100%)`,
-            boxShadow: isOpen ? `0 0 10px ${accentColor}55` : undefined,
-          }}
-        />
-      </motion.div>
+              {/* Center Liquid-Glass + Orb */}
+              <span
+                className="mx-2 w-[22px] h-[22px] rounded-full border flex items-center justify-center shrink-0 transition-[opacity,transform,background,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{
+                  transform: `rotate(${isOpen ? 45 : 0}deg) scale(${isOpen ? 1.04 : isHovered ? 1 : subtleAlways ? 0.9 : 0.5})`,
+                  opacity: isOpen ? 1 : isHovered ? 1 : subtleAlways ? 0.65 : 0,
+                  background: isOpen
+                    ? `linear-gradient(135deg, ${accentColor}ee 0%, ${accentColor}cc 100%)`
+                    : darkMode
+                    ? 'linear-gradient(135deg, rgba(255,255,255,0.12) 0%, rgba(13,20,36,0.85) 55%, rgba(10,16,28,0.92) 100%)'
+                    : 'linear-gradient(135deg, rgba(255,255,255,0.95) 0%, rgba(255,255,255,0.82) 100%)',
+                  borderColor: isOpen
+                    ? accentColor
+                    : darkMode
+                    ? `${accentColor}70`
+                    : `${accentColor}65`,
+                  color: isOpen ? '#ffffff' : accentColor,
+                  boxShadow: isOpen
+                    ? `0 0 16px ${accentColor}75, inset 0 1px 1px rgba(255,255,255,0.42)`
+                    : darkMode
+                    ? `inset 0 0 2px 1px rgba(255,255,255,0.20), 0 4px 12px -2px rgba(0,0,0,0.45), 0 0 10px ${accentColor}28`
+                    : `inset 0 0 2px 1px rgba(255,255,255,0.6), 0 4px 12px -2px rgba(15,23,42,0.12)`,
+                }}
+              >
+                <Plus className="w-3 h-3 stroke-[2.5]" />
+              </span>
+
+              {/* Right flowing gradient hairline */}
+              <div
+                className="flex-1 h-[1.5px] rounded-full origin-left transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{
+                  opacity: isOpen ? 0.95 : isHovered ? 0.88 : subtleAlways ? 0.3 : 0,
+                  transform: `scaleX(${isActive ? 1 : subtleAlways ? 0.85 : 0.25})`,
+                  background: `linear-gradient(270deg, transparent 0%, ${accentColor}50 55%, ${accentColor}cc 100%)`,
+                  boxShadow: isOpen ? `0 0 10px ${accentColor}55` : undefined,
+                }}
+              />
+            </>
+          )}
+        </div>
 
       {/* Flowy Animated Single-Line Liquid-Glass Block Picker Bar */}
       <AnimatePresence initial={false}>
@@ -766,7 +759,11 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
                         ease: FLOW_EASE,
                       }}
                       onClick={() => {
-                        onInsert(opt.type);
+                        if (afterBlockId && onInsertAfter) {
+                          onInsertAfter(afterBlockId, opt.type);
+                        } else if (onInsert) {
+                          onInsert(opt.type);
+                        }
                         setIsOpen(false);
                         setIsHovered(false);
                       }}
@@ -802,6 +799,10 @@ interface NoteBlockItemProps {
   isWorkspaceEntering?: boolean;
   isNewlyAdded?: boolean;
   isSearchHit?: boolean;
+  enableLayout?: boolean;
+  canVirtualizeOffscreen?: boolean;
+  onDragHandlePrepare?: () => void;
+  onBlockDragEnd?: () => void;
   blockIndex?: number;
   totalBlocks?: number;
   onMoveBlock?: (id: string, direction: 'up' | 'down') => void;
@@ -841,6 +842,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   isWorkspaceEntering = false,
   isNewlyAdded = false,
   isSearchHit = false,
+  enableLayout = false,
+  canVirtualizeOffscreen = false,
+  onDragHandlePrepare,
+  onBlockDragEnd,
   blockIndex = 0,
   totalBlocks = 1,
   onMoveBlock,
@@ -3934,12 +3939,18 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       data-block-id={block.id}
       dragListener={false}
       dragControls={dragControls}
-      onDragStart={() => setIsDraggingSelf(true)}
-      onDragEnd={() => setIsDraggingSelf(false)}
+      onDragStart={() => {
+        onDragHandlePrepare?.();
+        setIsDraggingSelf(true);
+      }}
+      onDragEnd={() => {
+        setIsDraggingSelf(false);
+        onBlockDragEnd?.();
+      }}
       onContextMenu={(e) => onContextMenu?.(e, block)}
       initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 8 } : false}
       animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0 } : undefined}
-      layout="position"
+      layout={(enableLayout || isDraggingSelf ? 'position' : false) as 'position'}
       exit={{
         opacity: 0,
         height: 0,
@@ -3950,7 +3961,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         overflow: 'hidden',
         transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
       }}
-      className={`relative flex flex-col perf-virtual-block${hasBlockScale ? ' onenote-scaled-canvas' : ''}${
+      className={`relative flex flex-col ${
+        canVirtualizeOffscreen && !isDraggingSelf && !enableLayout
+          ? 'perf-virtual-block-offscreen'
+          : 'perf-virtual-block'
+      }${hasBlockScale ? ' onenote-scaled-canvas' : ''}${
         isSearchHit ? ' onenote-search-hit-active' : ''
       }`}
       style={{
@@ -4101,7 +4116,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           <button
             data-lenis-prevent
             type="button"
+            onPointerEnter={() => onDragHandlePrepare?.()}
             onPointerDown={(e) => {
+              onDragHandlePrepare?.();
               dragControls.start(e);
             }}
             className="p-0.5 rounded cursor-grab active:cursor-grabbing hover:text-amber-400 hover:bg-white/5 transition touch-none select-none outline-none focus:outline-none focus:ring-0 active:outline-none"
@@ -6803,9 +6820,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         >
           <BlockInserterLine
             inserterId={`after-${block.id}`}
+            afterBlockId={block.id}
             darkMode={darkMode}
             accentColor={effectiveThemeColor}
-            onInsert={(type) => onInsertBlockAfter(block.id, type)}
+            onInsertAfter={onInsertBlockAfter}
           />
         </div>
       )}
@@ -7288,6 +7306,49 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   // Disables layout animation and spring bounce while the workspace is sliding into view
   const [isWorkspaceEntering, setIsWorkspaceEntering] = useState(isOpen);
 
+  // Activate Framer Motion Reorder.Item layout="position" strictly during drag/reorder & structural edits
+  // (eliminates O(N) getBoundingClientRect() layout projection on every keystroke on large pages while preserving 100% of wavy drag & reorder springs)
+  const [isLayoutAnimActive, setIsLayoutAnimActive] = useState(false);
+  const layoutAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isBlockDragActiveRef = useRef(false);
+
+  const triggerLayoutAnim = useCallback((durationMs = 560) => {
+    setIsLayoutAnimActive(true);
+    if (layoutAnimTimerRef.current) clearTimeout(layoutAnimTimerRef.current);
+    layoutAnimTimerRef.current = setTimeout(() => {
+      layoutAnimTimerRef.current = null;
+      if (!isBlockDragActiveRef.current) {
+        setIsLayoutAnimActive(false);
+      }
+    }, durationMs);
+  }, []);
+
+  const beginDragLayout = useCallback(() => {
+    isBlockDragActiveRef.current = true;
+    if (layoutAnimTimerRef.current) {
+      clearTimeout(layoutAnimTimerRef.current);
+      layoutAnimTimerRef.current = null;
+    }
+    setIsLayoutAnimActive(true);
+  }, []);
+
+  const endDragLayout = useCallback(() => {
+    isBlockDragActiveRef.current = false;
+    if (layoutAnimTimerRef.current) clearTimeout(layoutAnimTimerRef.current);
+    layoutAnimTimerRef.current = setTimeout(() => {
+      layoutAnimTimerRef.current = null;
+      if (!isBlockDragActiveRef.current) {
+        setIsLayoutAnimActive(false);
+      }
+    }, 680);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (layoutAnimTimerRef.current) clearTimeout(layoutAnimTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     if (isOpen) {
       setIsWorkspaceEntering(true);
@@ -7379,7 +7440,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
 
     let lastScrollAt = 0;
-    const handleScroll = () => {
+    const handleScroll = (ev: Event) => {
+      // Skip expensive synchronous elementFromPoint hit-testing while scrolling the blocks canvas or Eclipse chat
+      const targetEl = ev.target instanceof HTMLElement ? ev.target : null;
+      if (
+        targetEl &&
+        (targetEl.hasAttribute('data-onenote-canvas') ||
+          targetEl.closest?.('[data-onenote-canvas="true"], .floating-gemini-tile'))
+      ) {
+        return;
+      }
       cachedRect = null;
       const now = performance.now();
       if (now - lastScrollAt < 48) return;
@@ -7387,12 +7457,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (scrollRafId !== null) return;
       scrollRafId = requestAnimationFrame(() => {
         scrollRafId = null;
-        const ev = lastEvent;
-        if (!ev) return;
-        const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+        const lastEv = lastEvent;
+        if (!lastEv) return;
+        const hit = document.elementFromPoint(lastEv.clientX, lastEv.clientY);
         if (hit) {
-          ev.target = hit;
-          applyTileSpotlight(hit, ev.clientX, ev.clientY, true);
+          lastEv.target = hit;
+          applyTileSpotlight(hit, lastEv.clientX, lastEv.clientY, true);
         }
       });
     };
@@ -7637,13 +7707,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (resolvedKind === 'typing') {
         commitNotebooksDebounced(nextNotebooks);
       } else {
+        if (resolvedKind === 'structural') {
+          triggerLayoutAnim(560);
+        }
         commitNotebooksImmediate(nextNotebooks);
       }
       if (historyKind !== 'skip') {
         syncHistoryUi(pageId);
       }
     },
-    [commitNotebooksDebounced, commitNotebooksImmediate, syncHistoryUi]
+    [commitNotebooksDebounced, commitNotebooksImmediate, syncHistoryUi, triggerLayoutAnim]
   );
 
   const handleUndo = useCallback(() => {
@@ -11006,7 +11079,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <div
                 ref={contentScrollRef}
                 data-onenote-canvas="true"
-                className="w-full h-full overflow-y-auto overflow-x-hidden [scroll-behavior:auto] overscroll-contain onenote-editor-canvas"
+                className="w-full h-full overflow-y-auto overflow-x-hidden [scroll-behavior:auto] overscroll-contain onenote-editor-canvas onenote-scroll-stage"
               >
               <div
                 ref={contentInnerRef}
@@ -11180,6 +11253,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           } else {
                             runningTopLevelNumbers = 0;
                           }
+                          const isLargePage = currentPage.blocks.length >= 28;
+                          const isNearBottom = idx >= currentPage.blocks.length - 4;
+                          const canVirtualize =
+                            isLargePage &&
+                            !isNearBottom &&
+                            block.id !== newlyAddedBlockId &&
+                            highlightedSearchBlockId !== block.id;
                           return (
                             <NoteBlockItem
                               key={block.id}
@@ -11190,6 +11270,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               isWorkspaceEntering={isWorkspaceEntering}
                               isNewlyAdded={block.id === newlyAddedBlockId}
                               isSearchHit={highlightedSearchBlockId === block.id}
+                              enableLayout={isLayoutAnimActive}
+                              canVirtualizeOffscreen={canVirtualize}
+                              onDragHandlePrepare={beginDragLayout}
+                              onBlockDragEnd={endDragLayout}
                               blockIndex={idx}
                               totalBlocks={currentPage.blocks.length}
                               numberedStartOffset={startOffset}
