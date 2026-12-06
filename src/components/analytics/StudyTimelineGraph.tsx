@@ -103,6 +103,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
+  const [monthMenuOpen, setMonthMenuOpen] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [chartSize, setChartSize] = useState<{ width: number; height: number }>({
     width: compact ? 520 : 880,
@@ -110,6 +111,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
   });
 
   const yearBtnRef = useRef<HTMLDivElement | null>(null);
+  const monthBtnRef = useRef<HTMLDivElement | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const uid = useRef(`stg-${Math.random().toString(36).slice(2, 8)}`).current;
 
@@ -148,17 +150,31 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
     return Array.from(set).sort((a, b) => b - a);
   }, [dailyStudySeconds, currentYear]);
 
-  // Close small year popover on outside click
+  // Close year / month popovers on outside click or Escape
   useEffect(() => {
-    if (!yearMenuOpen) return;
+    if (!yearMenuOpen && !monthMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (yearBtnRef.current && !yearBtnRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (yearMenuOpen && yearBtnRef.current && !yearBtnRef.current.contains(target)) {
         setYearMenuOpen(false);
+      }
+      if (monthMenuOpen && monthBtnRef.current && !monthBtnRef.current.contains(target)) {
+        setMonthMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setYearMenuOpen(false);
+        setMonthMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [yearMenuOpen]);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [yearMenuOpen, monthMenuOpen]);
 
   // Compute data points according to active granularity & selected year
   const dataPoints = useMemo<DataPoint[]>(() => {
@@ -327,7 +343,10 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 <div ref={yearBtnRef} className="relative">
                   <button
                     type="button"
-                    onClick={() => setYearMenuOpen((o) => !o)}
+                    onClick={() => {
+                      setYearMenuOpen((o) => !o);
+                      setMonthMenuOpen(false);
+                    }}
                     className={`h-6 px-2 rounded-lg border text-[11px] font-medium tabular-nums flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
                       darkMode
                         ? 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.09]'
@@ -392,27 +411,80 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 </div>
               )}
 
+              {/* Matching sleek month dropdown for Day view */}
               {granularity === 'day' && (
-                <select
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                  className={`h-6 px-2 rounded-lg border text-[11px] font-medium cursor-pointer focus:outline-none ${
-                    darkMode
-                      ? 'bg-white/[0.04] border-white/10 text-slate-200'
-                      : 'bg-slate-100 border-slate-300 text-slate-800'
-                  }`}
-                  aria-label="Select month"
-                >
-                  {MONTH_SHORT.map((m, idx) => (
-                    <option
-                      key={m}
-                      value={idx}
-                      className={darkMode ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-900'}
-                    >
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                <div ref={monthBtnRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMonthMenuOpen((o) => !o);
+                      setYearMenuOpen(false);
+                    }}
+                    className={`h-6 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      darkMode
+                        ? 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.09]'
+                        : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                    }`}
+                    title="Switch month"
+                    aria-label="Select month"
+                    aria-expanded={monthMenuOpen}
+                  >
+                    <span>{MONTH_SHORT[selectedMonth]}</span>
+                    <ChevronDown
+                      className={`w-3 h-3 opacity-65 transition-transform ${
+                        monthMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  <AnimatePresence>
+                    {monthMenuOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                        transition={{ duration: 0.14 }}
+                        className={`absolute left-0 top-full mt-1.5 z-40 w-[164px] rounded-xl border p-1.5 shadow-xl backdrop-blur-xl grid grid-cols-3 gap-0.5 ${
+                          darkMode
+                            ? 'bg-slate-950/95 border-white/15 text-slate-200'
+                            : 'bg-white/95 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        {MONTH_SHORT.map((m, idx) => {
+                          const isSelected = idx === selectedMonth;
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => {
+                                setSelectedMonth(idx);
+                                setMonthMenuOpen(false);
+                                setHoveredIdx(null);
+                              }}
+                              className={`px-2 py-1 rounded-lg text-[11px] font-medium text-center transition cursor-pointer ${
+                                isSelected
+                                  ? 'font-semibold'
+                                  : darkMode
+                                  ? 'hover:bg-white/10 text-slate-300'
+                                  : 'hover:bg-slate-100 text-slate-700'
+                              }`}
+                              style={
+                                isSelected
+                                  ? {
+                                      backgroundColor: `${activePalette.primary}22`,
+                                      color: darkMode ? '#ffffff' : activePalette.primary,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {m}
+                            </button>
+                          );
+                        })}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               )}
             </div>
             <p

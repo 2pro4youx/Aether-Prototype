@@ -23,28 +23,28 @@ export interface GeminiModelInfo {
 // Ordered from highest available quota / RPM limits (Flash Lite -> Flash -> Pro -> Deep Thinking)
 export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   {
-    id: 'gemini-3.1-flash-lite',
-    name: 'Gemini 3.1 Flash Lite',
-    tag: 'Highest Limit · Ultra-Low Latency',
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash Lite',
+    tag: 'Highest Limit · Ultra-Fast Lite',
     badge: 'Max Quota',
     limitTier: 'Highest Limit',
-    description: 'Highest-quota lightweight Gemini 3.1 Flash Lite model for rapid Q&A, quick edits, and real-time study notes.',
+    description: 'Latest ultra-fast Gemini 3.5 Flash Lite with maximum quota for rapid Q&A, quick edits, and real-time study notes.',
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    name: 'Gemini 2.5 Flash Lite',
-    tag: 'Very High Limit · Fast & Efficient',
+    id: 'gemini-3.6-flash',
+    name: 'Gemini 3.6 Flash',
+    tag: 'High Limit · Fast Multimodal Flash',
+    badge: 'Gemini 3.6 Flash',
+    limitTier: 'High Limit',
+    description: 'High-speed Gemini 3.6 Flash tuned for crisp reasoning, structured notes, math, and multimodal document synthesis.',
+  },
+  {
+    id: 'gemini-3.1-flash-lite',
+    name: 'Gemini 3.1 Flash Lite',
+    tag: 'Very High Limit · Ultra-Low Latency',
     badge: 'Flash Lite',
     limitTier: 'Very High Limit',
-    description: 'High-throughput Gemini 2.5 Flash Lite tuned for rapid explanations, clean note generation, and everyday study workflows.',
-  },
-  {
-    id: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash',
-    tag: 'High Limit · Adaptive Thinking',
-    badge: 'Gemini 2.5 Flash',
-    limitTier: 'High Limit',
-    description: 'Production Gemini 2.5 Flash with adaptive thinking budget for crisp reasoning, structured notes, math, and multimodal Q&A.',
+    description: 'Lightweight Gemini 3.1 Flash Lite model for rapid Q&A, quick edits, and everyday study workflows.',
   },
   {
     id: 'gemini-4-hydrogen',
@@ -54,6 +54,22 @@ export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
     limitTier: 'High Limit',
     description: 'Next-gen Gemini 4 Flash multimodal model balancing speed, reasoning quality, vision accuracy, and nuanced synthesis.',
     recommended: true,
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    name: 'Gemini 2.5 Flash Lite',
+    tag: 'Legacy · Auto-Fallback to 3.5 Lite',
+    badge: 'Legacy Lite',
+    limitTier: 'Legacy',
+    description: 'Legacy Gemini 2.5 Flash Lite; automatically upgrades to Gemini 3.5 Flash Lite if unavailable for your API key.',
+  },
+  {
+    id: 'gemini-2.5-flash',
+    name: 'Gemini 2.5 Flash',
+    tag: 'Legacy · Auto-Fallback to 3.6 Flash',
+    badge: 'Legacy Flash',
+    limitTier: 'Legacy',
+    description: 'Legacy Gemini 2.5 Flash; automatically upgrades to Gemini 3.6 Flash if unavailable for your API key.',
   },
   {
     id: 'gemini-4-carbon',
@@ -388,7 +404,6 @@ function setCachedKeyEndpoint(apiKey: string, mode: 'generativelanguage' | 'aipl
 export function mapClientRestModel(model?: string): string {
   if (
     !model ||
-    model === 'gemini-3.5-flash-lite' ||
     model === 'gemini-3.5-flash' ||
     model === 'gemini-3.8-flash' ||
     model === 'gemini-2.0-flash' ||
@@ -409,6 +424,37 @@ export function mapClientRestModel(model?: string): string {
   return model;
 }
 
+function buildClientCandidateModels(mappedModel: string): string[] {
+  const isDedicatedPro =
+    mappedModel === 'gemini-4-argon' ||
+    mappedModel === 'gemini-4-carbon' ||
+    mappedModel === 'gemini-4-neon';
+  if (isDedicatedPro) return [mappedModel];
+
+  if (mappedModel === 'gemini-2.5-flash-lite') {
+    return ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  }
+  if (mappedModel === 'gemini-2.5-flash') {
+    return ['gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  }
+
+  return Array.from(
+    new Set([mappedModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'])
+  );
+}
+
+function isClientDeprecationOrNotFoundError(status: number, message: string): boolean {
+  if (status === 404 || status === 410) return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('no longer available') ||
+    lower.includes('is not found') ||
+    lower.includes('not supported for generatecontent') ||
+    lower.includes('deprecated') ||
+    lower.includes('has been retired')
+  );
+}
+
 function buildClientThinkingConfig(
   model: string,
   enableThinking: boolean
@@ -416,10 +462,10 @@ function buildClientThinkingConfig(
   if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
     return { thinkingLevel: 'HIGH' };
   }
-  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon') {
+  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon' || model === 'gemini-3.6-flash') {
     return { thinkingLevel: enableThinking ? 'HIGH' : 'LOW' };
   }
-  if (model === 'gemini-3.1-flash-lite') {
+  if (model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite') {
     return { thinkingLevel: enableThinking ? 'HIGH' : 'MINIMAL' };
   }
   if (model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite') {
@@ -515,15 +561,26 @@ async function postBackendJson<T = any>(
     if (!contentType.includes('application/json')) {
       const preview = await res.text().catch(() => '');
       const trimmed = preview.trimStart().toLowerCase();
-      if (!trimmed || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || contentType.includes('text/html')) {
+      if (res.status === 413) {
+        backendApiStatus = 'available';
+        return {
+          status: 'http-error',
+          code: 413,
+          error: 'Request payload is too large. Try unchecking extra large files or sending fewer attachments.',
+        };
+      }
+      // Only treat as a static SPA rewrite when HTTP 200 returns index.html (never latch static-host on Express 5xx/4xx HTML errors)
+      if (res.ok && (!trimmed || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html') || contentType.includes('text/html'))) {
         backendApiStatus = 'static-host';
         return { status: 'unavailable' };
+      }
+      if (!res.ok) {
+        return { status: 'http-error', code: res.status, error: `HTTP ${res.status}: ${res.statusText || 'Request failed'}` };
       }
       try {
         const parsed = JSON.parse(preview);
         backendApiStatus = 'available';
-        if (res.ok) return { status: 'ok', data: parsed };
-        return { status: 'http-error', code: res.status, error: parsed?.error || `HTTP ${res.status}` };
+        return { status: 'ok', data: parsed };
       } catch {
         backendApiStatus = 'static-host';
         return { status: 'unavailable' };
@@ -569,22 +626,25 @@ async function callDirectGoogleRest(options: {
     mappedModel === 'gemini-4-argon' ||
     mappedModel === 'gemini-4-carbon' ||
     mappedModel === 'gemini-4-neon';
-  const candidates = isDedicatedPro
-    ? [mappedModel]
-    : Array.from(new Set([mappedModel, 'gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite']));
-
-  const perAttemptMs = isDedicatedPro || enableThinking
-    ? Math.min(timeoutMs, 110000)
-    : Math.min(timeoutMs, 55000);
+  const candidates = buildClientCandidateModels(mappedModel);
 
   const attemptEndpoint = async (useVertex: boolean): Promise<{ text: string; modelUsed: string }> => {
+    let primaryError: Error | null = null;
     let lastError: Error | null = null;
-    for (const m of candidates) {
+
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const m = candidates[idx];
       const endpoint = useVertex
         ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`
         : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
 
       const modelThinking = buildClientThinkingConfig(m, enableThinking);
+      const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
+      const perAttemptMs = isLegacy25
+        ? Math.min(timeoutMs, 12000)
+        : isDedicatedPro || enableThinking
+        ? Math.min(timeoutMs, 95000)
+        : Math.min(timeoutMs, 28000);
 
       const buildPayload = (includeThinking: boolean): Record<string, any> => {
         const payload: Record<string, any> = { contents };
@@ -628,7 +688,11 @@ async function callDirectGoogleRest(options: {
         let resp = await sendRequest(buildPayload(true));
 
         if (!resp.ok && resp.status === 400 && modelThinking) {
-          resp = await sendRequest(buildPayload(false));
+          const checkData = await resp.clone().json().catch(() => null);
+          const checkMsg = String(checkData?.error?.message || '');
+          if (!isClientDeprecationOrNotFoundError(resp.status, checkMsg) && !isAuthErrorResponse(resp.status, checkMsg)) {
+            resp = await sendRequest(buildPayload(false));
+          }
         }
 
         if (resp.ok) {
@@ -646,21 +710,24 @@ async function callDirectGoogleRest(options: {
         const errData = await resp.json().catch(() => null);
         const errMsg = errData?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
         lastError = new Error(errMsg);
+        if (idx === 0) primaryError = lastError;
         if (isAuthErrorResponse(resp.status, errMsg)) {
           throw lastError;
         }
       } catch (err: any) {
         if (err?.name === 'AbortError') {
           lastError = new Error('Request timed out. Check your connection and try again.');
+          if (idx === 0) primaryError = lastError;
           continue;
         }
         lastError = err instanceof Error ? err : new Error(String(err));
+        if (idx === 0) primaryError = lastError;
         if (isAuthErrorResponse(0, lastError.message)) {
           throw lastError;
         }
       }
     }
-    throw lastError || new Error('Failed to generate Gemini response.');
+    throw primaryError || lastError || new Error('Failed to generate Gemini response.');
   };
 
   try {
@@ -750,6 +817,8 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
         : [];
       const preferred =
         modelNames.find((name) => name === 'gemini-4-hydrogen') ||
+        modelNames.find((name) => name === 'gemini-3.6-flash') ||
+        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
         modelNames.find((name) => name.includes('gemini-4')) ||
         modelNames.find((name) => name === 'gemini-3.1-flash-lite') ||
         'gemini-4-hydrogen';
@@ -972,15 +1041,15 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       model: requestedModel,
       enableThinking,
       unhingedMode,
-      sources: hasImages ? [] : formattedSources,
+      sources: formattedSources,
       attachments,
       history,
       personalization,
     },
     apiKey,
     requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
-      ? 180000
-      : 120000
+      ? 150000
+      : 90000
   );
 
   if (backendRes.status === 'ok') {
@@ -1019,10 +1088,20 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
   // Strategy 2: Direct Google REST fallback (for Firebase Hosting / static deployments)
   try {
     let sourcesContext = '';
-    if (!hasImages && formattedSources.length > 0) {
-      sourcesContext =
-        `\n\n[Active Knowledge Sources for Grounding]:\n` +
-        formattedSources.map((s, idx) => `[Source ${idx + 1}: ${s.title}]\n${s.content}\n`).join('\n---\n');
+    if (formattedSources.length > 0) {
+      let usedChars = 0;
+      const chunks: string[] = [];
+      for (let idx = 0; idx < formattedSources.length; idx++) {
+        const s = formattedSources[idx];
+        const remaining = Math.max(0, 90000 - usedChars);
+        if (remaining === 0) break;
+        const body = String(s.content || '').slice(0, remaining);
+        usedChars += body.length;
+        chunks.push(`[Source ${idx + 1}: ${s.title}]\n${body}\n`);
+      }
+      if (chunks.length > 0) {
+        sourcesContext = `\n\n[Active Knowledge Sources for Grounding]:\n${chunks.join('\n---\n')}`;
+      }
     }
 
     const promptText = sourcesContext ? `${sourcesContext}\n\nUser Question:\n${fullMessage}` : fullMessage;

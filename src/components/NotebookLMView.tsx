@@ -49,7 +49,7 @@ import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook } from '.
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
-import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
+import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import { formatSourceExpiryBadge, RemovedExpiredSourceInfo } from '../utils/sourceRetention';
@@ -612,6 +612,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     `Welcome${name ? `, ${name}` : ''} to your grounded Aether-Notebook workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **Aether-Note Canvas** arrow on the right sidebar to open your companion workspace.`;
 
   const activeModelObj = AVAILABLE_GEMINI_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_GEMINI_MODELS[0];
+  const effectiveHasApiKey = hasGeminiApiKey || Boolean(getActiveGeminiApiKey().trim());
   const [responseLength, setResponseLength] = useAiResponseLength();
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     return chatMessages && chatMessages.length > 0
@@ -1338,7 +1339,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   );
 
   const handleSendMessage = async (customPrompt?: string) => {
-    if (!hasGeminiApiKey) return;
+    if (!effectiveHasApiKey) return;
     const textToSend = (customPrompt || inputQuery).trim();
     if ((!textToSend && attachments.length === 0) || isLoading) return;
 
@@ -1436,30 +1437,61 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         onTouchSources?.(selectedSources.map((s) => s.id));
       }
 
-      // Forward binary PDF & Image files checked in the Sources Deck as multimodal attachments
-      // so Gemini can visually read PDFs and images when generating notes or answering questions!
+      // Forward binary PDF & Image files checked in the Sources Deck ONLY when needed:
+      // - Images (up to 4.5MB base64 each)
+      // - PDFs that do NOT already have extracted text in fullContent (avoids re-uploading 15-30MB of raw PDFs on every turn!)
       const attachedNames = new Set(currentAttachments.map((a) => a.name.toLowerCase()));
-      const sourceMultimodalAttachments: ChatAttachment[] = selectedSources
-        .filter(
-          (s) =>
-            Boolean(s.dataUrl) &&
-            (s.isImage ||
-              s.type === 'pdf' ||
-              (s.mimeType && (s.mimeType.startsWith('image/') || s.mimeType === 'application/pdf'))) &&
-            !attachedNames.has(s.title.toLowerCase())
-        )
-        .slice(0, 4)
-        .map((s) => ({
+      const MAX_SOURCE_BINARY_CHARS = 8_000_000;
+      let usedBinaryChars = currentAttachments.reduce((sum, a) => sum + (a.dataUrl?.length || 0), 0);
+      const sourceMultimodalAttachments: ChatAttachment[] = [];
+
+      for (const s of selectedSources) {
+        if (sourceMultimodalAttachments.length >= 2) break;
+        if (!s.dataUrl || attachedNames.has(s.title.toLowerCase())) continue;
+        const isImg = Boolean(s.isImage || s.mimeType?.startsWith('image/'));
+        const isPdf = s.type === 'pdf' || s.mimeType === 'application/pdf';
+        if (!isImg && !isPdf) continue;
+
+        // If a PDF already has substantial extracted text, ground via text instead of re-sending raw base64 every turn
+        if (isPdf) {
+          const textBody = (s.fullContent || '').trim();
+          const hasExtractedText = textBody.length >= 220 && !textBody.startsWith('[Document Attached:');
+          if (hasExtractedText) continue;
+        }
+
+        const singleLimit = isImg ? 4_500_000 : 6_000_000;
+        if (s.dataUrl.length > singleLimit) continue;
+        if (usedBinaryChars + s.dataUrl.length > MAX_SOURCE_BINARY_CHARS) continue;
+
+        usedBinaryChars += s.dataUrl.length;
+        sourceMultimodalAttachments.push({
           id: `src-mm-${s.id}`,
           name: s.title,
-          type: s.mimeType || (s.isImage ? 'image/png' : 'application/pdf'),
-          size: s.dataUrl ? Math.round((s.dataUrl.length * 3) / 4) : 0,
+          type: s.mimeType || (isImg ? 'image/png' : 'application/pdf'),
+          size: Math.round((s.dataUrl.length * 3) / 4),
           sizeFormatted: 'Source',
-          isImage: Boolean(s.isImage || s.mimeType?.startsWith('image/')),
+          isImage: isImg,
           dataUrl: s.dataUrl,
-        }));
+        });
+      }
 
       const combinedAttachments = [...currentAttachments, ...sourceMultimodalAttachments];
+
+      // Cap total grounding text proportionally across active sources + notes so requests never exceed body/TPM limits
+      const MAX_GROUNDING_CHARS = 80_000;
+      const perSourceCap =
+        effectiveGroundingSources.length > 0
+          ? Math.max(4_000, Math.floor(MAX_GROUNDING_CHARS / effectiveGroundingSources.length))
+          : MAX_GROUNDING_CHARS;
+      let usedGroundingChars = 0;
+      const boundedGroundingSources: Array<{ title: string; content: string }> = [];
+      for (const src of effectiveGroundingSources) {
+        const remaining = Math.max(0, MAX_GROUNDING_CHARS - usedGroundingChars);
+        if (remaining === 0) break;
+        const clippedContent = String(src.content || '').slice(0, Math.min(perSourceCap, remaining));
+        usedGroundingChars += clippedContent.length;
+        boundedGroundingSources.push({ title: src.title, content: clippedContent });
+      }
 
       const hasOneNoteContext = activeOneNoteSources.length > 0;
       const sourceKindLabel = hasOneNoteContext
@@ -1477,11 +1509,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       const groundingPrefix = unhingedMode
         ? `[Aether-Notebook Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
-            effectiveGroundingSources.length > 0
+            boundedGroundingSources.length > 0
               ? ` If any of the active ${sourceKindLabel} are relevant to the prompt, feel free to weave them in and cite them.`
               : ''
           }]`
-        : effectiveGroundingSources.length > 0
+        : boundedGroundingSources.length > 0
         ? `[Aether-Notebook Grounding Protocol: Prioritize and ground your answer deeply in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or Aether-Note notes, provide a thorough, comprehensive answer connecting the material to their question and synthesizing every relevant detail.${
             isMakeNotesRequest
               ? ' The user is asking you to generate notes into Aether-Note — produce deeply detailed, thorough, Google NotebookLM-grade multi-section structured notes extracting every key concept, definition, mechanism, formula, comparison, and concrete detail from the active sources on the requested topic (never a short 5-block summary). Stay focused on the requested topic without inventing unrequested off-topic quizzes, and ask in your brief chat reply if they want any follow-up additions.'
@@ -1525,13 +1557,25 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         unhingedMode,
         responseLength,
         skipResponseLengthCap: isMakeNotesRequest,
-        sources: effectiveGroundingSources,
+        sources: boundedGroundingSources,
         attachments: combinedAttachments,
       });
 
       if (ac.signal.aborted) return;
 
-      const mediaResult = await processAiMediaDirectives(result.reply, combinedAttachments);
+      const safeRawReply =
+        (result.reply && result.reply.trim()) ||
+        (result.error ? `⚠️ **Gemini Error**: ${result.error}` : '⚠️ No response was returned from the model. Please try again.');
+
+      let mediaResult: { cleanedText: string; attachments: ChatAttachment[] } = {
+        cleanedText: safeRawReply,
+        attachments: [],
+      };
+      try {
+        mediaResult = await processAiMediaDirectives(safeRawReply, combinedAttachments);
+      } catch {
+        mediaResult = { cleanedText: safeRawReply, attachments: [] };
+      }
       if (ac.signal.aborted) return;
 
       // Extract [[SAVE_ONENOTE: Title | Section]]...[[/SAVE_ONENOTE]] directives:
@@ -1678,7 +1722,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const handleStudioAction = async (type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered') => {
     setSavedStudioToSources(false);
     setSavedStudioToOneNote(null);
-    if (!hasGeminiApiKey) {
+    if (!effectiveHasApiKey) {
       setStudioOutput({
         title: 'AI Studio Disabled · No API Key',
         content: 'Add your Gemini API key in **Settings** to generate Study Guides, Briefing Docs, FAQs, Topic Breakdowns, and Audio Overviews.',
@@ -2626,7 +2670,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           <div className="flex items-center gap-1.5 md:gap-2 py-1.5 md:py-2 overflow-x-auto no-scrollbar shrink-0 text-[11px] md:text-xs">
             {onUpdateOneNoteNotebooks && (
               <button
-                disabled={!hasGeminiApiKey}
+                disabled={!effectiveHasApiKey}
                 onClick={() =>
                   handleSendMessage(
                     'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to Aether-Note.'
@@ -2643,7 +2687,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
             )}
             <button
-              disabled={!hasGeminiApiKey}
+              disabled={!effectiveHasApiKey}
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
               className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
@@ -2654,7 +2698,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               Summarize sources
             </button>
             <button
-              disabled={!hasGeminiApiKey}
+              disabled={!effectiveHasApiKey}
               onClick={() => handleSendMessage('Create a structured, bulleted list of all the key topics and subtopics covered across all active sources.')}
               className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
@@ -2665,7 +2709,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               List all topics covered
             </button>
             <button
-              disabled={!hasGeminiApiKey}
+              disabled={!effectiveHasApiKey}
               onClick={() => handleSendMessage('Generate a 3-question conceptual quiz on these documents.')}
               className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
@@ -2778,7 +2822,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
             )}
 
-            {!hasGeminiApiKey && (
+            {!effectiveHasApiKey && (
               <div
                 className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
                   darkMode
@@ -2815,7 +2859,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               {/* + Option on left side of chat input */}
               <button
                 type="button"
-                disabled={!hasGeminiApiKey}
+                disabled={!effectiveHasApiKey}
                 onClick={() => fileInputRef.current?.click()}
                 className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                   attachments.length > 0
@@ -2833,11 +2877,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <input
                   ref={chatInputRef}
                   type="text"
-                  disabled={!hasGeminiApiKey}
+                  disabled={!effectiveHasApiKey}
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
                   onPaste={(e) => {
-                    if (!hasGeminiApiKey) return;
+                    if (!effectiveHasApiKey) return;
                     const items = e.clipboardData?.items;
                     if (!items) return;
                     const pastedFiles: File[] = [];
@@ -2853,7 +2897,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }
                   }}
                   placeholder={
-                    !hasGeminiApiKey
+                    !effectiveHasApiKey
                       ? 'Add a Gemini API key in Settings to enable Aether-Notebook AI...'
                       : unhingedMode
                       ? 'Unhinged Mode — ask anything...'
@@ -2866,7 +2910,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       : 'Ask or upload with +...'
                   }
                   className={`w-full pl-3.5 ${
-                    (chatMessages?.length ?? 0) > 0 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
+                    messages.length > 1 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
                   } py-2.5 md:pl-4 md:py-3.5 rounded-xl border text-[15px] md:text-sm shadow-inner transition focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-950/35 md:bg-slate-950/25 border-white/12 text-slate-100 placeholder-slate-500'
@@ -2875,7 +2919,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   style={{ borderColor: `${activePalette.primary}40` }}
                 />
                 <div className="absolute right-1.5 md:right-2 flex items-center gap-1.5">
-                  {(chatMessages?.length ?? 0) > 0 && (
+                  {messages.length > 1 && (
                     <button
                       type="button"
                       onClick={() => scrollToBottom(false)}
@@ -2909,12 +2953,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   ) : (
                     <button
                       type="submit"
-                      disabled={!hasGeminiApiKey || (!inputQuery.trim() && attachments.length === 0)}
+                      disabled={!effectiveHasApiKey || (!inputQuery.trim() && attachments.length === 0)}
                       style={{
                         background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                       }}
                       className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
-                      title={hasGeminiApiKey ? 'Send message' : 'Add a Gemini API key in Settings to send'}
+                      title={effectiveHasApiKey ? 'Send message' : 'Add a Gemini API key in Settings to send'}
                       aria-label="Send message"
                     >
                       <Send className="w-4 h-4 stroke-[2.5]" />

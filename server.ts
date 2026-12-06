@@ -80,7 +80,7 @@ app.use('/api/gemini/verify', createApiRateLimiter(30, 60_000, 'verify'));
 app.use('/api/gemini/status', createApiRateLimiter(40, 60_000, 'status'));
 app.use('/api/gemini', createApiRateLimiter(80, 60_000, 'gemini'));
 
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({ limit: '35mb' }));
 
 // Redact any accidentally embedded API keys or query-string credentials from logs/errors
 function redactSecrets(input: string): string {
@@ -155,7 +155,6 @@ function isAuthErrorStatus(status: number | undefined, message: string): boolean
 function mapServerModel(model?: string): string {
   if (
     !model ||
-    model === 'gemini-3.5-flash-lite' ||
     model === 'gemini-3.5-flash' ||
     model === 'gemini-3.8-flash' ||
     model === 'gemini-2.0-flash' ||
@@ -176,6 +175,37 @@ function mapServerModel(model?: string): string {
   return model;
 }
 
+function buildServerCandidateModels(targetModel: string): string[] {
+  const isDedicatedPro =
+    targetModel === 'gemini-4-argon' ||
+    targetModel === 'gemini-4-carbon' ||
+    targetModel === 'gemini-4-neon';
+  if (isDedicatedPro) return [targetModel];
+
+  if (targetModel === 'gemini-2.5-flash-lite') {
+    return ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  }
+  if (targetModel === 'gemini-2.5-flash') {
+    return ['gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  }
+
+  return Array.from(
+    new Set([targetModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite'])
+  );
+}
+
+function isDeprecationOrNotFoundError(status: number | undefined, message: string): boolean {
+  if (status === 404 || status === 410) return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('no longer available') ||
+    lower.includes('is not found') ||
+    lower.includes('not supported for generatecontent') ||
+    lower.includes('deprecated') ||
+    lower.includes('has been retired')
+  );
+}
+
 function buildThinkingConfigForModel(
   model: string,
   enableThinking: boolean
@@ -183,12 +213,12 @@ function buildThinkingConfigForModel(
   if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
     return { thinkingLevel: ThinkingLevel.HIGH };
   }
-  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon') {
+  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon' || model === 'gemini-3.6-flash') {
     return {
       thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.LOW,
     };
   }
-  if (model === 'gemini-3.1-flash-lite') {
+  if (model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite') {
     return {
       thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.MINIMAL,
     };
@@ -307,6 +337,8 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
         : [];
       const preferred =
         modelNames.find((name) => name === 'gemini-4-hydrogen') ||
+        modelNames.find((name) => name === 'gemini-3.6-flash') ||
+        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
         modelNames.find((name) => name.includes('gemini-4')) ||
         modelNames.find((name) => name === 'gemini-3.1-flash-lite') ||
         'gemini-4-hydrogen';
@@ -377,14 +409,12 @@ async function callVertexExpressRest(
   config?: Record<string, any>
 ): Promise<{ text: string; modelUsed: string }> {
   const mapped = mapServerModel(model);
-  const isDedicatedPro =
-    mapped === 'gemini-4-argon' || mapped === 'gemini-4-carbon' || mapped === 'gemini-4-neon';
-  const models = isDedicatedPro
-    ? [mapped]
-    : Array.from(new Set([mapped, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.1-flash-lite']));
+  const models = buildServerCandidateModels(mapped);
+  let primaryError: any = null;
   let lastError: any = null;
 
-  for (const m of models) {
+  for (let idx = 0; idx < models.length; idx++) {
+    const m = models[idx];
     const isStructuredTurns =
       Array.isArray(contents) &&
       contents.length > 0 &&
@@ -411,7 +441,7 @@ async function callVertexExpressRest(
       body.systemInstruction = { parts: [{ text: String(config.systemInstruction) }] };
     }
     const generationConfig: Record<string, any> = {};
-    if (config?.maxOutputTokens) generationConfig.maxOutputTokens = config.maxOutputTokens;
+    if (config?.maxOutputTokens && !m.startsWith('gemini-4-')) generationConfig.maxOutputTokens = config.maxOutputTokens;
     if (config?.responseMimeType) generationConfig.responseMimeType = config.responseMimeType;
     if (config?.responseSchema) generationConfig.responseSchema = config.responseSchema;
     if (config?.thinkingConfig) generationConfig.thinkingConfig = config.thinkingConfig;
@@ -445,12 +475,13 @@ async function callVertexExpressRest(
     const errJson = await resp.json().catch(() => null);
     const errMessage = errJson?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
     lastError = new Error(errMessage);
+    if (idx === 0) primaryError = lastError;
     if (isAuthErrorStatus(resp.status, errMessage)) {
       throw lastError;
     }
   }
 
-  throw lastError || new Error('Vertex AI Express request failed.');
+  throw primaryError || lastError || new Error('Vertex AI Express request failed.');
 }
 
 // Instant API Key Verification Endpoint (< 500ms, zero multi-model stalls)
@@ -676,7 +707,7 @@ app.post('/api/gemini/chat', async (req, res) => {
     if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'Message is required' });
     }
-    if (message.length > 100_000) {
+    if (message.length > 180_000) {
       return res.status(413).json({ error: 'Message exceeds maximum allowed length.' });
     }
 
@@ -700,17 +731,24 @@ app.post('/api/gemini/chat', async (req, res) => {
       (a: any) => a.isImage || a.type?.startsWith('image/') || (a.dataUrl && a.dataUrl.startsWith('data:image/'))
     );
 
-    // Build grounding context from active sources if provided (omitted if visual image is analyzed)
+    // Build bounded grounding context from active sources (preserved even when visual attachments are also included)
     let sourcesContext = '';
-    if (!hasImages && Array.isArray(sources) && sources.length > 0) {
-      sourcesContext =
-        `\n\n[Active Knowledge Sources for Grounding]:\n` +
-        sources
-          .map(
-            (s: { title: string; content: string }, idx: number) =>
-              `[Source ${idx + 1}: ${s.title}]\n${s.content}\n`
-          )
-          .join('\n---\n');
+    if (Array.isArray(sources) && sources.length > 0) {
+      let totalChars = 0;
+      const maxSourceChars = 90_000;
+      const chunks: string[] = [];
+      for (let idx = 0; idx < Math.min(sources.length, 32); idx++) {
+        const s = sources[idx] as { title?: unknown; content?: unknown };
+        const remaining = Math.max(0, maxSourceChars - totalChars);
+        if (remaining === 0) break;
+        const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 180);
+        const sContent = String(s?.content || '').slice(0, remaining);
+        totalChars += sContent.length;
+        chunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}\n`);
+      }
+      if (chunks.length > 0) {
+        sourcesContext = `\n\n[Active Knowledge Sources for Grounding]:\n${chunks.join('\n---\n')}`;
+      }
     }
 
     // Preserve the exact Gemini 4 model selected by the user (never overwrite Argon/Carbon/Neon!)
@@ -826,19 +864,23 @@ app.post('/api/gemini/chat', async (req, res) => {
     }
 
     // Respect explicit Gemini 4 Pro/Reasoning selection (Argon/Carbon/Neon) without silently downgrading it;
-    // only fall back across supported Flash models when using Flash variants.
-    const candidateModels = isDedicatedPro
-      ? [targetModel]
-      : [targetModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite'].filter(
-          (v, i, a) => a.indexOf(v) === i
-        );
+    // for Flash/Lite models, fall back only across active live models (never deprecated 2.5 models).
+    const candidateModels = buildServerCandidateModels(targetModel);
 
     let response: any = null;
     let successfulModel = targetModel;
+    let primaryError: any = null;
     let lastError: any = null;
-    const perAttemptTimeoutMs = isExtendedModel ? 110000 : 55000;
 
-    for (const m of candidateModels) {
+    for (let idx = 0; idx < candidateModels.length; idx++) {
+      const m = candidateModels[idx];
+      const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
+      const perAttemptTimeoutMs = isLegacy25
+        ? 12000
+        : isExtendedModel
+        ? 95000
+        : 28000;
+
       const modelThinkingConfig = buildThinkingConfigForModel(m, Boolean(enableThinking));
       const candidateConfig: Record<string, unknown> = {
         ...config,
@@ -866,14 +908,20 @@ app.post('/api/gemini/chat', async (req, res) => {
         break;
       } catch (err: any) {
         lastError = err;
+        if (idx === 0) primaryError = err;
         const msg = String(err?.message || err);
         const status = err?.status ?? err?.code;
-        if (isAuthErrorStatus(typeof status === 'number' ? status : undefined, msg)) {
+        const numericStatus = typeof status === 'number' ? status : undefined;
+        if (isAuthErrorStatus(numericStatus, msg)) {
           throw err;
         }
-        // Only retry without thinkingConfig when the model rejected the thinking parameter (HTTP 400)
+        // Fast-fail deprecated/unavailable models directly to next active candidate
+        if (isDeprecationOrNotFoundError(numericStatus, msg)) {
+          continue;
+        }
+        // Only retry without thinkingConfig when the model specifically rejected the thinking parameter
         const isParamRejection =
-          status === 400 ||
+          numericStatus === 400 ||
           msg.toLowerCase().includes('thinking') ||
           msg.toLowerCase().includes('invalid argument');
         if (candidateConfig.thinkingConfig && isParamRejection) {
@@ -894,6 +942,7 @@ app.post('/api/gemini/chat', async (req, res) => {
             break;
           } catch (innerErr: any) {
             lastError = innerErr;
+            if (idx === 0) primaryError = innerErr;
             const innerMsg = String(innerErr?.message || innerErr);
             const innerStatus = innerErr?.status ?? innerErr?.code;
             if (isAuthErrorStatus(typeof innerStatus === 'number' ? innerStatus : undefined, innerMsg)) {
@@ -904,8 +953,8 @@ app.post('/api/gemini/chat', async (req, res) => {
       }
     }
 
-    if (!response && lastError) {
-      throw lastError;
+    if (!response && (primaryError || lastError)) {
+      throw primaryError || lastError;
     }
 
     // Extract clean non-thought text from candidate parts
@@ -1168,25 +1217,56 @@ app.post('/api/gemini/stream', async (req, res) => {
       return;
     }
 
-    let stream: any;
-    try {
-      stream = await ai.models.generateContentStream({
-        model: targetModel,
-        contents: finalContents,
-        config,
-      });
-    } catch (streamErr: any) {
-      if (config.thinkingConfig) {
-        const fallbackConfig = { ...config };
-        delete fallbackConfig.thinkingConfig;
+    const streamCandidates = buildServerCandidateModels(targetModel);
+    let stream: any = null;
+    let primaryStreamError: any = null;
+    let lastStreamError: any = null;
+
+    for (let idx = 0; idx < streamCandidates.length; idx++) {
+      const m = streamCandidates[idx];
+      const candidateConfig: Record<string, unknown> = { ...config };
+      const mThinking = buildThinkingConfigForModel(m, Boolean(enableThinking));
+      if (mThinking) candidateConfig.thinkingConfig = mThinking;
+      else delete candidateConfig.thinkingConfig;
+      if (m.startsWith('gemini-4-')) delete candidateConfig.maxOutputTokens;
+
+      try {
         stream = await ai.models.generateContentStream({
-          model: targetModel,
+          model: m,
           contents: finalContents,
-          config: fallbackConfig,
+          config: candidateConfig,
         });
-      } else {
-        throw streamErr;
+        break;
+      } catch (streamErr: any) {
+        lastStreamError = streamErr;
+        if (idx === 0) primaryStreamError = streamErr;
+        const msg = String(streamErr?.message || streamErr);
+        const status = typeof (streamErr?.status ?? streamErr?.code) === 'number'
+          ? (streamErr?.status ?? streamErr?.code)
+          : undefined;
+        if (isAuthErrorStatus(status, msg)) {
+          throw streamErr;
+        }
+        if (!isDeprecationOrNotFoundError(status, msg) && candidateConfig.thinkingConfig && (status === 400 || msg.toLowerCase().includes('thinking'))) {
+          try {
+            const fallbackConfig = { ...candidateConfig };
+            delete fallbackConfig.thinkingConfig;
+            stream = await ai.models.generateContentStream({
+              model: m,
+              contents: finalContents,
+              config: fallbackConfig,
+            });
+            break;
+          } catch (innerErr: any) {
+            lastStreamError = innerErr;
+            if (idx === 0) primaryStreamError = innerErr;
+          }
+        }
       }
+    }
+
+    if (!stream) {
+      throw primaryStreamError || lastStreamError || new Error('Streaming failed.');
     }
 
     for await (const chunk of stream) {
@@ -1217,17 +1297,12 @@ async function generateWithModelFallback(
   contents: any,
   config?: any
 ) {
-  const candidateModels = [
-    preferredModel,
-    'gemini-4-hydrogen',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
-    'gemini-3.1-flash-lite',
-  ];
-  const uniqueModels = Array.from(new Set(candidateModels.filter(Boolean)));
+  const uniqueModels = buildServerCandidateModels(mapServerModel(preferredModel));
+  let primaryError: any = null;
   let lastError: any = null;
 
-  for (const model of uniqueModels) {
+  for (let idx = 0; idx < uniqueModels.length; idx++) {
+    const model = uniqueModels[idx];
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await ai.models.generateContent({
@@ -1240,8 +1315,16 @@ async function generateWithModelFallback(
         }
       } catch (err: any) {
         lastError = err;
+        if (idx === 0) primaryError = err;
         const msg = String(err?.message || err);
+        const status = typeof (err?.status ?? err?.code) === 'number' ? (err?.status ?? err?.code) : undefined;
         console.warn(`[Gemini Fallback] Model ${model} (attempt ${attempt + 1}) encountered: ${redactSecrets(msg)}`);
+        if (isAuthErrorStatus(status, msg)) {
+          throw err;
+        }
+        if (isDeprecationOrNotFoundError(status, msg)) {
+          break;
+        }
         if (msg.includes('503') || msg.includes('429') || msg.includes('high demand') || msg.includes('UNAVAILABLE')) {
           await new Promise((resolve) => setTimeout(resolve, 350));
         } else {
@@ -1250,7 +1333,7 @@ async function generateWithModelFallback(
       }
     }
   }
-  throw lastError;
+  throw primaryError || lastError;
 }
 
 // Quick Study Synthesis Generator (Study Guide, FAQ, Briefing, Audio Overview script)
@@ -1453,7 +1536,7 @@ app.post('/api/gemini/decode-exam-schedule', async (req, res) => {
       });
     }
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
     let response: any = null;
     let modelUsed = candidateModels[0];
     let lastError: any = null;
@@ -1657,7 +1740,7 @@ app.post('/api/gemini/decode-timetable', async (req, res) => {
       });
     }
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
     let response: any = null;
     let modelUsed = candidateModels[0];
     let lastError: any = null;
@@ -1899,7 +1982,7 @@ app.post('/api/gemini/decode-syllabus-stream', async (req, res) => {
       },
     });
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
     let modelUsed = candidateModels[0];
     let streamed = false;
     let lastError: unknown = null;

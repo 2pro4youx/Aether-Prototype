@@ -97,6 +97,7 @@ interface FloatingGeminiChatProps {
   userName?: string;
   settingsHiddenOnMobile?: boolean;
   workspaceId?: string;
+  workspaceName?: string;
   oneNoteNotebooks?: OneNoteNotebook[];
   getOneNoteNotebooks?: () => OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
@@ -487,6 +488,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   userName,
   settingsHiddenOnMobile = false,
   workspaceId,
+  workspaceName,
   oneNoteNotebooks = [],
   getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
@@ -842,23 +844,39 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   };
 
   const firstName = extractFirstName(userName);
+  const welcomeGreetingText = firstName
+    ? `Hey ${firstName}! How can I help you today?`
+    : 'Hey! How can I help you today?';
   const [internalMessages, setInternalMessages] = useState<Message[]>([
     {
       id: 'm-0',
       role: 'assistant',
-      text: firstName ? `Hey ${firstName}! How can I help you today?` : 'Hey! How can I help you today?',
+      text: welcomeGreetingText,
       timestamp: 'Just now',
     },
   ]);
-  const rawMessages = controlledMessages && controlledMessages.length > 0 ? controlledMessages : internalMessages;
+  const rawMessages: Message[] = onUpdateMessages
+    ? controlledMessages && controlledMessages.length > 0
+      ? controlledMessages
+      : [
+          {
+            id: 'm-0',
+            role: 'assistant',
+            text: welcomeGreetingText,
+            timestamp: 'Just now',
+          },
+        ]
+    : controlledMessages && controlledMessages.length > 0
+    ? controlledMessages
+    : internalMessages;
   const messages = rawMessages.map((msg, idx) =>
     idx === 0 && msg.id === 'm-0' && /^Hey(?: [^!]+)?! How can I help you today\?$/.test(msg.text)
-      ? { ...msg, text: firstName ? `Hey ${firstName}! How can I help you today?` : 'Hey! How can I help you today?' }
+      ? { ...msg, text: welcomeGreetingText }
       : msg
   );
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const activeWsKey = workspaceId || '__global__';
+  const activeWsKey = workspaceId || '__general__';
   const setMessages = (
     updater: Message[] | ((prev: Message[]) => Message[]),
     targetWorkspaceId?: string
@@ -914,9 +932,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   // Reset transient composer state when switching workspaces so each workspace's Eclipse agent stays cleanly isolated
   useEffect(() => {
+    setInput('');
     setReplyingTo(null);
     setAttachments([]);
     setShowAttachMenu(false);
+    setViewingAttachment(null);
     setSavedManualIds({});
     wasLoadingRef.current = false;
     pendingPromptIdRef.current = null;
@@ -1704,13 +1724,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   />
                 </div>
                 <div className="min-w-0 truncate">
-                  <h4
-                    className={`text-xs font-bold leading-tight truncate ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  >
-                    Eclipse
-                  </h4>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <h4
+                      className={`text-xs font-bold leading-tight shrink-0 ${
+                        darkMode ? 'text-slate-100' : 'text-slate-900'
+                      }`}
+                    >
+                      Eclipse
+                    </h4>
+                    {workspaceName && (
+                      <span
+                        className={`text-[10px] font-medium truncate ${
+                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                        title={`Eclipse history scoped to ${workspaceName}`}
+                      >
+                        · {workspaceName}
+                      </span>
+                    )}
+                  </div>
                   <div
                     className={`flex items-center gap-1.5 text-[10px] font-mono leading-none mt-0.5 relative ${
                       darkMode ? 'text-slate-400' : 'text-slate-600'
@@ -1813,8 +1845,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
             {/* Chat Body: Messages + Input Form */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              {/* Message List */}
-              <div ref={handleChatScrollRef} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel">
+              {/* Message List (strictly keyed per workspace so no history bleeds across workspace switches) */}
+              <div
+                key={activeWsKey}
+                ref={handleChatScrollRef}
+                className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel"
+              >
                 <AnimatePresence initial={false}>
                   {messages.map((m) => {
                     const canManualSave =
@@ -1827,7 +1863,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
                     return (
                       <EclipseMessageItem
-                        key={m.id}
+                        key={`${activeWsKey}:${m.id}`}
                         message={m}
                         darkMode={darkMode}
                         isWideLayout={isWideLayout}

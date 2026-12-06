@@ -1240,14 +1240,13 @@ export default function App() {
           return parsed as Record<string, FloatingChatMessage[]>;
         }
       }
-      // One-time migration: carry legacy Eclipse chat history into the active workspace only
-      // so existing conversation isn't lost while every other workspace gets its own fresh Eclipse agent.
+      // One-time migration: place legacy global Eclipse chat into the general non-workspace bucket
+      // so individual workspaces always start with their own strictly isolated Eclipse history.
       const legacyRaw = localStorage.getItem('aether_floating_chat_v1');
-      const activeId = localStorage.getItem('aether_active_workspace_v2');
-      if (legacyRaw && activeId) {
+      if (legacyRaw) {
         const legacyParsed = JSON.parse(legacyRaw);
         if (Array.isArray(legacyParsed) && legacyParsed.length > 1) {
-          return { [activeId]: legacyParsed as FloatingChatMessage[] };
+          return { __general__: legacyParsed as FloatingChatMessage[] };
         }
       }
     } catch {
@@ -1555,12 +1554,16 @@ export default function App() {
     setActiveTab('settings');
   }, []);
   const geminiConversations = activeWorkspace?.conversations || [];
+  // Eclipse is strictly scoped to the active workspace ONLY while inside a workspace view;
+  // on Dashboard / Library / Analytics / Settings it uses an isolated general thread so workspace histories never leak across views.
+  const isInsideWorkspaceView = activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen;
+  const eclipseScopeKey = isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : '__general__';
+  const eclipseScopeKeyRef = useRef<string>(eclipseScopeKey);
+  eclipseScopeKeyRef.current = eclipseScopeKey;
   const activeFloatingChatMessages = useMemo(() => {
-    const wsId = activeWorkspace?.id;
-    if (!wsId) return floatingChatMessages;
-    const wsMsgs = floatingChatByWorkspace[wsId];
+    const wsMsgs = floatingChatByWorkspace[eclipseScopeKey];
     return Array.isArray(wsMsgs) && wsMsgs.length > 0 ? wsMsgs : DEFAULT_FLOATING_MESSAGES;
-  }, [activeWorkspace?.id, floatingChatByWorkspace, floatingChatMessages]);
+  }, [eclipseScopeKey, floatingChatByWorkspace]);
 
   const [libraryItems, setLibraryItems] = useState<LibraryItem[]>(() => {
     try {
@@ -5645,13 +5648,7 @@ export default function App() {
       updater: FloatingChatMessage[] | ((prev: FloatingChatMessage[]) => FloatingChatMessage[]),
       targetWorkspaceId?: string
     ) => {
-      const wsId = targetWorkspaceId ?? activeWorkspace?.id ?? activeWorkspaceIdRef.current;
-      if (!wsId) {
-        setFloatingChatMessages((prev) =>
-          typeof updater === 'function' ? updater(prev) : updater
-        );
-        return;
-      }
+      const wsId = targetWorkspaceId || eclipseScopeKeyRef.current || '__general__';
       setFloatingChatByWorkspace((prev) => {
         const existing =
           Array.isArray(prev[wsId]) && prev[wsId].length > 0
@@ -5664,7 +5661,7 @@ export default function App() {
         };
       });
     },
-    [activeWorkspace?.id]
+    []
   );
 
   const handleUpdateWorkspace = useCallback((workspaceId: string, updates: Partial<Workspace>) => {
@@ -7408,10 +7405,15 @@ export default function App() {
           messages={activeFloatingChatMessages}
           onUpdateMessages={handleUpdateActiveFloatingMessages}
           userName={activeUserName}
-          workspaceId={activeWorkspace?.id}
+          workspaceId={eclipseScopeKey}
+          workspaceName={
+            eclipseScopeKey === '__general__'
+              ? 'General'
+              : activeWorkspace?.name || 'Workspace'
+          }
           getOneNoteNotebooks={getOneNoteNotebooks}
-          onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
-          onOpenOneNoteNotes={handleOpenOneNoteModal}
+          onUpdateOneNoteNotebooks={eclipseScopeKey === '__general__' ? undefined : handleUpdateActiveNotebooks}
+          onOpenOneNoteNotes={eclipseScopeKey === '__general__' ? undefined : handleOpenOneNoteModal}
           isOneNoteVisible={
             isOneNoteOpen ||
             (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
