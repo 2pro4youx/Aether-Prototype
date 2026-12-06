@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   BookOpen,
@@ -17,6 +18,7 @@ import {
   Check,
   FileText,
   Upload,
+  GripVertical,
 } from 'lucide-react';
 import {
   SyllabusCourse,
@@ -44,6 +46,7 @@ import {
 } from '../../utils/googleCalendarSync';
 import { streamSyllabusFromImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
 import { isDashboardPageScrolling } from '../../hooks/useSmoothScroll';
+import { useCardListDrag, applySubsetOrder } from './useCardListDrag';
 
 interface SyllabusCardProps {
   courses: SyllabusCourse[];
@@ -376,6 +379,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const courseChipsScrollRef = useRef<HTMLDivElement | null>(null);
+  const topicsScrollRef = useRef<HTMLDivElement | null>(null);
   const scanModeOverrideRef = useRef<LiveFeedMode | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const highlightTimersRef = useRef<number[]>([]);
@@ -1128,10 +1132,62 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
     }
   };
 
+  const isCourseCompleted = (c: SyllabusCourse) =>
+    c.topics.length > 0 && c.topics.every((t) => t.completed);
+
+  const orderedCourses = useMemo(() => {
+    const activeList = courses.filter((c) => !isCourseCompleted(c));
+    const completedList = courses.filter((c) => isCourseCompleted(c));
+    return [...activeList, ...completedList];
+  }, [courses]);
+
   const q = searchQuery.trim().toLowerCase();
-  const visibleTopics = (activeCourse?.topics || []).filter((t) =>
-    !q ? true : t.title.toLowerCase().includes(q)
+  const visibleTopics = useMemo(() => {
+    const base = (activeCourse?.topics || []).filter((t) =>
+      !q ? true : t.title.toLowerCase().includes(q)
+    );
+    const pending = base.filter((t) => !t.completed);
+    const done = base.filter((t) => t.completed);
+    return [...pending, ...done];
+  }, [activeCourse?.topics, q]);
+
+  const handleReorderCourses = useCallback(
+    (nextCourseIds: string[]) => {
+      applyCoursesUpdate((prev) => applySubsetOrder(prev, nextCourseIds));
+    },
+    [applyCoursesUpdate]
   );
+
+  const handleReorderTopics = useCallback(
+    (nextTopicIds: string[]) => {
+      if (!activeCourse) return;
+      const targetCourseId = activeCourse.id;
+      applyCoursesUpdate((prev) =>
+        prev.map((c) =>
+          c.id === targetCourseId
+            ? { ...c, topics: applySubsetOrder(c.topics, nextTopicIds) }
+            : c
+        )
+      );
+    },
+    [activeCourse, applyCoursesUpdate]
+  );
+
+  const courseDrag = useCardListDrag({
+    axis: 'x',
+    itemIds: orderedCourses.map((c) => c.id),
+    onReorder: handleReorderCourses,
+    disabled: orderedCourses.length < 2,
+    scrollContainerRef: courseChipsScrollRef,
+  });
+
+  const topicDrag = useCardListDrag({
+    axis: 'y',
+    itemIds: visibleTopics.map((t) => t.id),
+    onReorder: handleReorderTopics,
+    disabled: visibleTopics.length < 2,
+    scrollContainerRef: topicsScrollRef,
+  });
 
   const coursePct =
     activeCourse && activeCourse.topics.length > 0
@@ -2036,31 +2092,48 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
             className="flex items-center gap-1.5 relative overflow-x-auto overscroll-x-contain no-scrollbar pb-0.5 shrink-0"
           >
             <AnimatePresence mode="popLayout" initial={false}>
-              {courses.map((c) => {
+              {orderedCourses.map((c) => {
                 const active = activeCourse?.id === c.id;
                 const isLiveNew = Boolean(liveHighlightIds[c.id]);
+                const completedCourse = isCourseCompleted(c);
+                const isDraggingCourse = courseDrag.draggingId === c.id;
+                const chipLabel = c.code ? `${c.code} · ${c.name}` : c.name;
                 return (
                   <motion.div
                     key={c.id}
+                    ref={courseDrag.registerItem(c.id)}
                     layout="position"
                     initial={CARD_CHIP_INITIAL}
                     animate={CARD_CHIP_ANIMATE}
                     exit={CARD_CHIP_EXIT}
                     transition={CARD_ITEM_TRANSITION}
-                    className="dashboard-item-motion shrink-0"
+                    onPointerDown={(e) => courseDrag.startDrag(e, c.id, chipLabel)}
+                    className={`dashboard-item-motion shrink-0 ${isDraggingCourse ? 'opacity-35' : ''}`}
                   >
                     <button
                       type="button"
                       onClick={() => setSelectedCourseId(c.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition flex items-center gap-1.5 ${
-                        active
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition flex items-center gap-1.5 cursor-grab active:cursor-grabbing ${
+                        completedCourse
+                          ? active
+                            ? darkMode
+                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                              : 'bg-emerald-100 border-emerald-400 text-emerald-800'
+                            : darkMode
+                            ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300/90 hover:bg-emerald-500/18'
+                            : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                          : active
                           ? ''
                           : darkMode
                           ? 'bg-slate-900/30 border-white/10 text-slate-400 hover:text-white'
                           : 'bg-white/40 border-slate-200 text-slate-600 hover:text-slate-900'
                       }`}
                       style={
-                        active
+                        completedCourse
+                          ? isLiveNew
+                            ? { boxShadow: '0 0 14px rgba(16, 185, 129, 0.45)' }
+                            : undefined
+                          : active
                           ? {
                               backgroundColor: `${activePalette.primary}20`,
                               borderColor: `${activePalette.primary}60`,
@@ -2076,14 +2149,17 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                             }
                           : {}
                       }
+                      title="Click to open · Drag to rearrange courses"
                     >
-                      {isLiveNew && (
+                      {completedCourse ? (
+                        <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-400" />
+                      ) : isLiveNew ? (
                         <Sparkles
                           className="w-3 h-3 shrink-0"
                           style={{ color: activePalette.primary }}
                         />
-                      )}
-                      <span>{c.code ? `${c.code} · ${c.name}` : c.name}</span>
+                      ) : null}
+                      <span>{chipLabel}</span>
                     </button>
                   </motion.div>
                 );
@@ -2103,11 +2179,19 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                     className="h-full transition-all duration-300"
                     style={{
                       width: `${coursePct}%`,
-                      background: `linear-gradient(to right, ${activePalette.primary}, ${activePalette.accent})`,
+                      background:
+                        coursePct === 100
+                          ? 'linear-gradient(to right, #10b981, #34d399)'
+                          : `linear-gradient(to right, ${activePalette.primary}, ${activePalette.accent})`,
                     }}
                   />
                 </div>
-                <span className="text-xs font-mono tabular-nums" style={{ color: activePalette.primary }}>
+                <span
+                  className={`text-xs font-mono tabular-nums ${
+                    coursePct === 100 ? 'text-emerald-400 font-bold' : ''
+                  }`}
+                  style={coursePct === 100 ? undefined : { color: activePalette.primary }}
+                >
                   {coursePct}%
                 </span>
                 <button
@@ -2174,24 +2258,35 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 </button>
               </form>
 
-              <div data-dashboard-scroll="true" className="flex flex-col gap-1.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+              <div
+                ref={topicsScrollRef}
+                data-dashboard-scroll="true"
+                className="flex flex-col gap-1.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+              >
                 <AnimatePresence mode="popLayout" initial={false}>
                   {visibleTopics.map((topic) => {
                     const isLiveNew = Boolean(liveHighlightIds[topic.id]);
+                    const isDraggingTopic = topicDrag.draggingId === topic.id;
                     return (
                       <motion.div
                         key={topic.id}
+                        ref={topicDrag.registerItem(topic.id)}
                         layout="position"
                         initial={CARD_ITEM_INITIAL}
                         animate={CARD_ITEM_ANIMATE}
                         exit={CARD_ITEM_EXIT}
                         transition={CARD_ITEM_TRANSITION}
-                        className="dashboard-item-motion"
+                        onPointerDown={(e) => topicDrag.startDrag(e, topic.id, topic.title)}
+                        className={`dashboard-item-motion ${isDraggingTopic ? 'opacity-35' : ''}`}
                       >
                         <div
                           onClick={() => handleToggleTopic(activeCourse.id, topic.id)}
-                          className={`group/item flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition liquid-glass-tile ${
-                            topic.completed ? 'opacity-65' : ''
+                          className={`group/item flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border cursor-pointer transition liquid-glass-tile ${
+                            topic.completed
+                              ? darkMode
+                                ? 'bg-emerald-500/[0.09] border-emerald-500/35'
+                                : 'bg-emerald-50/90 border-emerald-300/80'
+                              : ''
                           }`}
                           style={
                             isLiveNew
@@ -2202,11 +2297,20 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                               : undefined
                           }
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`shrink-0 opacity-35 group-hover/item:opacity-80 cursor-grab active:cursor-grabbing transition ${
+                                darkMode ? 'text-slate-400' : 'text-slate-500'
+                              }`}
+                              title="Drag to rearrange"
+                            >
+                              <GripVertical className="w-3.5 h-3.5" />
+                            </span>
                             {topic.completed ? (
                               <CheckCircle2
-                                className="w-4 h-4 shrink-0"
-                                style={{ color: activePalette.primary }}
+                                className={`w-4 h-4 shrink-0 ${
+                                  darkMode ? 'text-emerald-400' : 'text-emerald-600'
+                                }`}
                               />
                             ) : (
                               <Circle
@@ -2217,11 +2321,24 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                             )}
                             <span
                               className={`text-xs font-medium truncate ${
-                                topic.completed ? 'line-through text-slate-500' : ''
+                                topic.completed
+                                  ? darkMode
+                                    ? 'line-through text-emerald-300/80'
+                                    : 'line-through text-emerald-800/75'
+                                  : ''
                               }`}
                             >
                               {topic.title}
                             </span>
+                            {topic.completed && (
+                              <span
+                                className={`text-[10px] font-semibold shrink-0 ${
+                                  darkMode ? 'text-emerald-400' : 'text-emerald-600'
+                                }`}
+                              >
+                                Done
+                              </span>
+                            )}
                             {isLiveNew && (
                               <span
                                 className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider text-slate-950 shrink-0"
@@ -2231,7 +2348,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0" data-no-drag="true">
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2352,6 +2469,29 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           </div>
         </div>
       )}
+
+      {/* Floating Drag Ghost for Course or Topic Reorder */}
+      {(courseDrag.ghost || topicDrag.ghost) &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={courseDrag.ghost ? courseDrag.ghostNodeRef : topicDrag.ghostNodeRef}
+            className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
+              darkMode
+                ? 'bg-slate-900/95 border-white/25 text-white'
+                : 'bg-white/95 border-slate-300 text-slate-900'
+            }`}
+            style={{
+              width: (courseDrag.ghost || topicDrag.ghost)?.width,
+              borderColor: `${activePalette.primary}70`,
+              willChange: 'transform',
+            }}
+          >
+            <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
+            <span className="truncate">{(courseDrag.ghost || topicDrag.ghost)?.label}</span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

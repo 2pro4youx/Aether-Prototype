@@ -13,6 +13,9 @@ import {
   Trash2,
   Pin,
   PinOff,
+  FilePenLine,
+  TrendingUp,
+  ChevronDown,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -26,6 +29,7 @@ import {
   ExamScheduleEntry,
   TimetableSlot,
   CalendarEventEntry,
+  ScratchpadNote,
 } from '../types';
 import { TasksCard } from './dashboard/TasksCard';
 import { StudyPlannerCard } from './dashboard/StudyPlannerCard';
@@ -33,12 +37,16 @@ import { SyllabusCard } from './dashboard/SyllabusCard';
 import { ExamScheduleCard } from './dashboard/ExamScheduleCard';
 import { TimetableCard } from './dashboard/TimetableCard';
 import { CalendarCard } from './dashboard/CalendarCard';
+import { ScratchpadCard } from './dashboard/ScratchpadCard';
+import { StudyTimelineGraph } from './analytics/StudyTimelineGraph';
 import { DashboardModal } from './dashboard/DashboardModal';
+import { generateCalendarYearStudyData } from '../data/mockData';
 import { resizeLenis, getLenis } from '../hooks/useSmoothScroll';
 import { extractFirstName } from '../utils/personalization';
 
 interface DashboardProps {
   studyDays: StudyDay[];
+  dailyStudySeconds?: Record<string, number>;
   tasks: TaskItem[];
   planners: PlannerEntry[];
   onToggleTask: (taskId: string) => void;
@@ -50,10 +58,12 @@ interface DashboardProps {
   ) => void;
   onUpdateTask: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
   onDeleteTask: (taskId: string) => void;
+  onReorderTasks?: (nextTasks: TaskItem[]) => void;
   onAddPlanner: (entry: Omit<PlannerEntry, 'id'>) => void;
   onUpdatePlanner: (id: string, updates: Partial<Omit<PlannerEntry, 'id'>>) => void;
   onUpdatePlannerProgress: (id: string, progress: number) => void;
   onDeletePlanner: (id: string) => void;
+  onReorderPlanners?: (nextPlanners: PlannerEntry[]) => void;
   onOpenNotebookLM: () => void;
   onOpenOneNote: () => void;
   onSearchSelect?: (query: string) => void;
@@ -70,17 +80,21 @@ interface DashboardProps {
   onUpdateTimetableSlots?: (slots: TimetableSlot[]) => void;
   localCalendarEvents?: CalendarEventEntry[];
   onUpdateLocalCalendarEvents?: (events: CalendarEventEntry[]) => void;
+  scratchpadNotes?: ScratchpadNote[];
+  onUpdateScratchpadNotes?: (notes: ScratchpadNote[]) => void;
   userName?: string;
 }
 
 const DEFAULT_CARD_TITLES: Record<DashboardCardType, string> = {
   study_matrix: 'Annual Study Activity & Hours Matrix',
+  study_graph: 'Work Timeline Graph',
   tasks: 'Tasks',
   planner: 'Study Planner',
   syllabus: 'Syllabus Tracker',
   exam_schedule: 'Exam Schedule',
   timetable: 'Weekly Timetable',
   calendar: 'Calendar',
+  scratchpad: 'Scratchpad',
 };
 
 export function isCardPinned(card: Pick<DashboardCardInstance, 'type' | 'pinned'>): boolean {
@@ -170,6 +184,24 @@ const CARD_CATALOG: Array<{
     defaultWidthPct: 50,
     defaultHeight: 440,
     icon: CalendarRange,
+  },
+  {
+    type: 'study_graph',
+    title: 'Work Timeline Graph',
+    description: 'Smooth area curve of study hours across days, months, and years.',
+    defaultColSpan: 6,
+    defaultWidthPct: 50,
+    defaultHeight: 320,
+    icon: TrendingUp,
+  },
+  {
+    type: 'scratchpad',
+    title: 'Scratchpad',
+    description: 'Fast multi-tab scratchpad for fleeting notes, formulas, and quick snippets.',
+    defaultColSpan: 6,
+    defaultWidthPct: 50,
+    defaultHeight: 380,
+    icon: FilePenLine,
   },
   {
     type: 'calendar',
@@ -622,16 +654,19 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
 
 export const Dashboard: React.FC<DashboardProps> = React.memo(({
   studyDays,
+  dailyStudySeconds = {},
   tasks,
   planners,
   onToggleTask,
   onAddTask,
   onUpdateTask,
   onDeleteTask,
+  onReorderTasks,
   onAddPlanner,
   onUpdatePlanner,
   onUpdatePlannerProgress,
   onDeletePlanner,
+  onReorderPlanners,
   onOpenNotebookLM,
   onMetaverseEditChange,
   activePalette,
@@ -646,8 +681,68 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   onUpdateTimetableSlots,
   localCalendarEvents: controlledLocalCalendarEvents,
   onUpdateLocalCalendarEvents,
+  scratchpadNotes: controlledScratchpadNotes,
+  onUpdateScratchpadNotes,
   userName,
 }) => {
+  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const [matrixYear, setMatrixYear] = useState<number>(currentYear);
+  const [matrixYearMenuOpen, setMatrixYearMenuOpen] = useState(false);
+  const matrixYearBtnRef = useRef<HTMLDivElement | null>(null);
+  const [internalScratchpadNotes, setInternalScratchpadNotes] = useState<ScratchpadNote[]>(() => {
+    try {
+      const saved = localStorage.getItem('aether_scratchpad_notes_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const scratchpadNotes =
+    controlledScratchpadNotes !== undefined ? controlledScratchpadNotes : internalScratchpadNotes;
+  const setScratchpadNotes = (next: ScratchpadNote[]) => {
+    if (onUpdateScratchpadNotes) {
+      onUpdateScratchpadNotes(next);
+    } else {
+      setInternalScratchpadNotes(next);
+      try {
+        localStorage.setItem('aether_scratchpad_notes_v1', JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  };
+
+  const matrixAvailableYears = useMemo(() => {
+    const set = new Set<number>([currentYear, currentYear - 1, currentYear - 2, currentYear - 3]);
+    for (const dateKey of Object.keys(dailyStudySeconds)) {
+      const y = Number(dateKey.slice(0, 4));
+      if (Number.isFinite(y) && y >= 2000 && y <= currentYear + 1) {
+        set.add(y);
+      }
+    }
+    return Array.from(set).sort((a, b) => b - a);
+  }, [dailyStudySeconds, currentYear]);
+
+  useEffect(() => {
+    if (!matrixYearMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (matrixYearBtnRef.current && !matrixYearBtnRef.current.contains(e.target as Node)) {
+        setMatrixYearMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [matrixYearMenuOpen]);
+
+  const activeMatrixStudyDays = useMemo(() => {
+    if (matrixYear === currentYear) return studyDays;
+    const hoursMap: Record<string, number> = {};
+    for (const [dateKey, secs] of Object.entries(dailyStudySeconds)) {
+      hoursMap[dateKey] = Number(secs) / 3600;
+    }
+    return generateCalendarYearStudyData(hoursMap, matrixYear);
+  }, [matrixYear, currentYear, studyDays, dailyStudySeconds]);
+
   const [showAddCardModal, setShowAddCardModal] = useState(false);
   const [cardPendingDelete, setCardPendingDelete] = useState<DashboardCardInstance | null>(null);
   const [editingTitleCard, setEditingTitleCard] = useState<DashboardCardInstance | null>(null);
@@ -1461,6 +1556,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       ...(type === 'exam_schedule' ? { examSchedules: [] } : {}),
       ...(type === 'timetable' ? { timetableSlots: [] } : {}),
       ...(type === 'calendar' ? { calendarEvents: [] } : {}),
+      ...(type === 'scratchpad' ? { scratchpadNotes: [] } : {}),
     };
     if (isMetaverseEdit) {
       const cw = gridRef.current?.clientWidth || gridWidth || 1000;
@@ -1561,27 +1657,37 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     setDraftCardTitle('');
   };
 
-  // Real-time study hours summary calculations (0 initially, increments cleanly with real study time)
+  // Real-time study hours summary calculations for the selected matrix year
   const { totalHours, currentStreak } = useMemo(() => {
     let hours = 0;
     let curStreak = 0;
+    let bestStreak = 0;
+    let run = 0;
 
-    for (const d of studyDays) {
+    for (const d of activeMatrixStudyDays) {
       if (d.hours > 0) {
         hours += d.hours;
+        run += 1;
+        if (run > bestStreak) bestStreak = run;
+      } else {
+        run = 0;
       }
     }
 
-    for (let i = studyDays.length - 1; i >= 0; i--) {
-      if (studyDays[i].hours > 0) curStreak++;
-      else break;
+    if (matrixYear === currentYear) {
+      for (let i = activeMatrixStudyDays.length - 1; i >= 0; i--) {
+        if (activeMatrixStudyDays[i].hours > 0) curStreak++;
+        else break;
+      }
+    } else {
+      curStreak = bestStreak;
     }
 
     return {
       totalHours: +hours.toFixed(1),
       currentStreak: curStreak,
     };
-  }, [studyDays]);
+  }, [activeMatrixStudyDays, matrixYear, currentYear]);
 
   return (
     <div
@@ -2080,13 +2186,86 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                 {getCardDisplayTitle(card)}
                               </h2>
                             </button>
+
+                            {/* Single small year switcher button for Matrix Analytic */}
+                            <div ref={matrixYearBtnRef} className="relative shrink-0" data-no-drag="true">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setMatrixYearMenuOpen((o) => !o);
+                                }}
+                                className={`h-6 px-2 rounded-lg border text-[11px] font-mono font-semibold tabular-nums flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                  darkMode
+                                    ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.1]'
+                                    : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                                }`}
+                                title="Switch analytics year"
+                              >
+                                <span>{matrixYear}</span>
+                                <ChevronDown
+                                  className={`w-3 h-3 opacity-70 transition-transform ${
+                                    matrixYearMenuOpen ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </button>
+                              <AnimatePresence>
+                                {matrixYearMenuOpen && (
+                                  <motion.div
+                                    initial={{ opacity: 0, y: -4, scale: 0.96 }}
+                                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                                    exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                                    transition={{ duration: 0.14 }}
+                                    className={`absolute left-0 top-full mt-1.5 z-50 min-w-[78px] rounded-xl border p-1 shadow-xl backdrop-blur-xl ${
+                                      darkMode
+                                        ? 'bg-slate-950/95 border-white/15 text-slate-200'
+                                        : 'bg-white/95 border-slate-200 text-slate-800'
+                                    }`}
+                                  >
+                                    {matrixAvailableYears.map((yr) => {
+                                      const isSelected = yr === matrixYear;
+                                      return (
+                                        <button
+                                          key={yr}
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setMatrixYear(yr);
+                                            setMatrixYearMenuOpen(false);
+                                          }}
+                                          className={`w-full px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums text-left transition cursor-pointer ${
+                                            isSelected
+                                              ? 'font-bold'
+                                              : darkMode
+                                              ? 'hover:bg-white/10 text-slate-300'
+                                              : 'hover:bg-slate-100 text-slate-700'
+                                          }`}
+                                          style={
+                                            isSelected
+                                              ? {
+                                                  backgroundColor: `${activePalette.primary}22`,
+                                                  color: darkMode ? '#ffffff' : activePalette.primary,
+                                                }
+                                              : undefined
+                                          }
+                                        >
+                                          {yr}
+                                        </button>
+                                      );
+                                    })}
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </div>
                           </div>
                           <p
                             className={`hidden sm:block text-xs truncate ${
                               darkMode ? 'text-slate-400' : 'text-slate-500'
                             }`}
                           >
-                            Live 365-day learning ledger recording real workspace and study activity.
+                            {matrixYear === currentYear
+                              ? 'Live 365-day learning ledger recording real workspace and study activity.'
+                              : `Archived ${matrixYear} study activity ledger (Jan–Dec ${matrixYear}).`}
                           </p>
                         </div>
 
@@ -2206,11 +2385,60 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
 
                       <StudyMatrixHeatmap
-                        studyDays={studyDays}
+                        studyDays={activeMatrixStudyDays}
                         darkMode={darkMode}
                         activePalette={activePalette}
                         isPinned={isPinned}
                       />
+                    </div>
+                  )}
+
+                  {card.type === 'study_graph' && (
+                    <div className="flex-1 min-h-0 flex flex-col">
+                      <StudyTimelineGraph
+                        dailyStudySeconds={dailyStudySeconds}
+                        darkMode={darkMode}
+                        activePalette={activePalette}
+                        compact
+                        title={getCardDisplayTitle(card)}
+                      />
+                    </div>
+                  )}
+
+                  {card.type === 'scratchpad' && (
+                    <div className="flex-1 min-h-0 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditTitle(card)}
+                          title="Click to rename card"
+                          className="min-w-0 text-left cursor-pointer hover:opacity-80 transition"
+                        >
+                          <h3
+                            className={`text-base font-bold truncate ${
+                              darkMode ? 'text-slate-100' : 'text-slate-900'
+                            }`}
+                          >
+                            {getCardDisplayTitle(card)}
+                          </h3>
+                        </button>
+                      </div>
+                      <div className="flex-1 min-h-0">
+                        <ScratchpadCard
+                          notes={card.isolated ? card.scratchpadNotes ?? [] : scratchpadNotes}
+                          onChangeNotes={
+                            card.isolated
+                              ? (nextNotes) =>
+                                  updateIsolatedCard(card.id, (c) => ({
+                                    ...c,
+                                    scratchpadNotes: nextNotes,
+                                  }))
+                              : setScratchpadNotes
+                          }
+                          darkMode={darkMode}
+                          activePalette={activePalette}
+                        />
+                      </div>
                     </div>
                   )}
 
@@ -2268,6 +2496,15 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                               }))
                           : onDeleteTask
                       }
+                      onReorderTasks={
+                        card.isolated
+                          ? (nextTasks) =>
+                              updateIsolatedCard(card.id, (c) => ({
+                                ...c,
+                                tasks: nextTasks,
+                              }))
+                          : onReorderTasks
+                      }
                       activePalette={activePalette}
                       darkMode={darkMode}
                       searchQuery=""
@@ -2324,6 +2561,15 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                 planners: (c.planners ?? []).filter((p) => p.id !== id),
                               }))
                           : onDeletePlanner
+                      }
+                      onReorderPlanners={
+                        card.isolated
+                          ? (nextPlanners) =>
+                              updateIsolatedCard(card.id, (c) => ({
+                                ...c,
+                                planners: nextPlanners,
+                              }))
+                          : onReorderPlanners
                       }
                       onOpenStudio={onOpenNotebookLM}
                       activePalette={activePalette}

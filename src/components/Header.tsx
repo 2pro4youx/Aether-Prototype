@@ -71,7 +71,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const suppressNextClickRef = useRef(false);
   const mobileSwipeStartYRef = useRef<number | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
-  const activeContentRef = useRef<HTMLDivElement | null>(null);
+  const workspaceContentRef = useRef<HTMLDivElement | null>(null);
+  const mainCoreRef = useRef<HTMLDivElement | null>(null);
+  const studiosSegmentRef = useRef<HTMLDivElement | null>(null);
   const [measuredNavWidth, setMeasuredNavWidth] = useState<number | null>(null);
   const lastNavPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragContainerRef = useRef<HTMLDivElement | null>(null);
@@ -309,15 +311,37 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     : 'main';
 
   const measureActiveBarWidth = useCallback(() => {
-    const contentEl = activeContentRef.current;
-    if (!contentEl) return;
-    const rawWidth = Math.ceil(contentEl.getBoundingClientRect().width);
-    if (rawWidth > 0) {
-      // Account for nav horizontal padding (px-5 = 20px * 2 = 40px) + 2px border safety
-      const targetWidth = rawWidth + 42;
-      setMeasuredNavWidth((prev) => (prev === targetWidth ? prev : targetWidth));
+    // Account for nav horizontal padding (px-5 = 20px * 2 = 40px) + 2px border safety
+    const PILL_CHROME_PX = 42;
+    if (isWorkspaceHeader) {
+      const wsEl = workspaceContentRef.current;
+      if (!wsEl) return;
+      const w = wsEl.offsetWidth;
+      if (w > 0) {
+        const target = w + PILL_CHROME_PX;
+        setMeasuredNavWidth((prev) => (prev === target ? prev : target));
+      }
+      return;
     }
-  }, []);
+
+    const coreEl = mainCoreRef.current;
+    if (!coreEl) return;
+    const coreW = coreEl.offsetWidth;
+    if (coreW <= 0) return;
+
+    if (isStudioMode) {
+      const studiosEl = studiosSegmentRef.current;
+      // gap-3 = 12px on sm+ (gap-2 = 8px on smaller viewports)
+      const gapPx = typeof window !== 'undefined' && window.innerWidth >= 640 ? 12 : 8;
+      const studiosW = studiosEl ? studiosEl.offsetWidth : 0;
+      const target = coreW + (studiosW > 0 ? studiosW + gapPx : 0) + PILL_CHROME_PX;
+      setMeasuredNavWidth((prev) => (prev === target ? prev : target));
+    } else {
+      // Variant 1 (Standard Main Bar): strictly measure core items so exiting '| Studios' NEVER leaves extra padding
+      const target = coreW + PILL_CHROME_PX;
+      setMeasuredNavWidth((prev) => (prev === target ? prev : target));
+    }
+  }, [isWorkspaceHeader, isStudioMode]);
 
   const syncNavSpotlight = useCallback(() => {
     const nav = navRef.current;
@@ -354,14 +378,18 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   // Observe active inner content & outer nav capsule so responsive resizing and morphing stay locked and centered
   useEffect(() => {
     const nav = navRef.current;
-    const contentEl = activeContentRef.current;
+    const wsEl = workspaceContentRef.current;
+    const coreEl = mainCoreRef.current;
+    const studiosEl = studiosSegmentRef.current;
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       measureActiveBarWidth();
       syncNavSpotlight();
     });
     if (nav) ro.observe(nav);
-    if (contentEl) ro.observe(contentEl);
+    if (wsEl) ro.observe(wsEl);
+    if (coreEl) ro.observe(coreEl);
+    if (studiosEl) ro.observe(studiosEl);
     return () => ro.disconnect();
   }, [headerVariantKey, measureActiveBarWidth, syncNavSpotlight]);
 
@@ -792,12 +820,12 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   {isWorkspaceHeader ? (
                     <motion.div
                       key="workspace-header-bar"
-                      ref={activeContentRef}
-                      initial={{ opacity: 0, x: 18, scale: 0.97, filter: 'blur(6px)' }}
-                      animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-                      exit={{ opacity: 0, x: 18, scale: 0.97, filter: 'blur(6px)' }}
+                      ref={workspaceContentRef}
+                      initial={{ opacity: 0, x: 16, filter: 'blur(5px)' }}
+                      animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
+                      exit={{ opacity: 0, x: 16, filter: 'blur(5px)' }}
                       transition={{
-                        duration: 0.24,
+                        duration: 0.22,
                         ease: [0.22, 1, 0.36, 1],
                       }}
                       className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
@@ -948,16 +976,17 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   ) : (
                     <motion.div
                       key="main-header-bar"
-                      ref={activeContentRef}
-                      initial={{ opacity: 0, x: -18, scale: 0.97, filter: 'blur(6px)' }}
-                      animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-                      exit={{ opacity: 0, x: -18, scale: 0.97, filter: 'blur(6px)' }}
+                      initial={{ opacity: 0, x: -16, filter: 'blur(5px)' }}
+                      animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
+                      exit={{ opacity: 0, x: -16, filter: 'blur(5px)' }}
                       transition={{
-                        duration: 0.24,
+                        duration: 0.22,
                         ease: [0.22, 1, 0.36, 1],
                       }}
                       className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
                     >
+                      {/* Core Main Navigation Items (measured independently so Variant 1 always snaps to exact width) */}
+                      <div ref={mainCoreRef} className="flex items-center gap-2 sm:gap-3 w-max shrink-0">
                       {/* Brand / Home anchor with clean white A icon */}
                       <button
                         onClick={() => onSelectTab('lander')}
@@ -1177,17 +1206,19 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         <Settings className="w-3.5 h-3.5 relative z-10" />
                         <span className="relative z-10">Settings</span>
                       </button>
+                      </div>
 
                       {/* Quick return to compact Studio Bar when inside a workspace (Variant 1 <-> Variant 2 smooth morph) */}
                       <AnimatePresence mode="popLayout" initial={false}>
                         {isStudioMode && (
                           <motion.div
                             key="studios-return-segment"
-                            initial={{ opacity: 0, x: -10, scale: 0.94, filter: 'blur(4px)' }}
-                            animate={{ opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-                            exit={{ opacity: 0, x: -10, scale: 0.94, filter: 'blur(4px)' }}
+                            ref={studiosSegmentRef}
+                            initial={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
+                            animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
+                            exit={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
                             transition={{
-                              duration: 0.22,
+                              duration: 0.2,
                               ease: [0.22, 1, 0.36, 1],
                             }}
                             className="flex items-center gap-2 sm:gap-3 shrink-0"

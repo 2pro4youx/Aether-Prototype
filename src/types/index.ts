@@ -63,14 +63,24 @@ export interface PlannerEntry {
   progress: number; // 0-100
 }
 
+export interface ScratchpadNote {
+  id: string;
+  title: string;
+  content: string;
+  updatedAt: string;
+  pinned?: boolean;
+}
+
 export type DashboardCardType =
   | 'study_matrix'
+  | 'study_graph'
   | 'tasks'
   | 'planner'
   | 'syllabus'
   | 'exam_schedule'
   | 'timetable'
-  | 'calendar';
+  | 'calendar'
+  | 'scratchpad';
 
 export interface DashboardCardInstance {
   id: string;
@@ -88,6 +98,7 @@ export interface DashboardCardInstance {
   examSchedules?: ExamScheduleEntry[];
   timetableSlots?: TimetableSlot[];
   calendarEvents?: CalendarEventEntry[];
+  scratchpadNotes?: ScratchpadNote[];
 }
 
 export interface SyllabusTopic {
@@ -292,6 +303,7 @@ export interface NoteBlock {
   sideCodeContent?: string;
   sideCodeLanguage?: string;
   sideChecked?: boolean;
+  sideBulletItems?: Array<{ id: string; text: string; indent: number }>;
 }
 
 export interface OneNotePage {

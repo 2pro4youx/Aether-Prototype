@@ -183,24 +183,45 @@ function buildThinkingConfigForModel(
   if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
     return { thinkingLevel: ThinkingLevel.HIGH };
   }
-  if (
-    model === 'gemini-4-hydrogen' ||
-    model === 'gemini-4-carbon' ||
-    model === 'gemini-3.1-flash-lite'
-  ) {
+  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon') {
     return {
-      thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
+      thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.LOW,
+    };
+  }
+  if (model === 'gemini-3.1-flash-lite') {
+    return {
+      thinkingLevel: enableThinking ? ThinkingLevel.HIGH : ThinkingLevel.MINIMAL,
     };
   }
   if (model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite') {
     return {
-      thinkingBudget: enableThinking ? 8192 : 2048,
+      thinkingBudget: enableThinking ? 4096 : 0,
     };
   }
   if (enableThinking) {
     return { thinkingLevel: ThinkingLevel.HIGH };
   }
   return undefined;
+}
+
+function withAttemptTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err: any = new Error(`${label} timed out after ${Math.round(ms / 1000)}s`);
+      err.status = 408;
+      reject(err);
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 function buildMultiTurnContents(
@@ -815,22 +836,31 @@ app.post('/api/gemini/chat', async (req, res) => {
     let response: any = null;
     let successfulModel = targetModel;
     let lastError: any = null;
+    const perAttemptTimeoutMs = isExtendedModel ? 110000 : 55000;
 
     for (const m of candidateModels) {
       const modelThinkingConfig = buildThinkingConfigForModel(m, Boolean(enableThinking));
       const candidateConfig: Record<string, unknown> = {
         ...config,
-        ...(modelThinkingConfig ? { thinkingConfig: modelThinkingConfig } : {}),
       };
+      if (modelThinkingConfig) {
+        candidateConfig.thinkingConfig = modelThinkingConfig;
+      } else {
+        delete candidateConfig.thinkingConfig;
+      }
       if (m.startsWith('gemini-4-')) {
         delete candidateConfig.maxOutputTokens;
       }
       try {
-        const attempt = await ai.models.generateContent({
-          model: m,
-          contents: finalContents,
-          config: candidateConfig,
-        });
+        const attempt = await withAttemptTimeout(
+          ai.models.generateContent({
+            model: m,
+            contents: finalContents,
+            config: candidateConfig,
+          }),
+          perAttemptTimeoutMs,
+          `Model ${m}`
+        );
         response = attempt;
         successfulModel = m;
         break;
@@ -841,20 +871,29 @@ app.post('/api/gemini/chat', async (req, res) => {
         if (isAuthErrorStatus(typeof status === 'number' ? status : undefined, msg)) {
           throw err;
         }
-        // If thinking config caused rejection, retry candidate without thinkingConfig
-        if (config.thinkingConfig) {
+        // Only retry without thinkingConfig when the model rejected the thinking parameter (HTTP 400)
+        const isParamRejection =
+          status === 400 ||
+          msg.toLowerCase().includes('thinking') ||
+          msg.toLowerCase().includes('invalid argument');
+        if (candidateConfig.thinkingConfig && isParamRejection) {
           try {
-            const noThinkingConfig = { ...config };
+            const noThinkingConfig = { ...candidateConfig };
             delete noThinkingConfig.thinkingConfig;
-            const attemptNoThinking = await ai.models.generateContent({
-              model: m,
-              contents: finalContents,
-              config: noThinkingConfig,
-            });
+            const attemptNoThinking = await withAttemptTimeout(
+              ai.models.generateContent({
+                model: m,
+                contents: finalContents,
+                config: noThinkingConfig,
+              }),
+              perAttemptTimeoutMs,
+              `Model ${m} (no thinking)`
+            );
             response = attemptNoThinking;
             successfulModel = m;
             break;
           } catch (innerErr: any) {
+            lastError = innerErr;
             const innerMsg = String(innerErr?.message || innerErr);
             const innerStatus = innerErr?.status ?? innerErr?.code;
             if (isAuthErrorStatus(typeof innerStatus === 'number' ? innerStatus : undefined, innerMsg)) {

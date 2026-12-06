@@ -24,6 +24,8 @@ import {
   FileCode,
   Reply,
   Paperclip,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -530,6 +532,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedManualIds, setSavedManualIds] = useState<Record<string, boolean>>({});
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
+  const [isViewerExpanded, setIsViewerExpanded] = useState(false);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -2262,12 +2265,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       {/* In-app Universal Document Viewer Modal for Eclip5e Attachments */}
       {viewingAttachment && (
         <div
-          onClick={() => setViewingAttachment(null)}
-          className="fixed inset-0 z-[110] pointer-events-auto flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+          onClick={() => {
+            setViewingAttachment(null);
+            setIsViewerExpanded(false);
+          }}
+          className={`fixed inset-0 z-[110] pointer-events-auto flex items-center justify-center bg-black/75 backdrop-blur-md transition-all duration-200 ${
+            isViewerExpanded ? 'p-2 sm:p-3' : 'p-4'
+          }`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-4xl rounded-3xl p-5 border shadow-2xl flex flex-col max-h-[88vh] space-y-3 ${
+            className={`border shadow-2xl flex flex-col transition-all duration-200 ease-out ${
+              isViewerExpanded
+                ? 'w-full max-w-none h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.5rem)] max-h-none rounded-2xl p-4 sm:p-5 space-y-3'
+                : 'w-full max-w-4xl rounded-3xl p-5 max-h-[88vh] space-y-3'
+            } ${
               darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-300 text-slate-900'
             }`}
             style={{ borderColor: `${activePalette.primary}60` }}
@@ -2301,7 +2313,30 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
                 <button
                   type="button"
-                  onClick={() => setViewingAttachment(null)}
+                  onClick={() => setIsViewerExpanded((prev) => !prev)}
+                  className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                    isViewerExpanded
+                      ? darkMode
+                        ? 'bg-white/15 border-white/25 text-white'
+                        : 'bg-slate-200 border-slate-300 text-slate-900'
+                      : darkMode
+                      ? 'border-white/15 text-slate-300 hover:text-white hover:bg-white/10'
+                      : 'border-slate-300 text-slate-700 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                  title={isViewerExpanded ? 'Restore window size' : 'Expand viewer'}
+                >
+                  {isViewerExpanded ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewingAttachment(null);
+                    setIsViewerExpanded(false);
+                  }}
                   className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -2317,7 +2352,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 isImage={viewingAttachment.isImage}
                 darkMode={darkMode}
                 accentHex={activePalette.primary}
-                heightClassName="h-[65vh]"
+                heightClassName={isViewerExpanded ? 'h-full flex-1' : 'h-[65vh]'}
               />
             </div>
           </div>

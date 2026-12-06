@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Clock, Plus, X, Pencil, ArrowUpRight } from 'lucide-react';
+import { Clock, Plus, X, Pencil, ArrowUpRight, GripVertical, ArrowUpDown } from 'lucide-react';
 import { PlannerEntry, ColorPalette } from '../../types';
 import { DashboardModal } from './DashboardModal';
 import {
@@ -9,6 +10,9 @@ import {
   CARD_ITEM_EXIT,
   CARD_ITEM_TRANSITION,
 } from './cardItemMotion';
+import { useCardListDrag, applySubsetOrder } from './useCardListDrag';
+
+type PlannerSortMode = 'progress-asc' | 'progress-desc' | 'custom';
 
 interface StudyPlannerCardProps {
   planners: PlannerEntry[];
@@ -16,6 +20,7 @@ interface StudyPlannerCardProps {
   onUpdateProgress: (id: string, progress: number) => void;
   onUpdatePlanner?: (id: string, updates: Partial<Omit<PlannerEntry, 'id'>>) => void;
   onDeletePlanner: (id: string) => void;
+  onReorderPlanners?: (next: PlannerEntry[]) => void;
   onOpenStudio?: () => void;
   activePalette: ColorPalette;
   darkMode: boolean;
@@ -30,6 +35,7 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
   onUpdateProgress,
   onUpdatePlanner,
   onDeletePlanner,
+  onReorderPlanners,
   onOpenStudio,
   activePalette,
   darkMode,
@@ -39,20 +45,67 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
 }) => {
   const [showAdd, setShowAdd] = useState(false);
   const [editingPlannerId, setEditingPlannerId] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<PlannerSortMode>('progress-asc');
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('');
   const [timeSlot, setTimeSlot] = useState('');
   const [date, setDate] = useState('');
   const [milestone, setMilestone] = useState('');
+  const plannerScrollRef = useRef<HTMLDivElement | null>(null);
 
   const q = searchQuery.trim().toLowerCase();
-  const filtered = planners.filter((p) =>
-    !q
-      ? true
-      : p.title.toLowerCase().includes(q) ||
-        p.subject.toLowerCase().includes(q) ||
-        p.milestone.toLowerCase().includes(q)
+  const filtered = useMemo(() => {
+    const base = planners.filter((p) =>
+      !q
+        ? true
+        : p.title.toLowerCase().includes(q) ||
+          p.subject.toLowerCase().includes(q) ||
+          p.milestone.toLowerCase().includes(q)
+    );
+    if (sortMode === 'progress-asc') {
+      return [...base].sort((a, b) => a.progress - b.progress);
+    }
+    if (sortMode === 'progress-desc') {
+      return [...base].sort((a, b) => b.progress - a.progress);
+    }
+    return base;
+  }, [planners, q, sortMode]);
+
+  const handleReorder = useCallback(
+    (nextIds: string[]) => {
+      if (!onReorderPlanners) return;
+      if (sortMode !== 'custom') {
+        setSortMode('custom');
+      }
+      onReorderPlanners(applySubsetOrder(planners, nextIds));
+    },
+    [onReorderPlanners, planners, sortMode]
   );
+
+  const plannerDrag = useCardListDrag({
+    axis: 'y',
+    itemIds: filtered.map((p) => p.id),
+    onReorder: handleReorder,
+    disabled: !onReorderPlanners || filtered.length < 2,
+    scrollContainerRef: plannerScrollRef,
+  });
+
+  const cycleSortMode = () => {
+    setSortMode((prev) =>
+      prev === 'progress-asc'
+        ? 'progress-desc'
+        : prev === 'progress-desc'
+        ? 'custom'
+        : 'progress-asc'
+    );
+  };
+
+  const sortLabel =
+    sortMode === 'progress-asc'
+      ? 'Low → High'
+      : sortMode === 'progress-desc'
+      ? 'High → Low'
+      : 'Custom';
 
   const closePlannerModal = () => {
     setShowAdd(false);
@@ -139,7 +192,20 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={cycleSortMode}
+            className={`h-7 px-2 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              darkMode
+                ? 'bg-slate-900/50 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                : 'bg-white/70 border-slate-200 text-slate-700 hover:text-slate-900'
+            }`}
+            title="Switch priority order: Lowest % first, Highest % first, or Custom drag order"
+          >
+            <ArrowUpDown className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+            <span>{sortLabel}</span>
+          </button>
           {onOpenStudio && (
             <button
               type="button"
@@ -312,107 +378,130 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
-      <div data-dashboard-scroll="true" className="flex flex-col gap-3 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+      <div
+        ref={plannerScrollRef}
+        data-dashboard-scroll="true"
+        className="flex flex-col gap-3 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+      >
         <AnimatePresence mode="popLayout" initial={false}>
-          {filtered.map((p) => (
-            <motion.div
-              key={p.id}
-              layout="position"
-              initial={CARD_ITEM_INITIAL}
-              animate={CARD_ITEM_ANIMATE}
-              exit={CARD_ITEM_EXIT}
-              transition={CARD_ITEM_TRANSITION}
-              className="dashboard-item-motion"
-            >
-              <div className="p-4 rounded-xl border space-y-2.5 transition group/item liquid-glass-tile">
-            <div className="flex items-start justify-between gap-2">
-              <div className="space-y-0.5 min-w-0">
-                <h4
-                  className={`text-sm font-semibold truncate ${
-                    darkMode ? 'text-slate-200' : 'text-slate-800'
-                  }`}
-                >
-                  {p.title}
-                </h4>
-                <p className="text-xs font-medium truncate" style={{ color: activePalette.primary }}>
-                  {p.subject} · {p.timeSlot}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span
-                  className={`text-xs font-mono font-bold tabular-nums mr-0.5 ${
-                    darkMode ? 'text-slate-300' : 'text-slate-700'
-                  }`}
-                >
-                  {p.progress}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onDeletePlanner(p.id)}
-                  className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                  title="Remove study plan"
-                  aria-label="Remove study plan"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEditPlanner(p)}
-                  className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                  title="Edit study plan"
-                  aria-label="Edit study plan"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <div
-                className={`flex-1 h-1.5 rounded-full overflow-hidden ${
-                  darkMode ? 'bg-slate-800' : 'bg-slate-200'
-                }`}
+          {filtered.map((p) => {
+            const isDragging = plannerDrag.draggingId === p.id;
+            return (
+              <motion.div
+                key={p.id}
+                ref={plannerDrag.registerItem(p.id)}
+                layout="position"
+                initial={CARD_ITEM_INITIAL}
+                animate={CARD_ITEM_ANIMATE}
+                exit={CARD_ITEM_EXIT}
+                transition={CARD_ITEM_TRANSITION}
+                onPointerDown={(e) =>
+                  plannerDrag.startDrag(e, p.id, p.title, `${p.subject} · ${p.progress}%`)
+                }
+                className={`dashboard-item-motion ${isDragging ? 'opacity-35' : ''}`}
               >
-                <div
-                  className="h-full transition-all duration-300"
-                  style={{
-                    width: `${p.progress}%`,
-                    background: `linear-gradient(to right, ${activePalette.primary}, ${activePalette.accent})`,
-                  }}
-                />
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={p.progress}
-                onChange={(e) => onUpdateProgress(p.id, Number(e.target.value))}
-                className="w-20 accent-current cursor-pointer"
-                style={{ color: activePalette.primary }}
-                aria-label={`Update progress for ${p.title}`}
-              />
-            </div>
+                <div className="p-4 rounded-xl border space-y-2.5 transition group/item liquid-glass-tile">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      {onReorderPlanners && (
+                        <span
+                          className={`mt-0.5 shrink-0 opacity-35 group-hover/item:opacity-85 cursor-grab active:cursor-grabbing transition ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                          title="Drag to rearrange"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      <div className="space-y-0.5 min-w-0">
+                        <h4
+                          className={`text-sm font-semibold truncate ${
+                            darkMode ? 'text-slate-200' : 'text-slate-800'
+                          }`}
+                        >
+                          {p.title}
+                        </h4>
+                        <p className="text-xs font-medium truncate" style={{ color: activePalette.primary }}>
+                          {p.subject} · {p.timeSlot}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0" data-no-drag="true">
+                      <span
+                        className={`text-xs font-mono font-bold tabular-nums mr-0.5 ${
+                          darkMode ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
+                        {p.progress}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onDeletePlanner(p.id)}
+                        className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                        }`}
+                        title="Remove study plan"
+                        aria-label="Remove study plan"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditPlanner(p)}
+                        className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                        }`}
+                        title="Edit study plan"
+                        aria-label="Edit study plan"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-            <div
-              className={`flex items-center justify-between text-[11px] pt-0.5 ${
-                darkMode ? 'text-slate-400' : 'text-slate-500'
-              }`}
-            >
-              <span className="truncate max-w-[240px]">Target: {p.milestone}</span>
-              <span className="font-mono tabular-nums">{p.date}</span>
-            </div>
-          </div>
-            </motion.div>
-          ))}
+                  <div className="flex items-center gap-3" data-no-drag="true">
+                    <div
+                      className={`flex-1 h-1.5 rounded-full overflow-hidden ${
+                        darkMode ? 'bg-slate-800' : 'bg-slate-200'
+                      }`}
+                    >
+                      <div
+                        className="h-full transition-all duration-300"
+                        style={{
+                          width: `${p.progress}%`,
+                          background: `linear-gradient(to right, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      />
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={p.progress}
+                      onChange={(e) => onUpdateProgress(p.id, Number(e.target.value))}
+                      className="w-20 accent-current cursor-pointer"
+                      style={{ color: activePalette.primary }}
+                      aria-label={`Update progress for ${p.title}`}
+                    />
+                  </div>
+
+                  <div
+                    className={`flex items-center justify-between text-[11px] pt-0.5 ${
+                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    <span className="truncate max-w-[240px]">Target: {p.milestone}</span>
+                    <span className="font-mono tabular-nums">{p.date}</span>
+                  </div>
+                </div>
+              </motion.div>
+            );
+          })}
         </AnimatePresence>
 
         {filtered.length === 0 && (
@@ -433,6 +522,35 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
           </div>
         )}
       </div>
+
+      {plannerDrag.ghost &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={plannerDrag.ghostNodeRef}
+            className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
+              darkMode
+                ? 'bg-slate-900/95 border-white/25 text-white'
+                : 'bg-white/95 border-slate-300 text-slate-900'
+            }`}
+            style={{
+              width: plannerDrag.ghost.width,
+              borderColor: `${activePalette.primary}70`,
+              willChange: 'transform',
+            }}
+          >
+            <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold truncate">{plannerDrag.ghost.label}</div>
+              {plannerDrag.ghost.sublabel && (
+                <div className="text-[10px] font-mono opacity-70 truncate">
+                  {plannerDrag.ghost.sublabel}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

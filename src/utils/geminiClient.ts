@@ -416,15 +416,14 @@ function buildClientThinkingConfig(
   if (model === 'gemini-4-argon' || model === 'gemini-4-neon') {
     return { thinkingLevel: 'HIGH' };
   }
-  if (
-    model === 'gemini-4-hydrogen' ||
-    model === 'gemini-4-carbon' ||
-    model === 'gemini-3.1-flash-lite'
-  ) {
-    return { thinkingLevel: enableThinking ? 'HIGH' : 'MEDIUM' };
+  if (model === 'gemini-4-hydrogen' || model === 'gemini-4-carbon') {
+    return { thinkingLevel: enableThinking ? 'HIGH' : 'LOW' };
+  }
+  if (model === 'gemini-3.1-flash-lite') {
+    return { thinkingLevel: enableThinking ? 'HIGH' : 'MINIMAL' };
   }
   if (model === 'gemini-2.5-flash' || model === 'gemini-2.5-flash-lite') {
-    return { thinkingBudget: enableThinking ? 8192 : 2048 };
+    return { thinkingBudget: enableThinking ? 4096 : 0 };
   }
   if (enableThinking) {
     return { thinkingLevel: 'HIGH' };
@@ -557,12 +556,13 @@ async function postBackendJson<T = any>(
 async function callDirectGoogleRest(options: {
   apiKey: string;
   model?: string;
+  enableThinking?: boolean;
   contents: Array<{ role: 'user' | 'model'; parts: any[] }>;
   systemInstruction?: string;
   generationConfig?: Record<string, any>;
   timeoutMs?: number;
 }): Promise<{ text: string; modelUsed: string }> {
-  const { apiKey, model, contents, systemInstruction, generationConfig, timeoutMs = 30000 } = options;
+  const { apiKey, model, enableThinking = false, contents, systemInstruction, generationConfig, timeoutMs = 90000 } = options;
   const cachedMode = getCachedKeyEndpoint(apiKey);
   const mappedModel = mapClientRestModel(model);
   const isDedicatedPro =
@@ -571,10 +571,11 @@ async function callDirectGoogleRest(options: {
     mappedModel === 'gemini-4-neon';
   const candidates = isDedicatedPro
     ? [mappedModel]
-    : Array.from(new Set([mappedModel, 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite']));
+    : Array.from(new Set([mappedModel, 'gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite']));
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const perAttemptMs = isDedicatedPro || enableThinking
+    ? Math.min(timeoutMs, 110000)
+    : Math.min(timeoutMs, 55000);
 
   const attemptEndpoint = async (useVertex: boolean): Promise<{ text: string; modelUsed: string }> => {
     let lastError: Error | null = null;
@@ -583,86 +584,97 @@ async function callDirectGoogleRest(options: {
         ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`
         : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
 
+      const modelThinking = buildClientThinkingConfig(m, enableThinking);
+
       const buildPayload = (includeThinking: boolean): Record<string, any> => {
         const payload: Record<string, any> = { contents };
         if (systemInstruction) {
           payload.systemInstruction = { parts: [{ text: systemInstruction }] };
         }
-        if (generationConfig && Object.keys(generationConfig).length > 0) {
-          const nextGenConfig = { ...generationConfig };
-          if (m.startsWith('gemini-4-')) {
-            delete nextGenConfig.maxOutputTokens;
-          }
-          if (!includeThinking) {
-            delete nextGenConfig.thinkingConfig;
-          }
-          if (Object.keys(nextGenConfig).length > 0) {
-            payload.generationConfig = nextGenConfig;
-          }
+        const nextGenConfig: Record<string, any> = { ...(generationConfig || {}) };
+        if (includeThinking && modelThinking) {
+          nextGenConfig.thinkingConfig = modelThinking;
+        } else {
+          delete nextGenConfig.thinkingConfig;
+        }
+        if (m.startsWith('gemini-4-')) {
+          delete nextGenConfig.maxOutputTokens;
+        }
+        if (Object.keys(nextGenConfig).length > 0) {
+          payload.generationConfig = nextGenConfig;
         }
         return payload;
       };
 
-      const sendRequest = (payload: Record<string, any>) =>
-        fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          signal: controller.signal,
-          body: JSON.stringify(payload),
-        });
+      const sendRequest = async (payload: Record<string, any>) => {
+        const attemptController = new AbortController();
+        const attemptTimer = window.setTimeout(() => attemptController.abort(), perAttemptMs);
+        try {
+          return await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            signal: attemptController.signal,
+            body: JSON.stringify(payload),
+          });
+        } finally {
+          window.clearTimeout(attemptTimer);
+        }
+      };
 
-      let resp = await sendRequest(buildPayload(true));
+      try {
+        let resp = await sendRequest(buildPayload(true));
 
-      if (!resp.ok && resp.status === 400 && generationConfig?.thinkingConfig) {
-        resp = await sendRequest(buildPayload(false));
-      }
+        if (!resp.ok && resp.status === 400 && modelThinking) {
+          resp = await sendRequest(buildPayload(false));
+        }
 
-      if (resp.ok) {
-        setCachedKeyEndpoint(apiKey, useVertex ? 'aiplatform' : 'generativelanguage');
-        const data = await resp.json();
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const text = parts
-          .filter((p: any) => !p.thought && typeof p.text === 'string')
-          .map((p: any) => p.text)
-          .join('\n\n')
-          .trim();
-        return { text: text || 'No response generated from the model.', modelUsed: m };
-      }
+        if (resp.ok) {
+          setCachedKeyEndpoint(apiKey, useVertex ? 'aiplatform' : 'generativelanguage');
+          const data = await resp.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          const text = parts
+            .filter((p: any) => !p.thought && typeof p.text === 'string')
+            .map((p: any) => p.text)
+            .join('\n\n')
+            .trim();
+          return { text: text || 'No response generated from the model.', modelUsed: m };
+        }
 
-      const errData = await resp.json().catch(() => null);
-      const errMsg = errData?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
-      lastError = new Error(errMsg);
-      if (isAuthErrorResponse(resp.status, errMsg)) {
-        throw lastError;
+        const errData = await resp.json().catch(() => null);
+        const errMsg = errData?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
+        lastError = new Error(errMsg);
+        if (isAuthErrorResponse(resp.status, errMsg)) {
+          throw lastError;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          lastError = new Error('Request timed out. Check your connection and try again.');
+          continue;
+        }
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (isAuthErrorResponse(0, lastError.message)) {
+          throw lastError;
+        }
       }
     }
     throw lastError || new Error('Failed to generate Gemini response.');
   };
 
   try {
-    try {
-      return await attemptEndpoint(cachedMode === 'aiplatform');
-    } catch (err: any) {
-      // Cold-start fallback if an AQ. Vertex Express key was used before verifyGeminiApiKey populated cache
-      if (apiKey.startsWith('AQ.') && cachedMode !== 'aiplatform') {
-        try {
-          return await attemptEndpoint(true);
-        } catch {
-          throw err;
-        }
-      }
-      throw err;
-    }
+    return await attemptEndpoint(cachedMode === 'aiplatform');
   } catch (err: any) {
-    if (err?.name === 'AbortError') {
-      throw new Error('Request timed out. Check your connection and try again.');
+    // Cold-start fallback if an AQ. Vertex Express key was used before verifyGeminiApiKey populated cache
+    if (apiKey.startsWith('AQ.') && cachedMode !== 'aiplatform') {
+      try {
+        return await attemptEndpoint(true);
+      } catch {
+        throw err;
+      }
     }
     throw err;
-  } finally {
-    window.clearTimeout(timer);
   }
 }
 
@@ -967,8 +979,8 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     },
     apiKey,
     requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
-      ? 120000
-      : 45000
+      ? 180000
+      : 120000
   );
 
   if (backendRes.status === 'ok') {
@@ -989,7 +1001,14 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     };
   }
 
-  if (backendRes.status === 'http-error') {
+  // If the server returned a definitive client/auth error, surface it directly.
+  // For transient timeouts / gateway stalls (408/502/503/504) when a user key is present, fall through to direct REST.
+  const canFallbackDirect =
+    Boolean(apiKey) &&
+    backendRes.status === 'http-error' &&
+    (backendRes.code === 408 || backendRes.code === 502 || backendRes.code === 503 || backendRes.code === 504);
+
+  if (backendRes.status === 'http-error' && !canFallbackDirect) {
     return {
       success: false,
       error: backendRes.error,
@@ -1058,13 +1077,14 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     const restResult = await callDirectGoogleRest({
       apiKey,
       model: requestedModel,
+      enableThinking,
       contents: buildClientMultiTurnContents(history, parts),
       systemInstruction,
       generationConfig: Object.keys(generationConfig).length > 0 ? generationConfig : undefined,
       timeoutMs:
         requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
-          ? 120000
-          : 45000,
+          ? 180000
+          : 120000,
     });
 
     const finalReply = cleanGeminiReply(restResult.text);

@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Plus, CheckCircle2, Circle, X, Clock, Pencil } from 'lucide-react';
+import { Plus, CheckCircle2, Circle, X, Clock, Pencil, GripVertical, ArrowUpDown } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { TaskItem, ColorPalette } from '../../types';
 import { DashboardModal } from './DashboardModal';
@@ -10,6 +11,13 @@ import {
   CARD_ITEM_EXIT,
   CARD_ITEM_TRANSITION,
 } from './cardItemMotion';
+import { useCardListDrag, applySubsetOrder } from './useCardListDrag';
+
+const PRIORITY_RANK: Record<TaskItem['priority'], number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
 
 interface TasksCardProps {
   tasks: TaskItem[];
@@ -23,6 +31,7 @@ interface TasksCardProps {
   onDeleteTask: (taskId: string) => void;
   onUpdateTask?: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
   onUpdateTaskDueAt?: (taskId: string, dueAt: string | null) => void;
+  onReorderTasks?: (nextTasks: TaskItem[]) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
   searchQuery?: string;
@@ -85,6 +94,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   onAddTask,
   onDeleteTask,
   onUpdateTask,
+  onReorderTasks,
   activePalette,
   darkMode,
   searchQuery = '',
@@ -94,6 +104,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   const [taskFilter, setTaskFilter] = useState<'all' | 'pending' | 'completed'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'pending' : 'all'
   );
+  const [sortMode, setSortMode] = useState<'priority' | 'custom'>('priority');
   const [showAddTaskModal, setShowAddTaskModal] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -102,6 +113,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   const [enableDeadline, setEnableDeadline] = useState(false);
   const [newTaskDueAt, setNewTaskDueAt] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const tasksScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -131,13 +143,41 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   const taskProgress = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
 
   const q = searchQuery.trim().toLowerCase();
-  const filteredTasks = tasks.filter((t) => {
-    if (taskFilter === 'pending' && t.completed) return false;
-    if (taskFilter === 'completed' && !t.completed) return false;
-    if (q && !t.title.toLowerCase().includes(q) && !t.category.toLowerCase().includes(q)) {
-      return false;
+  const filteredTasks = useMemo(() => {
+    const base = tasks.filter((t) => {
+      if (taskFilter === 'pending' && t.completed) return false;
+      if (taskFilter === 'completed' && !t.completed) return false;
+      if (q && !t.title.toLowerCase().includes(q) && !t.category.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+    if (sortMode === 'priority') {
+      return [...base].sort((a, b) => {
+        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        return PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+      });
     }
-    return true;
+    return base;
+  }, [tasks, taskFilter, q, sortMode]);
+
+  const handleReorderTasks = useCallback(
+    (nextIds: string[]) => {
+      if (!onReorderTasks) return;
+      if (sortMode !== 'custom') {
+        setSortMode('custom');
+      }
+      onReorderTasks(applySubsetOrder(tasks, nextIds));
+    },
+    [onReorderTasks, tasks, sortMode]
+  );
+
+  const taskDrag = useCardListDrag({
+    axis: 'y',
+    itemIds: filteredTasks.map((t) => t.id),
+    onReorder: handleReorderTasks,
+    disabled: !onReorderTasks || filteredTasks.length < 2,
+    scrollContainerRef: tasksScrollRef,
   });
 
   const handleTaskCheck = (taskId: string, wasCompleted: boolean) => {
@@ -269,7 +309,25 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSortMode((prev) => (prev === 'priority' ? 'custom' : 'priority'))}
+            className={`hidden sm:flex h-7 px-2 rounded-lg border text-[11px] font-semibold items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              darkMode
+                ? 'bg-slate-900/50 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                : 'bg-white/70 border-slate-200 text-slate-700 hover:text-slate-900'
+            }`}
+            title={
+              sortMode === 'priority'
+                ? 'Sorted High → Low priority (drag any task to switch to Custom)'
+                : 'Custom drag order · Click to sort High → Low priority'
+            }
+          >
+            <ArrowUpDown className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+            <span>{sortMode === 'priority' ? 'Priority' : 'Custom'}</span>
+          </button>
+
           <div
             className={`flex items-center gap-1 p-0.5 rounded-lg border text-xs ${
               darkMode ? 'bg-slate-900/20 border-white/10' : 'bg-white/20 border-slate-200/50'
@@ -361,135 +419,155 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
       </div>
 
       {/* Task List */}
-      <div data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+      <div
+        ref={tasksScrollRef}
+        data-dashboard-scroll="true"
+        className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+      >
         <AnimatePresence mode="popLayout" initial={false}>
           {filteredTasks.map((task) => {
             const countdown = task.dueAt
               ? formatTimeRemaining(task.dueAt, nowMs, task.completed)
               : { label: 'No time until completion', tone: 'normal' as const };
+            const isDragging = taskDrag.draggingId === task.id;
 
             return (
               <motion.div
                 key={task.id}
+                ref={taskDrag.registerItem(task.id)}
                 layout="position"
                 initial={CARD_ITEM_INITIAL}
                 animate={CARD_ITEM_ANIMATE}
                 exit={CARD_ITEM_EXIT}
                 transition={CARD_ITEM_TRANSITION}
-                className="dashboard-item-motion"
+                onPointerDown={(e) =>
+                  taskDrag.startDrag(e, task.id, task.title, `${task.category} · ${task.priority}`)
+                }
+                className={`dashboard-item-motion ${isDragging ? 'opacity-35' : ''}`}
               >
                 <div
                   onClick={() => handleTaskCheck(task.id, task.completed)}
-                  className={`group/item flex items-start justify-between gap-3 p-3.5 rounded-xl border transition cursor-pointer select-none liquid-glass-tile ${
+                  className={`group/item flex items-start justify-between gap-2.5 p-3.5 rounded-xl border transition cursor-pointer select-none liquid-glass-tile ${
                     task.completed ? 'opacity-65' : ''
                   }`}
                   style={!task.completed ? { borderColor: `${activePalette.primary}25` } : {}}
                 >
-              <div className="flex items-start gap-3 flex-1 min-w-0">
-                <button
-                  type="button"
-                  className="mt-0.5 shrink-0 transition"
-                  style={{ color: activePalette.primary }}
-                  aria-label={task.completed ? 'Mark incomplete' : 'Mark complete'}
-                >
-                  {task.completed ? (
-                    <CheckCircle2 className="w-4 h-4" />
-                  ) : (
-                    <Circle
-                      className={`w-4 h-4 ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
-                    />
-                  )}
-                </button>
-
-                <div className="space-y-1 min-w-0 flex-1">
-                  <p
-                    className={`text-sm font-medium leading-snug truncate ${
-                      task.completed
-                        ? darkMode
-                          ? 'line-through text-slate-500'
-                          : 'line-through text-slate-400'
-                        : darkMode
-                        ? 'text-slate-200'
-                        : 'text-slate-800'
-                    }`}
-                  >
-                    {task.title}
-                  </p>
-                  <div
-                    className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${
-                      darkMode ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    <span className="font-semibold" style={{ color: activePalette.primary }}>
-                      {task.category}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <Clock className="w-3 h-3 shrink-0" />
+                  <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                    {onReorderTasks && (
                       <span
-                        className={
-                          countdown.tone === 'overdue'
-                            ? 'text-red-400 font-medium'
-                            : countdown.tone === 'soon'
-                            ? 'text-amber-400 font-medium'
-                            : ''
-                        }
+                        className={`mt-0.5 shrink-0 opacity-35 group-hover/item:opacity-85 cursor-grab active:cursor-grabbing transition ${
+                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                        title="Drag to reorder task"
                       >
-                        {countdown.label}
+                        <GripVertical className="w-3.5 h-3.5" />
                       </span>
+                    )}
+                    <button
+                      type="button"
+                      data-no-drag="true"
+                      className="mt-0.5 shrink-0 transition"
+                      style={{ color: activePalette.primary }}
+                      aria-label={task.completed ? 'Mark incomplete' : 'Mark complete'}
+                    >
+                      {task.completed ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        <Circle
+                          className={`w-4 h-4 ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
+                        />
+                      )}
+                    </button>
+
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <p
+                        className={`text-sm font-medium leading-snug truncate ${
+                          task.completed
+                            ? darkMode
+                              ? 'line-through text-slate-500'
+                              : 'line-through text-slate-400'
+                            : darkMode
+                            ? 'text-slate-200'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {task.title}
+                      </p>
+                      <div
+                        className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${
+                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        <span className="font-semibold" style={{ color: activePalette.primary }}>
+                          {task.category}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span
+                            className={
+                              countdown.tone === 'overdue'
+                                ? 'text-red-400 font-medium'
+                                : countdown.tone === 'soon'
+                                ? 'text-amber-400 font-medium'
+                                : ''
+                            }
+                          >
+                            {countdown.label}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 flex items-center gap-1.5" data-no-drag="true">
+                    <span
+                      className={`text-[11px] font-semibold capitalize mr-0.5 ${
+                        task.priority === 'high'
+                          ? 'text-red-400'
+                          : task.priority === 'medium'
+                          ? 'text-amber-400'
+                          : darkMode
+                          ? 'text-slate-400'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {task.priority}
                     </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteTask(task.id);
+                      }}
+                      className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
+                        darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                      title="Remove task"
+                      aria-label="Remove task"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditTaskModal(task);
+                      }}
+                      className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
+                        darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                      title="Edit task"
+                      aria-label="Edit task"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
-              </div>
-
-              <div className="shrink-0 flex items-center gap-1.5">
-                <span
-                  className={`text-[11px] font-semibold capitalize mr-0.5 ${
-                    task.priority === 'high'
-                      ? 'text-red-400'
-                      : task.priority === 'medium'
-                      ? 'text-amber-400'
-                      : darkMode
-                      ? 'text-slate-400'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  {task.priority}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteTask(task.id);
-                  }}
-                  className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                  title="Remove task"
-                  aria-label="Remove task"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openEditTaskModal(task);
-                  }}
-                  className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                  title="Edit task"
-                  aria-label="Edit task"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
               </motion.div>
             );
           })}
@@ -709,6 +787,35 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
           </div>
         </form>
       </DashboardModal>
+
+      {taskDrag.ghost &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={taskDrag.ghostNodeRef}
+            className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
+              darkMode
+                ? 'bg-slate-900/95 border-white/25 text-white'
+                : 'bg-white/95 border-slate-300 text-slate-900'
+            }`}
+            style={{
+              width: taskDrag.ghost.width,
+              borderColor: `${activePalette.primary}70`,
+              willChange: 'transform',
+            }}
+          >
+            <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold truncate">{taskDrag.ghost.label}</div>
+              {taskDrag.ghost.sublabel && (
+                <div className="text-[10px] font-mono opacity-70 truncate">
+                  {taskDrag.ghost.sublabel}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });

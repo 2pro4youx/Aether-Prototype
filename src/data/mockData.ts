@@ -176,6 +176,38 @@ export function generateYearStudyData(dailyHoursMap: Record<string, number> = {}
   return days;
 }
 
+// Generate full calendar-year study matrix data (Jan 1 -> Dec 31) for any selected year
+export function generateCalendarYearStudyData(
+  dailyHoursMap: Record<string, number> = {},
+  year: number
+): StudyDay[] {
+  const days: StudyDay[] = [];
+  const start = new Date(year, 0, 1);
+  const end = new Date(year, 11, 31);
+
+  for (let cur = new Date(start); cur <= end; cur.setDate(cur.getDate() + 1)) {
+    const yyyy = cur.getFullYear();
+    const mm = String(cur.getMonth() + 1).padStart(2, '0');
+    const dd = String(cur.getDate()).padStart(2, '0');
+    const dateStr = `${yyyy}-${mm}-${dd}`;
+
+    const rawHours = dailyHoursMap[dateStr] || 0;
+    const hours = +rawHours.toFixed(2);
+    let count = 0;
+    if (hours >= 4.5) count = 4;
+    else if (hours >= 2.5) count = 3;
+    else if (hours >= 1.0) count = 2;
+    else if (hours > 0) count = 1;
+
+    days.push({
+      date: dateStr,
+      count,
+      hours,
+    });
+  }
+  return days;
+}
+
 export const INITIAL_TASKS: TaskItem[] = [];
 
 export const INITIAL_PLANNERS: PlannerEntry[] = [];

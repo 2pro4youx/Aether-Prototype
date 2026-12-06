@@ -52,6 +52,7 @@ import {
   Heading4,
   Minus,
   Highlighter,
+  List,
   ListOrdered,
   Bold,
   Italic,
@@ -1957,6 +1958,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       placeholder: 'Enter notes, explanations, or architectural walkthrough beside diagram...',
     },
     {
+      type: 'bullet',
+      label: 'Bullet List',
+      shortLabel: 'Bullets',
+      Icon: List,
+      colorClass: 'text-amber-400',
+      placeholder: 'Bullet point item...',
+    },
+    {
       type: 'todo',
       label: 'To-Do',
       shortLabel: 'To-Do',
@@ -2008,6 +2017,33 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
   const handleSelectParallelOption = (optionType: BlockType) => {
     const isCurrentParallel = block.sideMode && block.sideMode !== 'none';
+    const extraPatch: Partial<NoteBlock> = {};
+
+    if (optionType === 'bullet') {
+      const existingBullets = block.sideBulletItems;
+      if (!existingBullets || existingBullets.length === 0) {
+        const rawLines = (block.sideContent || '')
+          .split('\n')
+          .map((l) => l.replace(/^\s*(?:[-•*]|\[\s?[xX]?\])\s*/, '').trimEnd())
+          .filter((l, i, arr) => l.length > 0 || (i === 0 && arr.length === 1));
+        extraPatch.sideBulletItems =
+          rawLines.length > 0
+            ? rawLines.map((text, idx) => ({
+                id: `sb-${Date.now()}-${idx}`,
+                text,
+                indent: 0,
+              }))
+            : [{ id: `sb-${Date.now()}-0`, text: '', indent: 0 }];
+      }
+    } else if (optionType === 'callout') {
+      if (block.sideTitle && block.sideTitle.trim()) {
+        extraPatch.sideContent = block.sideContent?.trim()
+          ? `**${block.sideTitle}**\n${block.sideContent}`
+          : block.sideTitle;
+        extraPatch.sideTitle = undefined;
+      }
+    }
+
     onUpdateBlock(block.id, {
       sideMode: isCurrentParallel ? block.sideMode : 'left',
       sideBlockType: optionType,
@@ -2015,6 +2051,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       height: block.height || (block.type === 'image' ? 340 : 200),
       sideCodeLanguage: block.sideCodeLanguage || 'python',
       sideImageUrl: block.sideImageUrl || '',
+      ...extraPatch,
     });
     setIsParallelMenuOpen(false);
   };
@@ -2502,6 +2539,34 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           width: 100,
           sideMode: 'none',
         };
+      } else if (targetType === 'bullet') {
+        const sourceBullets =
+          block.sideBulletItems && block.sideBulletItems.length > 0
+            ? block.sideBulletItems
+            : (block.sideContent || '')
+                .split('\n')
+                .map((l, idx) => ({
+                  id: `b-${Date.now()}-${idx}`,
+                  text: l.replace(/^\s*[-•*]\s*/, ''),
+                  indent: 0,
+                }));
+        const nativeBulletItems =
+          sourceBullets.length > 0
+            ? sourceBullets.map((it, idx) => ({
+                id: `b-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+                text: it.text,
+                indent: it.indent || 0,
+              }))
+            : [{ id: `b-${Date.now()}-0`, text: '', indent: 0 }];
+        childBlock = {
+          id: childId,
+          type: 'bullet',
+          content: nativeBulletItems.map((it) => it.text).join('\n'),
+          bulletItems: nativeBulletItems,
+          indent: nativeBulletItems[0]?.indent || 0,
+          width: 100,
+          sideMode: 'none',
+        };
       } else if (targetType === 'todo') {
         const nativeTodoItems = todoItems.map((it, idx) => ({
           id: `t-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
@@ -2573,6 +2638,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         sideImageUrl: '',
         sideCaption: '',
         sideChecked: false,
+        sideBulletItems: undefined,
         ...(preserveParentLabel ? {} : { sideBlockName: '' }),
       };
 
@@ -2684,6 +2750,29 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     sideChecked: false,
                   });
                   focusCompanionElSoon(`side-todo-input-${block.id}-0`, todoMatch[1].length);
+                  return;
+                }
+                const bulletMatch = val.match(/^(?:- |\* )([\s\S]*)$/);
+                if (bulletMatch && !val.includes('\n')) {
+                  const firstId = `sb-${Date.now()}-0`;
+                  setEditingField(`side:bullet:${firstId}`);
+                  onUpdateBlock(block.id, {
+                    sideBlockType: 'bullet',
+                    sideBulletItems: [{ id: firstId, text: bulletMatch[1], indent: 0 }],
+                    sideContent: bulletMatch[1],
+                  });
+                  focusCompanionElSoon(`side-bullet-input-${block.id}-${firstId}`, bulletMatch[1].length);
+                  return;
+                }
+                const calloutMatch = val.match(/^! ([\s\S]*)$/);
+                if (calloutMatch && !val.includes('\n')) {
+                  setEditingField('side:callout');
+                  onUpdateBlock(block.id, {
+                    sideBlockType: 'callout',
+                    sideContent: calloutMatch[1],
+                    sideTitle: undefined,
+                  });
+                  focusCompanionElSoon(`side-callout-input-${block.id}`, calloutMatch[1].length);
                   return;
                 }
                 const quoteMatch = val.match(/^> ([\s\S]*)$/);
@@ -2897,6 +2986,229 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       );
     }
 
+    if (companionType === 'bullet') {
+      const sideBullets: Array<{ id: string; text: string; indent: number }> =
+        block.sideBulletItems && block.sideBulletItems.length > 0
+          ? block.sideBulletItems
+          : (block.sideContent || '')
+              .split('\n')
+              .map((line, i) => ({
+                id: `sb-${i}`,
+                text: line.replace(/^\s*[-•*]\s*/, ''),
+                indent: 0,
+              }));
+      const items =
+        sideBullets.length > 0 ? sideBullets : [{ id: 'sb-0', text: '', indent: 0 }];
+
+      const updateSideBullets = (
+        newItems: Array<{ id: string; text: string; indent: number }>,
+        focusId?: string,
+        caretPos?: number
+      ) => {
+        onUpdateBlock(block.id, {
+          sideBulletItems: newItems,
+          sideContent: newItems.map((it) => it.text).join('\n'),
+        });
+        if (focusId) {
+          setEditingField(`side:bullet:${focusId}`);
+          focusCompanionElSoon(`side-bullet-input-${block.id}-${focusId}`, caretPos);
+        }
+      };
+
+      return (
+        <div className="relative group/companion w-full space-y-1">
+          {renderCompanionControls(true)}
+          {items.map((item, idx) => {
+            const indentLevel = Math.min(3, Math.max(0, item.indent || 0));
+            const bulletGlyph = indentLevel === 0 ? '•' : indentLevel === 1 ? '◦' : '▪';
+            const fieldKey = `side:bullet:${item.id}`;
+            const isEditingItem = editingField === fieldKey;
+            const itemHasRich =
+              !isEditingItem && Boolean(item.text.trim()) && hasRichFormatting(item.text);
+            const showRendered =
+              !isEditingItem &&
+              Boolean(item.text.trim()) &&
+              (itemHasRich || isHighlighterActive);
+
+            return (
+              <div
+                key={item.id}
+                className="flex items-start gap-2.5 w-full transition-all"
+                style={{ paddingLeft: `${indentLevel * 20}px` }}
+              >
+                <span
+                  className="font-bold select-none shrink-0 text-amber-400 font-mono transition-transform mt-0.5"
+                  style={{
+                    fontSize: indentLevel === 0 ? '14px' : indentLevel === 1 ? '12px' : '10px',
+                    width: '14px',
+                    textAlign: 'center',
+                  }}
+                >
+                  {bulletGlyph}
+                </span>
+                {showRendered ? (
+                  <div
+                    data-rich-block-id={`${block.id}-side-bullet-${item.id}`}
+                    onMouseDown={(e) =>
+                      handleRichDivMouseDown(
+                        e,
+                        item.text,
+                        `side-bullet-input-${block.id}-${item.id}`
+                      )
+                    }
+                    onClick={(e) =>
+                      handleRichDivClick(
+                        e,
+                        () => setEditingField(fieldKey),
+                        item.text,
+                        `side-bullet-input-${block.id}-${item.id}`
+                      )
+                    }
+                    style={blockTextStyle}
+                    className={`flex-1 text-sm leading-relaxed select-text break-words ${
+                      isHighlighterActive ? 'cursor-crosshair' : 'cursor-text'
+                    } ${blockFontClass} ${darkMode ? 'text-slate-200' : 'text-slate-900'}`}
+                    dangerouslySetInnerHTML={{
+                      __html: renderOneNoteRichText(item.text, darkMode).html,
+                    }}
+                  />
+                ) : (
+                  <AutoExpandingTextarea
+                    id={`side-bullet-input-${block.id}-${item.id}`}
+                    darkMode={darkMode}
+                    liveMarkdown={true}
+                    autoFocus={isEditingItem}
+                    onFocus={() => setEditingField(fieldKey)}
+                    onBlur={() => setEditingField((prev) => (prev === fieldKey ? null : prev))}
+                    value={item.text}
+                    onChange={(val) => {
+                      const next = [...items];
+                      next[idx] = { ...item, text: val };
+                      updateSideBullets(next);
+                    }}
+                    onKeyDown={(e) => {
+                      if (
+                        handleCompanionShortcutKeyDown(e, item.text, (nextVal) => {
+                          const next = [...items];
+                          next[idx] = { ...item, text: nextVal };
+                          updateSideBullets(next);
+                        })
+                      ) {
+                        return;
+                      }
+                      if (e.key === 'Tab') {
+                        e.preventDefault();
+                        const next = [...items];
+                        next[idx] = {
+                          ...item,
+                          indent: e.shiftKey
+                            ? Math.max(0, indentLevel - 1)
+                            : Math.min(3, indentLevel + 1),
+                        };
+                        updateSideBullets(next, item.id);
+                        return;
+                      }
+                      if (e.key === 'Enter' && e.shiftKey) {
+                        e.preventDefault();
+                        onInsertBlockAfter?.(block.id, 'paragraph');
+                        return;
+                      }
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        if (item.text.trim() === '') {
+                          if (indentLevel > 0) {
+                            const next = [...items];
+                            next[idx] = { ...item, indent: indentLevel - 1 };
+                            updateSideBullets(next, item.id);
+                          } else if (items.length > 1) {
+                            const next = items.filter((_, i) => i !== idx);
+                            updateSideBullets(next, items[Math.max(0, idx - 1)]?.id);
+                          } else {
+                            onUpdateBlock(block.id, {
+                              sideBlockType: 'paragraph',
+                              sideContent: '',
+                              sideBulletItems: undefined,
+                            });
+                            setEditingField('side:paragraph');
+                            focusCompanionElSoon(`side-para-input-${block.id}`, 0);
+                          }
+                          return;
+                        }
+                        const caret = e.currentTarget.selectionStart ?? item.text.length;
+                        const before = item.text.slice(0, caret);
+                        const after = item.text.slice(caret);
+                        const newId = `sb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                        const next = [...items];
+                        next[idx] = { ...item, text: before };
+                        next.splice(idx + 1, 0, { id: newId, text: after, indent: indentLevel });
+                        updateSideBullets(next, newId, 0);
+                        return;
+                      }
+                      if (
+                        e.key === 'Backspace' &&
+                        e.currentTarget.selectionStart === 0 &&
+                        e.currentTarget.selectionEnd === 0
+                      ) {
+                        if (indentLevel > 0) {
+                          e.preventDefault();
+                          const next = [...items];
+                          next[idx] = { ...item, indent: indentLevel - 1 };
+                          updateSideBullets(next, item.id, 0);
+                        } else if (item.text === '' && items.length > 1) {
+                          e.preventDefault();
+                          const next = items.filter((_, i) => i !== idx);
+                          updateSideBullets(next, items[Math.max(0, idx - 1)]?.id);
+                        } else if (idx > 0 && item.text !== '') {
+                          e.preventDefault();
+                          const prevItem = items[idx - 1];
+                          const joinPos = prevItem.text.length;
+                          const next = items.filter((_, i) => i !== idx);
+                          next[idx - 1] = { ...prevItem, text: prevItem.text + item.text };
+                          updateSideBullets(next, prevItem.id, joinPos);
+                        } else if (items.length === 1 && item.text === '') {
+                          e.preventDefault();
+                          onUpdateBlock(block.id, {
+                            sideBlockType: 'paragraph',
+                            sideContent: '',
+                            sideBulletItems: undefined,
+                          });
+                          setEditingField('side:paragraph');
+                          focusCompanionElSoon(`side-para-input-${block.id}`, 0);
+                        }
+                      }
+                    }}
+                    placeholder="Bullet item..."
+                    style={blockTextStyle}
+                    className={`flex-1 text-sm leading-relaxed ${blockFontClass} ${
+                      darkMode
+                        ? 'text-slate-200 placeholder:text-slate-500'
+                        : 'text-slate-900 placeholder:text-slate-400'
+                    }`}
+                  />
+                )}
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              const newId = `sb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              const lastIndent = items[items.length - 1]?.indent || 0;
+              updateSideBullets([...items, { id: newId, text: '', indent: lastIndent }], newId, 0);
+            }}
+            className={`opacity-0 group-hover/companion:opacity-100 focus:opacity-100 transition-opacity inline-flex items-center gap-1 pl-6 pt-0.5 text-[11px] font-medium cursor-pointer ${
+              darkMode
+                ? 'text-slate-500 hover:text-amber-400'
+                : 'text-slate-400 hover:text-amber-600'
+            }`}
+          >
+            <Plus className="w-3 h-3" />
+            <span>Add bullet</span>
+          </button>
+        </div>
+      );
+    }
+
     if (companionType === 'todo') {
       return (
         <div className="relative group/companion w-full space-y-1">
@@ -3009,10 +3321,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     if (companionType === 'callout') {
       const calloutText = resolvedSideCalloutText;
       const isEditingCallout = editingField === 'side:callout';
-      const calloutRichInfo =
-        !isEditingCallout && calloutText.trim()
-          ? renderOneNoteRichText(calloutText, darkMode)
-          : { html: '', hasMath: false, hasFormatting: false };
+      const calloutRichInfo = calloutText.trim()
+        ? renderOneNoteRichText(calloutText, darkMode)
+        : { html: '', hasMath: false, hasFormatting: false };
       const showRendered =
         !isEditingCallout &&
         Boolean(calloutText.trim()) &&
@@ -3072,6 +3383,17 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   if (e.key === 'Enter' && e.shiftKey) {
                     e.preventDefault();
                     onInsertBlockAfter?.(block.id, 'paragraph');
+                    return;
+                  }
+                  if (e.key === 'Backspace' && calloutText === '') {
+                    e.preventDefault();
+                    onUpdateBlock(block.id, {
+                      sideBlockType: 'paragraph',
+                      sideContent: '',
+                      sideTitle: undefined,
+                    });
+                    setEditingField('side:paragraph');
+                    focusCompanionElSoon(`side-para-input-${block.id}`, 0);
                   }
                 }}
                 placeholder="Highlighted principle, mathematical formula, or conceptual note..."
@@ -3082,7 +3404,36 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               />
             )}
           </div>
-          <div className="opacity-0 group-hover/companion:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+          <div className="flex items-center gap-1 opacity-0 group-hover/companion:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+            {calloutRichInfo.hasFormatting && !isHighlighterActive && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isEditingCallout) {
+                    setEditingField(null);
+                  } else {
+                    setEditingField('side:callout');
+                    focusCompanionElSoon(`side-callout-input-${block.id}`);
+                  }
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider flex items-center gap-1 border transition shrink-0 select-none cursor-pointer ${
+                  isEditingCallout
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    : darkMode
+                    ? 'bg-white/10 text-slate-300 border-white/10 hover:bg-white/20'
+                    : 'bg-black/5 text-slate-700 border-black/10 hover:bg-black/10'
+                }`}
+                title={isEditingCallout ? 'Render formatted text' : 'Edit raw Markdown / LaTeX'}
+              >
+                {calloutRichInfo.hasMath ? (
+                  <Sigma className="w-3 h-3 text-amber-400" />
+                ) : (
+                  <Pencil className="w-2.5 h-2.5 text-amber-400" />
+                )}
+                <span>{isEditingCallout ? 'Render' : 'Edit'}</span>
+              </button>
+            )}
             {renderCompanionControls(false)}
           </div>
         </div>
@@ -4242,7 +4593,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             <span className="text-cyan-400 text-[9px]">Split</span>
           </div>
 
-          <div className="space-y-0.5 max-h-60 overflow-y-auto no-scrollbar">
+          <div className="space-y-0.5 max-h-80 overflow-y-auto no-scrollbar">
             {PARALLEL_OPTIONS.map((opt) => {
               const isSelected = isParallel && (block.sideBlockType || 'code') === opt.type;
               const Icon = opt.Icon;

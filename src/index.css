@@ -1429,17 +1429,23 @@ body.glow-tuning-active .liquid-glass-tile::after {
               visibility 0s linear 295ms;
 }
 
-/* Seamless Frosted Window Cut (used for top-header studio navigation & slide-to-exit)
-   Swaps cleanly underneath the peak of .fullscreen-frost-sweep with zero horizontal tug-of-war */
+/* Seamless Frosted Window Cut (used for all workspace studio switches & slide-to-exit)
+   Swaps cleanly underneath the peak of .fullscreen-frost-sweep with zero horizontal raster drag */
 .hyprland-frost-cut {
+  will-change: opacity, transform;
+  backface-visibility: hidden;
   contain: layout style;
+  transform: scale(1);
   transition: opacity 210ms cubic-bezier(0.22, 1, 0.36, 1),
+              transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
               visibility 0s linear 0ms;
 }
 
 .hyprland-frost-cut[aria-hidden="true"] {
-  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
-              visibility 0s linear 160ms;
+  transform: scale(0.994);
+  transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1),
+              transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+              visibility 0s linear 165ms;
 }
 
 /* Warm-cached closed studio surfaces skip paint/layout entirely until reopened */

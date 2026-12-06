@@ -40,6 +40,8 @@ import {
   Flame,
   NotebookPen,
   Reply,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -874,6 +876,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   // Preview source & attachment modal state (with UniversalDocumentViewer & reupload support)
   const [previewSource, setPreviewSource] = useState<NotebookSource | null>(null);
+  const [isSourceViewerExpanded, setIsSourceViewerExpanded] = useState(false);
   const [resolvedPreviewDataUrl, setResolvedPreviewDataUrl] = useState<string | undefined>(undefined);
   const [sourceViewMode, setSourceViewMode] = useState<'iframe' | 'markdown'>('iframe');
   const [sourceCopied, setSourceCopied] = useState(false);
@@ -882,6 +885,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [reuploadPasteText, setReuploadPasteText] = useState('');
   const reuploadFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
+  const [isAttachmentViewerExpanded, setIsAttachmentViewerExpanded] = useState(false);
 
   useEffect(() => {
     if (!previewSource) {
@@ -1062,18 +1066,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             setAttachments((prev) => [...prev, newAttachment]);
           }
 
-          // Save uploaded image into NotebookLM Sources with dataUrl so it can be viewed in iframe
-          onAddSource({
-            title: file.name,
-            type: 'notes',
-            excerpt: `Image asset (${formatFileSize(file.size)}) · Click to view in iframe`,
-            fullContent: `[Uploaded Image: ${file.name}]\nMIME Type: ${mimeType}\nFile Size: ${formatFileSize(file.size)}`,
-            words: 10,
-            selected: true,
-            dataUrl,
-            mimeType,
-            isImage: true,
-          });
+          if (addOnlyToSources) {
+            onAddSource({
+              title: file.name,
+              type: 'notes',
+              excerpt: `Image asset (${formatFileSize(file.size)}) · Click to view in iframe`,
+              fullContent: `[Uploaded Image: ${file.name}]\nMIME Type: ${mimeType}\nFile Size: ${formatFileSize(file.size)}`,
+              words: 10,
+              selected: true,
+              dataUrl,
+              mimeType,
+              isImage: true,
+            });
+          }
         };
         reader.readAsDataURL(file);
       } else if (isTextOrCode) {
@@ -3783,12 +3788,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       {previewSource &&
         createPortal(
           <div
-            onClick={() => setPreviewSource(null)}
-            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+            onClick={() => {
+              setPreviewSource(null);
+              setIsSourceViewerExpanded(false);
+            }}
+            className={`fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-md transition-all duration-200 ${
+              isSourceViewerExpanded ? 'p-2 sm:p-3' : 'p-4'
+            }`}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl p-6 border w-full max-w-4xl shadow-2xl space-y-4 max-h-[88vh] flex flex-col ${
+              className={`liquid-glass rounded-2xl border shadow-2xl flex flex-col transition-all duration-200 ease-out ${
+                isSourceViewerExpanded
+                  ? 'w-full max-w-none h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.5rem)] max-h-none p-4 sm:p-5 space-y-3'
+                  : 'w-full max-w-4xl max-h-[88vh] p-6 space-y-4'
+              } ${
                 darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
               }`}
             >
@@ -3926,7 +3940,31 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
                   <button
                     type="button"
-                    onClick={() => setPreviewSource(null)}
+                    onClick={() => setIsSourceViewerExpanded((prev) => !prev)}
+                    className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
+                      isSourceViewerExpanded
+                        ? darkMode
+                          ? 'bg-white/15 border-white/25 text-white'
+                          : 'bg-slate-200 border-slate-300 text-slate-900'
+                        : darkMode
+                        ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                        : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                    }`}
+                    title={isSourceViewerExpanded ? 'Restore window size' : 'Expand viewer'}
+                  >
+                    {isSourceViewerExpanded ? (
+                      <Minimize2 className="w-4 h-4" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewSource(null);
+                      setIsSourceViewerExpanded(false);
+                    }}
                     className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
                       darkMode
                         ? 'bg-white/5 border-white/10 text-slate-400 hover:text-white hover:bg-red-500/20 hover:border-red-500/30'
@@ -4158,7 +4196,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     isGenerated={false}
                     darkMode={darkMode}
                     accentHex={activePalette.primary}
-                    heightClassName="h-[66vh]"
+                    heightClassName={isSourceViewerExpanded ? 'h-full flex-1' : 'h-[66vh]'}
                   />
                 ) : (previewSource.isGenerated || sourceViewMode === 'iframe') ? (
                   <UniversalDocumentViewer
@@ -4168,7 +4206,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     isGenerated={true}
                     darkMode={darkMode}
                     accentHex={activePalette.primary}
-                    heightClassName="h-[66vh]"
+                    heightClassName={isSourceViewerExpanded ? 'h-full flex-1' : 'h-[66vh]'}
                   />
                 ) : (
                   <div
@@ -4189,12 +4227,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       {viewingAttachment &&
         createPortal(
           <div
-            onClick={() => setViewingAttachment(null)}
-            className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
+            onClick={() => {
+              setViewingAttachment(null);
+              setIsAttachmentViewerExpanded(false);
+            }}
+            className={`fixed inset-0 z-[95] flex items-center justify-center bg-black/75 backdrop-blur-md transition-all duration-200 ${
+              isAttachmentViewerExpanded ? 'p-2 sm:p-3' : 'p-4'
+            }`}
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl p-6 border w-full max-w-4xl shadow-2xl space-y-4 max-h-[88vh] flex flex-col ${
+              className={`liquid-glass rounded-2xl border shadow-2xl flex flex-col transition-all duration-200 ease-out ${
+                isAttachmentViewerExpanded
+                  ? 'w-full max-w-none h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.5rem)] max-h-none p-4 sm:p-5 space-y-3'
+                  : 'w-full max-w-4xl max-h-[88vh] p-6 space-y-4'
+              } ${
                 darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
               }`}
             >
@@ -4231,7 +4278,30 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   )}
                   <button
                     type="button"
-                    onClick={() => setViewingAttachment(null)}
+                    onClick={() => setIsAttachmentViewerExpanded((prev) => !prev)}
+                    className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                      isAttachmentViewerExpanded
+                        ? darkMode
+                          ? 'bg-white/15 border-white/25 text-white'
+                          : 'bg-slate-200 border-slate-300 text-slate-900'
+                        : darkMode
+                        ? 'border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                        : 'border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                    title={isAttachmentViewerExpanded ? 'Restore window size' : 'Expand viewer'}
+                  >
+                    {isAttachmentViewerExpanded ? (
+                      <Minimize2 className="w-4 h-4" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewingAttachment(null);
+                      setIsAttachmentViewerExpanded(false);
+                    }}
                     className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
                   >
                     <X className="w-4 h-4" />
@@ -4248,7 +4318,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   isImage={viewingAttachment.isImage}
                   darkMode={darkMode}
                   accentHex={activePalette.primary}
-                  heightClassName="h-[65vh]"
+                  heightClassName={isAttachmentViewerExpanded ? 'h-full flex-1' : 'h-[65vh]'}
                 />
               </div>
             </div>

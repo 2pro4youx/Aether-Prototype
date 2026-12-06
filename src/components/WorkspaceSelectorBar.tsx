@@ -112,28 +112,32 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-[370] pointer-events-none overflow-hidden">
-          {/* Background Dim Backdrop */}
+          {/* Background Frosted Dim Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.26, ease: 'easeOut' }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/70 pointer-events-auto"
+            className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm pointer-events-auto"
           />
 
-          {/* Outer Sliding Wrapper: Enters smoothly from Top (-100%), Exits cleanly back UP above the Top edge */}
+          {/* Outer Frosted Settle Wrapper: Crisp fade & micro-settle without heavy 100% raster slide */}
           <motion.div
-            initial={{ y: '-100%' }}
+            initial={{ opacity: 0, y: -16, scale: 0.992 }}
             animate={{
-              y: '0%',
-              transition: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
+              opacity: 1,
+              y: 0,
+              scale: 1,
+              transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
-              y: 'calc(-100% - 64px)',
-              transition: { duration: 0.26, ease: [0.4, 0, 0.85, 0.6] },
+              opacity: 0,
+              y: -12,
+              scale: 0.992,
+              transition: { duration: 0.17, ease: [0.4, 0, 0.85, 0.6] },
             }}
-            style={{ willChange: 'transform' }}
+            style={{ willChange: 'transform, opacity' }}
             className="relative z-10 w-full pointer-events-auto"
           >
             {/* Workspace Selector Top Bar — Matching the Workspace Card (liquid-glass, pointer glow, and specular aura) */}

@@ -28,7 +28,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
     isGeminiWorkspaceOpen,
     activeWorkspaceId,
     transitionNonce,
-    transitionMode = 'slide',
+    transitionMode = 'frost',
   }) => {
     const [effect, setEffect] = useState<ActiveEffect | null>(null);
     const counterRef = useRef(0);
@@ -62,6 +62,14 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       const exitedGemini = !isGeminiWorkspaceOpen && prev.isGeminiWorkspaceOpen;
       const workspaceChanged = prev.activeWorkspaceId !== activeWorkspaceId;
       const nonceChanged = prev.transitionNonce !== transitionNonce;
+      const anySurfaceChanged =
+        tabChanged ||
+        enteredOneNote ||
+        exitedOneNote ||
+        enteredGemini ||
+        exitedGemini ||
+        workspaceChanged ||
+        nonceChanged;
 
       prevRef.current = {
         mounted: true,
@@ -72,8 +80,9 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
         transitionNonce,
       };
 
-      // Top-header workspace switches, slide-to-exit, tab changes, or explicit nonce triggers
-      // always render the full seamless frosted blur window-change sweep
+      if (!anySurfaceChanged) return;
+
+      // Seamless fullscreen frosted blur window-change sweep (zero-lag GPU composite)
       if (transitionMode === 'frost' || tabChanged || workspaceChanged || nonceChanged) {
         setEffect({ key: ++counterRef.current, variant: 'window' });
       } else if (enteredOneNote) {

@@ -15,6 +15,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { Workspace, AuditLog, ColorPalette } from '../types';
 import { GENERAL_SESSION_KEY } from '../utils/firebaseSync';
+import { StudyTimelineGraph } from './analytics/StudyTimelineGraph';
 
 interface AnalyticsViewProps {
   workspaces: Workspace[];
@@ -22,6 +23,7 @@ interface AnalyticsViewProps {
   activeWorkspaceId?: string | null;
   workspaceSeconds: Record<string, number>;
   workspaceInteractions: Record<string, number>;
+  dailyStudySeconds?: Record<string, number>;
   auditLogs: AuditLog[];
   onJumpToAudit: (log: AuditLog) => void;
   onOpenFolderInLibrary: (folderName: string) => void;
@@ -149,6 +151,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   activeWorkspaceId,
   workspaceSeconds,
   workspaceInteractions,
+  dailyStudySeconds = {},
   auditLogs,
   onJumpToAudit,
   onOpenFolderInLibrary,
@@ -544,6 +547,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
               {workspaces.length === 1 ? 'workspace' : 'workspaces'}
             </span>
           </span>
+        </div>
+      </div>
+
+      {/* Sleek Work Timeline Area Graph Analytic (Y = hours, X = months, Day/Month/Year icons + small year switcher) */}
+      <div className="liquid-glass no-tilt rounded-2xl p-4 md:p-6 shadow-xl overflow-hidden">
+        <div className="h-[240px] md:h-[290px] flex flex-col">
+          <StudyTimelineGraph
+            dailyStudySeconds={dailyStudySeconds}
+            darkMode={darkMode}
+            activePalette={activePalette}
+            title="Work Timeline Analytics"
+          />
         </div>
       </div>
 
