@@ -117,35 +117,31 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm pointer-events-auto"
+            className="fixed inset-0 bg-slate-950/32 backdrop-blur-[2px] pointer-events-auto"
           />
 
-          {/* Outer Frosted Settle Wrapper: Crisp fade & micro-settle without heavy 100% raster slide */}
+          {/* Outer Slide Wrapper: Pure GPU Y-translation (no opacity/scale reduction) so liquid-glass backdrop-filter stays live on every frame */}
           <motion.div
-            initial={{ opacity: 0, y: -16, scale: 0.992 }}
+            initial={{ y: '-100%' }}
             animate={{
-              opacity: 1,
               y: 0,
-              scale: 1,
-              transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+              transition: { type: 'spring', stiffness: 320, damping: 32, mass: 0.82 },
             }}
             exit={{
-              opacity: 0,
-              y: -12,
-              scale: 0.992,
-              transition: { duration: 0.17, ease: [0.4, 0, 0.85, 0.6] },
+              y: '-100%',
+              transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] },
             }}
-            style={{ willChange: 'transform, opacity' }}
+            style={{ willChange: 'transform' }}
             className="relative z-10 w-full pointer-events-auto"
           >
             {/* Workspace Selector Top Bar — Matching the Workspace Card (liquid-glass, pointer glow, and specular aura) */}
             <div
               className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift workspace-studio-panel ${
                 darkMode
-                  ? 'bg-slate-950/90 text-slate-100'
-                  : 'bg-white/95 text-slate-900 shadow-slate-300/60'
+                  ? 'bg-slate-950/35 text-slate-100'
+                  : 'bg-white/45 text-slate-900 shadow-slate-300/60'
               }`}
               style={{
                 borderColor: `${activePalette.primary}50`,
@@ -311,11 +307,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                     className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[box-shadow,border-color,background-color] duration-300 flex flex-col justify-between relative overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift ${
                       isActive
                         ? darkMode
-                          ? 'bg-slate-900/90 shadow-2xl'
-                          : 'bg-white/95 shadow-xl'
+                          ? 'bg-slate-900/48 shadow-2xl'
+                          : 'bg-white/62 shadow-xl'
                         : darkMode
-                        ? 'bg-slate-900/65 group-hover:bg-slate-900/90 border-white/15'
-                        : 'bg-white/70 group-hover:bg-white border-slate-200/80 shadow-sm'
+                        ? 'bg-slate-900/32 group-hover:bg-slate-900/48 border-white/15'
+                        : 'bg-white/44 group-hover:bg-white/65 border-slate-200/80 shadow-sm'
                     }`}
                   >
                     {/* Liquid Glass Chromatic Filter Layer matching Neural Assistant */}
@@ -493,8 +489,8 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       <div
                         className={`py-3.5 relative liquid-glass liquid-glass-tile floating-gemini-tile no-lift workspace-studio-panel border-t ${
                           darkMode
-                            ? 'bg-slate-950/90 text-slate-100'
-                            : 'bg-white/95 text-slate-900'
+                            ? 'bg-slate-950/35 text-slate-100'
+                            : 'bg-white/45 text-slate-900'
                         }`}
                         style={{
                           borderColor: `${activePalette.primary}50`,

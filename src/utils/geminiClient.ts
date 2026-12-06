@@ -483,7 +483,7 @@ function buildClientMultiTurnContents(
 ): Array<{ role: 'user' | 'model'; parts: any[] }> {
   const turns: Array<{ role: 'user' | 'model'; parts: any[] }> = [];
   if (Array.isArray(history) && history.length > 0) {
-    for (const item of history.slice(-16)) {
+    for (const item of history.slice(-24)) {
       const content = typeof item?.content === 'string' ? item.content.trim() : '';
       if (!content) continue;
       const role: 'user' | 'model' = item.role === 'user' ? 'user' : 'model';

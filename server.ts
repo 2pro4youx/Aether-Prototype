@@ -261,7 +261,7 @@ function buildMultiTurnContents(
   const turns: Array<{ role: 'user' | 'model'; parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> }> = [];
 
   if (Array.isArray(history) && history.length > 0) {
-    const recent = history.slice(-16);
+    const recent = history.slice(-24);
     for (const item of recent) {
       if (!item || typeof item !== 'object') continue;
       const rawRole = String((item as any).role || '').toLowerCase();

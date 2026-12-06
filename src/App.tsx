@@ -1262,10 +1262,24 @@ export default function App() {
     }
   }, [floatingChatMessages]);
   useEffect(() => {
-    safeSetLocalStorage(
+    const saved = safeSetLocalStorage(
       'aether_floating_chat_by_workspace_v1',
       JSON.stringify(floatingChatByWorkspace)
     );
+    if (!saved) {
+      // Fallback: strip large inline base64 attachments so Eclipse workspace conversation text ALWAYS persists
+      const compactMap: Record<string, FloatingChatMessage[]> = {};
+      for (const [k, list] of Object.entries(floatingChatByWorkspace)) {
+        if (!Array.isArray(list)) continue;
+        compactMap[k] = list.slice(-60).map((m) => ({
+          ...m,
+          attachments: m.attachments?.map((att) =>
+            att?.dataUrl && att.dataUrl.length > 32_000 ? { ...att, dataUrl: undefined } : att
+          ),
+        }));
+      }
+      safeSetLocalStorage('aether_floating_chat_by_workspace_v1', JSON.stringify(compactMap));
+    }
   }, [floatingChatByWorkspace]);
 
   // Reactive Gemini API key tracker so Settings or Onboarding key updates sync to cloud preferences immediately
@@ -3198,11 +3212,30 @@ export default function App() {
       setFloatingChatMessages([...f.messages]);
     }
     if (byWsChanged && f.byWorkspace) {
-      const cloned: Record<string, FloatingChatMessage[]> = {};
-      for (const [k, v] of Object.entries(f.byWorkspace)) {
-        if (Array.isArray(v)) cloned[k] = [...v];
-      }
-      setFloatingChatByWorkspace(cloned);
+      setFloatingChatByWorkspace((prev) => {
+        const next: Record<string, FloatingChatMessage[]> = {};
+        // Preserve any locally existing workspace threads that haven't synced to cloud yet
+        for (const [k, localList] of Object.entries(prev)) {
+          if (Array.isArray(localList) && localList.length > 1 && !(k in f.byWorkspace!)) {
+            next[k] = [...localList];
+          }
+        }
+        for (const [k, remoteList] of Object.entries(f.byWorkspace!)) {
+          if (!Array.isArray(remoteList)) continue;
+          const localList = prev[k];
+          // If remote explicitly cleared the thread (1 welcome message), honor reset; otherwise merge non-destructively
+          if (
+            Array.isArray(localList) &&
+            localList.length > remoteList.length &&
+            remoteList.length > 1
+          ) {
+            next[k] = mergeById(remoteList, localList);
+          } else {
+            next[k] = [...remoteList];
+          }
+        }
+        return next;
+      });
     }
   }, []);
 
@@ -3317,6 +3350,28 @@ export default function App() {
             ? loaded.analytics.activeWorkspaceId
             : finalWorkspaces[0]?.id || loaded.analytics.activeWorkspaceId || '';
 
+        // Re-hydrate workspace starred flag from synced libraryItems so starring persists across devices
+        const starredWsIds = new Set(
+          mergedLibrary
+            .filter((item) => item.star && item.workspaceId)
+            .map((item) => item.workspaceId as string)
+        );
+        if (starredWsIds.size > 0) {
+          let starredUpdated = false;
+          finalWorkspaces = finalWorkspaces.map((ws) => {
+            if (!ws.starred && starredWsIds.has(ws.id)) {
+              starredUpdated = true;
+              return { ...ws, starred: true };
+            }
+            return ws;
+          });
+          if (starredUpdated) {
+            suppressNextSyncRef.current.workspaces = true;
+            setWorkspaces([...finalWorkspaces]);
+            workspacesRef.current = finalWorkspaces;
+          }
+        }
+
         finalAnalytics = {
           dailyStudySeconds: mergedDaily,
           workspaceSeconds: mergedWsSec,
@@ -3416,7 +3471,11 @@ export default function App() {
 
       let finalFloatingChat: FloatingChatStatePayload = latestSlicesRef.current.floatingChat;
       if (loaded.floatingChat) {
-        if (mergeLocal && dirty.has('floatingChat')) {
+        const localByWs = latestSlicesRef.current.floatingChat.byWorkspace || {};
+        const hasLocalWsThreads = Object.values(localByWs).some(
+          (list) => Array.isArray(list) && list.length > 1
+        );
+        if ((mergeLocal && dirty.has('floatingChat')) || hasLocalWsThreads) {
           finalFloatingChat = {
             messages: mergeById(
               loaded.floatingChat.messages || [],
@@ -3424,7 +3483,7 @@ export default function App() {
             ),
             byWorkspace: mergeFloatingChatByWorkspace(
               loaded.floatingChat.byWorkspace,
-              latestSlicesRef.current.floatingChat.byWorkspace
+              localByWs
             ),
           };
           applyFloatingChatRemote(finalFloatingChat);
@@ -7410,6 +7469,12 @@ export default function App() {
             eclipseScopeKey === '__general__'
               ? 'General'
               : activeWorkspace?.name || 'Workspace'
+          }
+          workspaceChatMessages={
+            eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.chatMessages
+          }
+          workspaceConversations={
+            eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.conversations
           }
           getOneNoteNotebooks={getOneNoteNotebooks}
           onUpdateOneNoteNotebooks={eclipseScopeKey === '__general__' ? undefined : handleUpdateActiveNotebooks}

@@ -942,7 +942,6 @@ export function serializeWorkspaceForFirestore(uid: string, ws: Workspace) {
       name: safeName,
       folder: safeFolder,
       mode: ws.mode === 'onenote-only' ? 'onenote-only' : 'full',
-      starred: Boolean(ws.starred),
       isClosed: Boolean(ws.isClosed),
       sources,
       notebooks,

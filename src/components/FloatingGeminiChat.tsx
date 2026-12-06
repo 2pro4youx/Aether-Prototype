@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { ColorPalette, OneNoteNotebook, ChatAttachment } from '../types';
+import { ColorPalette, OneNoteNotebook, ChatAttachment, GeminiChatMessage, GeminiConversation } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
@@ -98,6 +98,8 @@ interface FloatingGeminiChatProps {
   settingsHiddenOnMobile?: boolean;
   workspaceId?: string;
   workspaceName?: string;
+  workspaceChatMessages?: GeminiChatMessage[];
+  workspaceConversations?: GeminiConversation[];
   oneNoteNotebooks?: OneNoteNotebook[];
   getOneNoteNotebooks?: () => OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
@@ -130,6 +132,74 @@ function detectReferencesExistingNotes(query: string, notebooks?: OneNoteNoteboo
     }
   }
   return false;
+}
+
+function buildWorkspaceConversationContext(
+  workspaceName: string | undefined,
+  notebookMessages?: GeminiChatMessage[],
+  geminiConversations?: GeminiConversation[]
+): string {
+  const sections: string[] = [];
+  let budget = 6000;
+
+  const isUsefulTurn = (role: string | undefined, content: string | undefined) => {
+    const t = (content || '').trim();
+    if (!t || t.startsWith('⚠️') || t.startsWith('⏹️')) return false;
+    if (role === 'assistant' && /^Hey(?: [^!]+)?! How can I help you today\?$/.test(t)) return false;
+    return true;
+  };
+
+  if (Array.isArray(notebookMessages) && notebookMessages.length > 0 && budget > 400) {
+    const valid = notebookMessages
+      .filter((m) => m.id !== 'm-0' && isUsefulTurn(m.role, m.content))
+      .slice(-8);
+    if (valid.length > 0) {
+      const lines: string[] = [];
+      for (const m of valid) {
+        const speaker = m.role === 'user' ? 'User' : 'Aether-Notebook';
+        const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 420);
+        const line = `- ${speaker}: ${snippet}`;
+        if (budget - line.length < 200) break;
+        budget -= line.length;
+        lines.push(line);
+      }
+      if (lines.length > 0) {
+        sections.push(`[Recent Aether-Notebook Chat in This Workspace]:\n${lines.join('\n')}`);
+      }
+    }
+  }
+
+  if (Array.isArray(geminiConversations) && geminiConversations.length > 0 && budget > 400) {
+    const recentConvs = geminiConversations
+      .filter((c) => Array.isArray(c.messages) && c.messages.length > 0)
+      .slice(0, 3);
+    const convBlocks: string[] = [];
+    for (const conv of recentConvs) {
+      const valid = conv.messages
+        .filter((m) => isUsefulTurn(m.role, m.content))
+        .slice(-6);
+      if (valid.length === 0) continue;
+      const lines: string[] = [];
+      for (const m of valid) {
+        const speaker = m.role === 'user' ? 'User' : 'Gemini';
+        const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 360);
+        const line = `  - ${speaker}: ${snippet}`;
+        if (budget - line.length < 150) break;
+        budget -= line.length;
+        lines.push(line);
+      }
+      if (lines.length > 0) {
+        convBlocks.push(`Thread "${conv.title || 'Untitled'}":\n${lines.join('\n')}`);
+      }
+      if (budget < 200) break;
+    }
+    if (convBlocks.length > 0) {
+      sections.push(`[Recent Gemini Workspace Threads in This Workspace]:\n${convBlocks.join('\n')}`);
+    }
+  }
+
+  if (sections.length === 0) return '';
+  return `[Current Workspace ("${workspaceName || 'Active Workspace'}") Recent Activity — scoped strictly to this workspace only]:\n${sections.join('\n\n')}`;
 }
 
 interface EclipseMessageItemProps {
@@ -489,6 +559,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   settingsHiddenOnMobile = false,
   workspaceId,
   workspaceName,
+  workspaceChatMessages,
+  workspaceConversations,
   oneNoteNotebooks = [],
   getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
@@ -552,6 +624,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
   const latestWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   latestWorkspaceIdRef.current = workspaceId;
+  const workspaceChatMessagesRef = useRef<GeminiChatMessage[] | undefined>(workspaceChatMessages);
+  workspaceChatMessagesRef.current = workspaceChatMessages;
+  const workspaceConversationsRef = useRef<GeminiConversation[] | undefined>(workspaceConversations);
+  workspaceConversationsRef.current = workspaceConversations;
 
   // Legacy default size (384x520) everywhere, including Aether-Note;
   // Aether-Note split-shift effects ONLY activate when the user enlarges Eclipse!
@@ -1323,10 +1399,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       replyTo: replyMeta,
     };
 
-    // Snapshot recent conversation history before appending current turn
+    // Snapshot recent Eclipse conversation history strictly for this workspace before appending current turn
     const recentHistory = messagesRef.current
-      .filter((m) => m.id !== 'm-0' && m.text.trim() && !m.text.startsWith('⏹️'))
-      .slice(-16)
+      .filter(
+        (m) =>
+          m.id !== 'm-0' &&
+          m.text.trim() &&
+          !m.text.startsWith('⏹️') &&
+          !m.text.startsWith('⚠️')
+      )
+      .slice(-24)
       .map((m) => ({
         role: m.role as 'user' | 'assistant',
         content: m.text,
@@ -1359,8 +1441,24 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           } message:\n"""\n${replyMeta.fullContent || replyMeta.excerpt}\n"""]\n\n`
         : '';
 
+      const workspaceConvContext =
+        originWsKey !== '__general__'
+          ? buildWorkspaceConversationContext(
+              workspaceName,
+              workspaceChatMessagesRef.current,
+              workspaceConversationsRef.current
+            )
+          : '';
+
+      const continuityHeader =
+        originWsKey !== '__general__'
+          ? `[Eclipse Continuity]: Remember and build seamlessly on all previous messages in this workspace's conversation history${
+              workspaceConvContext ? ' and the recent workspace activity below' : ''
+            }.${workspaceConvContext ? `\n\n${workspaceConvContext}` : ''}\n\n`
+          : '';
+
       // Build authoritative live Aether-Note directory so Eclipse only knows current pages/sections
-      let promptToSend = `${replyContextPrefix}${userText}`;
+      let promptToSend = `${continuityHeader}${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
 
       if (hasNoteWriter) {
@@ -1369,7 +1467,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           ? ONENOTE_AUTO_GENERATION_PROTOCOL
           : ONENOTE_PROPOSAL_PROTOCOL;
 
-        promptToSend = `${activeNoteProtocol}${directoryHint}\n\n${replyContextPrefix}User Message:\n${userText}`;
+        promptToSend = `${activeNoteProtocol}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
       }
 
       if (referencesNotes && currentNotebooks.length > 0) {

@@ -175,8 +175,25 @@ body {
 }
 
 .workspace-studio-panel {
-  -webkit-backdrop-filter: blur(22px) saturate(1.55);
-  backdrop-filter: blur(22px) saturate(1.55);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(248, 250, 252, 0.30) 55%,
+    rgba(255, 255, 255, 0.38) 100%
+  ) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.7) brightness(1.04) !important;
+  backdrop-filter: blur(26px) saturate(1.7) brightness(1.04) !important;
+}
+
+.dark .workspace-studio-panel {
+  background: linear-gradient(
+    180deg,
+    rgba(20, 29, 50, 0.38) 0%,
+    rgba(11, 18, 34, 0.28) 55%,
+    rgba(15, 23, 42, 0.38) 100%
+  ) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.75) brightness(1.05) !important;
+  backdrop-filter: blur(26px) saturate(1.75) brightness(1.05) !important;
 }
 
 /* Elements that must not tilt in 3D */
@@ -2100,15 +2117,48 @@ html:not(.lenis) {
   inset: 0;
   border-radius: inherit;
   border: none;
-  box-shadow: none;
-  background: transparent;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.20) 0%,
+    rgba(255, 255, 255, 0.04) 48%,
+    rgba(255, 255, 255, 0.10) 100%
+  );
+  box-shadow:
+    inset 0 0 2px 1px rgba(255, 255, 255, 0.44),
+    inset 0 0 12px 4px rgba(255, 255, 255, 0.16),
+    inset 0 4px 18px rgba(17, 17, 26, 0.05);
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   contain: layout style;
   pointer-events: none;
 }
 
-.workspace-studio-panel .liquid-glass-tile,
+.dark .workspace-studio-panel .liquidglass {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(15, 23, 42, 0.06) 48%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  box-shadow:
+    inset 0 0 2px 1px rgba(255, 255, 255, 0.30),
+    inset 0 0 12px 4px rgba(255, 255, 255, 0.10),
+    inset 0 4px 18px rgba(0, 0, 0, 0.24),
+    inset 0 8px 28px rgba(0, 0, 0, 0.20);
+}
+
+.workspace-studio-panel .liquid-glass-tile {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.46) 0%, rgba(255, 255, 255, 0.24) 100%);
+}
+
+.dark .workspace-studio-panel .liquid-glass-tile {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: linear-gradient(135deg, rgba(30, 41, 66, 0.28) 0%, rgba(12, 19, 34, 0.40) 100%);
+}
+
 .liquid-glass .liquid-glass-tile {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
