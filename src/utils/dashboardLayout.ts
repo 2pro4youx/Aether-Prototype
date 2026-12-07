@@ -17,34 +17,20 @@ export interface FreeCardRect {
 export interface PlacedCardRect {
   card: DashboardCardInstance;
   cardIndex: number;
-  rowIndex: number;
-  posInRow: number;
-  rowCardCount: number;
-  rowTotalCols: number;
   colStart: number;
   colSpan: number;
+  colEnd: number;
   x: number;
   y: number;
   slotW: number;
   cardW: number;
   h: number;
-  rowY: number;
-  rowHeight: number;
   isOnLeftWall: boolean;
   isOnRightWall: boolean;
 }
 
-export interface LayoutRowGroup {
-  rowIndex: number;
-  y: number;
-  height: number;
-  totalCols: number;
+export interface SkylineLayoutResult {
   rects: PlacedCardRect[];
-}
-
-export interface StableRowLayoutResult {
-  rects: PlacedCardRect[];
-  rows: LayoutRowGroup[];
   totalHeight: number;
 }
 
@@ -73,125 +59,114 @@ export function getMinCardHeight(card: Pick<DashboardCardInstance, 'type'>): num
 }
 
 /**
- * Row-Stable 12-Column Dashboard Layout Engine.
+ * Column-Locked Skyline Gravity Layout Engine (12-Column Bento Grid).
  *
- * Unlike greedy 2D bin-packing (which teleports cards across columns and scrambles lower rows
- * whenever a card's height or width changes), this engine strictly preserves horizontal row groups:
- * - Cards are placed sequentially into rows up to 12 columns (respecting explicit `rowBreak`).
- * - Each row starts cleanly below the tallest card of the previous row.
- * - Resizing a card's height ONLY shifts rows below vertically together—zero column swapping.
+ * Solves BOTH problems simultaneously:
+ * 1. Zero unused dead vertical space: Each card rests directly on the skyline of its own
+ *    columns (`[colStart .. colStart + colSpan - 1]`), so a shorter left card lets the next
+ *    left-column card tuck right underneath it with only a 24px gap—even beside a tall right card.
+ * 2. Zero horizontal scrambling on resize: Cards with a persisted `gridX` stay locked to their
+ *    column lane whenever cards above grow or shrink—they glide smoothly up/down without ever
+ *    jumping across to another column.
+ * 3. Cards without `gridX` yet (legacy layouts or freshly added cards) automatically pick the
+ *    column lane with the lowest skyline height, immediately filling open vertical pockets.
  */
-export function computeStableRowLayout(
+export function computeSkylineLayout(
   cards: DashboardCardInstance[],
   containerWidth: number
-): StableRowLayoutResult {
+): SkylineLayoutResult {
   const virtualWidth = Math.max(320, containerWidth + CARD_GAP);
-  const rows: LayoutRowGroup[] = [];
+  const skyline = new Array<number>(GRID_COLS).fill(0);
   const rects: PlacedCardRect[] = new Array(cards.length);
-
-  interface DraftRowItem {
-    card: DashboardCardInstance;
-    cardIndex: number;
-    colSpan: number;
-  }
-
-  const rawRows: DraftRowItem[][] = [];
-  let currentRow: DraftRowItem[] = [];
-  let currentRowCols = 0;
 
   for (let i = 0; i < cards.length; i++) {
     const card = cards[i];
     const colSpan = getCardColSpan(card);
-    const forceNewRow = currentRow.length > 0 && (Boolean(card.rowBreak) || currentRowCols + colSpan > GRID_COLS);
+    const maxStart = GRID_COLS - colSpan;
 
-    if (forceNewRow) {
-      rawRows.push(currentRow);
-      currentRow = [];
-      currentRowCols = 0;
+    let colStart: number;
+    if (typeof card.gridX === 'number' && Number.isFinite(card.gridX)) {
+      colStart = clampNum(Math.round(card.gridX), 0, maxStart);
+    } else {
+      // Auto-place into the lowest open column pocket (ties broken by leftmost column)
+      let bestStart = 0;
+      let bestY = Infinity;
+      for (let candidate = 0; candidate <= maxStart; candidate++) {
+        let peak = 0;
+        for (let c = candidate; c < candidate + colSpan; c++) {
+          if (skyline[c] > peak) peak = skyline[c];
+        }
+        if (peak < bestY - 0.5) {
+          bestY = peak;
+          bestStart = candidate;
+        }
+      }
+      colStart = bestStart;
     }
 
-    currentRow.push({ card, cardIndex: i, colSpan });
-    currentRowCols += colSpan;
-  }
-
-  if (currentRow.length > 0) {
-    rawRows.push(currentRow);
-  }
-
-  let cursorY = 0;
-
-  for (let rIdx = 0; rIdx < rawRows.length; rIdx++) {
-    const items = rawRows[rIdx];
-    const rowTotalCols = items.reduce((sum, item) => sum + item.colSpan, 0);
-    const rowHeight = items.reduce((maxH, item) => Math.max(maxH, item.card.height), 0);
-    const rowRects: PlacedCardRect[] = [];
-
-    let colCursor = 0;
-    for (let pos = 0; pos < items.length; pos++) {
-      const { card, cardIndex, colSpan } = items[pos];
-      const slotW = (colSpan / GRID_COLS) * virtualWidth;
-      const x = (colCursor / GRID_COLS) * virtualWidth;
-      const cardW = Math.max(200, slotW - CARD_GAP);
-
-      const placed: PlacedCardRect = {
-        card,
-        cardIndex,
-        rowIndex: rIdx,
-        posInRow: pos,
-        rowCardCount: items.length,
-        rowTotalCols,
-        colStart: colCursor,
-        colSpan,
-        x,
-        y: cursorY,
-        slotW,
-        cardW,
-        h: card.height,
-        rowY: cursorY,
-        rowHeight,
-        isOnLeftWall: colCursor === 0,
-        isOnRightWall: colCursor + colSpan >= GRID_COLS,
-      };
-
-      rects[cardIndex] = placed;
-      rowRects.push(placed);
-      colCursor += colSpan;
+    let y = 0;
+    for (let c = colStart; c < colStart + colSpan; c++) {
+      if (skyline[c] > y) y = skyline[c];
     }
 
-    rows.push({
-      rowIndex: rIdx,
-      y: cursorY,
-      height: rowHeight,
-      totalCols: rowTotalCols,
-      rects: rowRects,
-    });
+    const slotW = (colSpan / GRID_COLS) * virtualWidth;
+    const x = (colStart / GRID_COLS) * virtualWidth;
+    const cardW = Math.max(200, slotW - CARD_GAP);
+    const h = card.height;
 
-    cursorY += rowHeight + CARD_GAP;
+    rects[i] = {
+      card,
+      cardIndex: i,
+      colStart,
+      colSpan,
+      colEnd: colStart + colSpan,
+      x,
+      y,
+      slotW,
+      cardW,
+      h,
+      isOnLeftWall: colStart === 0,
+      isOnRightWall: colStart + colSpan >= GRID_COLS,
+    };
+
+    const nextBottom = y + h + CARD_GAP;
+    for (let c = colStart; c < colStart + colSpan; c++) {
+      skyline[c] = nextBottom;
+    }
+  }
+
+  let maxBottom = 0;
+  for (let c = 0; c < GRID_COLS; c++) {
+    if (skyline[c] > maxBottom) maxBottom = skyline[c];
   }
 
   return {
     rects,
-    rows,
-    totalHeight: Math.max(0, cursorY - CARD_GAP),
+    totalHeight: Math.max(0, maxBottom - CARD_GAP),
   };
 }
 
+function verticalOverlapPx(topA: number, bottomA: number, topB: number, bottomB: number): number {
+  return Math.min(bottomA, bottomB) - Math.max(topA, topB);
+}
+
 /**
- * Deterministic, Row-Stable Horizontal & Vertical Resize Solver (Normal Mode).
+ * Deterministic, Column-Locked & Wall-Unlocked Resize Solver (Normal Mode).
  *
- * Always computes from `startCards` & `startLayout` captured at pointer-down so dragging back
- * and forth NEVER drifts or cumulatively corrupts siblings or lower rows.
+ * Always solves from `startCards` & `startLayout` captured at pointer-down so dragging back
+ * and forth NEVER drifts or cumulatively corrupts other cards.
  *
- * - Inner edges (between two cards on the same row) act as smooth split-pane dividers:
- *   growing one shrinks its neighbor, shrinking one grows its neighbor, keeping lower rows 100% still.
- * - Outer wall edges (right wall dragged rightwards, left wall dragged leftwards) smoothly
- *   extend the card by consuming free row space and yielding adjacent same-row siblings down to MIN_CARD_COLS,
- *   never locking up at the wall.
- * - Anchors the row immediately below with `rowBreak: true` so shrinking a card never pulls lower rows upward.
+ * - Locks resolved `gridX` for all unpinned cards so vertical height changes NEVER cause
+ *   lower cards to jump sideways across columns.
+ * - Right-wall cards dragged rightward grow smoothly leftward (sliding `gridX` left) while
+ *   compressing adjacent left-side peers in the same vertical band down to `MIN_CARD_COLS`.
+ * - Left-wall cards dragged leftward grow smoothly rightward while compressing right-side peers.
+ * - Inner divider edges act as smooth split-panes when shrinking—expanding flush side-by-side
+ *   peers ONLY if no other card in that peer's vertical band would be collided with.
  */
-export function computeRowStableResize(params: {
+export function computeColumnStableResize(params: {
   startCards: DashboardCardInstance[];
-  startLayout: StableRowLayoutResult;
+  startLayout: SkylineLayoutResult;
   cardId: string;
   direction: ResizeDirection;
   targetCols: number;
@@ -206,118 +181,186 @@ export function computeRowStableResize(params: {
   const isHorizontal = direction !== 'n' && direction !== 's';
   const clampedTargetCols = clampNum(Math.round(targetCols), MIN_CARD_COLS, MAX_CARD_COLS);
 
-  // Pure vertical resize or unchanged column span: touch ONLY this card's height
-  if (!isHorizontal || clampedTargetCols === activeRect.colSpan) {
-    return startCards.map((c) =>
-      c.id === cardId ? { ...c, height: nextHeight } : c
-    );
+  // Stamp resolved `gridX` on all unpinned cards so skyline gravity stays column-locked
+  const lockedGridX = new Map<string, number>();
+  const lockedColSpan = new Map<string, number>();
+  for (const r of startLayout.rects) {
+    if (!r) continue;
+    lockedGridX.set(r.card.id, r.colStart);
+    lockedColSpan.set(r.card.id, r.colSpan);
   }
 
-  const row = startLayout.rows[activeRect.rowIndex];
-  if (!row) return startCards;
+  // Pure vertical resize or unchanged column span: update ONLY this card's height while locking lanes
+  if (!isHorizontal || clampedTargetCols === activeRect.colSpan) {
+    return startCards.map((c) => {
+      const gx = lockedGridX.get(c.id);
+      if (c.id === cardId) {
+        return {
+          ...c,
+          height: nextHeight,
+          gridX: gx ?? c.gridX,
+          rowBreak: undefined,
+        };
+      }
+      if (!isCardPinnedFn(c) && gx !== undefined && c.gridX !== gx) {
+        return { ...c, gridX: gx, rowBreak: undefined };
+      }
+      return c;
+    });
+  }
 
-  const rowRects = row.rects;
-  const posInRow = activeRect.posInRow;
-  const startCols = activeRect.colSpan;
-  const deltaCols = clampedTargetCols - startCols;
+  const startColStart = activeRect.colStart;
+  const startColSpan = activeRect.colSpan;
+  const startColEnd = activeRect.colEnd;
+  const deltaCols = clampedTargetCols - startColSpan;
 
   const isEast = direction === 'e' || direction === 'ne' || direction === 'se';
   const isWest = direction === 'w' || direction === 'nw' || direction === 'sw';
 
-  // Detect whether the dragged handle is an INNER divider edge touching a same-row sibling
-  const innerSibling =
-    isEast && posInRow < rowRects.length - 1
-      ? rowRects[posInRow + 1]
-      : isWest && posInRow > 0
-      ? rowRects[posInRow - 1]
-      : null;
+  let nextColStart = startColStart;
+  let nextColEnd = startColEnd;
 
-  // Compute updated column spans for cards in this row
-  const nextColById = new Map<string, number>();
-  rowRects.forEach((r) => nextColById.set(r.card.id, r.colSpan));
-  nextColById.set(cardId, clampedTargetCols);
-
-  const rowBreakOverrides = new Map<string, boolean>();
-
-  // Anchor the first card of the NEXT row so shrinking cards in this row never sucks lower rows up
-  const nextRow = startLayout.rows[activeRect.rowIndex + 1];
-  if (nextRow && nextRow.rects.length > 0) {
-    const nextRowAnchor = nextRow.rects[0].card;
-    if (!isCardPinnedFn(nextRowAnchor)) {
-      rowBreakOverrides.set(nextRowAnchor.id, true);
+  if (isEast) {
+    nextColStart = startColStart;
+    nextColEnd = startColStart + clampedTargetCols;
+    // Right-wall unlock: when pulling right edge past col 12, keep right edge pinned to col 12 and grow leftward!
+    if (nextColEnd > GRID_COLS) {
+      nextColEnd = GRID_COLS;
+      nextColStart = GRID_COLS - clampedTargetCols;
+    }
+  } else if (isWest) {
+    nextColEnd = startColEnd;
+    nextColStart = startColEnd - clampedTargetCols;
+    // Left-wall unlock: when pulling left edge past col 0, keep left edge pinned to col 0 and grow rightward!
+    if (nextColStart < 0) {
+      nextColStart = 0;
+      nextColEnd = clampedTargetCols;
     }
   }
 
-  if (rowRects.length > 1) {
-    // Order other siblings by proximity to the dragged card (closest neighbor yields first)
-    const otherSiblings = rowRects
-      .filter((r) => r.card.id !== cardId && !isCardPinnedFn(r.card))
-      .sort((a, b) => {
-        if (innerSibling) {
-          if (a.card.id === innerSibling.card.id) return -1;
-          if (b.card.id === innerSibling.card.id) return 1;
-        }
-        return Math.abs(a.posInRow - posInRow) - Math.abs(b.posInRow - posInRow);
-      });
+  lockedGridX.set(cardId, nextColStart);
+  lockedColSpan.set(cardId, clampedTargetCols);
 
-    if (deltaCols > 0) {
-      // Growing wider: use free slack in this row first, then smoothly yield from same-row siblings
-      const freeSlack = Math.max(0, GRID_COLS - row.totalCols);
-      let neededFromSiblings = Math.max(0, deltaCols - freeSlack);
+  const activeTop = activeRect.y;
+  const activeBottom = activeRect.y + Math.max(activeRect.h, nextHeight);
 
-      const maxYieldable = otherSiblings.reduce(
-        (sum, sib) => sum + Math.max(0, sib.colSpan - MIN_CARD_COLS),
-        0
-      );
+  // Only consider unpinned peers that actually share a horizontal band with the resized card
+  const bandPeers = startLayout.rects.filter((r) => {
+    if (!r || r.card.id === cardId || isCardPinnedFn(r.card)) return false;
+    return verticalOverlapPx(activeTop, activeBottom, r.y, r.y + r.h) > 20;
+  });
 
-      if (neededFromSiblings <= maxYieldable) {
-        // Fits cleanly on the SAME row — zero wrap, zero lower-card movement!
-        for (const sib of otherSiblings) {
-          if (neededFromSiblings <= 0) break;
-          const canGive = Math.max(0, (nextColById.get(sib.card.id) ?? sib.colSpan) - MIN_CARD_COLS);
-          const take = Math.min(canGive, neededFromSiblings);
-          if (take > 0) {
-            nextColById.set(sib.card.id, (nextColById.get(sib.card.id) ?? sib.colSpan) - take);
-            neededFromSiblings -= take;
-          }
-        }
+  // 1) Active card expanded RIGHTWARD into right-side peers
+  if (nextColEnd > startColEnd) {
+    const rightPeers = bandPeers.filter((r) => r.colStart >= startColEnd && r.colStart < nextColEnd);
+    for (const peer of rightPeers) {
+      const remainingInSlot = peer.colEnd - nextColEnd;
+      if (remainingInSlot >= MIN_CARD_COLS) {
+        lockedGridX.set(peer.card.id, nextColEnd);
+        lockedColSpan.set(peer.card.id, remainingInSlot);
       } else {
-        // User intentionally pushed past max shared capacity (e.g. 10-12 cols in a 2-card row):
-        // Let the card expand cleanly to `clampedTargetCols`, keep displaced siblings at their comfortable original width
-        // (they flow right underneath while `nextRowAnchor` keeps lower rows 100% locked!).
-      }
-    } else if (deltaCols < 0 && innerSibling && !isCardPinnedFn(innerSibling.card)) {
-      // Shrinking from an INNER divider edge: smoothly expand the adjacent sibling into the freed columns
-      const freed = Math.abs(deltaCols);
-      const currentRowSum = Array.from(nextColById.values()).reduce((s, v) => s + v, 0);
-      const roomForSibling = Math.max(0, GRID_COLS - currentRowSum);
-      const give = Math.min(freed, roomForSibling, MAX_CARD_COLS - innerSibling.colSpan);
-      if (give > 0) {
-        nextColById.set(innerSibling.card.id, innerSibling.colSpan + give);
+        // Check if peer can shift right into free wall space while staying >= MIN_CARD_COLS
+        const freeRightEdge = GRID_COLS;
+        const maxPossibleSpan = freeRightEdge - nextColEnd;
+        const blockedByOtherRight = bandPeers.some(
+          (other) =>
+            other.card.id !== peer.card.id &&
+            other.colStart >= peer.colEnd &&
+            verticalOverlapPx(peer.y, peer.y + peer.h, other.y, other.y + other.h) > 12
+        );
+        if (!blockedByOtherRight && maxPossibleSpan >= MIN_CARD_COLS) {
+          lockedGridX.set(peer.card.id, nextColEnd);
+          lockedColSpan.set(peer.card.id, Math.min(peer.colSpan, maxPossibleSpan));
+        }
+        // Otherwise leave peer at its comfortable original width/lane; skyline drops it cleanly below!
       }
     }
-    // Shrinking from an OUTER wall edge: shrink only this card; `nextRowAnchor` stays locked on the row below.
+  }
+
+  // 2) Active card expanded LEFTWARD into left-side peers (west handle OR right-wall unlock!)
+  if (nextColStart < startColStart) {
+    const leftPeers = bandPeers.filter((r) => r.colEnd <= startColStart && r.colEnd > nextColStart);
+    for (const peer of leftPeers) {
+      const remainingInSlot = nextColStart - peer.colStart;
+      if (remainingInSlot >= MIN_CARD_COLS) {
+        lockedGridX.set(peer.card.id, peer.colStart);
+        lockedColSpan.set(peer.card.id, remainingInSlot);
+      } else {
+        const blockedByOtherLeft = bandPeers.some(
+          (other) =>
+            other.card.id !== peer.card.id &&
+            other.colEnd <= peer.colStart &&
+            verticalOverlapPx(peer.y, peer.y + peer.h, other.y, other.y + other.h) > 12
+        );
+        if (!blockedByOtherLeft && nextColStart >= MIN_CARD_COLS) {
+          const nextPeerSpan = Math.min(peer.colSpan, nextColStart);
+          lockedGridX.set(peer.card.id, Math.max(0, nextColStart - nextPeerSpan));
+          lockedColSpan.set(peer.card.id, nextPeerSpan);
+        }
+        // Otherwise leave peer at its original width/lane; skyline drops it cleanly below!
+      }
+    }
+  }
+
+  // 3) Active card SHRUNK from an inner divider edge: smoothly expand flush peers if unobstructed
+  if (deltaCols < 0) {
+    if (isEast && nextColEnd < startColEnd) {
+      const flushRightPeers = bandPeers.filter((r) => r.colStart === startColEnd);
+      const flushIds = new Set(flushRightPeers.map((r) => r.card.id));
+      for (const peer of flushRightPeers) {
+        const hasBlocker = startLayout.rects.some((other) => {
+          if (!other || other.card.id === cardId || flushIds.has(other.card.id)) return false;
+          const vOverlap = verticalOverlapPx(peer.y, peer.y + peer.h, other.y, other.y + other.h) > 12;
+          const hOverlap = other.colStart < startColEnd && other.colEnd > nextColEnd;
+          return vOverlap && hOverlap;
+        });
+        if (!hasBlocker) {
+          const expandedSpan = clampNum(peer.colEnd - nextColEnd, MIN_CARD_COLS, MAX_CARD_COLS);
+          lockedGridX.set(peer.card.id, nextColEnd);
+          lockedColSpan.set(peer.card.id, expandedSpan);
+        }
+      }
+    } else if (isWest && nextColStart > startColStart) {
+      const flushLeftPeers = bandPeers.filter((r) => r.colEnd === startColStart);
+      const flushIds = new Set(flushLeftPeers.map((r) => r.card.id));
+      for (const peer of flushLeftPeers) {
+        const hasBlocker = startLayout.rects.some((other) => {
+          if (!other || other.card.id === cardId || flushIds.has(other.card.id)) return false;
+          const vOverlap = verticalOverlapPx(peer.y, peer.y + peer.h, other.y, other.y + other.h) > 12;
+          const hOverlap = other.colStart < nextColStart && other.colEnd > startColStart;
+          return vOverlap && hOverlap;
+        });
+        if (!hasBlocker) {
+          const expandedSpan = clampNum(nextColStart - peer.colStart, MIN_CARD_COLS, MAX_CARD_COLS);
+          lockedGridX.set(peer.card.id, peer.colStart);
+          lockedColSpan.set(peer.card.id, expandedSpan);
+        }
+      }
+    }
   }
 
   return startCards.map((c) => {
-    const updatedCols = nextColById.get(c.id);
-    const hasBreakOverride = rowBreakOverrides.has(c.id);
+    const gx = lockedGridX.get(c.id);
+    const cols = lockedColSpan.get(c.id);
     if (c.id === cardId) {
-      const cols = updatedCols ?? clampedTargetCols;
+      const finalCols = cols ?? clampedTargetCols;
       return {
         ...c,
-        colSpan: cols,
-        widthPct: colSpanToWidthPct(cols),
+        colSpan: finalCols,
+        widthPct: colSpanToWidthPct(finalCols),
+        gridX: gx ?? nextColStart,
         height: nextHeight,
+        rowBreak: undefined,
       };
     }
-    if (updatedCols !== undefined || hasBreakOverride) {
+    if (!isCardPinnedFn(c) && (gx !== undefined || cols !== undefined)) {
+      const finalCols = cols ?? getCardColSpan(c);
       return {
         ...c,
-        ...(updatedCols !== undefined
-          ? { colSpan: updatedCols, widthPct: colSpanToWidthPct(updatedCols) }
-          : {}),
-        ...(hasBreakOverride ? { rowBreak: rowBreakOverrides.get(c.id) } : {}),
+        colSpan: finalCols,
+        widthPct: colSpanToWidthPct(finalCols),
+        gridX: gx ?? c.gridX,
+        rowBreak: undefined,
       };
     }
     return c;
@@ -424,10 +467,12 @@ export function computeMetaverseFreeResize(params: {
 }
 
 /**
- * WYSIWYG Metaverse Exit Clustering:
- * Preserves the exact visual rows & side-by-side pairings crafted in Metaverse mode,
- * snapping cleanly to 12 columns and trimming minor rounding overflows so paired cards
- * stay on the same row instead of wrapping unexpectedly.
+ * WYSIWYG Metaverse Exit Placement for Column-Locked Skyline Layout.
+ *
+ * Preserves asymmetric bento arrangements (e.g., 2 stacked left cards beside 1 tall right card)
+ * by snapping each card's `gridX` and `colSpan` directly to the 12-column grid, trimming minor
+ * rounding overlaps between side-by-side cards, and ordering top-to-bottom so skyline gravity
+ * reproduces the exact layout with ZERO wasted vertical space.
  */
 export function computeMetaverseExitCards(params: {
   cards: DashboardCardInstance[];
@@ -439,9 +484,16 @@ export function computeMetaverseExitCards(params: {
 }): DashboardCardInstance[] {
   const { cards, freeLayoutMap, containerWidth, isMobileViewport, getMobileHeightFn, isCardPinnedFn } = params;
   const virtualWidth = Math.max(320, containerWidth + CARD_GAP);
+  const colUnit = virtualWidth / GRID_COLS;
 
   const pinnedAtIndex = new Map<number, DashboardCardInstance>();
-  const movable: Array<{ card: DashboardCardInstance; rect: FreeCardRect }> = [];
+  const movable: Array<{
+    card: DashboardCardInstance;
+    rect: FreeCardRect;
+    gridX: number;
+    colSpan: number;
+    snappedH: number;
+  }> = [];
 
   cards.forEach((card, idx) => {
     if (isCardPinnedFn(card) || (isMobileViewport && card.type === 'study_matrix')) {
@@ -456,7 +508,11 @@ export function computeMetaverseExitCards(params: {
       w: fallbackW,
       h: fallbackH,
     };
-    movable.push({ card, rect });
+    const colSpan = clampNum(Math.round((rect.w + CARD_GAP) / colUnit), MIN_CARD_COLS, MAX_CARD_COLS);
+    const gridX = clampNum(Math.round(rect.x / colUnit), 0, GRID_COLS - colSpan);
+    const minH = getMinCardHeight(card);
+    const snappedH = clampNum(Math.round(rect.h / 20) * 20, minH, 920);
+    movable.push({ card, rect, gridX, colSpan, snappedH });
   });
 
   if (isMobileViewport) {
@@ -475,81 +531,54 @@ export function computeMetaverseExitCards(params: {
     return out;
   }
 
-  // Sort top-to-bottom by vertical center first, then group horizontally overlapping bands into visual rows
-  const byTop = [...movable].sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
-  const visualRows: Array<{
-    bandTop: number;
-    bandBottom: number;
-    items: Array<{ card: DashboardCardInstance; rect: FreeCardRect; colSpan: number }>;
-  }> = [];
+  // Sort top-to-bottom (quantized slightly so side-by-side pairs stay ordered left-to-right)
+  movable.sort((a, b) => {
+    const yDiff = a.rect.y - b.rect.y;
+    if (Math.abs(yDiff) > 28) return yDiff;
+    return a.rect.x - b.rect.x;
+  });
 
-  for (const entry of byTop) {
-    const rawCols = clampNum(
-      Math.round(((entry.rect.w + CARD_GAP) / virtualWidth) * GRID_COLS),
-      MIN_CARD_COLS,
-      MAX_CARD_COLS
-    );
-    const entryTop = entry.rect.y;
-    const entryBottom = entry.rect.y + entry.rect.h;
+  // Resolve minor rounding overlaps between cards that were genuinely side-by-side in Metaverse
+  for (let i = 0; i < movable.length; i++) {
+    for (let j = i + 1; j < movable.length; j++) {
+      const a = movable[i];
+      const b = movable[j];
+      const vOverlap = verticalOverlapPx(a.rect.y, a.rect.y + a.rect.h, b.rect.y, b.rect.y + b.rect.h);
+      const minH = Math.min(a.rect.h, b.rect.h);
+      if (vOverlap < minH * 0.28) continue;
 
-    let bestRow: (typeof visualRows)[number] | null = null;
-    let bestOverlap = 0;
+      const left = a.rect.x <= b.rect.x ? a : b;
+      const right = left === a ? b : a;
 
-    for (const row of visualRows) {
-      const overlap = Math.min(row.bandBottom, entryBottom) - Math.max(row.bandTop, entryTop);
-      const minBandH = Math.min(row.bandBottom - row.bandTop, entry.rect.h);
-      const horizConflict = row.items.some(
-        (it) => entry.rect.x < it.rect.x + it.rect.w - 36 && entry.rect.x + entry.rect.w > it.rect.x + 36
-      );
-      if (!horizConflict && overlap >= minBandH * 0.3 && overlap > bestOverlap) {
-        bestOverlap = overlap;
-        bestRow = row;
+      // Only treat as side-by-side if their pixel rects were clearly horizontally separated
+      const pixelOverlapX = left.rect.x + left.rect.w - right.rect.x;
+      if (pixelOverlapX > Math.min(left.rect.w, right.rect.w) * 0.35) continue;
+
+      let overlapCols = left.gridX + left.colSpan - right.gridX;
+      while (overlapCols > 0) {
+        if (right.gridX + right.colSpan < GRID_COLS) {
+          right.gridX += 1;
+        } else if (left.colSpan >= right.colSpan && left.colSpan > MIN_CARD_COLS) {
+          left.colSpan -= 1;
+        } else if (right.colSpan > MIN_CARD_COLS) {
+          right.gridX += 1;
+          right.colSpan -= 1;
+        } else {
+          break;
+        }
+        overlapCols = left.gridX + left.colSpan - right.gridX;
       }
-    }
-
-    if (bestRow) {
-      bestRow.items.push({ card: entry.card, rect: entry.rect, colSpan: rawCols });
-      bestRow.bandTop = Math.min(bestRow.bandTop, entryTop);
-      bestRow.bandBottom = Math.max(bestRow.bandBottom, entryBottom);
-    } else {
-      visualRows.push({
-        bandTop: entryTop,
-        bandBottom: entryBottom,
-        items: [{ card: entry.card, rect: entry.rect, colSpan: rawCols }],
-      });
     }
   }
 
-  visualRows.sort((a, b) => a.bandTop - b.bandTop);
-
-  const fittedMovable: DashboardCardInstance[] = [];
-  visualRows.forEach((row, rowIdx) => {
-    row.items.sort((a, b) => a.rect.x - b.rect.x);
-
-    // If side-by-side cards in a visual row exceed 12 cols slightly from rounding, trim widest cards down cleanly
-    let sumCols = row.items.reduce((s, it) => s + it.colSpan, 0);
-    while (sumCols > GRID_COLS && row.items.some((it) => it.colSpan > MIN_CARD_COLS)) {
-      let widest = row.items[0];
-      for (const it of row.items) {
-        if (it.colSpan > widest.colSpan) widest = it;
-      }
-      if (widest.colSpan <= MIN_CARD_COLS) break;
-      widest.colSpan -= 1;
-      sumCols -= 1;
-    }
-
-    row.items.forEach((item, posInRow) => {
-      const minH = getMinCardHeight(item.card);
-      const snappedH = clampNum(Math.round(item.rect.h / 20) * 20, minH, 920);
-      fittedMovable.push({
-        ...item.card,
-        colSpan: item.colSpan,
-        widthPct: colSpanToWidthPct(item.colSpan),
-        height: snappedH,
-        rowBreak: rowIdx > 0 && posInRow === 0 ? true : undefined,
-      });
-    });
-  });
+  const fittedMovable: DashboardCardInstance[] = movable.map((item) => ({
+    ...item.card,
+    colSpan: item.colSpan,
+    widthPct: colSpanToWidthPct(item.colSpan),
+    gridX: clampNum(item.gridX, 0, GRID_COLS - item.colSpan),
+    height: item.snappedH,
+    rowBreak: undefined,
+  }));
 
   const fittedCards: DashboardCardInstance[] = [];
   let cursor = 0;

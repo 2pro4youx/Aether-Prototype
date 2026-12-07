@@ -26,8 +26,8 @@ import {
   MAX_CARD_COLS,
   ResizeDirection,
   FreeCardRect,
-  computeStableRowLayout,
-  computeRowStableResize,
+  computeSkylineLayout,
+  computeColumnStableResize,
   computeMetaverseFreeResize,
   computeMetaverseExitCards,
   getCardColSpan,
@@ -940,7 +940,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
   const packedLayout = useMemo(() => {
     if (!isDesktopGrid || gridWidth <= 0) return null;
-    return computeStableRowLayout(cards, gridWidth);
+    return computeSkylineLayout(cards, gridWidth);
   }, [cards, gridWidth, isDesktopGrid]);
   const packedLayoutRef = useRef(packedLayout);
   packedLayoutRef.current = packedLayout;
@@ -1259,9 +1259,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       return;
     }
 
-    // Normal Mode: Deterministic, Row-Stable 12-Column Resize from pointer-down snapshot
+    // Normal Mode: Deterministic, Column-Locked & Wall-Unlocked Skyline Resize from pointer-down snapshot
     const startCardsSnapshot = cardsRef.current;
-    const startLayoutSnapshot = computeStableRowLayout(startCardsSnapshot, rawGridW);
+    const startLayoutSnapshot = computeSkylineLayout(startCardsSnapshot, rawGridW);
     const activeStartRect = startLayoutSnapshot.rects.find((r) => r?.card.id === card.id);
     const startCols = activeStartRect ? activeStartRect.colSpan : getCardColSpan(card);
     const colUnitPx = containerWidth / GRID_COLS;
@@ -1330,7 +1330,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       if (targetCols !== lastAppliedCols || nextHeight !== lastAppliedHeight) {
         lastAppliedCols = targetCols;
         lastAppliedHeight = nextHeight;
-        const nextCards = computeRowStableResize({
+        const nextCards = computeColumnStableResize({
           startCards: startCardsSnapshot,
           startLayout: startLayoutSnapshot,
           cardId: card.id,
@@ -1484,13 +1484,32 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
       if (isCardPinned(prev[fromIdx]) || isCardPinned(prev[toIdx])) return;
 
+      const liveLayout = packedLayoutRef.current;
+      const colStartById = new Map<string, number>();
+      if (liveLayout) {
+        for (const r of liveLayout.rects) {
+          if (r) colStartById.set(r.card.id, r.colStart);
+        }
+      }
+
+      const draggedColSpan = getCardColSpan(prev[fromIdx]);
+      const targetColSpan = getCardColSpan(prev[toIdx]);
+      const draggedPrevX = colStartById.get(card.id) ?? prev[fromIdx].gridX ?? 0;
+      const targetPrevX = colStartById.get(targetCardId) ?? prev[toIdx].gridX ?? 0;
+
       const pinnedAtIndex = new Map<number, DashboardCardInstance>();
       const unpinned: DashboardCardInstance[] = [];
       prev.forEach((item, index) => {
         if (isCardPinned(item)) {
           pinnedAtIndex.set(index, item);
         } else {
-          unpinned.push(item);
+          // Lock resolved gridX on bystanders so nothing jumps columns unexpectedly
+          const resolvedX = colStartById.get(item.id);
+          unpinned.push(
+            resolvedX !== undefined && item.gridX !== resolvedX
+              ? { ...item, gridX: resolvedX, rowBreak: undefined }
+              : item
+          );
         }
       });
 
@@ -1499,9 +1518,24 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       if (uFrom === -1 || uTo === -1 || uFrom === uTo) return;
 
       const [movedRaw] = unpinned.splice(uFrom, 1);
-      // Clear stale rowBreak on moved card so it flows cleanly into its destination row
-      const moved = movedRaw.rowBreak ? { ...movedRaw, rowBreak: undefined } : movedRaw;
+      const nextMovedX = clamp(targetPrevX, 0, GRID_COLS - draggedColSpan);
+      const moved: DashboardCardInstance = {
+        ...movedRaw,
+        gridX: nextMovedX,
+        rowBreak: undefined,
+      };
       unpinned.splice(uTo, 0, moved);
+
+      // Give the displaced card the dragged card's previous column lane if they were in different columns
+      const targetAfterIdx = unpinned.findIndex((c) => c.id === targetCardId);
+      if (targetAfterIdx !== -1 && targetPrevX !== draggedPrevX) {
+        const nextTargetX = clamp(draggedPrevX, 0, GRID_COLS - targetColSpan);
+        unpinned[targetAfterIdx] = {
+          ...unpinned[targetAfterIdx],
+          gridX: nextTargetX,
+          rowBreak: undefined,
+        };
+      }
 
       const next: DashboardCardInstance[] = [];
       let uCursor = 0;
@@ -1513,6 +1547,43 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           next.push(unpinned[uCursor++]);
         }
       }
+
+      lastSwapTime = now;
+      setCards(next);
+    };
+
+    const moveToOpenColumnLane = (targetGridX: number) => {
+      const now = performance.now();
+      if (now - lastSwapTime < 120) return;
+
+      const prev = cardsRef.current;
+      const liveLayout = packedLayoutRef.current;
+      const activeIdx = prev.findIndex((c) => c.id === card.id);
+      if (activeIdx === -1 || isCardPinned(prev[activeIdx])) return;
+
+      const activeRect = liveLayout?.rects.find((r) => r?.card.id === card.id);
+      const currentX = activeRect ? activeRect.colStart : prev[activeIdx].gridX ?? 0;
+      if (targetGridX === currentX) return;
+
+      const colStartById = new Map<string, number>();
+      if (liveLayout) {
+        for (const r of liveLayout.rects) {
+          if (r) colStartById.set(r.card.id, r.colStart);
+        }
+      }
+
+      const next = prev.map((item) => {
+        if (item.id === card.id) {
+          return { ...item, gridX: targetGridX, rowBreak: undefined };
+        }
+        if (!isCardPinned(item)) {
+          const resolvedX = colStartById.get(item.id);
+          if (resolvedX !== undefined && item.gridX !== resolvedX) {
+            return { ...item, gridX: resolvedX, rowBreak: undefined };
+          }
+        }
+        return item;
+      });
 
       lastSwapTime = now;
       setCards(next);
@@ -1540,10 +1611,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         h: Math.round(initialCardDomRect.height),
       });
 
-      // Desktop row-stable hit-testing with inner dead-zone hysteresis
+      // Desktop column-locked skyline hit-testing (swap over cards OR drop directly into open column pockets)
       const liveLayout = packedLayoutRef.current;
       if (liveLayout) {
         const DEAD_ZONE = 16;
+        let hitOtherCard = false;
         for (const r of liveLayout.rects) {
           if (!r || r.card.id === card.id || isCardPinned(r.card)) continue;
           const insideX =
@@ -1554,7 +1626,19 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             pointerInGridY <= r.y + r.h - DEAD_ZONE;
           if (insideX && insideY) {
             reorderToTargetCard(r.card.id);
+            hitOtherCard = true;
             break;
+          }
+        }
+
+        if (!hitOtherCard) {
+          const activeCardNow = cardsRef.current.find((c) => c.id === card.id);
+          if (activeCardNow) {
+            const activeSpan = getCardColSpan(activeCardNow);
+            const virtualW = Math.max(320, liveGridRect.width + CARD_GAP);
+            const colUnit = virtualW / GRID_COLS;
+            const targetGridX = clamp(Math.round(visualX / colUnit), 0, GRID_COLS - activeSpan);
+            moveToOpenColumnLane(targetGridX);
           }
         }
       } else {

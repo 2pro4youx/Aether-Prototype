@@ -97,10 +97,11 @@ export interface DashboardCardInstance {
   type: DashboardCardType;
   title?: string; // optional custom card display name
   colSpan: number; // 3 to 12 columns in 12-col desktop grid
+  gridX?: number; // 0 to 9 column lane anchor so cards pack vertically with zero dead space and never jump columns
   widthPct?: number; // percentage width (25 to 100) aligned to 12-col grid
   height: number; // card height in px
   mobileHeight?: number; // independent card height on mobile viewports (< 768px)
-  rowBreak?: boolean; // keeps this card anchored at the start of a new row so resizes above never pull it up
+  rowBreak?: boolean; // legacy optional field kept for export/import compatibility
   pinned?: boolean; // locks card position & size in place
   isolated?: boolean; // when true, card starts blank and stores items independently from primary cards
   tasks?: TaskItem[];
