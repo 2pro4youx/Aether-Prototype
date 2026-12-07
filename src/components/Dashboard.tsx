@@ -24,6 +24,7 @@ import {
   GRID_COLS,
   MIN_CARD_COLS,
   MAX_CARD_COLS,
+  MAX_CARD_HEIGHT,
   ResizeDirection,
   FreeCardRect,
   computeSkylineLayout,
@@ -130,7 +131,7 @@ function getCardWidthPct(card: DashboardCardInstance): number {
 
 function getMobileCardHeight(card: DashboardCardInstance): number {
   if (typeof card.mobileHeight === 'number' && !Number.isNaN(card.mobileHeight)) {
-    return clamp(card.mobileHeight, 200, 920);
+    return clamp(card.mobileHeight, 200, MAX_CARD_HEIGHT);
   }
   return Math.min(card.height, card.type === 'calendar' ? 400 : 325);
 }
@@ -1062,6 +1063,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
     const startX = e.clientX;
     const startY = e.clientY;
+    const startScrollY = window.scrollY;
     const gridRect = gridRef.current?.getBoundingClientRect();
     const rawGridW = gridRect?.width || gridWidth || 1200;
     const gridLeftEdge = gridRect?.left ?? 0;
@@ -1100,9 +1102,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
     const isEastDir = direction === 'e' || direction === 'ne' || direction === 'se';
     const isWestDir = direction === 'w' || direction === 'nw' || direction === 'sw';
+    const isSouthDir = direction === 's' || direction === 'se' || direction === 'sw';
     const EDGE_PUSH_ZONE = 28;
+    const BOTTOM_PUSH_ZONE = 54;
 
     let wallBoostPx = 0;
+    let bottomBoostPx = 0;
     let wallTickRaf: number | null = null;
     let lastWallTickTime = 0;
 
@@ -1147,13 +1152,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       const minW = 220;
       const maxW = Math.max(rawGridW, 320);
       const minH = 200;
-      const maxH = 1100;
+      const maxH = MAX_CARD_HEIGHT;
 
       let latestClientX = startX;
       let latestClientY = startY;
       let latestAltKey = e.altKey;
       let rafId: number | null = null;
       let latestComputedW = startRect.w;
+      let latestComputedH = startRect.h;
 
       setActiveResizeHud({
         cardId: card.id,
@@ -1165,7 +1171,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       const applyFreeResize = () => {
         rafId = null;
         let rawDx = latestClientX - startX;
-        const dy = latestClientY - startY;
+        const dy = latestClientY - startY + (window.scrollY - startScrollY) + bottomBoostPx;
 
         // Amplify outward pull past the grid walls and add smooth bezel-push boost
         if (isEastDir) {
@@ -1188,6 +1194,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           disableSnap: latestAltKey,
         });
         latestComputedW = nextRect.w;
+        latestComputedH = nextRect.h;
 
         setFreeLayoutMap((prev) => ({
           ...prev,
@@ -1204,19 +1211,31 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       const checkWallPush = () => {
         const pushingRight = isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && latestClientX >= startX - 6 && latestComputedW < maxW - 2;
         const pushingLeft = isWestDir && latestClientX <= EDGE_PUSH_ZONE && latestClientX <= startX + 6 && latestComputedW < maxW - 2;
+        const pushingBottom = isSouthDir && latestClientY >= window.innerHeight - BOTTOM_PUSH_ZONE && latestClientY >= startY - 6 && latestComputedH < maxH - 2;
 
-        if (pushingRight || pushingLeft) {
+        if (pushingRight || pushingLeft || pushingBottom) {
           if (wallTickRaf === null) {
             lastWallTickTime = performance.now();
             const tick = (now: number) => {
               const dt = Math.min(0.06, Math.max(0, (now - lastWallTickTime) / 1000));
               lastWallTickTime = now;
-              wallBoostPx = Math.min(maxW, wallBoostPx + dt * 320);
+              const nowPushRight = isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && latestComputedW < maxW - 2;
+              const nowPushLeft = isWestDir && latestClientX <= EDGE_PUSH_ZONE && latestComputedW < maxW - 2;
+              const nowPushBottom = isSouthDir && latestClientY >= window.innerHeight - BOTTOM_PUSH_ZONE && latestComputedH < maxH - 2;
+              if (nowPushRight || nowPushLeft) {
+                wallBoostPx = Math.min(maxW, wallBoostPx + dt * 320);
+              }
+              if (nowPushBottom) {
+                const step = Math.round(dt * 380);
+                const prevScrollY = window.scrollY;
+                window.scrollBy(0, step);
+                const actualScrolled = window.scrollY - prevScrollY;
+                if (actualScrolled < step) {
+                  bottomBoostPx = Math.min(maxH, bottomBoostPx + (step - actualScrolled));
+                }
+              }
               applyFreeResize();
-              const stillPushing =
-                (isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && latestComputedW < maxW - 2) ||
-                (isWestDir && latestClientX <= EDGE_PUSH_ZONE && latestComputedW < maxW - 2);
-              if (stillPushing) {
+              if (nowPushRight || nowPushLeft || nowPushBottom) {
                 wallTickRaf = window.requestAnimationFrame(tick);
               } else {
                 wallTickRaf = null;
@@ -1284,7 +1303,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     const applyResize = (snapFinalHeight = false) => {
       rafId = null;
       const rawDx = latestClientX - startX;
-      const rawDy = latestClientY - startY;
+      const rawDy = latestClientY - startY + (window.scrollY - startScrollY) + bottomBoostPx;
 
       let signedDx = isEastDir ? rawDx : isWestDir ? -rawDx : 0;
       const signedDy =
@@ -1295,7 +1314,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           : 0;
 
       if (isMobileViewport) {
-        const nextMobileHeight = clamp(Math.round(startHeightPx + signedDy), 200, 920);
+        const nextMobileHeight = clamp(Math.round(startHeightPx + signedDy), 200, MAX_CARD_HEIGHT);
         if (nextMobileHeight !== lastAppliedHeight) {
           lastAppliedHeight = nextMobileHeight;
           setCards((prev) =>
@@ -1322,9 +1341,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
       const deltaCols = isEastDir || isWestDir ? Math.round(signedDx / colUnitPx) : 0;
       const targetCols = clamp(startCols + deltaCols, MIN_CARD_COLS, MAX_CARD_COLS);
-      const rawNextHeight = clamp(Math.round(startHeightPx + signedDy), minHeight, 920);
+      const rawNextHeight = clamp(Math.round(startHeightPx + signedDy), minHeight, MAX_CARD_HEIGHT);
       const nextHeight = snapFinalHeight
-        ? clamp(Math.round(rawNextHeight / 10) * 10, minHeight, 920)
+        ? clamp(Math.round(rawNextHeight / 10) * 10, minHeight, MAX_CARD_HEIGHT)
         : rawNextHeight;
 
       if (targetCols !== lastAppliedCols || nextHeight !== lastAppliedHeight) {
@@ -1350,30 +1369,59 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     };
 
     const checkNormalWallPush = () => {
-      if (isMobileViewport) return;
       const pushingRight =
+        !isMobileViewport &&
         isEastDir &&
         latestClientX >= window.innerWidth - EDGE_PUSH_ZONE &&
         latestClientX >= startX - 6 &&
         lastAppliedCols < MAX_CARD_COLS;
       const pushingLeft =
+        !isMobileViewport &&
         isWestDir &&
         latestClientX <= EDGE_PUSH_ZONE &&
         latestClientX <= startX + 6 &&
         lastAppliedCols < MAX_CARD_COLS;
+      const pushingBottom =
+        isSouthDir &&
+        latestClientY >= window.innerHeight - BOTTOM_PUSH_ZONE &&
+        latestClientY >= startY - 6 &&
+        lastAppliedHeight < MAX_CARD_HEIGHT;
 
-      if (pushingRight || pushingLeft) {
+      if (pushingRight || pushingLeft || pushingBottom) {
         if (wallTickRaf === null) {
           lastWallTickTime = performance.now();
           const tick = (now: number) => {
             const dt = Math.min(0.06, Math.max(0, (now - lastWallTickTime) / 1000));
             lastWallTickTime = now;
-            wallBoostPx = Math.min(containerWidth, wallBoostPx + dt * 310);
+            const nowPushRight =
+              !isMobileViewport &&
+              isEastDir &&
+              latestClientX >= window.innerWidth - EDGE_PUSH_ZONE &&
+              lastAppliedCols < MAX_CARD_COLS;
+            const nowPushLeft =
+              !isMobileViewport &&
+              isWestDir &&
+              latestClientX <= EDGE_PUSH_ZONE &&
+              lastAppliedCols < MAX_CARD_COLS;
+            const nowPushBottom =
+              isSouthDir &&
+              latestClientY >= window.innerHeight - BOTTOM_PUSH_ZONE &&
+              lastAppliedHeight < MAX_CARD_HEIGHT;
+
+            if (nowPushRight || nowPushLeft) {
+              wallBoostPx = Math.min(containerWidth, wallBoostPx + dt * 310);
+            }
+            if (nowPushBottom) {
+              const step = Math.round(dt * 380);
+              const prevScrollY = window.scrollY;
+              window.scrollBy(0, step);
+              const actualScrolled = window.scrollY - prevScrollY;
+              if (actualScrolled < step) {
+                bottomBoostPx = Math.min(MAX_CARD_HEIGHT, bottomBoostPx + (step - actualScrolled));
+              }
+            }
             applyResize(false);
-            const stillPushing =
-              (isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && lastAppliedCols < MAX_CARD_COLS) ||
-              (isWestDir && latestClientX <= EDGE_PUSH_ZONE && lastAppliedCols < MAX_CARD_COLS);
-            if (stillPushing) {
+            if (nowPushRight || nowPushLeft || nowPushBottom) {
               wallTickRaf = window.requestAnimationFrame(tick);
             } else {
               wallTickRaf = null;

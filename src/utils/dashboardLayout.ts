@@ -4,6 +4,7 @@ export const CARD_GAP = 24;
 export const GRID_COLS = 12;
 export const MIN_CARD_COLS = 3;
 export const MAX_CARD_COLS = 12;
+export const MAX_CARD_HEIGHT = 4800;
 
 export type ResizeDirection = 'n' | 's' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se';
 
@@ -511,7 +512,7 @@ export function computeMetaverseExitCards(params: {
     const colSpan = clampNum(Math.round((rect.w + CARD_GAP) / colUnit), MIN_CARD_COLS, MAX_CARD_COLS);
     const gridX = clampNum(Math.round(rect.x / colUnit), 0, GRID_COLS - colSpan);
     const minH = getMinCardHeight(card);
-    const snappedH = clampNum(Math.round(rect.h / 20) * 20, minH, 920);
+    const snappedH = clampNum(Math.round(rect.h / 20) * 20, minH, MAX_CARD_HEIGHT);
     movable.push({ card, rect, gridX, colSpan, snappedH });
   });
 
@@ -519,7 +520,7 @@ export function computeMetaverseExitCards(params: {
     movable.sort((a, b) => a.rect.y - b.rect.y);
     const fittedMobile = movable.map(({ card, rect }) => ({
       ...card,
-      mobileHeight: clampNum(Math.round(rect.h / 20) * 20, 200, 920),
+      mobileHeight: clampNum(Math.round(rect.h / 20) * 20, 200, MAX_CARD_HEIGHT),
     }));
     const out: DashboardCardInstance[] = [];
     let cursor = 0;
