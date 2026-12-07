@@ -37,11 +37,20 @@ import {
   Reply,
   Maximize2,
   Minimize2,
+  NotebookPen,
+  ExternalLink,
 } from 'lucide-react';
-import { GeminiConversation, GeminiChatMessage, ChatAttachment, ColorPalette } from '../types';
+import {
+  GeminiConversation,
+  GeminiChatMessage,
+  ChatAttachment,
+  ColorPalette,
+  OneNoteNotebook,
+} from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
+import { OneNoteScopeBar } from './OneNoteScopeBar';
 import { callGeminiChat, AVAILABLE_GEMINI_MODELS, GeminiModelInfo, mapClientRestModel } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
@@ -59,6 +68,27 @@ import {
   patchGeminiViewMemory,
   setGeminiConvScroll,
 } from '../utils/workspaceViewMemory';
+import {
+  extractOneNoteGroundingSources,
+  buildOneNoteScopeContextHeader,
+  ONENOTE_SELECTION_CHANGE_EVENT,
+  OneNoteReadScope,
+} from '../utils/onenoteContext';
+import {
+  ONENOTE_AUTO_GENERATION_PROTOCOL,
+  ONENOTE_PROPOSAL_PROTOCOL,
+  extractOneNoteDirectives,
+  detectExplicitMakeNotesIntent,
+  inferNoteTitleFromMarkdownOrPrompt,
+  inferTargetFromUserPrompt,
+  buildLiveOneNoteDirectoryPrompt,
+  getActiveOneNoteContext,
+  sanitizeNoteMarkdown,
+  createOneNotePagesFromSpecs,
+  focusOneNotePage,
+  ParsedOneNoteSpec,
+  SavedOneNotePageRef,
+} from '../utils/onenoteNoteWriter';
 
 interface GeminiWorkspaceProps {
   workspaceId?: string;
@@ -76,6 +106,10 @@ interface GeminiWorkspaceProps {
   onOpenSettings?: () => void;
   transitionMode?: 'slide' | 'frost';
   isDormant?: boolean;
+  oneNoteNotebooks?: OneNoteNotebook[];
+  getOneNoteNotebooks?: () => OneNoteNotebook[];
+  onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
+  onOpenOneNoteNotes?: () => void;
 }
 
 const SUPPORTED_MODELS: GeminiModelInfo[] = AVAILABLE_GEMINI_MODELS;
@@ -127,6 +161,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   onOpenSettings,
   transitionMode = 'slide',
   isDormant = false,
+  oneNoteNotebooks = [],
+  getOneNoteNotebooks,
+  onUpdateOneNoteNotebooks,
+  onOpenOneNoteNotes,
 }) => {
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
@@ -155,9 +193,61 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const [enableThinking, setEnableThinking] = useState<boolean>(
     () => Boolean(initialGeminiMem?.enableThinking)
   );
-  const [enableWebSearch, setEnableWebSearch] = useState<boolean>(
-    () => Boolean(initialGeminiMem?.enableWebSearch)
+  const [enableWebSearch, setEnableWebSearch] = useState<boolean>(() =>
+    typeof initialGeminiMem?.enableWebSearch === 'boolean' ? initialGeminiMem.enableWebSearch : true
   );
+  const [includeOneNoteNotes, setIncludeOneNoteNotes] = useState<boolean>(() =>
+    typeof initialGeminiMem?.includeOneNoteNotes === 'boolean'
+      ? initialGeminiMem.includeOneNoteNotes
+      : true
+  );
+  const [oneNoteScope, setOneNoteScope] = useState<OneNoteReadScope>(() => {
+    if (initialGeminiMem?.oneNoteReadScope) return initialGeminiMem.oneNoteReadScope;
+    try {
+      const saved = localStorage.getItem('aether_gemini_onenote_scope_v1') as OneNoteReadScope | null;
+      if (
+        saved === 'current_page' ||
+        saved === 'current_section' ||
+        saved === 'current_notebook' ||
+        saved === 'all_notebooks'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'all_notebooks';
+  });
+  const [oneNoteSelectionRev, setOneNoteSelectionRev] = useState(0);
+  const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
+  oneNoteNotebooksRef.current = oneNoteNotebooks;
+  const getOneNoteNotebooksRef = useRef(getOneNoteNotebooks);
+  getOneNoteNotebooksRef.current = getOneNoteNotebooks;
+  const readLatestNotebooks = useCallback(
+    (): OneNoteNotebook[] => getOneNoteNotebooksRef.current?.() ?? oneNoteNotebooksRef.current ?? [],
+    []
+  );
+
+  useEffect(() => {
+    const onSelectionChange = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ workspaceId?: string }>).detail;
+      if (!detail?.workspaceId || !workspaceId || detail.workspaceId === workspaceId) {
+        setOneNoteSelectionRev((v) => v + 1);
+      }
+    };
+    window.addEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
+    return () => window.removeEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
+  }, [workspaceId]);
+
+  const geminiOneNoteBundle = useMemo(() => {
+    const latest = readLatestNotebooks();
+    if (latest.length === 0) return null;
+    return extractOneNoteGroundingSources(latest, {
+      scope: oneNoteScope,
+      workspaceId,
+    });
+  }, [oneNoteNotebooks, oneNoteScope, workspaceId, oneNoteSelectionRev, isOpen, readLatestNotebooks]);
+
   const [isLoading, setIsLoading] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<GeminiChatMessage | null>(null);
@@ -201,13 +291,19 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   // Smooth Lenis / RAF Momentum Scrolling for Chat Stage (desktop only — native touch momentum on mobile)
   const {
     wrapperRef: chatScrollContainerRef,
+    contentRef: chatContentRef,
     lenisRef: chatLenisRef,
     scrollToBottom,
     scrollToElementTop,
     scrollToPosition,
-  } = useChatSmoothScroll<HTMLDivElement>({
+  } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
     enabled: smoothScroll && isOpen && !isMobileViewport,
-    deps: [selectedConvId, isLoading],
+    deps: [
+      selectedConvId,
+      conversations.find((c) => c.id === selectedConvId)?.messages.length ?? 0,
+      isLoading,
+    ],
+    resetKey: selectedConvId || 'empty-stage',
   });
 
   const formatFileSize = (bytes: number): string => {
@@ -410,7 +506,15 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     setSearchQuery(saved?.searchQuery || '');
     setInputMessage(saved?.inputDraft || '');
     setEnableThinking(Boolean(saved?.enableThinking));
-    setEnableWebSearch(Boolean(saved?.enableWebSearch));
+    setEnableWebSearch(
+      typeof saved?.enableWebSearch === 'boolean' ? saved.enableWebSearch : true
+    );
+    setIncludeOneNoteNotes(
+      typeof saved?.includeOneNoteNotes === 'boolean' ? saved.includeOneNoteNotes : true
+    );
+    if (saved?.oneNoteReadScope) {
+      setOneNoteScope(saved.oneNoteReadScope);
+    }
     setIsSidebarCollapsed(
       typeof saved?.isSidebarCollapsed === 'boolean' ? saved.isSidebarCollapsed : true
     );
@@ -426,7 +530,14 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       searchQuery,
       enableThinking,
       enableWebSearch,
+      includeOneNoteNotes,
+      oneNoteReadScope: oneNoteScope,
     });
+    try {
+      localStorage.setItem('aether_gemini_onenote_scope_v1', oneNoteScope);
+    } catch {
+      // ignore storage quota errors
+    }
   }, [
     workspaceId,
     currentConversation?.id,
@@ -436,6 +547,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     searchQuery,
     enableThinking,
     enableWebSearch,
+    includeOneNoteNotes,
+    oneNoteScope,
   ]);
 
   // Restore saved chat & sidebar scroll positions on open / workspace switch / conversation switch;
@@ -515,9 +628,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           : chatLenisRef.current
           ? chatLenisRef.current.scroll
           : chatEl.scrollTop;
+      const domMax = Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
       const maxScroll = chatLenisRef.current
-        ? Math.max(0, chatLenisRef.current.limit)
-        : Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
+        ? Math.max(domMax, chatLenisRef.current.limit)
+        : domMax;
       setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
     };
 
@@ -855,30 +969,142 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     }
 
     try {
+      const liveNotebooks = readLatestNotebooks();
+      const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
+      const wantsNoteAction = hasNoteWriter && detectExplicitMakeNotesIntent(query, liveNotebooks);
+
+      let noteSources: Array<{ title: string; content: string }> = [];
+      let oneNotePrefix = '';
+
+      if (liveNotebooks.length > 0 && (includeOneNoteNotes || wantsNoteAction)) {
+        const bundle = extractOneNoteGroundingSources(liveNotebooks, {
+          scope: oneNoteScope,
+          workspaceId,
+          userQuery: query,
+          maxTotalChars: 300_000,
+        });
+        noteSources = bundle.packedSources;
+        const scopeHeader = buildOneNoteScopeContextHeader(bundle);
+        const liveDir = buildLiveOneNoteDirectoryPrompt(liveNotebooks, workspaceId);
+        const protocol = hasNoteWriter
+          ? wantsNoteAction
+            ? ONENOTE_AUTO_GENERATION_PROTOCOL
+            : ONENOTE_PROPOSAL_PROTOCOL
+          : '';
+        oneNotePrefix = `${protocol}${scopeHeader}${liveDir}\n\n`;
+      } else if (hasNoteWriter && liveNotebooks.length > 0) {
+        const liveDir = buildLiveOneNoteDirectoryPrompt(liveNotebooks, workspaceId);
+        oneNotePrefix = `${ONENOTE_PROPOSAL_PROTOCOL}${liveDir}\n\n`;
+      }
+
+      const finalMessageToSend = oneNotePrefix
+        ? `${oneNotePrefix}User Message:\n${promptWithContext}`
+        : promptWithContext;
+
       const result = await callGeminiChat({
-        message: promptWithContext,
+        message: finalMessageToSend,
+        rawUserMessage: query,
         model: selectedModel,
         enableThinking,
+        enableWebSearch,
         responseLength,
+        skipResponseLengthCap: wantsNoteAction,
+        sources: noteSources.length > 0 ? noteSources : undefined,
         attachments: currentAttachments,
         history: targetConv.messages.map((m) => ({
           role: m.role,
           content: m.content,
         })),
+        agentContext: {
+          agentName: 'Gemini',
+          surface: 'gemini-workspace',
+          activeModel: selectedModel,
+          hasSources: noteSources.length > 0,
+          hasOneNote: hasNoteWriter,
+        },
       });
 
       if (ac.signal.aborted) return;
 
-      const mediaResult = await processAiMediaDirectives(result.reply, currentAttachments);
+      const mediaResult = await processAiMediaDirectives(result.reply, currentAttachments, {
+        enableWebSearch,
+      });
       if (ac.signal.aborted) return;
+
+      let cleanedReply = mediaResult.cleanedText;
+      let savedOneNotePages: SavedOneNotePageRef[] | undefined;
+
+      if (hasNoteWriter && onUpdateOneNoteNotebooks) {
+        const { cleanedText: withoutTags, notes: directiveSpecs } =
+          extractOneNoteDirectives(cleanedReply);
+        let specs: ParsedOneNoteSpec[] = directiveSpecs.map((s) => ({
+          ...s,
+          includeSourceBanner: false,
+        }));
+
+        if (wantsNoteAction) {
+          const latestNotebooks = readLatestNotebooks();
+          const activeCtx = getActiveOneNoteContext(workspaceId);
+          if (specs.length === 0 && !withoutTags.trim().startsWith('⚠️')) {
+            const sanitizedFallback = sanitizeNoteMarkdown(withoutTags);
+            if (sanitizedFallback.length > 40) {
+              const target = inferTargetFromUserPrompt(query, latestNotebooks, activeCtx);
+              specs = [
+                {
+                  title:
+                    target.pageTitle ||
+                    inferNoteTitleFromMarkdownOrPrompt(sanitizedFallback, query),
+                  notebookName: target.notebookName,
+                  sectionName: target.sectionName,
+                  targetNotebookId: target.targetNotebookId,
+                  targetSectionId: target.targetSectionId,
+                  targetPageId: target.targetPageId,
+                  markdown: sanitizedFallback,
+                  includeSourceBanner: false,
+                  mode: target.mode,
+                },
+              ];
+            }
+          }
+
+          if (specs.length > 0) {
+            const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+              latestNotebooks,
+              specs,
+              {
+                workspaceId,
+                activeContext: activeCtx,
+                userPrompt: query,
+              }
+            );
+            if (savedPages.length > 0) {
+              onUpdateOneNoteNotebooks(updatedNotebooks);
+              focusOneNotePage(workspaceId, savedPages[0]);
+              savedOneNotePages = savedPages;
+            }
+            cleanedReply = withoutTags.trim();
+            if (!cleanedReply && savedPages.length > 0) {
+              const first = savedPages[0];
+              const verb = first.action === 'appended' ? 'appended to' : 'saved';
+              cleanedReply =
+                savedPages.length === 1
+                  ? `I've ${verb} **${first.pageTitle}** (${first.blockCount} blocks) in **${first.sectionName}**.`
+                  : `I've updated **${savedPages.length} pages** in **Aether-Note**.`;
+            }
+          }
+        } else {
+          cleanedReply = withoutTags;
+        }
+      }
 
       const botMessage: GeminiChatMessage = {
         id: `b-${Date.now()}`,
         role: 'assistant',
-        content: mediaResult.cleanedText,
+        content: cleanedReply,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         model: result.modelUsed || (enableThinking ? 'gemini-4-argon' : selectedModel),
         attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
+        savedOneNotePages: savedOneNotePages && savedOneNotePages.length > 0 ? savedOneNotePages : undefined,
       };
 
       const finalConversation: GeminiConversation = {
@@ -1711,10 +1937,14 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             {/* Chat Thread Messages Area — Protected with .gemini-chat-canvas for 120 FPS Zero-Lag Scrolling */}
             <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
               <div
-                key={currentConversation?.id || 'empty-stage'}
                 ref={chatScrollContainerRef}
-                className="flex-1 overflow-y-auto p-2.5 sm:p-6 space-y-2.5 sm:space-y-4 custom-scrollbar gemini-chat-canvas relative z-10 onenote-page-content-reveal"
+                className="flex-1 overflow-y-auto p-2.5 sm:p-6 custom-scrollbar gemini-chat-canvas relative z-10"
               >
+                <div
+                  ref={chatContentRef}
+                  key={currentConversation?.id || 'empty-stage'}
+                  className="space-y-2.5 sm:space-y-4 onenote-page-content-reveal"
+                >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
                 /* Empty Chat Welcome Hero */
                 <div className="max-w-2xl mx-auto py-4 sm:py-12 text-center space-y-3.5 sm:space-y-6">
@@ -2005,6 +2235,37 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                             isUser={isUser}
                           />
 
+                          {/* Saved / Appended Aether-Note Page Confirmation Chips */}
+                          {msg.savedOneNotePages && msg.savedOneNotePages.length > 0 && (
+                            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                              {msg.savedOneNotePages.map((pg) => (
+                                <button
+                                  key={`${pg.pageId}-${pg.blockCount}`}
+                                  type="button"
+                                  onClick={() => {
+                                    focusOneNotePage(workspaceId, pg);
+                                    onOpenOneNoteNotes?.();
+                                  }}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                                    darkMode
+                                      ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/20'
+                                      : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                                  }`}
+                                  title={`Open "${pg.pageTitle}" in Aether-Note (${pg.notebookName} / ${pg.sectionName})`}
+                                >
+                                  <NotebookPen className="w-3 h-3 shrink-0" />
+                                  <span className="truncate max-w-[220px]">
+                                    {pg.action === 'appended' ? 'Added to' : 'Created'} {pg.pageTitle}
+                                  </span>
+                                  <span className="opacity-70 font-mono text-[10px]">
+                                    ({pg.blockCount}b)
+                                  </span>
+                                  <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
                           {/* Integrated compact meta footer row */}
                           <div
                             className={`flex items-center justify-between gap-3 text-[10px] font-mono mt-2.5 pt-2 border-t ${
@@ -2085,15 +2346,18 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   >
                     <Brain className="w-4 h-4 text-purple-400 animate-spin" />
                     <span className="font-medium">
-                      Gemini is formulating response...
+                      {enableWebSearch
+                        ? 'Searching the web & formulating response...'
+                        : 'Gemini is formulating response...'}
                     </span>
                   </div>
                 </div>
               )}
 
               <div ref={messagesEndRef} />
+                </div>
+              </div>
             </div>
-          </div>
 
             {/* Bottom Streamlined Prompt Dock */}
             <div className="px-3 sm:px-6 pb-[calc(0.6rem+env(safe-area-inset-bottom,0px))] md:pb-3 pt-1.5 shrink-0">
@@ -2377,13 +2641,70 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       <Brain className="w-3.5 h-3.5 md:w-3 md:h-3" style={{ color: enableThinking ? activePalette.accent : undefined }} />
                       <span>Think</span>
                     </button>
+
+                    {/* Aether-Note Live Grounding Toggle + Animated Scope Selector */}
+                    {geminiOneNoteBundle && geminiOneNoteBundle.allPagesCount > 0 && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setIncludeOneNoteNotes((prev) => !prev)}
+                          className={`h-9 md:h-auto px-2.5 md:px-2 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
+                            includeOneNoteNotes
+                              ? 'border-transparent'
+                              : darkMode
+                              ? 'text-slate-300 border-white/10 md:border-transparent hover:bg-white/5 hover:text-white'
+                              : 'text-slate-600 border-slate-200 md:border-transparent hover:bg-slate-100'
+                          }`}
+                          style={{
+                            backgroundColor: includeOneNoteNotes ? `${activePalette.accent}22` : undefined,
+                            borderColor: includeOneNoteNotes ? `${activePalette.accent}60` : undefined,
+                            color: includeOneNoteNotes ? activePalette.accent : undefined,
+                          }}
+                          title={
+                            includeOneNoteNotes
+                              ? `Reading Aether-Note (${geminiOneNoteBundle.scopeLabel}: ${geminiOneNoteBundle.scopeTargetName}) — click to pause`
+                              : 'Enable live Aether-Note reading & page awareness'
+                          }
+                        >
+                          <NotebookPen
+                            className="w-3.5 h-3.5 md:w-3 md:h-3"
+                            style={{ color: includeOneNoteNotes ? activePalette.accent : undefined }}
+                          />
+                          <span>Notes</span>
+                        </button>
+
+                        <AnimatePresence initial={false}>
+                          {includeOneNoteNotes && (
+                            <motion.div
+                              initial={{ opacity: 0, scale: 0.94 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0, scale: 0.94 }}
+                              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                              className="w-[216px] shrink-0"
+                            >
+                              <OneNoteScopeBar
+                                scope={oneNoteScope}
+                                onChangeScope={setOneNoteScope}
+                                bundle={geminiOneNoteBundle}
+                                activePalette={activePalette}
+                                darkMode={darkMode}
+                                variant="compact"
+                              />
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {currentConversation && currentConversation.messages.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => scrollToBottom(false)}
+                        onClick={() => {
+                          isRestoringScrollRef.current = false;
+                          scrollToBottom(false);
+                        }}
                         className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
                           isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
                         }`}

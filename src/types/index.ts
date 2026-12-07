@@ -25,6 +25,16 @@ export interface GeminiChatMessage {
     excerpt: string;
     fullContent?: string;
   };
+  savedOneNotePages?: Array<{
+    notebookId: string;
+    sectionId: string;
+    pageId: string;
+    notebookName: string;
+    sectionName: string;
+    pageTitle: string;
+    blockCount: number;
+    action?: 'created' | 'appended';
+  }>;
 }
 
 export interface GeminiConversation {

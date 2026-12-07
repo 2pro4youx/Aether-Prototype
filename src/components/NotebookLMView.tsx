@@ -42,6 +42,7 @@ import {
   Reply,
   Maximize2,
   Minimize2,
+  Globe,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -53,7 +54,13 @@ import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getAc
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import { formatSourceExpiryBadge, RemovedExpiredSourceInfo } from '../utils/sourceRetention';
-import { extractOneNoteGroundingSources } from '../utils/onenoteContext';
+import {
+  extractOneNoteGroundingSources,
+  buildOneNoteScopeContextHeader,
+  ONENOTE_SELECTION_CHANGE_EVENT,
+  OneNoteReadScope,
+} from '../utils/onenoteContext';
+import { OneNoteScopeBar } from './OneNoteScopeBar';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -563,6 +570,24 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return true;
     }
   });
+  const [oneNoteScope, setOneNoteScope] = useState<OneNoteReadScope>(() => {
+    if (initialWsMem?.oneNoteReadScope) return initialWsMem.oneNoteReadScope;
+    try {
+      const saved = localStorage.getItem('aether_notebook_onenote_scope_v1') as OneNoteReadScope | null;
+      if (
+        saved === 'current_page' ||
+        saved === 'current_section' ||
+        saved === 'current_notebook' ||
+        saved === 'all_notebooks'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'all_notebooks';
+  });
+  const [oneNoteSelectionRev, setOneNoteSelectionRev] = useState(0);
   const [unhingedMode, setUnhingedMode] = useState<boolean>(() => {
     if (typeof initialWsMem?.unhingedMode === 'boolean') return initialWsMem.unhingedMode;
     try {
@@ -571,6 +596,47 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       return false;
     }
   });
+  const [enableWebSearch, setEnableWebSearch] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('aether_notebook_web_search_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const onSelectionChange = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ workspaceId?: string }>).detail;
+      if (!detail?.workspaceId || !workspaceId || detail.workspaceId === workspaceId) {
+        setOneNoteSelectionRev((v) => v + 1);
+      }
+    };
+    window.addEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
+    return () => window.removeEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    const savedScope = getWorkspaceViewMemory(workspaceId).notebookLM?.oneNoteReadScope;
+    if (savedScope) setOneNoteScope(savedScope);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    patchNotebookLMViewMemory(workspaceId, { oneNoteReadScope: oneNoteScope });
+    try {
+      localStorage.setItem('aether_notebook_onenote_scope_v1', oneNoteScope);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [workspaceId, oneNoteScope]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('aether_notebook_web_search_v1', String(enableWebSearch));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [enableWebSearch]);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const sourcesScrollRef = useRef<HTMLDivElement>(null);
@@ -1193,13 +1259,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   );
 
   const oneNoteBundle = useMemo(
-    () => extractOneNoteGroundingSources(oneNoteNotebooks),
-    [oneNoteNotebooks]
+    () =>
+      extractOneNoteGroundingSources(oneNoteNotebooks, {
+        scope: oneNoteScope,
+        workspaceId,
+      }),
+    [oneNoteNotebooks, oneNoteScope, workspaceId, oneNoteSelectionRev]
   );
 
   const activeOneNoteSources = useMemo(
-    () => (includeOneNoteNotes ? oneNoteBundle.sources : []),
-    [includeOneNoteNotes, oneNoteBundle.sources]
+    () => (includeOneNoteNotes ? oneNoteBundle.packedSources : []),
+    [includeOneNoteNotes, oneNoteBundle.packedSources]
   );
 
   const effectiveGroundingSources = useMemo(() => {
@@ -1477,23 +1547,41 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       const combinedAttachments = [...currentAttachments, ...sourceMultimodalAttachments];
 
-      // Cap total grounding text proportionally across active sources + notes so requests never exceed body/TPM limits
-      const MAX_GROUNDING_CHARS = 80_000;
-      const perSourceCap =
-        effectiveGroundingSources.length > 0
-          ? Math.max(4_000, Math.floor(MAX_GROUNDING_CHARS / effectiveGroundingSources.length))
-          : MAX_GROUNDING_CHARS;
+      // Recompute fresh query-aware, zero-drop packed Aether-Note bundle directly from live notebooks ref
+      const liveSendOneNoteBundle = includeOneNoteNotes
+        ? extractOneNoteGroundingSources(oneNoteNotebooksRef.current, {
+            scope: oneNoteScope,
+            workspaceId,
+            userQuery: textToSend || queryWithContext,
+            maxTotalChars: 280_000,
+          })
+        : null;
+
+      const sendGroundingSources: Array<{ title: string; content: string }> = [
+        ...selectedSources.map((s) => ({ title: s.title, content: s.fullContent })),
+        ...(liveSendOneNoteBundle ? liveSendOneNoteBundle.packedSources : []),
+      ];
+
+      // Generous total grounding budget (340k chars) so ALL scoped pages & uploaded docs fit without silent drops
+      const MAX_GROUNDING_CHARS = 340_000;
       let usedGroundingChars = 0;
       const boundedGroundingSources: Array<{ title: string; content: string }> = [];
-      for (const src of effectiveGroundingSources) {
+      for (let i = 0; i < sendGroundingSources.length; i++) {
+        const src = sendGroundingSources[i];
         const remaining = Math.max(0, MAX_GROUNDING_CHARS - usedGroundingChars);
         if (remaining === 0) break;
-        const clippedContent = String(src.content || '').slice(0, Math.min(perSourceCap, remaining));
+        const leftCount = Math.max(1, sendGroundingSources.length - i);
+        const fairSlice = Math.max(8_000, Math.floor(remaining / leftCount));
+        const rawContent = String(src.content || '');
+        const takeLen = rawContent.length <= remaining && sendGroundingSources.length <= 40
+          ? rawContent.length
+          : Math.min(rawContent.length, Math.max(fairSlice, Math.min(rawContent.length, remaining)));
+        const clippedContent = rawContent.slice(0, Math.min(takeLen, remaining));
         usedGroundingChars += clippedContent.length;
         boundedGroundingSources.push({ title: src.title, content: clippedContent });
       }
 
-      const hasOneNoteContext = activeOneNoteSources.length > 0;
+      const hasOneNoteContext = Boolean(liveSendOneNoteBundle && liveSendOneNoteBundle.packedSources.length > 0);
       const sourceKindLabel = hasOneNoteContext
         ? 'uploaded knowledge sources and Aether-Note Canvas notes (cite specific Aether-Note Notebook / Section / Page titles when referencing notes)'
         : 'provided knowledge sources';
@@ -1502,10 +1590,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         oneNoteNotebooksRef.current,
         workspaceId
       );
+      const scopeContextHeader = liveSendOneNoteBundle
+        ? buildOneNoteScopeContextHeader(liveSendOneNoteBundle)
+        : '';
 
       const oneNoteGuidance = onUpdateOneNoteNotebooks
-        ? `${isMakeNotesRequest ? ONENOTE_AUTO_GENERATION_PROTOCOL : ONENOTE_PROPOSAL_PROTOCOL}${liveDirectoryPrompt}\n\n`
-        : '';
+        ? `${isMakeNotesRequest ? ONENOTE_AUTO_GENERATION_PROTOCOL : ONENOTE_PROPOSAL_PROTOCOL}${scopeContextHeader}${liveDirectoryPrompt}\n\n`
+        : `${scopeContextHeader}${liveDirectoryPrompt}\n\n`;
 
       const groundingPrefix = unhingedMode
         ? `[Aether-Notebook Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
@@ -1554,11 +1645,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         history: recentHistory,
         model: selectedModel,
         enableThinking,
+        enableWebSearch,
         unhingedMode,
         responseLength,
         skipResponseLengthCap: isMakeNotesRequest,
         sources: boundedGroundingSources,
         attachments: combinedAttachments,
+        agentContext: {
+          agentName: 'Aether-Notebook',
+          surface: 'notebooklm',
+          activeModel: selectedModel,
+          hasSources: boundedGroundingSources.length > 0,
+          hasOneNote: Boolean(onUpdateOneNoteNotebooks),
+        },
       });
 
       if (ac.signal.aborted) return;
@@ -1572,7 +1671,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         attachments: [],
       };
       try {
-        mediaResult = await processAiMediaDirectives(safeRawReply, combinedAttachments);
+        mediaResult = await processAiMediaDirectives(safeRawReply, combinedAttachments, {
+          enableWebSearch,
+        });
       } catch {
         mediaResult = { cleanedText: safeRawReply, attachments: [] };
       }
@@ -2177,7 +2278,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               <div
                 onClick={() => setIncludeOneNoteNotes((prev) => !prev)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer liquid-glass-tile ${
-                  includeOneNoteNotes && oneNoteBundle.totalPages > 0
+                  includeOneNoteNotes && oneNoteBundle.allPagesCount > 0
                     ? darkMode
                       ? 'bg-slate-900/50 border-white/15'
                       : 'bg-white/95 border-slate-300 shadow-sm'
@@ -2187,11 +2288,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }`}
                 style={{
                   borderColor:
-                    includeOneNoteNotes && oneNoteBundle.totalPages > 0
+                    includeOneNoteNotes && oneNoteBundle.allPagesCount > 0
                       ? `${activePalette.accent}60`
                       : undefined,
                 }}
-                title="Include all pages from your Aether-Note Canvas window in Aether-Notebook AI grounding & studio generators"
+                title="Control which Aether-Note Canvas pages are read live by Aether-Notebook AI & Studio"
               >
                 <div className="flex items-start gap-2.5">
                   <button
@@ -2242,20 +2343,37 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       </button>
                     </div>
                     <p
-                      className={`text-[10px] mt-1 font-mono ${
+                      className={`text-[10px] mt-0.5 font-mono tabular-nums ${
                         darkMode ? 'text-slate-400' : 'text-slate-600'
                       }`}
                     >
-                      {oneNoteBundle.totalPages > 0
-                        ? `${oneNoteBundle.totalPages} ${
-                            oneNoteBundle.totalPages === 1 ? 'page' : 'pages'
-                          } · ${oneNoteBundle.totalWords.toLocaleString()} words · ${
-                            includeOneNoteNotes ? 'Referenced live' : 'Excluded'
-                          }`
+                      {oneNoteBundle.allPagesCount > 0
+                        ? includeOneNoteNotes
+                          ? `Reading ${oneNoteBundle.scopeLabel} · Live`
+                          : `${oneNoteBundle.allPagesCount} ${
+                              oneNoteBundle.allPagesCount === 1 ? 'page' : 'pages'
+                            } · Excluded`
                         : 'No notes yet · Write in Aether-Note to reference'}
                     </p>
                   </div>
                 </div>
+
+                {/* Animated 4-Mode Reading Scope Bar */}
+                {oneNoteBundle.allPagesCount > 0 && (
+                  <OneNoteScopeBar
+                    scope={oneNoteScope}
+                    onChangeScope={(nextScope) => {
+                      setOneNoteScope(nextScope);
+                      if (!includeOneNoteNotes) setIncludeOneNoteNotes(true);
+                    }}
+                    bundle={oneNoteBundle}
+                    activePalette={activePalette}
+                    darkMode={darkMode}
+                    variant="full"
+                    disabled={!includeOneNoteNotes}
+                    className="mt-2.5"
+                  />
+                )}
               </div>
 
               {sources.map((source, index) => {
@@ -2528,6 +2646,32 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <span>{unhingedMode ? 'Unhinged ON' : 'Grounded'}</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setEnableWebSearch((prev) => !prev)}
+                aria-pressed={enableWebSearch}
+                className={`h-9 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 border transition active:scale-95 shrink-0 ${
+                  enableWebSearch
+                    ? ''
+                    : darkMode
+                    ? 'bg-white/[0.05] border-white/12 text-slate-300'
+                    : 'bg-white border-slate-200 text-slate-700 shadow-xs'
+                }`}
+                style={
+                  enableWebSearch
+                    ? {
+                        backgroundColor: `${activePalette.primary}22`,
+                        borderColor: `${activePalette.primary}60`,
+                        color: activePalette.primary,
+                      }
+                    : undefined
+                }
+                title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>Web</span>
+              </button>
+
               <ResponseLengthDropdown
                 value={responseLength}
                 onChange={setResponseLength}
@@ -2541,7 +2685,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setIsMobileModelSheetOpen(true)}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition active:scale-95 min-w-0 max-w-[46%] ${
+                className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition active:scale-95 min-w-0 max-w-[40%] ${
                   darkMode
                     ? 'bg-white/[0.06] border-white/12 text-slate-100'
                     : 'bg-white border-slate-200 text-slate-800 shadow-xs'
@@ -2554,6 +2698,37 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             <div className="hidden md:flex items-center gap-2 shrink-0">
+              {/* Live Web Search Toggle (Desktop >= 768px) */}
+              <button
+                type="button"
+                onClick={() => setEnableWebSearch((prev) => !prev)}
+                aria-pressed={enableWebSearch}
+                className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer shrink-0 ${
+                  enableWebSearch
+                    ? ''
+                    : darkMode
+                    ? 'bg-slate-900/90 border-white/15 text-slate-300 hover:text-white hover:bg-slate-800'
+                    : 'bg-white/95 border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-white shadow-xs'
+                }`}
+                style={
+                  enableWebSearch
+                    ? {
+                        backgroundColor: `${activePalette.primary}22`,
+                        borderColor: `${activePalette.primary}60`,
+                        color: activePalette.primary,
+                      }
+                    : undefined
+                }
+                title={
+                  enableWebSearch
+                    ? 'Live Google Search & URL browsing ON'
+                    : 'Enable Live Google Search & URL browsing'
+                }
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>Web</span>
+              </button>
+
               {/* Unhinged Mode Toggle (Desktop >= 768px) */}
               <button
                 type="button"

@@ -70,11 +70,16 @@ function attachOnDemandLenisRaf(
     }
   };
 
-  // Wrap lenis.scrollTo so programmatic scrolls always wake the RAF loop immediately
+  // Wrap lenis.scrollTo so programmatic scrolls always prime the idle clock and wake the RAF loop immediately
   const originalScrollTo = lenis.scrollTo.bind(lenis);
   (lenis as any).scrollTo = (...args: Parameters<Lenis['scrollTo']>) => {
+    if (rafId === null && !destroyed) {
+      // Prime Lenis internal timestamp so the first animated frame after sleeping has a normal ~16ms deltaTime
+      lenis.raf(performance.now());
+    }
+    const res = originalScrollTo(...args);
     wake();
-    return originalScrollTo(...args);
+    return res;
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -392,11 +397,13 @@ export function useChatSmoothScroll<
 >(options?: {
   enabled?: boolean;
   deps?: any[];
+  resetKey?: string | number;
 }) {
-  const { enabled = true, deps = [] } = options || {};
+  const { enabled = true, deps = [], resetKey } = options || {};
   const wrapperRef = useRef<TWrapper | null>(null);
   const contentRef = useRef<TContent | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
+  const boundWrapperRef = useRef<HTMLElement | null>(null);
   const wakeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -405,12 +412,16 @@ export function useChatSmoothScroll<
         lenisRef.current.destroy();
         lenisRef.current = null;
       }
+      boundWrapperRef.current = null;
       wakeRef.current = null;
       return;
     }
 
     const wrapper = wrapperRef.current;
-    const content = contentRef.current || (wrapper.firstElementChild as HTMLElement) || wrapper;
+    // Never bind Lenis content to a single message bubble; only use explicit contentRef or single child container, else wrapper itself
+    const content =
+      contentRef.current ||
+      (wrapper.children.length === 1 ? (wrapper.firstElementChild as HTMLElement) : wrapper);
 
     const lenis = new Lenis({
       wrapper,
@@ -434,52 +445,85 @@ export function useChatSmoothScroll<
     });
 
     lenisRef.current = lenis;
+    boundWrapperRef.current = wrapper;
     const rafController = attachOnDemandLenisRaf(lenis, wrapper);
     wakeRef.current = rafController.wake;
     lenis.resize();
 
+    // Observe dynamic size changes (new messages, expanded markdown, loaded images) to keep lenis.limit exact
+    let resizeRaf: number | null = null;
+    const scheduleResize = () => {
+      if (resizeRaf !== null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        lenis.resize();
+      });
+    };
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(scheduleResize);
+      ro.observe(wrapper);
+      if (content && content !== wrapper) {
+        ro.observe(content);
+      }
+    }
+
     return () => {
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+      ro?.disconnect();
       rafController.cleanup();
       lenis.destroy();
       lenisRef.current = null;
+      boundWrapperRef.current = null;
       wakeRef.current = null;
     };
-  }, [enabled]);
+  }, [enabled, resetKey]);
 
   // Debounced dimension recalculation on content or message change (prevents layout thrashing during streaming)
   useEffect(() => {
     if (!lenisRef.current) return;
     const timer = setTimeout(() => {
       lenisRef.current?.resize();
-    }, 90);
+    }, 60);
     return () => clearTimeout(timer);
   }, deps);
 
   const scrollToBottom = useCallback((immediate: boolean = false) => {
-    if (lenisRef.current) {
-      lenisRef.current.resize();
-      const target = Math.max(0, lenisRef.current.limit);
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const domMax = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+    const lenis = lenisRef.current;
+    const isLenisBoundToLiveWrapper = Boolean(lenis && boundWrapperRef.current === wrapper && wrapper.isConnected);
+
+    if (isLenisBoundToLiveWrapper && lenis) {
+      lenis.resize();
+      const target = Math.max(domMax, lenis.limit);
       wakeRef.current?.();
-      lenisRef.current.scrollTo(
-        target,
-        immediate
-          ? { immediate: true, force: true }
-          : {
-              immediate: false,
-              force: true,
-              duration: 0.55,
-              easing: (t: number) => 1 - Math.pow(1 - t, 3),
-            }
-      );
-      if (wrapperRef.current && immediate) {
-        wrapperRef.current.scrollTop = wrapperRef.current.scrollHeight;
-      }
-    } else if (wrapperRef.current) {
       if (immediate) {
-        wrapperRef.current.scrollTop = wrapperRef.current.scrollHeight;
+        lenis.scrollTo(target, { immediate: true, force: true });
+        wrapper.scrollTop = wrapper.scrollHeight;
+      } else if (lenis.limit >= Math.max(0, domMax - 8)) {
+        lenis.scrollTo(target, {
+          immediate: false,
+          force: true,
+          duration: 0.55,
+          easing: (t: number) => 1 - Math.pow(1 - t, 3),
+        });
       } else {
-        wrapperRef.current.scrollTo({
-          top: wrapperRef.current.scrollHeight,
+        // Defensive fallback if Lenis measured a shorter limit than the real DOM scrollHeight
+        wrapper.scrollTo({
+          top: wrapper.scrollHeight,
+          behavior: 'smooth',
+        });
+        lenis.resize();
+      }
+    } else {
+      if (immediate) {
+        wrapper.scrollTop = wrapper.scrollHeight;
+      } else {
+        wrapper.scrollTo({
+          top: wrapper.scrollHeight,
           behavior: 'smooth',
         });
       }
@@ -492,19 +536,20 @@ export function useChatSmoothScroll<
       const wrapper = wrapperRef.current;
       const wrapperRect = wrapper.getBoundingClientRect();
       const elRect = element.getBoundingClientRect();
-      const currentScroll = lenisRef.current ? lenisRef.current.scroll : wrapper.scrollTop;
-      const maxScroll = lenisRef.current
-        ? lenisRef.current.limit
-        : Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+      const lenis = lenisRef.current;
+      const isLenisLive = Boolean(lenis && boundWrapperRef.current === wrapper && wrapper.isConnected);
+      const currentScroll = isLenisLive && lenis ? lenis.scroll : wrapper.scrollTop;
+      const domMax = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+      const maxScroll = isLenisLive && lenis ? Math.max(domMax, lenis.limit) : domMax;
       const targetTop = Math.max(
         0,
         Math.min(maxScroll, currentScroll + (elRect.top - wrapperRect.top) - topOffset)
       );
 
-      if (lenisRef.current) {
-        lenisRef.current.resize();
+      if (isLenisLive && lenis) {
+        lenis.resize();
         wakeRef.current?.();
-        lenisRef.current.scrollTo(targetTop, { immediate });
+        lenis.scrollTo(targetTop, { immediate, force: true });
       } else {
         wrapper.scrollTo({
           top: targetTop,
@@ -516,19 +561,24 @@ export function useChatSmoothScroll<
   );
 
   const scrollToPosition = useCallback((top: number, immediate: boolean = true) => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
     const safeTop = Math.max(0, Math.round(top));
-    if (lenisRef.current) {
-      lenisRef.current.resize();
-      const clamped = Math.min(safeTop, Math.max(0, lenisRef.current.limit));
+    const domMax = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+    const lenis = lenisRef.current;
+    const isLenisLive = Boolean(lenis && boundWrapperRef.current === wrapper && wrapper.isConnected);
+
+    if (isLenisLive && lenis) {
+      lenis.resize();
+      const clamped = Math.min(safeTop, Math.max(domMax, lenis.limit));
       wakeRef.current?.();
-      lenisRef.current.scrollTo(clamped, { immediate, force: true });
-      if (wrapperRef.current && immediate) {
-        wrapperRef.current.scrollTop = clamped;
+      lenis.scrollTo(clamped, { immediate, force: true });
+      if (immediate) {
+        wrapper.scrollTop = clamped;
       }
-    } else if (wrapperRef.current) {
-      const maxScroll = Math.max(0, wrapperRef.current.scrollHeight - wrapperRef.current.clientHeight);
-      const clamped = Math.min(safeTop, maxScroll);
-      wrapperRef.current.scrollTo({
+    } else {
+      const clamped = Math.min(safeTop, domMax);
+      wrapper.scrollTo({
         top: clamped,
         behavior: immediate ? 'instant' : 'smooth',
       });

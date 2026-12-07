@@ -3,6 +3,14 @@
 // In-memory cache for zero-latency reads + debounced localStorage persistence.
 // ============================================================================
 
+export type OneNoteReadScope =
+  | 'current_page'
+  | 'current_section'
+  | 'current_notebook'
+  | 'all_notebooks';
+
+export const ONENOTE_SELECTION_CHANGE_EVENT = 'aether-onenote-selection-change';
+
 export interface OneNoteViewMemory {
   selectedNotebookId?: string;
   selectedSectionId?: string;
@@ -22,6 +30,7 @@ export interface NotebookLMViewMemory {
   mobileActivePane?: 'chat' | 'sources' | 'studio';
   inputDraft?: string;
   includeOneNoteNotes?: boolean;
+  oneNoteReadScope?: OneNoteReadScope;
   unhingedMode?: boolean;
 }
 
@@ -34,10 +43,13 @@ export interface GeminiViewMemory {
   searchQuery?: string;
   enableThinking?: boolean;
   enableWebSearch?: boolean;
+  includeOneNoteNotes?: boolean;
+  oneNoteReadScope?: OneNoteReadScope;
 }
 
 export interface EclipseViewMemory {
   chatScrollTop?: number;
+  oneNoteReadScope?: OneNoteReadScope;
 }
 
 export interface WorkspaceViewMemory {
@@ -157,6 +169,14 @@ export function patchOneNoteViewMemory(
     ? pruneRecord({ ...(prevOneNote.sectionLastPageById || {}), ...patch.sectionLastPageById })
     : prevOneNote.sectionLastPageById;
 
+  const prevSelectionChanged =
+    (patch.selectedNotebookId !== undefined &&
+      patch.selectedNotebookId !== prevOneNote.selectedNotebookId) ||
+    (patch.selectedSectionId !== undefined &&
+      patch.selectedSectionId !== prevOneNote.selectedSectionId) ||
+    (patch.selectedPageId !== undefined &&
+      patch.selectedPageId !== prevOneNote.selectedPageId);
+
   cache[workspaceId] = {
     ...prev,
     oneNote: {
@@ -168,6 +188,19 @@ export function patchOneNoteViewMemory(
     updatedAt: Date.now(),
   };
   scheduleFlush();
+
+  if (prevSelectionChanged && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(ONENOTE_SELECTION_CHANGE_EVENT, {
+        detail: {
+          workspaceId,
+          notebookId: cache[workspaceId].oneNote?.selectedNotebookId,
+          sectionId: cache[workspaceId].oneNote?.selectedSectionId,
+          pageId: cache[workspaceId].oneNote?.selectedPageId,
+        },
+      })
+    );
+  }
 }
 
 export function setOneNoteSectionLastPage(

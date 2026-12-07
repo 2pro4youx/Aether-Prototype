@@ -320,7 +320,8 @@ const SEND_PDF_RE = /\[\[SEND_PDF:\s*([^\]]+?)\]\]([\s\S]*?)\[\[\/SEND_PDF\]\]/g
  */
 export async function processAiMediaDirectives(
   rawReply: string,
-  userReferenceAttachments?: ChatAttachment[]
+  userReferenceAttachments?: ChatAttachment[],
+  options?: { enableWebSearch?: boolean }
 ): Promise<{
   cleanedText: string;
   attachments: ChatAttachment[];
@@ -362,7 +363,11 @@ export async function processAiMediaDirectives(
   const referenceImages = (userReferenceAttachments || [])
     .filter((a) => a.isImage && a.dataUrl)
     .slice(0, 3)
-    .map((a) => ({ dataUrl: a.dataUrl!, mimeType: a.type || 'image/png' }));
+    .map((a) => ({
+      dataUrl: a.dataUrl!,
+      mimeType: a.type || 'image/png',
+      type: a.type || 'image/png',
+    }));
 
   const imageErrors: string[] = [];
 
@@ -372,7 +377,7 @@ export async function processAiMediaDirectives(
     const parts = spec.split('|').map((p) => p.trim());
     const prompt = parts[0] || spec;
     const rawAspect = parts[1] || '1:1';
-    const validAspects = new Set(['1:1', '3:4', '4:3', '9:16', '16:9']);
+    const validAspects = new Set(['1:1', '3:4', '4:3', '9:16', '16:9', '1:4', '1:8', '4:1', '8:1']);
     const aspectRatio = validAspects.has(rawAspect) ? rawAspect : '1:1';
 
     if (!prompt) continue;
@@ -381,14 +386,20 @@ export async function processAiMediaDirectives(
       const imgRes = await generateGeminiImage({
         prompt,
         aspectRatio,
+        enableWebSearch: Boolean(options?.enableWebSearch),
         referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
       });
-      if (!imgRes.dataUrl) {
-        imageErrors.push('Image generation returned empty image data.');
+      if (!imgRes.success || !imgRes.dataUrl) {
+        imageErrors.push(imgRes.error || 'Image generation did not return an image for this prompt.');
         continue;
       }
       const approxBytes = Math.round(((imgRes.dataUrl.split(',')[1] || '').length * 3) / 4);
-      const fileName = `${slugifyFileName(prompt.split(' ').slice(0, 5).join(' '), `generated-image-${idx + 1}`)}.png`;
+      const ext = imgRes.mimeType?.includes('jpeg') || imgRes.mimeType?.includes('jpg')
+        ? 'jpg'
+        : imgRes.mimeType?.includes('webp')
+        ? 'webp'
+        : 'png';
+      const fileName = `${slugifyFileName(prompt.split(' ').slice(0, 5).join(' '), `generated-image-${idx + 1}`)}.${ext}`;
       attachments.push({
         id: `ai-img-${Date.now()}-${idx}`,
         name: fileName,

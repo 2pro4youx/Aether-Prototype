@@ -1,5 +1,5 @@
 import { NoteBlock, OneNoteNotebook, OneNotePage } from '../types';
-import { parseMarkdownToNoteBlocks } from './onenoteRichText';
+import { parseMarkdownToNoteBlocks, stripRichTextMarkup } from './onenoteRichText';
 import { getWorkspaceViewMemory, patchOneNoteViewMemory } from './workspaceViewMemory';
 
 export interface SavedOneNotePageRef {
@@ -16,6 +16,7 @@ export interface SavedOneNotePageRef {
 export interface ParsedOneNoteSpec {
   title: string;
   sectionName?: string;
+  notebookName?: string;
   markdown: string;
   sourceHint?: string;
   includeSourceBanner?: boolean;
@@ -33,27 +34,29 @@ export interface ActiveOneNoteContext {
 
 export const ONENOTE_FOCUS_PAGE_EVENT = 'aether-onenote-focus-page';
 
-export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generation & Append Capability]:
-You are directly connected to the user's Aether-Note Canvas window.
-The user explicitly asked you to write, save, add, or append content to their Aether-Note notes.
-- STRICT LIVE DIRECTORY RULE: ONLY the sections and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. NEVER invent, guess, or reference any deleted or renamed pages/sections from earlier chat turns.
+export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generation & Targeted Page Editing Capability]:
+You are directly connected to the user's Aether-Note Canvas (Notebooks > Sections > Pages).
+The user explicitly asked you to write, save, add, append, insert, or update content in their Aether-Note notes.
+- STRICT LIVE DIRECTORY RULE: ONLY the notebooks, sections, and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. Match exact page/section/notebook titles from that directory. NEVER invent or reference deleted pages/sections from earlier chat turns.
+- TARGET ANY PAGE ACCURATELY: Whether the user says "add this to this page" (target the [CURRENTLY OPEN PAGE]) or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
 - NOTEBOOKLM-GRADE DEPTH & ACCURACY: Write thorough, cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) focused strictly on what the user requested.
-- ZERO CONVERSATIONAL FILLER INSIDE TAGS (CRITICAL): Inside the [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] block, write PURE study note Markdown ONLY. NEVER include greetings ("Eclip5e, I have appended..."), confirmations ("I have added..."), or follow-up questions ("Would you like me to...") inside the note tag. Put your brief 1-sentence chat confirmation OUTSIDE the closing tag.
+- ZERO CONVERSATIONAL FILLER INSIDE TAGS (CRITICAL): Inside the [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] block, write PURE study note Markdown ONLY. NEVER include greetings ("I have appended..."), confirmations, or follow-up questions inside the note tag. Put your brief 1-sentence chat confirmation OUTSIDE the closing tag.
 - ALWAYS CLOSE YOUR TAGS: Every opening tag MUST be closed with its exact matching closing tag.
-- To APPEND new blocks onto an EXISTING Aether-Note page (use this whenever the user asks to add/append/save/put content into an existing page, an existing section's notes, or their current page):
-  [[APPEND_ONENOTE: Exact Existing Page Title | Exact Existing Section Name]]
+- To APPEND new blocks onto an EXISTING Aether-Note page (use this whenever the user asks to add/append/save/put/insert/update content on an existing page, an existing section's notes, or their current page):
+  [[APPEND_ONENOTE: Exact Existing Page Title | Exact Existing Section Name | Exact Existing Notebook Name]]
   ...pure structured Markdown blocks to append (NO greetings or follow-up questions)...
   [[/APPEND_ONENOTE]]
 - To CREATE a NEW Aether-Note page (use this when the user asks to create/make a new page or when no matching page exists in the target section):
-  [[SAVE_ONENOTE: Concise New Page Title | Exact Existing or New Section Name]]
+  [[SAVE_ONENOTE: Concise New Page Title | Exact Existing or New Section Name | Exact Existing Notebook Name]]
   ...pure structured Markdown for the new page (NO greetings or follow-up questions)...
   [[/SAVE_ONENOTE]]`;
 
-export const ONENOTE_PROPOSAL_PROTOCOL = `[Aether-Note Read-Only Mode for This Turn]:
-You are connected to the user's Aether-Note Canvas, and the user did NOT ask to create, save, add, or append anything to Aether-Note in this message.
+export const ONENOTE_PROPOSAL_PROTOCOL = `[Aether-Note Live Awareness & Read-Only Mode for This Turn]:
+You are connected to the user's Aether-Note Canvas (Notebooks > Sections > Pages), and the user did NOT ask to write or modify notes in this message.
+- FULL PAGE AWARENESS: You know EVERY notebook, section, and page in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below, and you can read the full verbatim text of every page provided in [Active Knowledge Sources for Grounding]. If asked about any page or topic in their notes, answer thoroughly and cite exact Notebook / Section / Page titles.
 - STRICT NO-WRITE RULE: Do NOT output [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] tags in this reply, and NEVER claim that you saved, added, or appended anything to Aether-Note.
-- STRICT LIVE DIRECTORY RULE: If you mention any Aether-Note section or page, ONLY mention sections and pages that actually exist in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below. Any other page or section names mentioned in earlier chat messages have been deleted and no longer exist — NEVER mention or link to deleted pages/sections.
-- Answer the user's question directly, cleanly, and strictly according to their selected Response Length setting.`;
+- STRICT LIVE DIRECTORY RULE: ONLY mention notebooks, sections, and pages that actually exist in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below.
+- Answer the user's question directly, thoroughly, and cleanly according to their selected Response Length setting.`;
 
 const CLOSED_ONENOTE_RE =
   /(?:```[^\n]*\n)?\[\[\s*(SAVE_ONENOTE|APPEND_ONENOTE)\s*:\s*([^\]]+?)\s*\]\]([\s\S]*?)\[\[\s*\/\s*(?:SAVE_ONENOTE|APPEND_ONENOTE)\s*\]\](?:\n```)?/gi;
@@ -208,10 +211,12 @@ export function extractOneNoteDirectives(rawReply: string): {
     const parts = header.split('|').map((p) => p.trim()).filter(Boolean);
     const title = parts[0] || 'AI Study Notes';
     const sectionName = parts[1] || undefined;
+    const notebookName = parts[2] || undefined;
 
     notes.push({
       title,
       sectionName,
+      notebookName,
       markdown: cleanedBody,
       mode: tagType === 'APPEND_ONENOTE' ? 'append' : 'create',
     });
@@ -231,10 +236,12 @@ export function extractOneNoteDirectives(rawReply: string): {
       const parts = header.split('|').map((p) => p.trim()).filter(Boolean);
       const title = parts[0] || 'AI Study Notes';
       const sectionName = parts[1] || undefined;
+      const notebookName = parts[2] || undefined;
 
       notes.push({
         title,
         sectionName,
+        notebookName,
         markdown: cleanedBody,
         mode: tagType === 'APPEND_ONENOTE' ? 'append' : 'create',
       });
@@ -272,15 +279,79 @@ function normalizeLookup(raw: string, stripGenericSuffix = false): string {
   return s;
 }
 
+function matchesTitleInPrompt(qNorm: string, titleNorm: string): boolean {
+  if (!titleNorm || !qNorm) return false;
+  if (titleNorm.length >= 3) {
+    return qNorm.includes(titleNorm);
+  }
+  if (titleNorm.length === 2) {
+    const escaped = titleNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, 'i').test(qNorm);
+  }
+  return false;
+}
+
+function getPageQuickSummary(page: OneNotePage): { words: number; preview: string } {
+  const blocks = Array.isArray(page.blocks) ? page.blocks : [];
+  let words = 0;
+  let preview = '';
+  for (const b of blocks) {
+    const raw = stripRichTextMarkup(b.content || '').trim();
+    if (raw) {
+      words += raw.split(/\s+/).filter(Boolean).length;
+      if (!preview) preview = raw.slice(0, 72);
+    }
+    if (Array.isArray(b.bulletItems)) {
+      for (const it of b.bulletItems) {
+        const t = stripRichTextMarkup(it?.text || '').trim();
+        if (t) {
+          words += t.split(/\s+/).filter(Boolean).length;
+          if (!preview) preview = t.slice(0, 72);
+        }
+      }
+    }
+    if (Array.isArray(b.numberedItems)) {
+      for (const it of b.numberedItems) {
+        const t = stripRichTextMarkup(it?.text || '').trim();
+        if (t) {
+          words += t.split(/\s+/).filter(Boolean).length;
+          if (!preview) preview = t.slice(0, 72);
+        }
+      }
+    }
+    if (Array.isArray(b.todoItems)) {
+      for (const it of b.todoItems) {
+        const t = stripRichTextMarkup(it?.text || '').trim();
+        if (t) {
+          words += t.split(/\s+/).filter(Boolean).length;
+          if (!preview) preview = t.slice(0, 72);
+        }
+      }
+    }
+    if (Array.isArray(b.tableRows) && b.tableRows.length > 0) {
+      words += b.tableRows.reduce(
+        (sum, r) => sum + (Array.isArray(r) ? r.join(' ').split(/\s+/).filter(Boolean).length : 0),
+        0
+      );
+      if (!preview && Array.isArray(b.tableHeaders) && b.tableHeaders.length > 0) {
+        preview = `Table: ${b.tableHeaders.filter(Boolean).slice(0, 4).join(', ')}`.slice(0, 72);
+      }
+    }
+  }
+  return { words, preview: preview.replace(/\s+/g, ' ').trim() };
+}
+
 /**
- * Builds an authoritative live directory prompt listing ONLY the sections and pages
- * that currently exist in `notebooks`, clearly marking the active section/page on screen.
+ * Builds an authoritative live directory prompt listing ALL notebooks, sections, and pages
+ * that currently exist in `notebooks` (including empty pages and quick word/topic summaries),
+ * clearly marking the active notebook/section/page on screen.
  */
 export function buildLiveOneNoteDirectoryPrompt(
   notebooks: OneNoteNotebook[],
   workspaceId?: string
 ): string {
   const activeMem = getWorkspaceViewMemory(workspaceId)?.oneNote;
+  const activeNbId = activeMem?.selectedNotebookId;
   const activeSecId = activeMem?.selectedSectionId;
   const activePageId = activeMem?.selectedPageId;
 
@@ -289,35 +360,45 @@ export function buildLiveOneNoteDirectoryPrompt(
   let activeSummary = '';
 
   for (const nb of notebooks || []) {
+    const isNbActive = nb.id === activeNbId;
+    const nbTitle = (nb.title || 'Untitled Notebook').trim();
+    lines.push(`Notebook "${nbTitle}"${isNbActive ? ' [ACTIVE NOTEBOOK]' : ''}:`);
     for (const sec of nb.sections || []) {
       const isSecActive = sec.id === activeSecId;
       const pages = sec.pages || [];
       if (pages.length === 0) {
-        lines.push(`- Section "${sec.title}"${isSecActive ? ' [ACTIVE SECTION]' : ''} (0 pages)`);
+        lines.push(`  - Section "${sec.title}"${isSecActive ? ' [ACTIVE SECTION]' : ''} (0 pages)`);
         continue;
       }
       const pageEntries: string[] = [];
       for (const p of pages) {
-        if (pageCount >= 80) break;
+        if (pageCount >= 300) break;
         const isPageActive = p.id === activePageId;
         if (isPageActive) {
-          activeSummary = `Page "${p.title}" inside Section "${sec.title}"`;
+          activeSummary = `Notebook "${nbTitle}" > Section "${sec.title}" > Page "${p.title}"`;
         }
-        pageEntries.push(`"${p.title}"${isPageActive ? ' [CURRENTLY OPEN ON SCREEN]' : ''}`);
+        const meta = getPageQuickSummary(p);
+        const detail =
+          meta.words > 0
+            ? `${meta.words}w${meta.preview ? ` · "${meta.preview}"` : ''}`
+            : 'empty';
+        pageEntries.push(
+          `"${p.title}"${isPageActive ? ' [CURRENTLY OPEN PAGE]' : ''} (${detail})`
+        );
         pageCount += 1;
       }
       lines.push(
-        `- Section "${sec.title}"${isSecActive ? ' [ACTIVE SECTION]' : ''}: ${pageEntries.join(', ')}`
+        `  - Section "${sec.title}"${isSecActive ? ' [ACTIVE SECTION]' : ''}: ${pageEntries.join('; ')}`
       );
     }
   }
 
   if (lines.length === 0) {
-    return `\n[AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY]: Currently empty (no sections or pages exist yet). Ignore any deleted page/section names mentioned in earlier chat turns.`;
+    return `\n[AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY]: Currently empty (no notebooks, sections, or pages exist yet). Ignore any deleted page/section names mentioned in earlier chat turns.`;
   }
 
-  return `\n[AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY — ONLY these sections and pages currently exist! Ignore any old/deleted page or section names mentioned in earlier chat messages.]:\n${lines.join('\n')}${
-    activeSummary ? `\nCurrently Active on User's Screen: ${activeSummary}.` : ''
+  return `\n[AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY — ONLY these notebooks, sections, and pages currently exist!]:\n${lines.join('\n')}${
+    activeSummary ? `\nCurrently Open on User's Screen: ${activeSummary}.` : ''
   }`;
 }
 
@@ -338,7 +419,7 @@ export function getActiveOneNoteContext(workspaceId?: string): ActiveOneNoteCont
 
 /**
  * Detects whether the user explicitly prompted the AI to create/make/generate/add/append/save
- * content to their notes, a section, or a page in Aether-Note.
+ * content to their notes, a section, or a specific page in Aether-Note.
  */
 export function detectExplicitMakeNotesIntent(
   userQuery: string,
@@ -348,7 +429,7 @@ export function detectExplicitMakeNotesIntent(
   if (!q) return false;
 
   const hasWriteVerb =
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|place)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|place|paste|drop)\b/i.test(
       q
     );
 
@@ -357,7 +438,7 @@ export function detectExplicitMakeNotesIntent(
     /^(?:what|where|when|why|how|can you explain|explain|check|read|find|search|look up|tell me|show me|quote|summarize)\b[^.!?\n]{0,100}\b(?:in|from|of)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
       q
     ) &&
-    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|place)\b[^.!?\n]{0,100}\b(?:to|into|onto|in)\b/i.test(
+    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|place|paste)\b[^.!?\n]{0,120}\b(?:to|into|onto|in|on)\b/i.test(
       q
     )
   ) {
@@ -366,9 +447,9 @@ export function detectExplicitMakeNotesIntent(
 
   if (!hasWriteVerb) return false;
 
-  // 1. Direct write verbs targeting notes / Aether-Note / OneNote / page / section (including "save ___ to module 1 notes"!)
+  // 1. Direct write verbs targeting notes / Aether-Note / OneNote / page / section
   if (
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|place)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|place|paste)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
       q
     )
   ) {
@@ -385,33 +466,39 @@ export function detectExplicitMakeNotesIntent(
   }
 
   // 3. Destination commands with optional section/page name in between:
-  //    e.g., "save ___ this to module 1 notes", "append table to this page", "add this into Module 1 section"
+  //    e.g., "add this to this page", "put it on my Kinematics page", "save this to module 1 notes", "update this page"
   if (
-    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log|update|place)\b[\s\S]{0,140}\b(?:into|to|onto|in)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:[a-z0-9_\-]+\s+){0,5}(?:notes?|page|section|notebook|aether[\s-]?note|onenote)\b/i.test(
+    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log|update|place|paste)\b[\s\S]{0,160}\b(?:(?:into|to|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:[a-z0-9_\-]+\s+){0,6}(?:notes?|page|section|notebook|aether[\s-]?note|onenote)|(?:this|current|active)\s+(?:note\s+)?(?:page|section|notebook))\b/i.test(
       q
     )
   ) {
     return true;
   }
 
-  // 4. Explicit "append/add/save/put/insert ... to/into/in [Existing Section or Existing Page Title]"
+  // 4. Explicit "append/add/save/put/insert/write/update ... to/into/on [Existing Notebook, Section, or Page Title]"
   if (
     notebooks &&
     notebooks.length > 0 &&
-    /\b(save|put|add|append|insert|write|push|update|place|create|make)\b[\s\S]{0,140}\b(?:into|to|onto|in|under)\b/i.test(
+    /\b(save|put|add|append|insert|write|push|update|place|paste|create|make)\b[\s\S]{0,160}\b(?:into|to|onto|in|on|under)\b/i.test(
       q
     )
   ) {
     const qNorm = normalizeLookup(q, false);
     for (const nb of notebooks) {
+      const nbNorm = normalizeLookup(nb.title, false);
+      if (nbNorm.length >= 3 && matchesTitleInPrompt(qNorm, nbNorm)) {
+        return true;
+      }
       for (const sec of nb.sections || []) {
         const secNorm = normalizeLookup(sec.title, false);
-        if (secNorm.length >= 3 && qNorm.includes(secNorm)) {
+        const secCore = normalizeLookup(sec.title, true);
+        if (matchesTitleInPrompt(qNorm, secNorm) || (secCore.length >= 3 && matchesTitleInPrompt(qNorm, secCore))) {
           return true;
         }
         for (const page of sec.pages || []) {
           const pageNorm = normalizeLookup(page.title, false);
-          if (pageNorm.length >= 3 && qNorm.includes(pageNorm)) {
+          const pageCore = normalizeLookup(page.title, true);
+          if (matchesTitleInPrompt(qNorm, pageNorm) || (pageCore.length >= 3 && matchesTitleInPrompt(qNorm, pageCore))) {
             return true;
           }
         }
@@ -423,9 +510,9 @@ export function detectExplicitMakeNotesIntent(
 }
 
 /**
- * Infers the intended target (mode + section/page) directly from the user's prompt
+ * Infers the intended target (mode + notebook/section/page) directly from the user's prompt
  * and live Aether-Note tree. Used both to enrich AI directives and as a smart fallback
- * when the AI forgets to wrap its reply in tags.
+ * when the AI forgets to wrap its reply in tags or slightly mangles a page title.
  */
 export function inferTargetFromUserPrompt(
   userPrompt: string,
@@ -433,10 +520,13 @@ export function inferTargetFromUserPrompt(
   activeContext?: ActiveOneNoteContext
 ): {
   mode: 'create' | 'append';
+  notebookName?: string;
   sectionName?: string;
   pageTitle?: string;
+  targetNotebookId?: string;
   targetSectionId?: string;
   targetPageId?: string;
+  explicitPageMatched?: boolean;
 } {
   const q = (userPrompt || '').trim();
   const qNorm = normalizeLookup(q, false);
@@ -444,115 +534,201 @@ export function inferTargetFromUserPrompt(
     /\b(?:create|make|start|open)\s+(?:a\s+)?new\s+(?:note\s+)?page\b/i.test(q);
   const wantsAppendVerb =
     !explicitCreateNewPage &&
-    /\b(append|add|save|put|insert|update|place|attach|include)\b[\s\S]{0,140}\b(?:to|into|onto|in|under|on)\b/i.test(
+    /\b(append|add|save|put|insert|update|place|attach|include|write|paste|drop)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
       q
     );
 
-  // Check if user explicitly mentions "this page" / "current page" / "active page"
-  const mentionsCurrentPage =
-    /\b(?:this|current|active|open)\s+(?:note\s+)?(?:page|note)\b/i.test(q);
-  if (mentionsCurrentPage && activeContext?.pageId) {
-    for (const nb of notebooks) {
-      for (const sec of nb.sections || []) {
-        const pg = sec.pages.find((p) => p.id === activeContext.pageId);
-        if (pg) {
-          return {
-            mode: 'append',
-            sectionName: sec.title,
-            pageTitle: pg.title,
-            targetSectionId: sec.id,
-            targetPageId: pg.id,
-          };
+  // Helper to resolve currently active page (with safe fallback to first notebook/section/page)
+  const resolveActivePage = () => {
+    if (activeContext?.pageId) {
+      for (const nb of notebooks) {
+        for (const sec of nb.sections || []) {
+          const pg = sec.pages.find((p) => p.id === activeContext.pageId);
+          if (pg) return { nb, sec, pg };
         }
       }
     }
+    const nb = (activeContext?.notebookId && notebooks.find((n) => n.id === activeContext.notebookId)) || notebooks[0];
+    const sec = (activeContext?.sectionId && nb?.sections?.find((s) => s.id === activeContext.sectionId)) || nb?.sections?.[0];
+    const pg = sec?.pages?.[0];
+    if (nb && sec && pg) return { nb, sec, pg };
+    return null;
+  };
+
+  // Check if user explicitly mentions "this page" / "current page" / "active page" / "add this here"
+  const mentionsCurrentPage =
+    /\b(?:this|current|active|open)\s+(?:note\s+)?(?:page|note)\b/i.test(q) ||
+    /\b(?:add|put|append|write|insert|save|paste)\s+(?:this|it|that)\s+here\b/i.test(q);
+  if (mentionsCurrentPage && !explicitCreateNewPage) {
+    const active = resolveActivePage();
+    if (active) {
+      return {
+        mode: 'append',
+        notebookName: active.nb.title,
+        sectionName: active.sec.title,
+        pageTitle: active.pg.title,
+        targetNotebookId: active.nb.id,
+        targetSectionId: active.sec.id,
+        targetPageId: active.pg.id,
+        explicitPageMatched: true,
+      };
+    }
   }
 
-  // Score matches against existing live sections & pages (longest match wins to avoid short false positives)
-  let bestPageMatch: { sec: OneNoteNotebook['sections'][number]; page: OneNotePage; len: number } | null =
-    null;
-  let bestSecMatch: { sec: OneNoteNotebook['sections'][number]; len: number } | null = null;
+  // Score matches against existing live notebooks, sections & pages
+  let bestNbMatch: { nb: OneNoteNotebook; len: number } | null = null;
+  let bestSecMatch: { nb: OneNoteNotebook; sec: OneNoteNotebook['sections'][number]; len: number } | null = null;
+  let bestPageMatch: {
+    nb: OneNoteNotebook;
+    sec: OneNoteNotebook['sections'][number];
+    page: OneNotePage;
+    score: number;
+  } | null = null;
+
+  const qTokens = new Set(qNorm.split(/\s+/).filter((t) => t.length >= 3));
 
   for (const nb of notebooks) {
+    const nbFull = normalizeLookup(nb.title, false);
+    const nbCore = normalizeLookup(nb.title, true);
+    const isNbMatched =
+      (nbFull.length >= 3 && matchesTitleInPrompt(qNorm, nbFull)) ||
+      (nbCore.length >= 3 && matchesTitleInPrompt(qNorm, nbCore));
+    if (isNbMatched) {
+      const len = Math.max(nbFull.length, nbCore.length);
+      if (!bestNbMatch || len > bestNbMatch.len) {
+        bestNbMatch = { nb, len };
+      }
+    }
+
     for (const sec of nb.sections || []) {
       const secFull = normalizeLookup(sec.title, false);
       const secCore = normalizeLookup(sec.title, true);
-      if (secFull.length >= 2 && qNorm.includes(secFull)) {
-        if (!bestSecMatch || secFull.length > bestSecMatch.len) {
-          bestSecMatch = { sec, len: secFull.length };
-        }
-      } else if (secCore.length >= 3 && qNorm.includes(secCore)) {
-        if (!bestSecMatch || secCore.length > bestSecMatch.len) {
-          bestSecMatch = { sec, len: secCore.length };
+      const isSecMatched =
+        matchesTitleInPrompt(qNorm, secFull) ||
+        (secCore.length >= 3 && matchesTitleInPrompt(qNorm, secCore));
+      if (isSecMatched) {
+        const len = (matchesTitleInPrompt(qNorm, secFull) ? secFull.length : secCore.length) + (isNbMatched ? 8 : 0);
+        if (!bestSecMatch || len > bestSecMatch.len) {
+          bestSecMatch = { nb, sec, len };
         }
       }
 
       for (const page of sec.pages || []) {
         const pageFull = normalizeLookup(page.title, false);
         const pageCore = normalizeLookup(page.title, true);
-        if (pageFull.length >= 3 && qNorm.includes(pageFull)) {
-          if (!bestPageMatch || pageFull.length > bestPageMatch.len) {
-            bestPageMatch = { sec, page, len: pageFull.length };
+        let score = 0;
+
+        if (matchesTitleInPrompt(qNorm, pageFull)) {
+          score = 100 + pageFull.length;
+        } else if (pageCore.length >= 3 && matchesTitleInPrompt(qNorm, pageCore)) {
+          score = 80 + pageCore.length;
+        } else if (pageCore.length >= 5) {
+          // Token-overlap fuzzy match for multi-word page titles (e.g. "quantum mechanics" vs "the quantum mechanics notes")
+          const pTokens = pageCore.split(/\s+/).filter((t) => t.length >= 3);
+          if (pTokens.length >= 2) {
+            const hits = pTokens.filter((t) => qTokens.has(t)).length;
+            if (hits / pTokens.length >= 0.65) {
+              score = 50 + hits * 10;
+            }
           }
-        } else if (pageCore.length >= 4 && qNorm.includes(pageCore)) {
-          if (!bestPageMatch || pageCore.length > bestPageMatch.len) {
-            bestPageMatch = { sec, page, len: pageCore.length };
+        }
+
+        if (score > 0) {
+          if (isSecMatched) score += 15;
+          if (isNbMatched) score += 10;
+          if (activeContext?.pageId && page.id === activeContext.pageId) score += 4;
+          if (!bestPageMatch || score > bestPageMatch.score) {
+            bestPageMatch = { nb, sec, page, score };
           }
         }
       }
     }
   }
 
-  // If user named an existing page and used an append/add/save verb -> append directly to that page!
+  // If user named an existing page and used an append/add/save/write/update verb -> append directly to that exact page!
   if (bestPageMatch && wantsAppendVerb) {
     return {
       mode: 'append',
+      notebookName: bestPageMatch.nb.title,
       sectionName: bestPageMatch.sec.title,
       pageTitle: bestPageMatch.page.title,
+      targetNotebookId: bestPageMatch.nb.id,
       targetSectionId: bestPageMatch.sec.id,
       targetPageId: bestPageMatch.page.id,
+      explicitPageMatched: true,
     };
   }
 
   // If user named an existing section (e.g. "save ___ to module 1 notes")
   if (bestSecMatch) {
     if (wantsAppendVerb && bestSecMatch.sec.pages.length > 0) {
-      // Prefer active page if it is inside this matched section; otherwise use the first page in this section
       const activeInSec = activeContext?.pageId
         ? bestSecMatch.sec.pages.find((p) => p.id === activeContext.pageId)
         : undefined;
       const chosenPage = activeInSec || bestSecMatch.sec.pages[0];
       return {
         mode: 'append',
+        notebookName: bestSecMatch.nb.title,
         sectionName: bestSecMatch.sec.title,
         pageTitle: chosenPage.title,
+        targetNotebookId: bestSecMatch.nb.id,
         targetSectionId: bestSecMatch.sec.id,
         targetPageId: chosenPage.id,
       };
     }
     return {
       mode: 'create',
+      notebookName: bestSecMatch.nb.title,
       sectionName: bestSecMatch.sec.title,
+      targetNotebookId: bestSecMatch.nb.id,
       targetSectionId: bestSecMatch.sec.id,
+    };
+  }
+
+  // If user named an existing notebook (e.g. "add this to Physics notebook")
+  if (bestNbMatch) {
+    const activeSecInNb = activeContext?.sectionId
+      ? bestNbMatch.nb.sections.find((s) => s.id === activeContext.sectionId)
+      : undefined;
+    const chosenSec = activeSecInNb || bestNbMatch.nb.sections[0];
+    if (wantsAppendVerb && chosenSec && chosenSec.pages.length > 0) {
+      const activePageInSec = activeContext?.pageId
+        ? chosenSec.pages.find((p) => p.id === activeContext.pageId)
+        : undefined;
+      const chosenPage = activePageInSec || chosenSec.pages[0];
+      return {
+        mode: 'append',
+        notebookName: bestNbMatch.nb.title,
+        sectionName: chosenSec.title,
+        pageTitle: chosenPage.title,
+        targetNotebookId: bestNbMatch.nb.id,
+        targetSectionId: chosenSec.id,
+        targetPageId: chosenPage.id,
+      };
+    }
+    return {
+      mode: 'create',
+      notebookName: bestNbMatch.nb.title,
+      sectionName: chosenSec?.title,
+      targetNotebookId: bestNbMatch.nb.id,
+      targetSectionId: chosenSec?.id,
     };
   }
 
   // If user said "append/add/save this to my notes" without naming a specific page/section,
   // append to the currently active page on screen if one exists
-  if (wantsAppendVerb && activeContext?.pageId) {
-    for (const nb of notebooks) {
-      for (const sec of nb.sections || []) {
-        const pg = sec.pages.find((p) => p.id === activeContext.pageId);
-        if (pg) {
-          return {
-            mode: 'append',
-            sectionName: sec.title,
-            pageTitle: pg.title,
-            targetSectionId: sec.id,
-            targetPageId: pg.id,
-          };
-        }
-      }
+  if (wantsAppendVerb) {
+    const active = resolveActivePage();
+    if (active) {
+      return {
+        mode: 'append',
+        notebookName: active.nb.title,
+        sectionName: active.sec.title,
+        pageTitle: active.pg.title,
+        targetNotebookId: active.nb.id,
+        targetSectionId: active.sec.id,
+        targetPageId: active.pg.id,
+      };
     }
   }
 
@@ -863,18 +1039,82 @@ export function createOneNotePagesFromSpecs(
       }
     }
 
+    const requestedNotebook = (spec.notebookName || '').trim();
     const requestedSection = (spec.sectionName || '').trim();
     const requestedTitle = (spec.title || '').trim();
 
-    // Determine whether this spec should append to an existing page
-    const effectiveMode: 'create' | 'append' =
-      spec.mode || (promptHint?.mode === 'append' ? 'append' : 'create');
+    // Helper to locate a preferred notebook index when notebookName or targetNotebookId is provided
+    const findPreferredNotebookIdx = (): number => {
+      if (spec.targetNotebookId) {
+        const idx = nextNotebooks.findIndex((nb) => nb.id === spec.targetNotebookId);
+        if (idx !== -1) return idx;
+      }
+      if (requestedNotebook) {
+        const reqNorm = normalizeLookup(requestedNotebook, true) || normalizeLookup(requestedNotebook, false);
+        const idx = nextNotebooks.findIndex((nb) => {
+          const nbFull = normalizeLookup(nb.title, false);
+          const nbCore = normalizeLookup(nb.title, true);
+          return (
+            nb.title.trim().toLowerCase() === requestedNotebook.toLowerCase() ||
+            (reqNorm.length > 0 && (nbFull === reqNorm || nbCore === reqNorm))
+          );
+        });
+        if (idx !== -1) return idx;
+      }
+      if (promptHint?.targetNotebookId) {
+        const idx = nextNotebooks.findIndex((nb) => nb.id === promptHint.targetNotebookId);
+        if (idx !== -1) return idx;
+      }
+      return -1;
+    };
+
+    const preferredNbIdx = findPreferredNotebookIdx();
+
+    // Determine whether this spec should append to an existing page:
+    // If the user unambiguously named an existing page with an append/add/put/write verb
+    // (e.g. "add this to Kinematics" or "add this to this page"), enforce append mode even if the AI used SAVE_ONENOTE.
+    const forceExplicitPromptAppend = Boolean(
+      specs.length === 1 &&
+        promptHint?.mode === 'append' &&
+        promptHint?.explicitPageMatched &&
+        promptHint?.targetPageId
+    );
+    const effectiveMode: 'create' | 'append' = forceExplicitPromptAppend
+      ? 'append'
+      : spec.mode || (promptHint?.mode === 'append' ? 'append' : 'create');
 
     if (effectiveMode === 'append') {
       let resolved: { nbIdx: number; secIdx: number; pageIdx: number; subheading?: string } | null = null;
 
+      // Pass 0a: If the user unambiguously named an existing page ("add this to <Page>" / "add this to this page"),
+      // resolve straight to that exact page so AI title variations never misroute or duplicate it.
+      if (forceExplicitPromptAppend && promptHint?.targetPageId) {
+        const loc = findPageById(nextNotebooks, promptHint.targetPageId);
+        if (loc) {
+          resolved = loc;
+        }
+      }
+
+      // Pass 0b: If preferred notebook + section specified -> match inside that notebook first
+      if (!resolved && preferredNbIdx !== -1 && requestedTitle) {
+        const nb = nextNotebooks[preferredNbIdx];
+        for (let si = 0; si < nb.sections.length && !resolved; si++) {
+          const sec = nb.sections[si];
+          const secMatches =
+            !requestedSection ||
+            normalizeLookup(sec.title, false) === normalizeLookup(requestedSection, false) ||
+            normalizeLookup(sec.title, true) === normalizeLookup(requestedSection, true);
+          if (secMatches) {
+            const pi = findMatchingPageInSection(sec, requestedTitle);
+            if (pi !== -1) {
+              resolved = { nbIdx: preferredNbIdx, secIdx: si, pageIdx: pi };
+            }
+          }
+        }
+      }
+
       // Pass 1: Section specified -> look for requestedTitle page inside that section first
-      if (requestedSection) {
+      if (!resolved && requestedSection) {
         const secLoc = findMatchingSection(nextNotebooks, requestedSection);
         if (secLoc) {
           const sec = nextNotebooks[secLoc.nbIdx].sections[secLoc.secIdx];

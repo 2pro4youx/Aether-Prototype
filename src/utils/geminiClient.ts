@@ -174,12 +174,147 @@ export function buildResponseLengthDirective(length?: AiResponseLength): string 
   return opt.instruction;
 }
 
+export interface ClientTimeContext {
+  iso: string;
+  localDateTime: string;
+  timeZone: string;
+  utcOffset: string;
+}
+
+export interface AgentContextInfo {
+  agentName: string;
+  surface: 'gemini-workspace' | 'eclipse' | 'notebooklm';
+  workspaceName?: string;
+  activeModel?: string;
+  hasSources?: boolean;
+  hasOneNote?: boolean;
+}
+
+export interface GroundingWebSource {
+  title: string;
+  uri: string;
+}
+
+export function buildClientTimeContext(): ClientTimeContext {
+  const now = new Date();
+  let timeZone = 'UTC';
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    timeZone = 'UTC';
+  }
+
+  let localDateTime = now.toUTCString();
+  try {
+    localDateTime = new Intl.DateTimeFormat('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZoneName: 'short',
+    }).format(now);
+  } catch {
+    localDateTime = now.toString();
+  }
+
+  const offsetMin = -now.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const absMin = Math.abs(offsetMin);
+  const hh = String(Math.floor(absMin / 60)).padStart(2, '0');
+  const mm = String(absMin % 60).padStart(2, '0');
+
+  return {
+    iso: now.toISOString(),
+    localDateTime,
+    timeZone,
+    utcOffset: `UTC${sign}${hh}:${mm}`,
+  };
+}
+
+function buildClientTemporalAndSelfAwarenessBlock(params: {
+  clientTimeContext?: ClientTimeContext;
+  agentContext?: AgentContextInfo;
+  model: string;
+  enableWebSearch: boolean;
+}): string {
+  const { clientTimeContext, agentContext, model, enableWebSearch } = params;
+  const ctx = clientTimeContext || buildClientTimeContext();
+  const agentName = agentContext?.agentName?.trim() || 'Gemini';
+  const surfaceLabel =
+    agentContext?.surface === 'eclipse'
+      ? 'Eclipse Floating Assistant inside Aether Study OS'
+      : agentContext?.surface === 'notebooklm'
+      ? 'Aether-Notebook Research Studio inside Aether Study OS'
+      : 'Gemini Workspace inside Aether Study OS';
+  const workspaceName = agentContext?.workspaceName?.trim() || '';
+
+  const webStatusLine = enableWebSearch
+    ? 'LIVE WEB SEARCH & URL BROWSING: ACTIVE. You have direct, live Google Search and URL Context tools connected right now. ' +
+      'For ANY question involving current/recent events, breaking news, today\'s happenings, recent releases, live sports/markets/weather, current officeholders/rankings, post-cutoff facts, or any URL/webpage, ' +
+      'you MUST actively use Google Search widely (running broad or multiple targeted searches as needed) and/or URL Context to verify up-to-the-minute facts relative to the current date above. ' +
+      'NEVER claim you cannot browse the web, NEVER say you lack real-time information, and NEVER guess from stale training data when live search is enabled.'
+    : 'LIVE WEB SEARCH: Currently toggled OFF by the user. Answer accurately using your knowledge, live clock context, and provided workspace materials. If the user specifically asks for breaking/real-time news, mention they can toggle the Web button on for live Google Search.';
+
+  return (
+    `\n\n[Live Clock, Self-Awareness & Capabilities]:\n` +
+    `- Current User Local Date & Time: ${ctx.localDateTime} (Time Zone: ${ctx.timeZone}, ${ctx.utcOffset}; UTC ISO: ${ctx.iso}).\n` +
+    `- Self-Identity & Environment: You are ${agentName}, operating in ${surfaceLabel}${workspaceName ? ` (Active Workspace: "${workspaceName}")` : ''}, powered by model \`${model}\`.\n` +
+    `- Active Capabilities: Live clock & temporal awareness, multimodal image/PDF/document understanding, real-time image generation ([[SEND_IMAGE:...]]), downloadable PDF creation ([[SEND_PDF:...]])${agentContext?.hasOneNote ? ', and Aether-Note workspace integration' : ''}.\n` +
+    `- Temporal Awareness Rule: You ALWAYS know today's exact date, weekday, year, and time from the live clock above. Use it naturally to anchor "today", "yesterday", "this week", "this year", and recency—never claim you do not know the current date or time.\n` +
+    `- ${webStatusLine}`
+  );
+}
+
+function extractClientGroundingSources(data: any): GroundingWebSource[] {
+  const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+  const seen = new Set<string>();
+  const results: GroundingWebSource[] = [];
+
+  for (const cand of candidates) {
+    const meta = cand?.groundingMetadata || cand?.grounding_metadata;
+    const chunks = meta?.groundingChunks || meta?.grounding_chunks;
+    if (!Array.isArray(chunks)) continue;
+    for (const chunk of chunks) {
+      const web = chunk?.web;
+      const uri = typeof web?.uri === 'string' ? web.uri.trim() : '';
+      if (!uri || !/^https?:\/\//i.test(uri) || seen.has(uri)) continue;
+      seen.add(uri);
+      let title = typeof web?.title === 'string' ? web.title.trim() : '';
+      if (!title) {
+        try {
+          title = new URL(uri).hostname.replace(/^www\./, '');
+        } catch {
+          title = uri;
+        }
+      }
+      results.push({ title: title.slice(0, 120), uri });
+      if (results.length >= 8) return results;
+    }
+  }
+  return results;
+}
+
+function appendClientGroundingSourcesMarkdown(reply: string, sources: GroundingWebSource[]): string {
+  if (!sources || sources.length === 0) return reply;
+  if (/\*\*Web Sources\*\*/i.test(reply)) return reply;
+  const lines = sources.map((s) => {
+    const safeTitle = s.title.replace(/[\[\]()\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || s.uri;
+    return `- [${safeTitle}](${s.uri})`;
+  });
+  return `${reply.trim()}\n\n---\n**Web Sources**\n${lines.join('\n')}`;
+}
+
 export interface GeminiRequestOptions {
   message: string;
   rawUserMessage?: string;
   skipMemoryLearning?: boolean;
   model?: string;
   enableThinking?: boolean;
+  enableWebSearch?: boolean;
   unhingedMode?: boolean;
   responseLength?: AiResponseLength;
   skipResponseLengthCap?: boolean;
@@ -187,6 +322,8 @@ export interface GeminiRequestOptions {
   attachments?: ChatAttachment[];
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   apiKey?: string;
+  agentContext?: AgentContextInfo;
+  clientTimeContext?: ClientTimeContext;
 }
 
 export interface GeminiResponse {
@@ -194,6 +331,8 @@ export interface GeminiResponse {
   reply: string;
   modelUsed?: string;
   thinkingUsed?: boolean;
+  groundingSources?: GroundingWebSource[];
+  webSearchUsed?: boolean;
   error?: string;
 }
 
@@ -614,12 +753,22 @@ async function callDirectGoogleRest(options: {
   apiKey: string;
   model?: string;
   enableThinking?: boolean;
+  enableWebSearch?: boolean;
   contents: Array<{ role: 'user' | 'model'; parts: any[] }>;
   systemInstruction?: string;
   generationConfig?: Record<string, any>;
   timeoutMs?: number;
-}): Promise<{ text: string; modelUsed: string }> {
-  const { apiKey, model, enableThinking = false, contents, systemInstruction, generationConfig, timeoutMs = 90000 } = options;
+}): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> {
+  const {
+    apiKey,
+    model,
+    enableThinking = false,
+    enableWebSearch = false,
+    contents,
+    systemInstruction,
+    generationConfig,
+    timeoutMs = 90000,
+  } = options;
   const cachedMode = getCachedKeyEndpoint(apiKey);
   const mappedModel = mapClientRestModel(model);
   const isDedicatedPro =
@@ -627,8 +776,12 @@ async function callDirectGoogleRest(options: {
     mappedModel === 'gemini-4-carbon' ||
     mappedModel === 'gemini-4-neon';
   const candidates = buildClientCandidateModels(mappedModel);
+  const hasJsonSchema = Boolean(generationConfig?.responseMimeType || generationConfig?.responseSchema);
+  const allowWebTools = Boolean(enableWebSearch && !hasJsonSchema);
 
-  const attemptEndpoint = async (useVertex: boolean): Promise<{ text: string; modelUsed: string }> => {
+  const attemptEndpoint = async (
+    useVertex: boolean
+  ): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> => {
     let primaryError: Error | null = null;
     let lastError: Error | null = null;
 
@@ -642,14 +795,22 @@ async function callDirectGoogleRest(options: {
       const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
       const perAttemptMs = isLegacy25
         ? Math.min(timeoutMs, 12000)
-        : isDedicatedPro || enableThinking
+        : isDedicatedPro || enableThinking || allowWebTools
         ? Math.min(timeoutMs, 95000)
-        : Math.min(timeoutMs, 28000);
+        : Math.min(timeoutMs, 32000);
 
-      const buildPayload = (includeThinking: boolean): Record<string, any> => {
+      const buildPayload = (
+        includeThinking: boolean,
+        toolsMode: 'both' | 'search' | 'none'
+      ): Record<string, any> => {
         const payload: Record<string, any> = { contents };
         if (systemInstruction) {
           payload.systemInstruction = { parts: [{ text: systemInstruction }] };
+        }
+        if (toolsMode === 'both') {
+          payload.tools = [{ googleSearch: {} }, { urlContext: {} }];
+        } else if (toolsMode === 'search') {
+          payload.tools = [{ googleSearch: {} }];
         }
         const nextGenConfig: Record<string, any> = { ...(generationConfig || {}) };
         if (includeThinking && modelThinking) {
@@ -685,17 +846,32 @@ async function callDirectGoogleRest(options: {
       };
 
       try {
-        let resp = await sendRequest(buildPayload(true));
+        const attemptMatrix: Array<{ thinking: boolean; tools: 'both' | 'search' | 'none' }> = allowWebTools
+          ? [
+              { thinking: true, tools: 'both' },
+              { thinking: true, tools: 'search' },
+              ...(modelThinking ? [{ thinking: false, tools: 'search' as const }] : []),
+              { thinking: false, tools: 'none' },
+            ]
+          : [
+              { thinking: true, tools: 'none' },
+              ...(modelThinking ? [{ thinking: false, tools: 'none' as const }] : []),
+            ];
 
-        if (!resp.ok && resp.status === 400 && modelThinking) {
+        let resp: Response | null = null;
+        for (let step = 0; step < attemptMatrix.length; step++) {
+          const { thinking, tools } = attemptMatrix[step];
+          resp = await sendRequest(buildPayload(thinking, tools));
+          if (resp.ok) break;
+          if (resp.status !== 400 || step === attemptMatrix.length - 1) break;
           const checkData = await resp.clone().json().catch(() => null);
           const checkMsg = String(checkData?.error?.message || '');
-          if (!isClientDeprecationOrNotFoundError(resp.status, checkMsg) && !isAuthErrorResponse(resp.status, checkMsg)) {
-            resp = await sendRequest(buildPayload(false));
+          if (isClientDeprecationOrNotFoundError(resp.status, checkMsg) || isAuthErrorResponse(resp.status, checkMsg)) {
+            break;
           }
         }
 
-        if (resp.ok) {
+        if (resp && resp.ok) {
           setCachedKeyEndpoint(apiKey, useVertex ? 'aiplatform' : 'generativelanguage');
           const data = await resp.json();
           const parts = data?.candidates?.[0]?.content?.parts || [];
@@ -704,14 +880,19 @@ async function callDirectGoogleRest(options: {
             .map((p: any) => p.text)
             .join('\n\n')
             .trim();
-          return { text: text || 'No response generated from the model.', modelUsed: m };
+          const groundingSources = extractClientGroundingSources(data);
+          return {
+            text: text || 'No response generated from the model.',
+            modelUsed: m,
+            groundingSources,
+          };
         }
 
-        const errData = await resp.json().catch(() => null);
-        const errMsg = errData?.error?.message || `HTTP ${resp.status}: ${resp.statusText}`;
+        const errData = resp ? await resp.json().catch(() => null) : null;
+        const errMsg = errData?.error?.message || `HTTP ${resp?.status || 500}: ${resp?.statusText || 'Request failed'}`;
         lastError = new Error(errMsg);
         if (idx === 0) primaryError = lastError;
-        if (isAuthErrorResponse(resp.status, errMsg)) {
+        if (isAuthErrorResponse(resp?.status || 0, errMsg)) {
           throw lastError;
         }
       } catch (err: any) {
@@ -973,6 +1154,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     skipMemoryLearning = false,
     model = 'gemini-4-hydrogen',
     enableThinking = false,
+    enableWebSearch = false,
     unhingedMode = false,
     responseLength,
     skipResponseLengthCap = false,
@@ -980,6 +1162,8 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     attachments = [],
     history = [],
     apiKey: explicitKey,
+    agentContext,
+    clientTimeContext,
   } = options;
 
   const apiKey = (explicitKey || getActiveGeminiApiKey()).trim();
@@ -999,6 +1183,15 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
 
   const requestedModel = mapClientRestModel(model);
   const personalization = buildActiveGeminiPersonalizationPayload();
+  const effectiveTimeContext = clientTimeContext || buildClientTimeContext();
+  const effectiveAgentContext: AgentContextInfo = {
+    agentName: agentContext?.agentName || 'Gemini',
+    surface: agentContext?.surface || 'gemini-workspace',
+    workspaceName: agentContext?.workspaceName,
+    activeModel: requestedModel,
+    hasSources: formattedSources.length > 0 || Boolean(agentContext?.hasSources),
+    hasOneNote: Boolean(agentContext?.hasOneNote),
+  };
   const hasImages = attachments.some(
     (a) => a.isImage || a.type?.startsWith('image/') || (a.dataUrl && a.dataUrl.startsWith('data:image/'))
   );
@@ -1034,20 +1227,25 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     reply?: string;
     modelUsed?: string;
     thinkingUsed?: boolean;
+    groundingSources?: GroundingWebSource[];
+    webSearchUsed?: boolean;
   }>(
     '/api/gemini/chat',
     {
       message: fullMessage,
       model: requestedModel,
       enableThinking,
+      enableWebSearch: Boolean(enableWebSearch),
       unhingedMode,
       sources: formattedSources,
       attachments,
       history,
       personalization,
+      clientTimeContext: effectiveTimeContext,
+      agentContext: effectiveAgentContext,
     },
     apiKey,
-    requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
+    requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking || enableWebSearch
       ? 150000
       : 90000
   );
@@ -1067,6 +1265,8 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       reply: finalReply,
       modelUsed: backendRes.data?.modelUsed || requestedModel,
       thinkingUsed: Boolean(backendRes.data?.thinkingUsed),
+      groundingSources: backendRes.data?.groundingSources,
+      webSearchUsed: Boolean(backendRes.data?.webSearchUsed ?? enableWebSearch),
     };
   }
 
@@ -1091,9 +1291,9 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     if (formattedSources.length > 0) {
       let usedChars = 0;
       const chunks: string[] = [];
-      for (let idx = 0; idx < formattedSources.length; idx++) {
+      for (let idx = 0; idx < Math.min(formattedSources.length, 120); idx++) {
         const s = formattedSources[idx];
-        const remaining = Math.max(0, 90000 - usedChars);
+        const remaining = Math.max(0, 360000 - usedChars);
         if (remaining === 0) break;
         const body = String(s.content || '').slice(0, remaining);
         usedChars += body.length;
@@ -1128,10 +1328,17 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       ? 'You are an expert academic research and synthesis assistant powered by Gemini Flash. Deliver clear, richly structured, thorough, publication-grade explanations grounded in the provided study sources, citing them precisely as [1], [2], etc., using clean Markdown, concrete examples, and LaTeX math ($...$ / $$...$$).'
       : 'You are Gemini, an intelligent, articulate, and highly capable AI assistant built by Google. Deliver thorough, clear, well-reasoned, and directly useful answers—never shallow one-liners or generic fluff. Organize complex explanations with crisp Markdown headings, structured bullet points, concrete examples, LaTeX math ($...$ / $$...$$), and clean runnable code blocks whenever helpful.';
 
+    const temporalAndSelfBlock = buildClientTemporalAndSelfAwarenessBlock({
+      clientTimeContext: effectiveTimeContext,
+      agentContext: effectiveAgentContext,
+      model: requestedModel,
+      enableWebSearch: Boolean(enableWebSearch),
+    });
+
     const mediaOutputDirective =
       '\n\n[Rich Media & File Output Capabilities]:\n' +
       'You can send real generated Images and downloadable PDF documents directly to the user in your reply:\n' +
-      '- To generate, draw, illustrate, or edit an IMAGE, embed on its own line: [[SEND_IMAGE: detailed visual prompt | 1:1]] (aspect ratios: 1:1, 16:9, 4:3, 3:4, 9:16).\n' +
+      '- To generate, draw, illustrate, or edit an IMAGE, embed on its own plain line (never inside a code block): [[SEND_IMAGE: detailed visual prompt | 1:1]] (aspect ratios: 1:1, 16:9, 4:3, 3:4, 9:16).\n' +
       '- To send, export, or create a downloadable PDF document (study guide, cheat sheet, summary, notes, worksheet, report), embed:\n' +
       '[[SEND_PDF: Clean Document Title]]\n' +
       '...full structured Markdown content of the PDF...\n' +
@@ -1139,7 +1346,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       'Only emit [[SEND_IMAGE:...]] or [[SEND_PDF:...]] when the user asks you to generate/create/send/export an image or PDF (or clearly requests visual/PDF output).';
 
     const systemInstruction = appendPersonalizationToSystemInstruction(
-      `${baseSystemInstruction}${mediaOutputDirective}`,
+      `${baseSystemInstruction}${temporalAndSelfBlock}${mediaOutputDirective}`,
       personalization
     );
 
@@ -1157,16 +1364,20 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       apiKey,
       model: requestedModel,
       enableThinking,
+      enableWebSearch: Boolean(enableWebSearch),
       contents: buildClientMultiTurnContents(history, parts),
       systemInstruction,
       generationConfig: Object.keys(generationConfig).length > 0 ? generationConfig : undefined,
       timeoutMs:
-        requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking
+        requestedModel === 'gemini-4-argon' || requestedModel === 'gemini-4-neon' || enableThinking || enableWebSearch
           ? 180000
           : 120000,
     });
 
-    const finalReply = cleanGeminiReply(restResult.text);
+    const finalReply = appendClientGroundingSourcesMarkdown(
+      cleanGeminiReply(restResult.text),
+      restResult.groundingSources
+    );
     if (!skipMemoryLearning) {
       void scheduleGeminiMemoryLearning({
         apiKey,
@@ -1184,6 +1395,8 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
           requestedModel === 'gemini-4-argon' ||
           requestedModel === 'gemini-4-neon'
       ),
+      groundingSources: restResult.groundingSources,
+      webSearchUsed: Boolean(enableWebSearch),
     };
   } catch (err: any) {
     const errMessage = err?.message || 'Network error';
@@ -1195,14 +1408,52 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
   }
 }
 
+function extractClientImageFromPayload(data: any): {
+  dataUrl: string;
+  mimeType: string;
+  caption: string;
+  blockReason: string;
+} {
+  const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+  let dataUrl = '';
+  let mimeType = 'image/png';
+  const textBits: string[] = [];
+  let blockReason = String(data?.promptFeedback?.blockReason || data?.prompt_feedback?.block_reason || '');
+
+  for (const cand of candidates) {
+    if (!blockReason && cand?.finishReason && !['STOP', 'MAX_TOKENS'].includes(String(cand.finishReason))) {
+      blockReason = String(cand.finishReason);
+    }
+    const outParts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+    for (const p of outParts) {
+      const inline = p?.inlineData || p?.inline_data;
+      if (inline?.data && !dataUrl) {
+        mimeType = inline.mimeType || inline.mime_type || 'image/png';
+        dataUrl = `data:${mimeType};base64,${inline.data}`;
+      } else if (typeof p?.text === 'string' && p.text.trim() && !p?.thought) {
+        textBits.push(p.text.trim());
+      }
+    }
+  }
+
+  return {
+    dataUrl,
+    mimeType,
+    caption: textBits.join('\n').trim(),
+    blockReason,
+  };
+}
+
 /**
- * Generates or edits an image using Gemini Image models (server route with direct REST fallback).
+ * Generates or edits an image using Gemini Image models (server route with direct REST multi-model fallback).
  */
 export async function generateGeminiImage(options: {
   prompt: string;
   aspectRatio?: string;
   highQuality?: boolean;
-  referenceImages?: Array<{ dataUrl?: string; type?: string }>;
+  imageSize?: string;
+  enableWebSearch?: boolean;
+  referenceImages?: Array<{ dataUrl?: string; type?: string; mimeType?: string }>;
   apiKey?: string;
 }): Promise<{
   success: boolean;
@@ -1212,11 +1463,25 @@ export async function generateGeminiImage(options: {
   modelUsed?: string;
   error?: string;
 }> {
-  const { prompt, aspectRatio = '1:1', highQuality = false, referenceImages = [], apiKey: explicitKey } = options;
+  const {
+    prompt,
+    aspectRatio = '1:1',
+    highQuality = false,
+    imageSize,
+    enableWebSearch = false,
+    referenceImages = [],
+    apiKey: explicitKey,
+  } = options;
   const apiKey = (explicitKey || getActiveGeminiApiKey()).trim();
   if (!apiKey) {
     return { success: false, error: 'Gemini API key is missing. Please add a valid key in Settings.' };
   }
+
+  const normalizedRefs = referenceImages.slice(0, 3).map((r) => ({
+    dataUrl: r.dataUrl,
+    mimeType: r.mimeType || r.type,
+    type: r.type || r.mimeType,
+  }));
 
   const backendRes = await postBackendJson<{
     dataUrl?: string;
@@ -1225,9 +1490,9 @@ export async function generateGeminiImage(options: {
     modelUsed?: string;
   }>(
     '/api/gemini/generate-image',
-    { prompt, aspectRatio, highQuality, referenceImages },
+    { prompt, aspectRatio, highQuality, imageSize, enableWebSearch, referenceImages: normalizedRefs },
     apiKey,
-    90000
+    120000
   );
 
   if (backendRes.status === 'ok' && backendRes.data?.dataUrl) {
@@ -1240,76 +1505,149 @@ export async function generateGeminiImage(options: {
     };
   }
 
-  if (backendRes.status === 'http-error') {
+  const canFallbackDirect =
+    backendRes.status === 'unavailable' ||
+    (backendRes.status === 'http-error' &&
+      (backendRes.code === 408 || backendRes.code === 502 || backendRes.code === 503 || backendRes.code === 504));
+
+  if (backendRes.status === 'http-error' && !canFallbackDirect) {
     return { success: false, error: backendRes.error };
   }
 
-  // Direct Google REST fallback for static hosting
+  // Direct Google REST fallback (for Firebase Hosting / static deployments or transient proxy errors)
   try {
-    const imageModel = highQuality ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
     const parts: any[] = [];
-    for (const ref of referenceImages.slice(0, 3)) {
+    for (const ref of normalizedRefs) {
       if (ref.dataUrl && ref.dataUrl.includes('base64,')) {
         const [header, b64] = ref.dataUrl.split('base64,');
         const m = header.match(/data:([^;]+);/);
-        const mimeType = ref.type || m?.[1] || 'image/png';
+        const mimeType = ref.mimeType || ref.type || m?.[1] || 'image/png';
         if (mimeType.startsWith('image/') && b64.trim()) {
           parts.push({ inlineData: { mimeType, data: b64.trim() } });
         }
       }
     }
-    parts.push({ text: prompt });
+    const trimmedPrompt = prompt.trim();
+    parts.push({
+      text:
+        parts.length > 0
+          ? trimmedPrompt
+          : `Generate a high-quality, visually detailed image of: ${trimmedPrompt}`,
+    });
 
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(imageModel)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
+    const standardRatios = ['1:1', '3:4', '4:3', '9:16', '16:9'];
+    const extendedRatios = ['1:1', '3:4', '4:3', '9:16', '16:9', '1:4', '1:8', '4:1', '8:1'];
+    const isExtendedRatio = ['1:4', '1:8', '4:1', '8:1'].includes(aspectRatio);
+    const preferNanoBanana = Boolean(highQuality || imageSize || enableWebSearch || isExtendedRatio);
+
+    const imageModels = preferNanoBanana
+      ? ['gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image']
+      : ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-3-pro-image'];
+
+    const useVertex = getCachedKeyEndpoint(apiKey) === 'aiplatform';
+    let lastError = backendRes.status === 'http-error' ? backendRes.error : '';
+    let lastCaption = '';
+    let lastBlockReason = '';
+
+    for (const imageModel of imageModels) {
+      const supportsExtended = imageModel === 'gemini-nano-banana-2.1' || imageModel === 'gemini-3-pro-image';
+      const safeRatio = supportsExtended
+        ? extendedRatios.includes(aspectRatio)
+          ? aspectRatio
+          : '1:1'
+        : standardRatios.includes(aspectRatio)
+        ? aspectRatio
+        : '1:1';
+
+      const imageConfig: Record<string, string> = { aspectRatio: safeRatio };
+      if (supportsExtended && imageSize && ['1K', '2K', '4K'].includes(imageSize)) {
+        imageConfig.imageSize = imageSize;
+      }
+
+      const payloadVariants: Array<Record<string, any>> = [
+        {
           contents: [{ role: 'user', parts }],
           generationConfig: {
-            imageConfig: {
-              aspectRatio: ['1:1', '3:4', '4:3', '9:16', '16:9'].includes(aspectRatio) ? aspectRatio : '1:1',
-            },
+            responseModalities: ['IMAGE', 'TEXT'],
+            imageConfig,
           },
-        }),
+          ...(enableWebSearch && imageModel === 'gemini-nano-banana-2.1'
+            ? { tools: [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }] }
+            : enableWebSearch && imageModel === 'gemini-3-pro-image'
+            ? { tools: [{ googleSearch: {} }] }
+            : {}),
+        },
+        {
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            responseModalities: ['IMAGE', 'TEXT'],
+            imageConfig,
+          },
+        },
+        {
+          contents: [{ role: 'user', parts }],
+          generationConfig: { imageConfig },
+        },
+        {
+          contents: [{ role: 'user', parts }],
+        },
+      ];
+
+      const endpoint = useVertex
+        ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(imageModel)}:generateContent`
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(imageModel)}:generateContent`;
+
+      for (let vIdx = 0; vIdx < payloadVariants.length; vIdx++) {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(payloadVariants[vIdx]),
+        });
+
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => null);
+          const errMsg = errData?.error?.message || `HTTP ${resp.status}: Image generation failed.`;
+          lastError = errMsg;
+          if (isAuthErrorResponse(resp.status, errMsg)) {
+            return { success: false, error: errMsg };
+          }
+          if (isClientDeprecationOrNotFoundError(resp.status, errMsg)) {
+            break;
+          }
+          if (resp.status !== 400) {
+            break;
+          }
+          continue;
+        }
+
+        const data = await resp.json();
+        const extracted = extractClientImageFromPayload(data);
+        if (extracted.dataUrl) {
+          return {
+            success: true,
+            dataUrl: extracted.dataUrl,
+            mimeType: extracted.mimeType,
+            caption: extracted.caption,
+            modelUsed: imageModel,
+          };
+        }
+        if (extracted.caption) lastCaption = extracted.caption;
+        if (extracted.blockReason) lastBlockReason = extracted.blockReason;
+        if (vIdx === 0) continue;
+        break;
       }
-    );
-
-    if (!resp.ok) {
-      const errData = await resp.json().catch(() => null);
-      return { success: false, error: errData?.error?.message || `HTTP ${resp.status}: Image generation failed.` };
     }
 
-    const data = await resp.json();
-    const outParts = data?.candidates?.[0]?.content?.parts || [];
-    let dataUrl = '';
-    let mimeType = 'image/png';
-    const textBits: string[] = [];
+    const detailedError = lastBlockReason
+      ? `Image generation was blocked (${lastBlockReason}). Try rephrasing your visual prompt.`
+      : lastCaption
+      ? `The image model returned text instead of an image: "${lastCaption.slice(0, 220)}"`
+      : lastError || 'The image models did not return image bytes for this prompt.';
 
-    for (const p of outParts) {
-      if (p.inlineData?.data && !dataUrl) {
-        mimeType = p.inlineData.mimeType || 'image/png';
-        dataUrl = `data:${mimeType};base64,${p.inlineData.data}`;
-      } else if (typeof p.text === 'string' && p.text.trim()) {
-        textBits.push(p.text.trim());
-      }
-    }
-
-    if (!dataUrl) {
-      return { success: false, error: 'Model did not return an image for this prompt.' };
-    }
-
-    return {
-      success: true,
-      dataUrl,
-      mimeType,
-      caption: textBits.join('\n').trim(),
-      modelUsed: imageModel,
-    };
+    return { success: false, error: detailedError };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Image generation failed.' };
   }
@@ -1330,10 +1668,13 @@ export async function streamGeminiChat(
     skipMemoryLearning = false,
     model = 'gemini-4-hydrogen',
     enableThinking = false,
+    enableWebSearch = false,
     sources = [],
     attachments = [],
     history = [],
     apiKey: explicitKey,
+    agentContext,
+    clientTimeContext,
   } = options;
 
   const apiKey = (explicitKey || getActiveGeminiApiKey()).trim();
@@ -1342,6 +1683,7 @@ export async function streamGeminiChat(
   }
 
   const personalization = buildActiveGeminiPersonalizationPayload();
+  const effectiveTimeContext = clientTimeContext || buildClientTimeContext();
 
   if (backendApiStatus !== 'static-host') {
     try {
@@ -1356,10 +1698,13 @@ export async function streamGeminiChat(
           message,
           model,
           enableThinking,
+          enableWebSearch: Boolean(enableWebSearch),
           sources,
           attachments,
           history,
           personalization,
+          clientTimeContext: effectiveTimeContext,
+          agentContext,
         }),
       });
 
@@ -1436,10 +1781,13 @@ export async function streamGeminiChat(
     skipMemoryLearning,
     model,
     enableThinking,
+    enableWebSearch,
     sources,
     attachments,
     history,
     apiKey,
+    agentContext,
+    clientTimeContext: effectiveTimeContext,
   });
 
   if (result.success) {

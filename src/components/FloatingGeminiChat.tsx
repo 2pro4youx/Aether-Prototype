@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Sparkles,
@@ -26,6 +26,7 @@ import {
   Paperclip,
   Maximize2,
   Minimize2,
+  Globe,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -33,6 +34,7 @@ import { ColorPalette, OneNoteNotebook, ChatAttachment, GeminiChatMessage, Gemin
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
+import { OneNoteScopeBar } from './OneNoteScopeBar';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import { callGeminiChat } from '../utils/geminiClient';
@@ -67,7 +69,12 @@ import {
   ParsedOneNoteSpec,
   SavedOneNotePageRef,
 } from '../utils/onenoteNoteWriter';
-import { extractOneNoteGroundingSources } from '../utils/onenoteContext';
+import {
+  extractOneNoteGroundingSources,
+  buildOneNoteScopeContextHeader,
+  ONENOTE_SELECTION_CHANGE_EVENT,
+  OneNoteReadScope,
+} from '../utils/onenoteContext';
 
 const DEFAULT_PANEL_WIDTH = 384; // matches md:w-96 — strict minimum width
 const DEFAULT_PANEL_HEIGHT = 520; // matches md:h-[520px] — strict minimum height
@@ -110,29 +117,6 @@ interface FloatingGeminiChatProps {
 }
 
 type Message = FloatingChatMessage;
-
-function detectReferencesExistingNotes(query: string, notebooks?: OneNoteNotebook[]): boolean {
-  const q = query || '';
-  if (/\b(my\s+notes?|aether[\s-]?note|onenote|existing\s+notes?|notes?\s+page|my\s+notebook|from\s+my\s+notes?|this\s+page|current\s+page)\b/i.test(q)) {
-    return true;
-  }
-  if (notebooks && notebooks.length > 0) {
-    const qLower = q.toLowerCase();
-    for (const nb of notebooks) {
-      for (const sec of nb.sections || []) {
-        if (sec.title.trim().length >= 3 && qLower.includes(sec.title.trim().toLowerCase())) {
-          return true;
-        }
-        for (const p of sec.pages || []) {
-          if (p.title.trim().length >= 3 && qLower.includes(p.title.trim().toLowerCase())) {
-            return true;
-          }
-        }
-      }
-    }
-  }
-  return false;
-}
 
 function buildWorkspaceConversationContext(
   workspaceName: string | undefined,
@@ -623,11 +607,78 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [isDragOver, setIsDragOver] = useState(false);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [responseLength, setResponseLength] = useAiResponseLength();
+  const [oneNoteScope, setOneNoteScope] = useState<OneNoteReadScope>(() => {
+    const savedWs = getWorkspaceViewMemory(workspaceId)?.eclipse?.oneNoteReadScope;
+    if (savedWs) return savedWs;
+    try {
+      const saved = localStorage.getItem('aether_eclipse_onenote_scope_v1') as OneNoteReadScope | null;
+      if (
+        saved === 'current_page' ||
+        saved === 'current_section' ||
+        saved === 'current_notebook' ||
+        saved === 'all_notebooks'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'all_notebooks';
+  });
+  const [oneNoteSelectionRev, setOneNoteSelectionRev] = useState(0);
+
+  useEffect(() => {
+    const onSelectionChange = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ workspaceId?: string }>).detail;
+      if (!detail?.workspaceId || !workspaceId || detail.workspaceId === workspaceId) {
+        setOneNoteSelectionRev((v) => v + 1);
+      }
+    };
+    window.addEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
+    return () => window.removeEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    const savedScope = getWorkspaceViewMemory(workspaceId)?.eclipse?.oneNoteReadScope;
+    if (savedScope) setOneNoteScope(savedScope);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (workspaceId && workspaceId !== '__general__') {
+      patchEclipseViewMemory(workspaceId, { oneNoteReadScope: oneNoteScope });
+    }
+    try {
+      localStorage.setItem('aether_eclipse_onenote_scope_v1', oneNoteScope);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [workspaceId, oneNoteScope]);
 
   const notebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   notebooksRef.current = oneNoteNotebooks;
   const getOneNoteNotebooksRef = useRef(getOneNoteNotebooks);
   getOneNoteNotebooksRef.current = getOneNoteNotebooks;
+
+  const eclipseOneNoteBundle = useMemo(() => {
+    if (!onUpdateOneNoteNotebooks && (!oneNoteNotebooks || oneNoteNotebooks.length === 0)) {
+      return null;
+    }
+    const latest =
+      (getOneNoteNotebooksRef.current ? getOneNoteNotebooksRef.current() : notebooksRef.current) ||
+      [];
+    if (latest.length === 0) return null;
+    return extractOneNoteGroundingSources(latest, {
+      scope: oneNoteScope,
+      workspaceId: workspaceId === '__general__' ? undefined : workspaceId,
+    });
+  }, [
+    oneNoteNotebooks,
+    oneNoteScope,
+    workspaceId,
+    oneNoteSelectionRev,
+    isOpen,
+    onUpdateOneNoteNotebooks,
+  ]);
   const readLatestNotebooks = useCallback(
     (): OneNoteNotebook[] => getOneNoteNotebooksRef.current?.() ?? notebooksRef.current ?? [],
     []
@@ -985,16 +1036,34 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
   const [chatScrollNode, setChatScrollNode] = useState<HTMLDivElement | null>(null);
+  const [enableWebSearch, setEnableWebSearch] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('aether_eclipse_web_search_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('aether_eclipse_web_search_v1', String(enableWebSearch));
+    } catch {
+      // ignore storage errors
+    }
+  }, [enableWebSearch]);
 
   const {
     wrapperRef: chatScrollRef,
+    contentRef: chatContentRef,
     lenisRef: chatLenisRef,
     scrollToBottom,
     scrollToElementTop,
     scrollToPosition,
-  } = useChatSmoothScroll<HTMLDivElement>({
+  } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
     enabled: smoothScroll && isOpen && !hidden && Boolean(chatScrollNode),
-    deps: [messages, isLoading, activeWsKey],
+    deps: [messages.length, isLoading, activeWsKey],
+    resetKey: activeWsKey,
   });
 
   const handleChatScrollRef = useCallback(
@@ -1118,9 +1187,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           : chatLenisRef.current
           ? chatLenisRef.current.scroll
           : chatScrollNode.scrollTop;
+      const domMax = Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
       const maxScroll = chatLenisRef.current
-        ? Math.max(0, chatLenisRef.current.limit)
-        : Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
+        ? Math.max(domMax, chatLenisRef.current.limit)
+        : domMax;
       setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
     };
 
@@ -1442,8 +1512,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const currentNotebooks = readLatestNotebooks();
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
-      const referencesNotes =
-        wantsNoteAction || detectReferencesExistingNotes(userText, currentNotebooks);
+      const effectiveWsId = originWorkspaceId === '__general__' ? undefined : originWorkspaceId;
 
       const replyContextPrefix = replyMeta
         ? `[User is specifically replying to this earlier ${
@@ -1467,25 +1536,32 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }.${workspaceConvContext ? `\n\n${workspaceConvContext}` : ''}\n\n`
           : '';
 
-      // Build authoritative live Aether-Note directory so Eclipse only knows current pages/sections
+      // ALWAYS extract full scoped Aether-Note content whenever notebooks exist so Eclipse
+      // NEVER goes blank when asked about any page, section, or concept in the user's notes!
       let promptToSend = `${continuityHeader}${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
+      let scopeContextHeader = '';
+
+      if (currentNotebooks.length > 0) {
+        const bundle = extractOneNoteGroundingSources(currentNotebooks, {
+          scope: oneNoteScope,
+          workspaceId: effectiveWsId,
+          userQuery: userText,
+          maxTotalChars: 300_000,
+        });
+        noteSources = bundle.packedSources;
+        scopeContextHeader = buildOneNoteScopeContextHeader(bundle);
+      }
 
       if (hasNoteWriter) {
-        const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, workspaceId);
+        const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, effectiveWsId);
         const activeNoteProtocol = wantsNoteAction
           ? ONENOTE_AUTO_GENERATION_PROTOCOL
           : ONENOTE_PROPOSAL_PROTOCOL;
 
-        promptToSend = `${activeNoteProtocol}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
-      }
-
-      if (referencesNotes && currentNotebooks.length > 0) {
-        const bundle = extractOneNoteGroundingSources(currentNotebooks);
-        noteSources = bundle.sources.map((s) => ({
-          title: s.title,
-          content: s.content,
-        }));
+        promptToSend = `${activeNoteProtocol}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
+      } else if (scopeContextHeader) {
+        promptToSend = `${scopeContextHeader}\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
       }
 
       const result = await callGeminiChat({
@@ -1493,11 +1569,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         rawUserMessage: userText,
         model: selectedModel,
         enableThinking,
+        enableWebSearch,
         responseLength,
         skipResponseLengthCap: wantsNoteAction,
         sources: noteSources.length > 0 ? noteSources : undefined,
         attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
         history: recentHistory,
+        agentContext: {
+          agentName: 'Eclipse',
+          surface: 'eclipse',
+          workspaceName,
+          activeModel: selectedModel,
+          hasSources: noteSources.length > 0,
+          hasOneNote: hasNoteWriter,
+        },
       });
 
       if (ac.signal.aborted) return;
@@ -1580,7 +1665,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
 
       // 2. Process image/PDF media directives
-      const mediaResult = await processAiMediaDirectives(workingReply, currentAttachments);
+      const mediaResult = await processAiMediaDirectives(workingReply, currentAttachments, {
+        enableWebSearch,
+      });
       if (ac.signal.aborted) return;
 
       const botMsg: Message = {
@@ -1874,6 +1961,34 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       align="left"
                       direction="down"
                     />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEnableWebSearch((prev) => !prev);
+                      }}
+                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border text-[9px] font-semibold transition cursor-pointer shrink-0 ${
+                        enableWebSearch
+                          ? ''
+                          : darkMode
+                          ? 'border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                          : 'border-slate-300/80 text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                      }`}
+                      style={
+                        enableWebSearch
+                          ? {
+                              backgroundColor: `${activePalette.primary}22`,
+                              borderColor: `${activePalette.primary}55`,
+                              color: activePalette.primary,
+                            }
+                          : undefined
+                      }
+                      title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
+                      aria-pressed={enableWebSearch}
+                    >
+                      <Globe className="w-2.5 h-2.5" />
+                      <span>Web</span>
+                    </button>
                     {enableThinking && (
                       <span className="text-red-400 font-bold shrink-0">· High</span>
                     )}
@@ -1951,14 +2066,55 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
             </div>
 
+            {/* Compact Animated Aether-Note Scope Bar (visible when workspace has Aether-Note pages) */}
+            {eclipseOneNoteBundle && eclipseOneNoteBundle.allPagesCount > 0 && (
+              <div
+                className={`px-3 py-2 shrink-0 relative z-10 border-b ${
+                  darkMode
+                    ? 'border-white/10 bg-slate-950/35'
+                    : 'border-slate-200/70 bg-slate-50/75'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] font-semibold truncate ${
+                      darkMode ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
+                    <NotebookPen
+                      className="w-3 h-3 shrink-0"
+                      style={{ color: activePalette.accent }}
+                    />
+                    <span className="truncate">Notes Scope</span>
+                  </span>
+                  <span
+                    className={`text-[9.5px] font-mono tabular-nums truncate max-w-[60%] ${
+                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                    title={`${eclipseOneNoteBundle.scopeTargetName} · ${eclipseOneNoteBundle.totalPages} pages · ${eclipseOneNoteBundle.totalWords.toLocaleString()} words`}
+                  >
+                    {eclipseOneNoteBundle.scopeTargetName} · {eclipseOneNoteBundle.totalPages}p
+                  </span>
+                </div>
+                <OneNoteScopeBar
+                  scope={oneNoteScope}
+                  onChangeScope={setOneNoteScope}
+                  bundle={eclipseOneNoteBundle}
+                  activePalette={activePalette}
+                  darkMode={darkMode}
+                  variant="compact"
+                />
+              </div>
+            )}
+
             {/* Chat Body: Messages + Input Form */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {/* Message List (strictly keyed per workspace so no history bleeds across workspace switches) */}
               <div
-                key={activeWsKey}
                 ref={handleChatScrollRef}
-                className="flex-1 overflow-y-auto p-4 space-y-3 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel"
+                className="flex-1 overflow-y-auto p-4 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel"
               >
+                <div ref={chatContentRef} key={activeWsKey} className="space-y-3">
                 <AnimatePresence initial={false}>
                   {messages.map((m) => {
                     const canManualSave =
@@ -2000,10 +2156,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
                   >
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                    <span>Eclipse is thinking...</span>
+                    <span>{enableWebSearch ? 'Eclipse is searching & thinking...' : 'Eclipse is thinking...'}</span>
                   </motion.div>
                 )}
                 <div ref={messagesEndRef} />
+                </div>
               </div>
 
               {/* Hidden File Inputs for Eclipse Attachment Dropdown */}
@@ -2292,7 +2449,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     whileHover={{ scale: 1.06 }}
                     whileTap={{ scale: 0.94 }}
                     type="button"
-                    onClick={() => scrollToBottom(false)}
+                    onClick={() => {
+                      isRestoringScrollRef.current = false;
+                      scrollToBottom(false);
+                    }}
                     className={`p-2 rounded-xl border transition-all duration-200 cursor-pointer flex items-center justify-center shrink-0 ${
                       isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
                     }`}

@@ -299,7 +299,7 @@ function buildMultiTurnContents(
 const AI_MEDIA_OUTPUT_DIRECTIVE =
   '\n\n[Rich Media & File Output Capabilities]:\n' +
   'You can send real generated Images and downloadable PDF documents directly to the user inside your response:\n' +
-  '- Whenever the user asks you to generate, draw, illustrate, create, visualize, or edit an IMAGE, include on its own line:\n' +
+  '- Whenever the user asks you to generate, draw, illustrate, create, visualize, or edit an IMAGE, include on its own plain line (never inside a code block):\n' +
   '  [[SEND_IMAGE: detailed descriptive visual prompt | 1:1]]\n' +
   '  (Supported aspect ratios: 1:1, 16:9, 4:3, 3:4, 9:16; omit or use 1:1 by default.)\n' +
   '- Whenever the user asks you to send, create, generate, or export a PDF document (notes, cheat sheet, study guide, summary, worksheet, report, etc.), include:\n' +
@@ -307,6 +307,139 @@ const AI_MEDIA_OUTPUT_DIRECTIVE =
   '  ...full clean Markdown content of the PDF...\n' +
   '  [[/SEND_PDF]]\n' +
   'You may also write a brief conversational note before or after the directive. Only emit [[SEND_IMAGE:...]] or [[SEND_PDF:...]] when the user explicitly requests an image or PDF file.';
+
+interface ServerClientTimeContext {
+  iso?: string;
+  localDateTime?: string;
+  timeZone?: string;
+  utcOffset?: string;
+}
+
+interface ServerAgentContext {
+  agentName?: string;
+  surface?: string;
+  workspaceName?: string;
+  activeModel?: string;
+  hasSources?: boolean;
+  hasOneNote?: boolean;
+}
+
+interface GroundingWebSource {
+  title: string;
+  uri: string;
+}
+
+function buildServerTemporalAndSelfAwarenessBlock(params: {
+  clientTimeContext?: ServerClientTimeContext;
+  agentContext?: ServerAgentContext;
+  model: string;
+  enableWebSearch: boolean;
+}): string {
+  const { clientTimeContext, agentContext, model, enableWebSearch } = params;
+  const now = new Date();
+  const safeIso =
+    typeof clientTimeContext?.iso === 'string' && clientTimeContext.iso.trim()
+      ? clientTimeContext.iso.trim().slice(0, 64)
+      : now.toISOString();
+  const safeTz =
+    typeof clientTimeContext?.timeZone === 'string' && clientTimeContext.timeZone.trim()
+      ? clientTimeContext.timeZone.trim().slice(0, 64)
+      : 'UTC';
+  const safeOffset =
+    typeof clientTimeContext?.utcOffset === 'string' && clientTimeContext.utcOffset.trim()
+      ? clientTimeContext.utcOffset.trim().slice(0, 24)
+      : 'UTC+00:00';
+  const safeLocal =
+    typeof clientTimeContext?.localDateTime === 'string' && clientTimeContext.localDateTime.trim()
+      ? clientTimeContext.localDateTime.trim().slice(0, 120)
+      : now.toUTCString();
+
+  const agentName =
+    typeof agentContext?.agentName === 'string' && agentContext.agentName.trim()
+      ? agentContext.agentName.trim().slice(0, 60)
+      : 'Gemini';
+  const surfaceRaw = typeof agentContext?.surface === 'string' ? agentContext.surface.trim() : '';
+  const surfaceLabel =
+    surfaceRaw === 'eclipse'
+      ? 'Eclipse Floating Assistant inside Aether Study OS'
+      : surfaceRaw === 'notebooklm'
+      ? 'Aether-Notebook Research Studio inside Aether Study OS'
+      : 'Gemini Workspace inside Aether Study OS';
+  const workspaceName =
+    typeof agentContext?.workspaceName === 'string' && agentContext.workspaceName.trim()
+      ? agentContext.workspaceName.trim().slice(0, 100)
+      : '';
+
+  const webStatusLine = enableWebSearch
+    ? 'LIVE WEB SEARCH & URL BROWSING: ACTIVE. You have direct, live Google Search and URL Context tools connected right now. ' +
+      'For ANY question involving current/recent events, breaking news, today\'s happenings, recent releases, live sports/markets/weather, current officeholders/rankings, post-cutoff facts, or any URL/webpage, ' +
+      'you MUST actively use Google Search widely (running broad or multiple targeted searches as needed) and/or URL Context to verify up-to-the-minute facts relative to the current date above. ' +
+      'NEVER claim you cannot browse the web, NEVER say you lack real-time information, and NEVER guess from stale training data when live search is enabled.'
+    : 'LIVE WEB SEARCH: Currently toggled OFF by the user. Answer accurately using your knowledge, live clock context, and provided workspace materials. If the user specifically asks for breaking/real-time news, mention they can toggle the Web button on for live Google Search.';
+
+  return (
+    `\n\n[Live Clock, Self-Awareness & Capabilities]:\n` +
+    `- Current User Local Date & Time: ${safeLocal} (Time Zone: ${safeTz}, ${safeOffset}; UTC ISO: ${safeIso}).\n` +
+    `- Self-Identity & Environment: You are ${agentName}, operating in ${surfaceLabel}${workspaceName ? ` (Active Workspace: "${workspaceName}")` : ''}, powered by model \`${model}\`.\n` +
+    `- Active Capabilities: Live clock & temporal awareness, multimodal image/PDF/document understanding, real-time image generation ([[SEND_IMAGE:...]]), downloadable PDF creation ([[SEND_PDF:...]])${agentContext?.hasOneNote ? ', and Aether-Note workspace integration' : ''}.\n` +
+    `- Temporal Awareness Rule: You ALWAYS know today's exact date, weekday, year, and time from the live clock above. Use it naturally to anchor "today", "yesterday", "this week", "this year", and recency—never claim you do not know the current date or time.\n` +
+    `- ${webStatusLine}`
+  );
+}
+
+function extractGroundingSources(rawResponse: any): GroundingWebSource[] {
+  const candidates = Array.isArray(rawResponse?.candidates) ? rawResponse.candidates : [];
+  const seen = new Set<string>();
+  const results: GroundingWebSource[] = [];
+
+  for (const cand of candidates) {
+    const meta = cand?.groundingMetadata || cand?.grounding_metadata;
+    const chunks = meta?.groundingChunks || meta?.grounding_chunks;
+    if (!Array.isArray(chunks)) continue;
+    for (const chunk of chunks) {
+      const web = chunk?.web;
+      const uri = typeof web?.uri === 'string' ? web.uri.trim() : '';
+      if (!uri || !/^https?:\/\//i.test(uri) || seen.has(uri)) continue;
+      seen.add(uri);
+      let title = typeof web?.title === 'string' ? web.title.trim() : '';
+      if (!title) {
+        try {
+          title = new URL(uri).hostname.replace(/^www\./, '');
+        } catch {
+          title = uri;
+        }
+      }
+      results.push({ title: title.slice(0, 120), uri });
+      if (results.length >= 8) return results;
+    }
+  }
+  return results;
+}
+
+function appendGroundingSourcesMarkdown(reply: string, sources: GroundingWebSource[]): string {
+  if (!sources || sources.length === 0) return reply;
+  if (/\*\*Web Sources\*\*/i.test(reply)) return reply;
+  const lines = sources.map((s) => {
+    const safeTitle = s.title.replace(/[\[\]()\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || s.uri;
+    return `- [${safeTitle}](${s.uri})`;
+  });
+  return `${reply.trim()}\n\n---\n**Web Sources**\n${lines.join('\n')}`;
+}
+
+function isToolRejectionError(status: number | undefined, message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    status === 400 &&
+    (lower.includes('tool') ||
+      lower.includes('url_context') ||
+      lower.includes('urlcontext') ||
+      lower.includes('google_search') ||
+      lower.includes('googlesearch') ||
+      lower.includes('not supported') ||
+      lower.includes('invalid argument') ||
+      lower.includes('unknown name'))
+  );
+}
 
 async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: string; mode?: string; error?: string }> {
   const cleanKey = apiKey.replace(/^["']|["']$/g, '').trim();
@@ -407,7 +540,7 @@ async function callVertexExpressRest(
   model: string,
   contents: any,
   config?: Record<string, any>
-): Promise<{ text: string; modelUsed: string }> {
+): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> {
   const mapped = mapServerModel(model);
   const models = buildServerCandidateModels(mapped);
   let primaryError: any = null;
@@ -434,32 +567,49 @@ async function callVertexExpressRest(
         ? [{ role: 'user', parts: contents }]
         : [{ role: 'user', parts: [{ text: String(contents || '') }] }];
 
-    const body: Record<string, any> = {
-      contents: normalizedContents,
-    };
-    if (config?.systemInstruction) {
-      body.systemInstruction = { parts: [{ text: String(config.systemInstruction) }] };
-    }
-    const generationConfig: Record<string, any> = {};
-    if (config?.maxOutputTokens && !m.startsWith('gemini-4-')) generationConfig.maxOutputTokens = config.maxOutputTokens;
-    if (config?.responseMimeType) generationConfig.responseMimeType = config.responseMimeType;
-    if (config?.responseSchema) generationConfig.responseSchema = config.responseSchema;
-    if (config?.thinkingConfig) generationConfig.thinkingConfig = config.thinkingConfig;
-    if (Object.keys(generationConfig).length > 0) {
-      body.generationConfig = generationConfig;
-    }
-
-    const resp = await fetch(
-      `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(body),
+    const buildBody = (toolsOverride?: any[] | null): Record<string, any> => {
+      const body: Record<string, any> = {
+        contents: normalizedContents,
+      };
+      if (config?.systemInstruction) {
+        body.systemInstruction = { parts: [{ text: String(config.systemInstruction) }] };
       }
-    );
+      const effectiveTools = toolsOverride === undefined ? config?.tools : toolsOverride;
+      if (Array.isArray(effectiveTools) && effectiveTools.length > 0) {
+        body.tools = effectiveTools;
+      }
+      const generationConfig: Record<string, any> = {};
+      if (config?.maxOutputTokens && !m.startsWith('gemini-4-')) generationConfig.maxOutputTokens = config.maxOutputTokens;
+      if (config?.responseMimeType) generationConfig.responseMimeType = config.responseMimeType;
+      if (config?.responseSchema) generationConfig.responseSchema = config.responseSchema;
+      if (config?.thinkingConfig) generationConfig.thinkingConfig = config.thinkingConfig;
+      if (Object.keys(generationConfig).length > 0) {
+        body.generationConfig = generationConfig;
+      }
+      return body;
+    };
+
+    const sendVertex = async (payload: Record<string, any>) =>
+      fetch(
+        `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(m)}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+    let resp = await sendVertex(buildBody());
+
+    if (!resp.ok && resp.status === 400 && Array.isArray(config?.tools) && config.tools.length > 1) {
+      resp = await sendVertex(buildBody([{ googleSearch: {} }]));
+    }
+    if (!resp.ok && resp.status === 400 && Array.isArray(config?.tools) && config.tools.length > 0) {
+      resp = await sendVertex(buildBody(null));
+    }
 
     if (resp.ok) {
       const data = await resp.json();
@@ -469,7 +619,8 @@ async function callVertexExpressRest(
         .map((p: any) => p.text)
         .join('\n\n')
         .trim();
-      return { text: text || 'No response generated from the model.', modelUsed: m };
+      const groundingSources = extractGroundingSources(data);
+      return { text: text || 'No response generated from the model.', modelUsed: m, groundingSources };
     }
 
     const errJson = await resp.json().catch(() => null);
@@ -697,17 +848,20 @@ app.post('/api/gemini/chat', async (req, res) => {
       message,
       model = 'gemini-4-hydrogen',
       enableThinking = false,
+      enableWebSearch = false,
       unhingedMode = false,
       sources = [],
       attachments = [],
       history = [],
       personalization,
+      clientTimeContext,
+      agentContext,
     } = req.body;
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'Message is required' });
     }
-    if (message.length > 180_000) {
+    if (message.length > 260_000) {
       return res.status(413).json({ error: 'Message exceeds maximum allowed length.' });
     }
 
@@ -731,17 +885,17 @@ app.post('/api/gemini/chat', async (req, res) => {
       (a: any) => a.isImage || a.type?.startsWith('image/') || (a.dataUrl && a.dataUrl.startsWith('data:image/'))
     );
 
-    // Build bounded grounding context from active sources (preserved even when visual attachments are also included)
+    // Build generous grounding context from ALL active sources & Aether-Note pages (never silently dropping pages)
     let sourcesContext = '';
     if (Array.isArray(sources) && sources.length > 0) {
       let totalChars = 0;
-      const maxSourceChars = 90_000;
+      const maxSourceChars = 360_000;
       const chunks: string[] = [];
-      for (let idx = 0; idx < Math.min(sources.length, 32); idx++) {
+      for (let idx = 0; idx < Math.min(sources.length, 120); idx++) {
         const s = sources[idx] as { title?: unknown; content?: unknown };
         const remaining = Math.max(0, maxSourceChars - totalChars);
         if (remaining === 0) break;
-        const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 180);
+        const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
         const sContent = String(s?.content || '').slice(0, remaining);
         totalChars += sContent.length;
         chunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}\n`);
@@ -760,6 +914,7 @@ app.post('/api/gemini/chat', async (req, res) => {
       targetModel === 'gemini-4-carbon' ||
       targetModel === 'gemini-4-neon';
     const isExtendedModel = enableThinking || isDedicatedPro;
+    const webSearchActive = Boolean(enableWebSearch);
 
     const baseSystemInstruction = hasImages
       ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect the visual data provided in the attached image parts. Carefully describe what you see, transcribe any visible text, words, and labels with complete accuracy, and format your response in clean Markdown.`
@@ -784,14 +939,25 @@ app.post('/api/gemini/chat', async (req, res) => {
             `Deliver thorough, clear, well-reasoned, and directly useful answers—never shallow one-liners or generic fluff. ` +
             `Organize complex explanations with crisp Markdown headings, structured bullet points, concrete examples, step-by-step derivations in LaTeX ($...$ / $$...$$), and clean runnable code blocks whenever relevant. Match the depth to the question while maintaining high technical rigor and natural, direct clarity.`);
 
+    const temporalAndSelfBlock = buildServerTemporalAndSelfAwarenessBlock({
+      clientTimeContext,
+      agentContext,
+      model: targetModel,
+      enableWebSearch: webSearchActive,
+    });
+
     const systemInstruction = appendServerPersonalization(
-      `${baseSystemInstruction}${AI_MEDIA_OUTPUT_DIRECTIVE}`,
+      `${baseSystemInstruction}${temporalAndSelfBlock}${AI_MEDIA_OUTPUT_DIRECTIVE}`,
       personalization
     );
 
     const config: Record<string, unknown> = {
       systemInstruction,
     };
+
+    if (webSearchActive) {
+      config.tools = [{ googleSearch: {} }, { urlContext: {} }];
+    }
 
     // Never cap maxOutputTokens on Gemini 4 models (thinking + response share the budget)
     if (isExtendedModel && !isGemini4Model) {
@@ -856,10 +1022,16 @@ app.post('/api/gemini/chat', async (req, res) => {
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(apiKey, targetModel, finalContents, config);
+      const replyWithSources = appendGroundingSourcesMarkdown(
+        cleanGeminiReply(vertexResult.text),
+        vertexResult.groundingSources
+      );
       return res.json({
-        reply: cleanGeminiReply(vertexResult.text),
+        reply: replyWithSources,
         modelUsed: vertexResult.modelUsed,
         thinkingUsed: Boolean(enableThinking || targetModel === 'gemini-4-argon' || targetModel === 'gemini-4-neon'),
+        groundingSources: vertexResult.groundingSources,
+        webSearchUsed: webSearchActive,
       });
     }
 
@@ -877,9 +1049,9 @@ app.post('/api/gemini/chat', async (req, res) => {
       const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
       const perAttemptTimeoutMs = isLegacy25
         ? 12000
-        : isExtendedModel
+        : isExtendedModel || webSearchActive
         ? 95000
-        : 28000;
+        : 32000;
 
       const modelThinkingConfig = buildThinkingConfigForModel(m, Boolean(enableThinking));
       const candidateConfig: Record<string, unknown> = {
@@ -893,64 +1065,70 @@ app.post('/api/gemini/chat', async (req, res) => {
       if (m.startsWith('gemini-4-')) {
         delete candidateConfig.maxOutputTokens;
       }
-      try {
-        const attempt = await withAttemptTimeout(
-          ai.models.generateContent({
-            model: m,
-            contents: finalContents,
-            config: candidateConfig,
-          }),
-          perAttemptTimeoutMs,
-          `Model ${m}`
-        );
-        response = attempt;
-        successfulModel = m;
-        break;
-      } catch (err: any) {
-        lastError = err;
-        if (idx === 0) primaryError = err;
-        const msg = String(err?.message || err);
-        const status = err?.status ?? err?.code;
-        const numericStatus = typeof status === 'number' ? status : undefined;
-        if (isAuthErrorStatus(numericStatus, msg)) {
-          throw err;
-        }
-        // Fast-fail deprecated/unavailable models directly to next active candidate
-        if (isDeprecationOrNotFoundError(numericStatus, msg)) {
-          continue;
-        }
-        // Only retry without thinkingConfig when the model specifically rejected the thinking parameter
-        const isParamRejection =
-          numericStatus === 400 ||
-          msg.toLowerCase().includes('thinking') ||
-          msg.toLowerCase().includes('invalid argument');
-        if (candidateConfig.thinkingConfig && isParamRejection) {
-          try {
-            const noThinkingConfig = { ...candidateConfig };
-            delete noThinkingConfig.thinkingConfig;
-            const attemptNoThinking = await withAttemptTimeout(
-              ai.models.generateContent({
-                model: m,
-                contents: finalContents,
-                config: noThinkingConfig,
-              }),
-              perAttemptTimeoutMs,
-              `Model ${m} (no thinking)`
-            );
-            response = attemptNoThinking;
-            successfulModel = m;
+
+      // Build ordered config fallback steps for this candidate model so urlContext / thinkingConfig never break Google Search
+      const configAttempts: Array<{ label: string; cfg: Record<string, unknown> }> = [
+        { label: `Model ${m}`, cfg: candidateConfig },
+      ];
+      if (webSearchActive && Array.isArray(candidateConfig.tools) && candidateConfig.tools.length > 1) {
+        configAttempts.push({
+          label: `Model ${m} (googleSearch only)`,
+          cfg: { ...candidateConfig, tools: [{ googleSearch: {} }] },
+        });
+      }
+      if (candidateConfig.thinkingConfig) {
+        const noThink = { ...candidateConfig };
+        delete noThink.thinkingConfig;
+        if (webSearchActive) noThink.tools = [{ googleSearch: {} }];
+        configAttempts.push({ label: `Model ${m} (no thinking)`, cfg: noThink });
+      }
+      if (webSearchActive) {
+        const noTools = { ...candidateConfig };
+        delete noTools.tools;
+        configAttempts.push({ label: `Model ${m} (no tools fallback)`, cfg: noTools });
+      }
+
+      for (let attemptIdx = 0; attemptIdx < configAttempts.length; attemptIdx++) {
+        const { label, cfg } = configAttempts[attemptIdx];
+        try {
+          const attempt = await withAttemptTimeout(
+            ai.models.generateContent({
+              model: m,
+              contents: finalContents,
+              config: cfg,
+            }),
+            perAttemptTimeoutMs,
+            label
+          );
+          response = attempt;
+          successfulModel = m;
+          break;
+        } catch (err: any) {
+          lastError = err;
+          if (idx === 0 && attemptIdx === 0) primaryError = err;
+          const msg = String(err?.message || err);
+          const status = err?.status ?? err?.code;
+          const numericStatus = typeof status === 'number' ? status : undefined;
+          if (isAuthErrorStatus(numericStatus, msg)) {
+            throw err;
+          }
+          // Fast-fail deprecated/unavailable models directly to next active candidate
+          if (isDeprecationOrNotFoundError(numericStatus, msg)) {
             break;
-          } catch (innerErr: any) {
-            lastError = innerErr;
-            if (idx === 0) primaryError = innerErr;
-            const innerMsg = String(innerErr?.message || innerErr);
-            const innerStatus = innerErr?.status ?? innerErr?.code;
-            if (isAuthErrorStatus(typeof innerStatus === 'number' ? innerStatus : undefined, innerMsg)) {
-              throw innerErr;
-            }
+          }
+          // Only step down config variants on 400 / parameter / tool rejections
+          const canStepDownConfig =
+            isToolRejectionError(numericStatus, msg) ||
+            numericStatus === 400 ||
+            msg.toLowerCase().includes('thinking') ||
+            msg.toLowerCase().includes('invalid argument');
+          if (!canStepDownConfig) {
+            break;
           }
         }
       }
+
+      if (response) break;
     }
 
     if (!response && (primaryError || lastError)) {
@@ -978,7 +1156,8 @@ app.post('/api/gemini/chat', async (req, res) => {
       rawReply = 'No response generated from the model.';
     }
 
-    const reply = cleanGeminiReply(rawReply);
+    const groundingSources = extractGroundingSources(response);
+    const reply = appendGroundingSourcesMarkdown(cleanGeminiReply(rawReply), groundingSources);
 
     return res.json({
       reply,
@@ -988,6 +1167,8 @@ app.post('/api/gemini/chat', async (req, res) => {
           targetModel === 'gemini-4-argon' ||
           targetModel === 'gemini-4-neon'
       ),
+      groundingSources,
+      webSearchUsed: webSearchActive,
     });
   } catch (err: unknown) {
     const errorMessage = safeErrorMessage(err, 'Internal Gemini Server Error');
@@ -996,7 +1177,44 @@ app.post('/api/gemini/chat', async (req, res) => {
   }
 });
 
-// Multimodal Image Generation & Editing Endpoint (gemini-3.1-flash-lite-image / gemini-nano-banana-2.1)
+// Helper to extract image bytes and refusal/caption text across all candidate parts (handles camelCase & snake_case)
+function extractImageResultFromPayload(payload: any): {
+  dataUrl: string;
+  mimeType: string;
+  caption: string;
+  blockReason: string;
+} {
+  const candidates = Array.isArray(payload?.candidates) ? payload.candidates : [];
+  let dataUrl = '';
+  let mimeType = 'image/png';
+  const captionParts: string[] = [];
+  let blockReason = String(payload?.promptFeedback?.blockReason || payload?.prompt_feedback?.block_reason || '');
+
+  for (const cand of candidates) {
+    if (!blockReason && cand?.finishReason && !['STOP', 'MAX_TOKENS'].includes(String(cand.finishReason))) {
+      blockReason = String(cand.finishReason);
+    }
+    const candParts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+    for (const part of candParts) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (inline?.data && !dataUrl) {
+        mimeType = inline.mimeType || inline.mime_type || 'image/png';
+        dataUrl = `data:${mimeType};base64,${inline.data}`;
+      } else if (typeof part?.text === 'string' && part.text.trim() && !part?.thought) {
+        captionParts.push(part.text.trim());
+      }
+    }
+  }
+
+  return {
+    dataUrl,
+    mimeType,
+    caption: captionParts.join('\n').trim(),
+    blockReason,
+  };
+}
+
+// Multimodal Image Generation & Editing Endpoint (gemini-3.1-flash-lite-image / gemini-nano-banana-2.1 / gemini-3-pro-image)
 app.post('/api/gemini/generate-image', async (req, res) => {
   try {
     const {
@@ -1004,13 +1222,15 @@ app.post('/api/gemini/generate-image', async (req, res) => {
       aspectRatio = '1:1',
       highQuality = false,
       imageSize,
+      enableWebSearch = false,
       referenceImages = [],
     } = req.body as {
       prompt?: string;
       aspectRatio?: string;
       highQuality?: boolean;
       imageSize?: string;
-      referenceImages?: Array<{ dataUrl?: string; type?: string }>;
+      enableWebSearch?: boolean;
+      referenceImages?: Array<{ dataUrl?: string; type?: string; mimeType?: string }>;
     };
 
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
@@ -1042,55 +1262,156 @@ app.post('/api/gemini/generate-image', async (req, res) => {
         if (ref?.dataUrl && typeof ref.dataUrl === 'string' && ref.dataUrl.includes('base64,')) {
           const [header, b64] = ref.dataUrl.split('base64,');
           const m = header.match(/data:([^;]+);/);
-          const mimeType = ref.type || m?.[1] || 'image/png';
+          const mimeType = ref.mimeType || ref.type || m?.[1] || 'image/png';
           if (mimeType.startsWith('image/') && isAllowedMediaMime(mimeType) && b64.trim()) {
             parts.push({ inlineData: { mimeType, data: b64.trim() } });
           }
         }
       }
     }
-    parts.push({ text: prompt.trim() });
-
-    const validRatios = ['1:1', '3:4', '4:3', '9:16', '16:9'];
-    const safeRatio = validRatios.includes(aspectRatio) ? aspectRatio : '1:1';
-    const useNanoBanana = Boolean(highQuality || imageSize);
-    const imageModel = useNanoBanana ? 'gemini-nano-banana-2.1' : 'gemini-3.1-flash-lite-image';
-
-    const imageConfig: Record<string, string> = { aspectRatio: safeRatio };
-    if (useNanoBanana && imageSize && ['1K', '2K', '4K'].includes(imageSize)) {
-      imageConfig.imageSize = imageSize;
-    }
-
-    const response = await ai.models.generateContent({
-      model: imageModel,
-      contents: { parts },
-      config: { imageConfig },
+    const trimmedPrompt = prompt.trim();
+    parts.push({
+      text:
+        parts.length > 0
+          ? trimmedPrompt
+          : `Generate a high-quality, visually detailed image of: ${trimmedPrompt}`,
     });
 
-    let dataUrl = '';
-    let mimeType = 'image/png';
-    const captionParts: string[] = [];
+    const standardRatios = ['1:1', '3:4', '4:3', '9:16', '16:9'];
+    const extendedRatios = ['1:1', '3:4', '4:3', '9:16', '16:9', '1:4', '1:8', '4:1', '8:1'];
+    const isExtendedRatio = ['1:4', '1:8', '4:1', '8:1'].includes(aspectRatio);
+    const preferNanoBanana = Boolean(highQuality || imageSize || enableWebSearch || isExtendedRatio);
 
-    for (const part of response?.candidates?.[0]?.content?.parts ?? []) {
-      if (part.inlineData?.data && !dataUrl) {
-        mimeType = part.inlineData.mimeType || 'image/png';
-        dataUrl = `data:${mimeType};base64,${part.inlineData.data}`;
-      } else if (typeof part.text === 'string' && part.text.trim()) {
-        captionParts.push(part.text.trim());
+    const imageModels = preferNanoBanana
+      ? ['gemini-nano-banana-2.1', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image']
+      : ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1', 'gemini-3-pro-image'];
+
+    const isVertexKey = vertexKeyCache.get(apiKey) === 'aiplatform';
+    let lastErrorMessage = '';
+    let lastCaption = '';
+    let lastBlockReason = '';
+
+    for (const imgModel of imageModels) {
+      const supportsExtended = imgModel === 'gemini-nano-banana-2.1' || imgModel === 'gemini-3-pro-image';
+      const safeRatio = supportsExtended
+        ? extendedRatios.includes(aspectRatio)
+          ? aspectRatio
+          : '1:1'
+        : standardRatios.includes(aspectRatio)
+        ? aspectRatio
+        : '1:1';
+
+      const imageConfig: Record<string, string> = { aspectRatio: safeRatio };
+      if (supportsExtended && imageSize && ['1K', '2K', '4K'].includes(imageSize)) {
+        imageConfig.imageSize = imageSize;
+      }
+
+      const configVariants: Array<Record<string, any>> = [];
+      const primaryConfig: Record<string, any> = {
+        responseModalities: ['IMAGE', 'TEXT'],
+        imageConfig,
+      };
+      if (enableWebSearch && imgModel === 'gemini-nano-banana-2.1') {
+        primaryConfig.tools = [{ googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }];
+      } else if (enableWebSearch && imgModel === 'gemini-3-pro-image') {
+        primaryConfig.tools = [{ googleSearch: {} }];
+      }
+      configVariants.push(primaryConfig);
+      if (primaryConfig.tools) {
+        configVariants.push({ responseModalities: ['IMAGE', 'TEXT'], imageConfig });
+      }
+      configVariants.push({ imageConfig });
+      configVariants.push({});
+
+      for (const cfg of configVariants) {
+        try {
+          let extracted: ReturnType<typeof extractImageResultFromPayload>;
+
+          if (isVertexKey) {
+            const body: Record<string, any> = {
+              contents: [{ role: 'user', parts }],
+            };
+            const genCfg: Record<string, any> = {};
+            if (cfg.responseModalities) genCfg.responseModalities = cfg.responseModalities;
+            if (cfg.imageConfig) genCfg.imageConfig = cfg.imageConfig;
+            if (Object.keys(genCfg).length > 0) body.generationConfig = genCfg;
+            if (cfg.tools) body.tools = cfg.tools;
+
+            const vxResp = await fetch(
+              `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(imgModel)}:generateContent`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': apiKey,
+                },
+                body: JSON.stringify(body),
+              }
+            );
+            if (!vxResp.ok) {
+              const errJson = await vxResp.json().catch(() => null);
+              const errMsg = errJson?.error?.message || `HTTP ${vxResp.status}: ${vxResp.statusText}`;
+              const err: any = new Error(errMsg);
+              err.status = vxResp.status;
+              throw err;
+            }
+            const vxData = await vxResp.json();
+            extracted = extractImageResultFromPayload(vxData);
+          } else {
+            const response = await withAttemptTimeout(
+              ai.models.generateContent({
+                model: imgModel,
+                contents: [{ role: 'user', parts }],
+                config: Object.keys(cfg).length > 0 ? cfg : undefined,
+              }),
+              75000,
+              `Image model ${imgModel}`
+            );
+            extracted = extractImageResultFromPayload(response);
+          }
+
+          if (extracted.dataUrl) {
+            return res.json({
+              dataUrl: extracted.dataUrl,
+              mimeType: extracted.mimeType,
+              caption: extracted.caption,
+              modelUsed: imgModel,
+            });
+          }
+
+          if (extracted.caption) lastCaption = extracted.caption;
+          if (extracted.blockReason) lastBlockReason = extracted.blockReason;
+          // Model succeeded HTTP-wise but returned text only — try next config or next image model
+          if (cfg === configVariants[0] && configVariants.length > 1) {
+            continue;
+          }
+          break;
+        } catch (err: any) {
+          const msg = safeErrorMessage(err, 'Image generation failed');
+          lastErrorMessage = msg;
+          const status = typeof (err?.status ?? err?.code) === 'number' ? (err?.status ?? err?.code) : undefined;
+          if (isAuthErrorStatus(status, msg)) {
+            return res.status(status === 403 ? 403 : 401).json({ error: msg });
+          }
+          if (isDeprecationOrNotFoundError(status, msg)) {
+            break; // Skip directly to next image model
+          }
+          // For 400 parameter rejections, try next simpler config variant; otherwise move to next model
+          if (status !== 400 && !msg.toLowerCase().includes('invalid') && !msg.toLowerCase().includes('modalit')) {
+            break;
+          }
+        }
       }
     }
 
-    if (!dataUrl) {
-      return res.status(502).json({
-        error: 'The image model did not return image bytes for that prompt. Try rephrasing your visual description.',
-      });
-    }
+    const detailedError = lastBlockReason
+      ? `Image generation was blocked (${lastBlockReason}). Try rephrasing your visual prompt.`
+      : lastCaption
+      ? `The image model returned text instead of an image: "${lastCaption.slice(0, 220)}"`
+      : lastErrorMessage || 'The image models did not return image bytes for that prompt. Try rephrasing your visual description.';
 
-    return res.json({
-      dataUrl,
-      mimeType,
-      caption: captionParts.join('\n').trim(),
-      modelUsed: imageModel,
+    return res.status(502).json({
+      error: detailedError,
     });
   } catch (err: unknown) {
     const errorMessage = safeErrorMessage(err, 'Image generation failed');
@@ -1106,16 +1427,19 @@ app.post('/api/gemini/stream', async (req, res) => {
       message,
       model = 'gemini-4-hydrogen',
       enableThinking = false,
+      enableWebSearch = false,
       sources = [],
       attachments = [],
       history = [],
       personalization,
+      clientTimeContext,
+      agentContext,
     } = req.body;
 
     if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'Message is required' });
     }
-    if (message.length > 100_000) {
+    if (message.length > 260_000) {
       return res.status(413).json({ error: 'Message exceeds maximum allowed length.' });
     }
 
@@ -1140,15 +1464,22 @@ app.post('/api/gemini/stream', async (req, res) => {
     );
 
     let sourcesContext = '';
-    if (!hasImages && Array.isArray(sources) && sources.length > 0) {
-      sourcesContext =
-        `\n\n[Active Knowledge Sources for Grounding]:\n` +
-        sources
-          .map(
-            (s: { title: string; content: string }, idx: number) =>
-              `[Source ${idx + 1}: ${s.title}]\n${s.content}\n`
-          )
-          .join('\n---\n');
+    if (Array.isArray(sources) && sources.length > 0) {
+      let totalChars = 0;
+      const maxSourceChars = 360_000;
+      const chunks: string[] = [];
+      for (let idx = 0; idx < Math.min(sources.length, 120); idx++) {
+        const s = sources[idx] as { title?: unknown; content?: unknown };
+        const remaining = Math.max(0, maxSourceChars - totalChars);
+        if (remaining === 0) break;
+        const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
+        const sContent = String(s?.content || '').slice(0, remaining);
+        totalChars += sContent.length;
+        chunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}\n`);
+      }
+      if (chunks.length > 0) {
+        sourcesContext = `\n\n[Active Knowledge Sources for Grounding]:\n${chunks.join('\n---\n')}`;
+      }
     }
 
     const targetModel = mapServerModel(model);
@@ -1158,6 +1489,7 @@ app.post('/api/gemini/stream', async (req, res) => {
       targetModel === 'gemini-4-argon' ||
       targetModel === 'gemini-4-carbon' ||
       targetModel === 'gemini-4-neon';
+    const webSearchActive = Boolean(enableWebSearch);
 
     const baseSystemInstruction = hasImages
       ? `You are Gemini, a helpful, precise, and capable multimodal AI assistant built by Google. Inspect visual attachments and transcribe or analyze with precision in clean Markdown.`
@@ -1169,9 +1501,22 @@ app.post('/api/gemini/stream', async (req, res) => {
           ? `You are an expert academic research assistant powered by Gemini Flash. Deliver clear, richly structured, thorough answers grounded in the provided study sources, citing them precisely as [1], [2], etc., using clean Markdown and LaTeX math.`
           : `You are Gemini, an intelligent, articulate, and highly capable AI assistant built by Google. Deliver thorough, well-structured, directly useful answers using crisp Markdown headings, clear bullet points, concrete examples, LaTeX math ($...$ / $$...$$), and runnable code blocks when helpful.`);
 
-    const systemInstruction = appendServerPersonalization(baseSystemInstruction, personalization);
+    const temporalAndSelfBlock = buildServerTemporalAndSelfAwarenessBlock({
+      clientTimeContext,
+      agentContext,
+      model: targetModel,
+      enableWebSearch: webSearchActive,
+    });
+
+    const systemInstruction = appendServerPersonalization(
+      `${baseSystemInstruction}${temporalAndSelfBlock}`,
+      personalization
+    );
 
     const config: Record<string, unknown> = { systemInstruction };
+    if (webSearchActive) {
+      config.tools = [{ googleSearch: {} }, { urlContext: {} }];
+    }
     if (isExtendedModel && !isGemini4Model) config.maxOutputTokens = 8192;
     const streamThinkingConfig = buildThinkingConfigForModel(targetModel, Boolean(enableThinking));
     if (streamThinkingConfig) {
@@ -1211,7 +1556,8 @@ app.post('/api/gemini/stream', async (req, res) => {
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(apiKey, targetModel, finalContents, config);
-      res.write(`data: ${JSON.stringify({ text: vertexResult.text })}\n\n`);
+      const formatted = appendGroundingSourcesMarkdown(vertexResult.text, vertexResult.groundingSources);
+      res.write(`data: ${JSON.stringify({ text: formatted })}\n\n`);
       res.write(`data: [DONE]\n\n`);
       res.end();
       return;
@@ -1230,50 +1576,74 @@ app.post('/api/gemini/stream', async (req, res) => {
       else delete candidateConfig.thinkingConfig;
       if (m.startsWith('gemini-4-')) delete candidateConfig.maxOutputTokens;
 
-      try {
-        stream = await ai.models.generateContentStream({
-          model: m,
-          contents: finalContents,
-          config: candidateConfig,
-        });
-        break;
-      } catch (streamErr: any) {
-        lastStreamError = streamErr;
-        if (idx === 0) primaryStreamError = streamErr;
-        const msg = String(streamErr?.message || streamErr);
-        const status = typeof (streamErr?.status ?? streamErr?.code) === 'number'
-          ? (streamErr?.status ?? streamErr?.code)
-          : undefined;
-        if (isAuthErrorStatus(status, msg)) {
-          throw streamErr;
-        }
-        if (!isDeprecationOrNotFoundError(status, msg) && candidateConfig.thinkingConfig && (status === 400 || msg.toLowerCase().includes('thinking'))) {
-          try {
-            const fallbackConfig = { ...candidateConfig };
-            delete fallbackConfig.thinkingConfig;
-            stream = await ai.models.generateContentStream({
-              model: m,
-              contents: finalContents,
-              config: fallbackConfig,
-            });
+      const streamConfigs: Array<Record<string, unknown>> = [candidateConfig];
+      if (webSearchActive && Array.isArray(candidateConfig.tools) && candidateConfig.tools.length > 1) {
+        streamConfigs.push({ ...candidateConfig, tools: [{ googleSearch: {} }] });
+      }
+      if (candidateConfig.thinkingConfig) {
+        const noThink = { ...candidateConfig };
+        delete noThink.thinkingConfig;
+        if (webSearchActive) noThink.tools = [{ googleSearch: {} }];
+        streamConfigs.push(noThink);
+      }
+
+      for (const cfg of streamConfigs) {
+        try {
+          stream = await ai.models.generateContentStream({
+            model: m,
+            contents: finalContents,
+            config: cfg,
+          });
+          break;
+        } catch (streamErr: any) {
+          lastStreamError = streamErr;
+          if (idx === 0 && cfg === streamConfigs[0]) primaryStreamError = streamErr;
+          const msg = String(streamErr?.message || streamErr);
+          const status = typeof (streamErr?.status ?? streamErr?.code) === 'number'
+            ? (streamErr?.status ?? streamErr?.code)
+            : undefined;
+          if (isAuthErrorStatus(status, msg)) {
+            throw streamErr;
+          }
+          if (isDeprecationOrNotFoundError(status, msg)) {
             break;
-          } catch (innerErr: any) {
-            lastStreamError = innerErr;
-            if (idx === 0) primaryStreamError = innerErr;
+          }
+          if (!isToolRejectionError(status, msg) && status !== 400 && !msg.toLowerCase().includes('thinking')) {
+            break;
           }
         }
       }
+
+      if (stream) break;
     }
 
     if (!stream) {
       throw primaryStreamError || lastStreamError || new Error('Streaming failed.');
     }
 
+    const collectedSources: GroundingWebSource[] = [];
+    const seenUris = new Set<string>();
+
     for await (const chunk of stream) {
       const text = chunk.text;
       if (text) {
         res.write(`data: ${JSON.stringify({ text })}\n\n`);
       }
+      const chunkSources = extractGroundingSources(chunk);
+      for (const s of chunkSources) {
+        if (!seenUris.has(s.uri) && collectedSources.length < 8) {
+          seenUris.add(s.uri);
+          collectedSources.push(s);
+        }
+      }
+    }
+
+    if (collectedSources.length > 0) {
+      const sourceLines = collectedSources.map((s) => {
+        const safeTitle = s.title.replace(/[\[\]()\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || s.uri;
+        return `- [${safeTitle}](${s.uri})`;
+      });
+      res.write(`data: ${JSON.stringify({ text: `\n\n---\n**Web Sources**\n${sourceLines.join('\n')}` })}\n\n`);
     }
 
     res.write(`data: [DONE]\n\n`);
@@ -1348,13 +1718,13 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       return res.status(400).json({ error: 'At least one source is required for synthesis' });
     }
 
-    const boundedSources = sources.slice(0, 24);
+    const boundedSources = sources.slice(0, 120);
     let totalChars = 0;
     const sourceChunks: string[] = [];
     for (let idx = 0; idx < boundedSources.length; idx++) {
       const s = boundedSources[idx] as { title?: unknown; content?: unknown };
-      const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 180);
-      const remaining = Math.max(0, 120_000 - totalChars);
+      const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
+      const remaining = Math.max(0, 360_000 - totalChars);
       if (remaining === 0) break;
       const sContent = String(s?.content || '').slice(0, remaining);
       totalChars += sContent.length;

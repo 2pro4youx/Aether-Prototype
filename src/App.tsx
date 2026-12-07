@@ -7738,6 +7738,10 @@ export default function App() {
           userName={activeUserName}
           hasGeminiApiKey={hasGeminiApiKey}
           onOpenSettings={handleOpenSettingsFromAi}
+          oneNoteNotebooks={oneNoteNotebooks}
+          getOneNoteNotebooks={getOneNoteNotebooks}
+          onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
+          onOpenOneNoteNotes={handleOpenOneNoteModal}
         />
       )}
 
