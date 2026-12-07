@@ -1,16 +1,10 @@
 import React, { useMemo, useRef, useState, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence, Reorder } from 'motion/react';
 import { Clock, Plus, X, Pencil, ArrowUpRight, GripVertical, ArrowUpDown } from 'lucide-react';
 import { PlannerEntry, ColorPalette } from '../../types';
 import { DashboardModal } from './DashboardModal';
-import {
-  CARD_ITEM_INITIAL,
-  CARD_ITEM_ANIMATE,
-  CARD_ITEM_EXIT,
-  CARD_ITEM_TRANSITION,
-} from './cardItemMotion';
-import { useCardListDrag, applySubsetOrder } from './useCardListDrag';
+import { applySubsetOrder } from './useCardListDrag';
+import { SubCardReorderItem } from './SubCardReorderItem';
 
 type PlannerSortMode = 'progress-asc' | 'progress-desc' | 'custom';
 
@@ -72,23 +66,22 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
   }, [planners, q, sortMode]);
 
   const handleReorder = useCallback(
-    (nextIds: string[]) => {
+    (nextFiltered: PlannerEntry[]) => {
       if (!onReorderPlanners) return;
       if (sortMode !== 'custom') {
         setSortMode('custom');
       }
-      onReorderPlanners(applySubsetOrder(planners, nextIds));
+      onReorderPlanners(
+        applySubsetOrder(
+          planners,
+          nextFiltered.map((p) => p.id)
+        )
+      );
     },
     [onReorderPlanners, planners, sortMode]
   );
 
-  const plannerDrag = useCardListDrag({
-    axis: 'y',
-    itemIds: filtered.map((p) => p.id),
-    onReorder: handleReorder,
-    disabled: !onReorderPlanners || filtered.length < 2,
-    scrollContainerRef: plannerScrollRef,
-  });
+  const canReorderPlanners = Boolean(onReorderPlanners) && filtered.length >= 2;
 
   const cycleSortMode = () => {
     setSortMode((prev) =>
@@ -381,42 +374,53 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
       <div
         ref={plannerScrollRef}
         data-dashboard-scroll="true"
-        className="flex flex-col gap-3 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+        className="flex flex-col relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
       >
-        <AnimatePresence mode="popLayout" initial={false}>
-          {filtered.map((p) => {
-            const isDragging = plannerDrag.draggingId === p.id;
-            return (
-              <motion.div
+        <Reorder.Group
+          as="div"
+          axis="y"
+          values={filtered}
+          onReorder={handleReorder}
+          layoutScroll
+          className="flex flex-col gap-3"
+        >
+          <AnimatePresence mode="popLayout" initial={false}>
+            {filtered.map((p) => (
+              <SubCardReorderItem
                 key={p.id}
-                ref={plannerDrag.registerItem(p.id)}
-                data-subcard-drag="true"
-                draggable={false}
-                onDragStart={(e) => e.preventDefault()}
-                layout="position"
-                initial={CARD_ITEM_INITIAL}
-                animate={CARD_ITEM_ANIMATE}
-                exit={CARD_ITEM_EXIT}
-                transition={CARD_ITEM_TRANSITION}
-                onPointerDown={(e) =>
-                  plannerDrag.startDrag(e, p.id, p.title, `${p.subject} · ${p.progress}%`)
-                }
-                className={`dashboard-item-motion ${isDragging ? 'opacity-35' : ''}`}
+                value={p}
+                axis="y"
+                disabled={!canReorderPlanners}
+                activePalette={activePalette}
+                darkMode={darkMode}
               >
-                <div className="p-4 rounded-xl border space-y-2.5 transition group/item liquid-glass-tile">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 min-w-0">
-                      {onReorderPlanners && (
-                        <span
-                          className={`mt-0.5 shrink-0 opacity-35 group-hover/item:opacity-85 cursor-grab active:cursor-grabbing transition ${
-                            darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                          title="Drag to rearrange"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </span>
-                      )}
-                      <div className="space-y-0.5 min-w-0">
+                {({ isDragging }) => (
+                  <div
+                    className={`p-4 rounded-xl border space-y-2.5 transition-[border-color,background-color,box-shadow] duration-200 group/item liquid-glass-tile ${
+                      isDragging
+                        ? 'cursor-grabbing'
+                        : canReorderPlanners
+                        ? 'cursor-grab active:cursor-grabbing'
+                        : ''
+                    }`}
+                    style={isDragging ? { borderColor: activePalette.primary } : undefined}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        {onReorderPlanners && (
+                          <span
+                            data-subcard-grip="true"
+                            className={`mt-0.5 shrink-0 touch-none cursor-grab active:cursor-grabbing transition ${
+                              isDragging
+                                ? 'opacity-100'
+                                : 'opacity-35 group-hover/item:opacity-85'
+                            } ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}
+                            title="Drag to rearrange"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        <div className="space-y-0.5 min-w-0">
                         <h4
                           className={`text-sm font-semibold truncate ${
                             darkMode ? 'text-slate-200' : 'text-slate-800'
@@ -501,11 +505,12 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
                     <span className="truncate max-w-[240px]">Target: {p.milestone}</span>
                     <span className="font-mono tabular-nums">{p.date}</span>
                   </div>
-                </div>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
+                  </div>
+                )}
+              </SubCardReorderItem>
+            ))}
+          </AnimatePresence>
+        </Reorder.Group>
 
         {filtered.length === 0 && (
           <div className="flex flex-col items-center justify-center text-center py-10 px-4 gap-3">
@@ -525,36 +530,6 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
           </div>
         )}
       </div>
-
-      {plannerDrag.ghost &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={plannerDrag.ghostNodeRef}
-            className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
-              darkMode
-                ? 'bg-slate-900/95 border-white/25 text-white'
-                : 'bg-white/95 border-slate-300 text-slate-900'
-            }`}
-            style={{
-              width: plannerDrag.ghost.width,
-              borderColor: `${activePalette.primary}70`,
-              transform: `translate3d(${plannerDrag.ghost.initialX}px, ${plannerDrag.ghost.initialY}px, 0) scale(1.015)`,
-              willChange: 'transform',
-            }}
-          >
-            <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold truncate">{plannerDrag.ghost.label}</div>
-              {plannerDrag.ghost.sublabel && (
-                <div className="text-[10px] font-mono opacity-70 truncate">
-                  {plannerDrag.ghost.sublabel}
-                </div>
-              )}
-            </div>
-          </div>,
-          document.body
-        )}
     </div>
   );
 });

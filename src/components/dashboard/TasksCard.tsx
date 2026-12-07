@@ -1,17 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
+import { AnimatePresence, Reorder } from 'motion/react';
 import { Plus, CheckCircle2, Circle, X, Clock, Pencil, GripVertical, ArrowUpDown } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { TaskItem, ColorPalette } from '../../types';
 import { DashboardModal } from './DashboardModal';
-import {
-  CARD_ITEM_INITIAL,
-  CARD_ITEM_ANIMATE,
-  CARD_ITEM_EXIT,
-  CARD_ITEM_TRANSITION,
-} from './cardItemMotion';
-import { useCardListDrag, applySubsetOrder } from './useCardListDrag';
+import { applySubsetOrder } from './useCardListDrag';
+import { SubCardReorderItem } from './SubCardReorderItem';
 
 const PRIORITY_RANK: Record<TaskItem['priority'], number> = {
   high: 0,
@@ -162,23 +156,22 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   }, [tasks, taskFilter, q, sortMode]);
 
   const handleReorderTasks = useCallback(
-    (nextIds: string[]) => {
+    (nextFiltered: TaskItem[]) => {
       if (!onReorderTasks) return;
       if (sortMode !== 'custom') {
         setSortMode('custom');
       }
-      onReorderTasks(applySubsetOrder(tasks, nextIds));
+      onReorderTasks(
+        applySubsetOrder(
+          tasks,
+          nextFiltered.map((t) => t.id)
+        )
+      );
     },
     [onReorderTasks, tasks, sortMode]
   );
 
-  const taskDrag = useCardListDrag({
-    axis: 'y',
-    itemIds: filteredTasks.map((t) => t.id),
-    onReorder: handleReorderTasks,
-    disabled: !onReorderTasks || filteredTasks.length < 2,
-    scrollContainerRef: tasksScrollRef,
-  });
+  const canReorderTasks = Boolean(onReorderTasks) && filteredTasks.length >= 2;
 
   const handleTaskCheck = (taskId: string, wasCompleted: boolean) => {
     onToggleTask(taskId);
@@ -422,60 +415,73 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
       <div
         ref={tasksScrollRef}
         data-dashboard-scroll="true"
-        className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+        className="flex flex-col relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
       >
-        <AnimatePresence mode="popLayout" initial={false}>
-          {filteredTasks.map((task) => {
-            const countdown = task.dueAt
-              ? formatTimeRemaining(task.dueAt, nowMs, task.completed)
-              : { label: 'No time until completion', tone: 'normal' as const };
-            const isDragging = taskDrag.draggingId === task.id;
+        <Reorder.Group
+          as="div"
+          axis="y"
+          values={filteredTasks}
+          onReorder={handleReorderTasks}
+          layoutScroll
+          className="flex flex-col gap-2.5"
+        >
+          <AnimatePresence mode="popLayout" initial={false}>
+            {filteredTasks.map((task) => {
+              const countdown = task.dueAt
+                ? formatTimeRemaining(task.dueAt, nowMs, task.completed)
+                : { label: 'No time until completion', tone: 'normal' as const };
 
-            return (
-              <motion.div
-                key={task.id}
-                ref={taskDrag.registerItem(task.id)}
-                data-subcard-drag="true"
-                draggable={false}
-                onDragStart={(e) => e.preventDefault()}
-                layout="position"
-                initial={CARD_ITEM_INITIAL}
-                animate={CARD_ITEM_ANIMATE}
-                exit={CARD_ITEM_EXIT}
-                transition={CARD_ITEM_TRANSITION}
-                onPointerDown={(e) =>
-                  taskDrag.startDrag(e, task.id, task.title, `${task.category} · ${task.priority}`)
-                }
-                className={`dashboard-item-motion ${isDragging ? 'opacity-35' : ''}`}
-              >
-                <div
-                  onClick={() => {
-                    if (taskDrag.wasJustDragged()) return;
-                    handleTaskCheck(task.id, task.completed);
-                  }}
-                  className={`group/item flex items-start justify-between gap-2.5 p-3.5 rounded-xl border transition cursor-pointer select-none liquid-glass-tile ${
-                    task.completed ? 'opacity-65' : ''
-                  }`}
-                  style={!task.completed ? { borderColor: `${activePalette.primary}25` } : {}}
+              return (
+                <SubCardReorderItem
+                  key={task.id}
+                  value={task}
+                  axis="y"
+                  disabled={!canReorderTasks}
+                  activePalette={activePalette}
+                  darkMode={darkMode}
                 >
-                  <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                    {onReorderTasks && (
-                      <span
-                        className={`mt-0.5 shrink-0 opacity-35 group-hover/item:opacity-85 cursor-grab active:cursor-grabbing transition ${
-                          darkMode ? 'text-slate-400' : 'text-slate-500'
-                        }`}
-                        title="Drag to reorder task"
-                      >
-                        <GripVertical className="w-3.5 h-3.5" />
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      data-no-drag="true"
-                      className="mt-0.5 shrink-0 transition"
-                      style={{ color: activePalette.primary }}
-                      aria-label={task.completed ? 'Mark incomplete' : 'Mark complete'}
+                  {({ isDragging, wasJustDragged }) => (
+                    <div
+                      onClick={() => {
+                        if (wasJustDragged()) return;
+                        handleTaskCheck(task.id, task.completed);
+                      }}
+                      className={`group/item flex items-start justify-between gap-2.5 p-3.5 rounded-xl border transition-[border-color,background-color,box-shadow,opacity] duration-200 select-none liquid-glass-tile ${
+                        isDragging
+                          ? 'cursor-grabbing'
+                          : canReorderTasks
+                          ? 'cursor-grab active:cursor-grabbing'
+                          : 'cursor-pointer'
+                      } ${task.completed ? 'opacity-65' : ''}`}
+                      style={
+                        isDragging
+                          ? { borderColor: activePalette.primary }
+                          : !task.completed
+                          ? { borderColor: `${activePalette.primary}25` }
+                          : {}
+                      }
                     >
+                      <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                        {onReorderTasks && (
+                          <span
+                            data-subcard-grip="true"
+                            className={`mt-0.5 shrink-0 touch-none cursor-grab active:cursor-grabbing transition ${
+                              isDragging
+                                ? 'opacity-100'
+                                : 'opacity-35 group-hover/item:opacity-85'
+                            } ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}
+                            title="Drag to reorder task"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          data-no-drag="true"
+                          className="mt-0.5 shrink-0 transition"
+                          style={{ color: activePalette.primary }}
+                          aria-label={task.completed ? 'Mark incomplete' : 'Mark complete'}
+                        >
                       {task.completed ? (
                         <CheckCircle2 className="w-4 h-4" />
                       ) : (
@@ -573,11 +579,13 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                </div>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
+                    </div>
+                  )}
+                </SubCardReorderItem>
+              );
+            })}
+          </AnimatePresence>
+        </Reorder.Group>
 
         {filteredTasks.length === 0 && (
           <div className="flex flex-col items-center justify-center text-center py-10 px-4 gap-3">
@@ -793,36 +801,6 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
           </div>
         </form>
       </DashboardModal>
-
-      {taskDrag.ghost &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            ref={taskDrag.ghostNodeRef}
-            className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
-              darkMode
-                ? 'bg-slate-900/95 border-white/25 text-white'
-                : 'bg-white/95 border-slate-300 text-slate-900'
-            }`}
-            style={{
-              width: taskDrag.ghost.width,
-              borderColor: `${activePalette.primary}70`,
-              transform: `translate3d(${taskDrag.ghost.initialX}px, ${taskDrag.ghost.initialY}px, 0) scale(1.015)`,
-              willChange: 'transform',
-            }}
-          >
-            <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold truncate">{taskDrag.ghost.label}</div>
-              {taskDrag.ghost.sublabel && (
-                <div className="text-[10px] font-mono opacity-70 truncate">
-                  {taskDrag.ghost.sublabel}
-                </div>
-              )}
-            </div>
-          </div>,
-          document.body
-        )}
     </div>
   );
 });

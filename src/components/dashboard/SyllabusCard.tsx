@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, Reorder } from 'motion/react';
 import {
   BookOpen,
   Plus,
@@ -30,15 +29,6 @@ import {
 } from '../../types';
 import { DashboardModal } from './DashboardModal';
 import {
-  CARD_ITEM_INITIAL,
-  CARD_ITEM_ANIMATE,
-  CARD_ITEM_EXIT,
-  CARD_ITEM_TRANSITION,
-  CARD_CHIP_INITIAL,
-  CARD_CHIP_ANIMATE,
-  CARD_CHIP_EXIT,
-} from './cardItemMotion';
-import {
   getGoogleCalendarAccessToken,
   reauthorizeGoogleCalendar,
   pullGoogleCalendarEvents,
@@ -46,7 +36,8 @@ import {
 } from '../../utils/googleCalendarSync';
 import { streamSyllabusFromImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
 import { isDashboardPageScrolling } from '../../hooks/useSmoothScroll';
-import { useCardListDrag, applySubsetOrder } from './useCardListDrag';
+import { applySubsetOrder } from './useCardListDrag';
+import { SubCardReorderItem } from './SubCardReorderItem';
 
 interface SyllabusCardProps {
   courses: SyllabusCourse[];
@@ -1152,16 +1143,18 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   }, [activeCourse?.topics, q]);
 
   const handleReorderCourses = useCallback(
-    (nextCourseIds: string[]) => {
+    (nextOrdered: SyllabusCourse[]) => {
+      const nextCourseIds = nextOrdered.map((c) => c.id);
       applyCoursesUpdate((prev) => applySubsetOrder(prev, nextCourseIds));
     },
     [applyCoursesUpdate]
   );
 
   const handleReorderTopics = useCallback(
-    (nextTopicIds: string[]) => {
+    (nextVisible: SyllabusTopic[]) => {
       if (!activeCourse) return;
       const targetCourseId = activeCourse.id;
+      const nextTopicIds = nextVisible.map((t) => t.id);
       applyCoursesUpdate((prev) =>
         prev.map((c) =>
           c.id === targetCourseId
@@ -1173,21 +1166,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
     [activeCourse, applyCoursesUpdate]
   );
 
-  const courseDrag = useCardListDrag({
-    axis: 'x',
-    itemIds: orderedCourses.map((c) => c.id),
-    onReorder: handleReorderCourses,
-    disabled: orderedCourses.length < 2,
-    scrollContainerRef: courseChipsScrollRef,
-  });
-
-  const topicDrag = useCardListDrag({
-    axis: 'y',
-    itemIds: visibleTopics.map((t) => t.id),
-    onReorder: handleReorderTopics,
-    disabled: visibleTopics.length < 2,
-    scrollContainerRef: topicsScrollRef,
-  });
+  const canReorderCourses = orderedCourses.length >= 2;
+  const canReorderTopics = visibleTopics.length >= 2;
 
   const coursePct =
     activeCourse && activeCourse.topics.length > 0
@@ -2089,89 +2069,107 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         <>
           <div
             ref={courseChipsScrollRef}
-            className="flex items-center gap-1.5 relative overflow-x-auto overscroll-x-contain no-scrollbar pb-0.5 shrink-0"
+            className="relative overflow-x-auto overscroll-x-contain no-scrollbar pb-1 pt-0.5 shrink-0"
           >
-            <AnimatePresence mode="popLayout" initial={false}>
-              {orderedCourses.map((c) => {
-                const active = activeCourse?.id === c.id;
-                const isLiveNew = Boolean(liveHighlightIds[c.id]);
-                const completedCourse = isCourseCompleted(c);
-                const isDraggingCourse = courseDrag.draggingId === c.id;
-                const chipLabel = c.code ? `${c.code} · ${c.name}` : c.name;
-                return (
-                  <motion.div
-                    key={c.id}
-                    ref={courseDrag.registerItem(c.id)}
-                    data-subcard-drag="true"
-                    draggable={false}
-                    onDragStart={(e) => e.preventDefault()}
-                    layout="position"
-                    initial={CARD_CHIP_INITIAL}
-                    animate={CARD_CHIP_ANIMATE}
-                    exit={CARD_CHIP_EXIT}
-                    transition={CARD_ITEM_TRANSITION}
-                    onPointerDown={(e) => courseDrag.startDrag(e, c.id, chipLabel)}
-                    className={`dashboard-item-motion shrink-0 ${isDraggingCourse ? 'opacity-35' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      draggable={false}
-                      onClick={() => {
-                        if (courseDrag.wasJustDragged()) return;
-                        setSelectedCourseId(c.id);
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition flex items-center gap-1.5 cursor-grab active:cursor-grabbing ${
-                        completedCourse
-                          ? active
-                            ? darkMode
-                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
-                              : 'bg-emerald-100 border-emerald-400 text-emerald-800'
-                            : darkMode
-                            ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300/90 hover:bg-emerald-500/18'
-                            : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
-                          : active
-                          ? ''
-                          : darkMode
-                          ? 'bg-slate-900/30 border-white/10 text-slate-400 hover:text-white'
-                          : 'bg-white/40 border-slate-200 text-slate-600 hover:text-slate-900'
-                      }`}
-                      style={
-                        completedCourse
-                          ? isLiveNew
-                            ? { boxShadow: '0 0 14px rgba(16, 185, 129, 0.45)' }
-                            : undefined
-                          : active
-                          ? {
-                              backgroundColor: `${activePalette.primary}20`,
-                              borderColor: `${activePalette.primary}60`,
-                              color: activePalette.primary,
-                              boxShadow: isLiveNew
-                                ? `0 0 14px ${activePalette.primary}55`
-                                : undefined,
-                            }
-                          : isLiveNew
-                          ? {
-                              borderColor: `${activePalette.primary}75`,
-                              boxShadow: `0 0 12px ${activePalette.primary}45`,
-                            }
-                          : {}
-                      }
-                      title="Click to open · Drag to rearrange courses"
+            <Reorder.Group
+              as="div"
+              axis="x"
+              values={orderedCourses}
+              onReorder={handleReorderCourses}
+              layoutScroll
+              className="flex items-center gap-1.5 w-max min-w-full"
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                {orderedCourses.map((c) => {
+                  const active = activeCourse?.id === c.id;
+                  const isLiveNew = Boolean(liveHighlightIds[c.id]);
+                  const completedCourse = isCourseCompleted(c);
+                  const chipLabel = c.code ? `${c.code} · ${c.name}` : c.name;
+                  return (
+                    <SubCardReorderItem
+                      key={c.id}
+                      value={c}
+                      axis="x"
+                      variant="chip"
+                      disabled={!canReorderCourses}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      className="shrink-0"
                     >
-                      {completedCourse ? (
-                        <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-400" />
-                      ) : isLiveNew ? (
-                        <Sparkles
-                          className="w-3 h-3 shrink-0"
-                          style={{ color: activePalette.primary }}
-                        />
-                      ) : null}
-                      <span>{chipLabel}</span>
-                    </button>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
+                      {({ isDragging, wasJustDragged }) => (
+                        <button
+                          type="button"
+                          draggable={false}
+                          onClick={() => {
+                            if (wasJustDragged()) return;
+                            setSelectedCourseId(c.id);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap transition-[border-color,background-color,color,box-shadow] duration-200 flex items-center gap-1.5 ${
+                            isDragging
+                              ? 'cursor-grabbing'
+                              : canReorderCourses
+                              ? 'cursor-grab active:cursor-grabbing'
+                              : 'cursor-pointer'
+                          } ${
+                            completedCourse
+                              ? active
+                                ? darkMode
+                                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                                  : 'bg-emerald-100 border-emerald-400 text-emerald-800'
+                                : darkMode
+                                ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300/90 hover:bg-emerald-500/18'
+                                : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                              : active
+                              ? ''
+                              : darkMode
+                              ? 'bg-slate-900/30 border-white/10 text-slate-400 hover:text-white'
+                              : 'bg-white/40 border-slate-200 text-slate-600 hover:text-slate-900'
+                          }`}
+                          style={
+                            completedCourse
+                              ? isDragging || isLiveNew
+                                ? { boxShadow: '0 0 14px rgba(16, 185, 129, 0.45)' }
+                                : undefined
+                              : active
+                              ? {
+                                  backgroundColor: `${activePalette.primary}20`,
+                                  borderColor: isDragging
+                                    ? activePalette.primary
+                                    : `${activePalette.primary}60`,
+                                  color: activePalette.primary,
+                                  boxShadow: isLiveNew
+                                    ? `0 0 14px ${activePalette.primary}55`
+                                    : undefined,
+                                }
+                              : isDragging
+                              ? {
+                                  borderColor: activePalette.primary,
+                                }
+                              : isLiveNew
+                              ? {
+                                  borderColor: `${activePalette.primary}75`,
+                                  boxShadow: `0 0 12px ${activePalette.primary}45`,
+                                }
+                              : {}
+                          }
+                          title="Click to open · Drag to rearrange courses"
+                        >
+                          {completedCourse ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-400" />
+                          ) : isLiveNew ? (
+                            <Sparkles
+                              className="w-3 h-3 shrink-0"
+                              style={{ color: activePalette.primary }}
+                            />
+                          ) : null}
+                          <span>{chipLabel}</span>
+                        </button>
+                      )}
+                    </SubCardReorderItem>
+                  );
+                })}
+              </AnimatePresence>
+            </Reorder.Group>
           </div>
 
           {activeCourse && (
@@ -2268,57 +2266,70 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
               <div
                 ref={topicsScrollRef}
                 data-dashboard-scroll="true"
-                className="flex flex-col gap-1.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+                className="flex flex-col relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
               >
-                <AnimatePresence mode="popLayout" initial={false}>
-                  {visibleTopics.map((topic) => {
-                    const isLiveNew = Boolean(liveHighlightIds[topic.id]);
-                    const isDraggingTopic = topicDrag.draggingId === topic.id;
-                    return (
-                      <motion.div
-                        key={topic.id}
-                        ref={topicDrag.registerItem(topic.id)}
-                        data-subcard-drag="true"
-                        draggable={false}
-                        onDragStart={(e) => e.preventDefault()}
-                        layout="position"
-                        initial={CARD_ITEM_INITIAL}
-                        animate={CARD_ITEM_ANIMATE}
-                        exit={CARD_ITEM_EXIT}
-                        transition={CARD_ITEM_TRANSITION}
-                        onPointerDown={(e) => topicDrag.startDrag(e, topic.id, topic.title)}
-                        className={`dashboard-item-motion ${isDraggingTopic ? 'opacity-35' : ''}`}
-                      >
-                        <div
-                          onClick={() => {
-                            if (topicDrag.wasJustDragged()) return;
-                            handleToggleTopic(activeCourse.id, topic.id);
-                          }}
-                          className={`group/item flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border cursor-pointer transition liquid-glass-tile ${
-                            topic.completed
-                              ? darkMode
-                                ? 'bg-emerald-500/[0.09] border-emerald-500/35'
-                                : 'bg-emerald-50/90 border-emerald-300/80'
-                              : ''
-                          }`}
-                          style={
-                            isLiveNew
-                              ? {
-                                  borderColor: `${activePalette.primary}85`,
-                                  boxShadow: `0 0 16px ${activePalette.primary}30`,
-                                }
-                              : undefined
-                          }
+                <Reorder.Group
+                  as="div"
+                  axis="y"
+                  values={visibleTopics}
+                  onReorder={handleReorderTopics}
+                  layoutScroll
+                  className="flex flex-col gap-1.5"
+                >
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {visibleTopics.map((topic) => {
+                      const isLiveNew = Boolean(liveHighlightIds[topic.id]);
+                      return (
+                        <SubCardReorderItem
+                          key={topic.id}
+                          value={topic}
+                          axis="y"
+                          disabled={!canReorderTopics}
+                          activePalette={activePalette}
+                          darkMode={darkMode}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`shrink-0 opacity-35 group-hover/item:opacity-80 cursor-grab active:cursor-grabbing transition ${
-                                darkMode ? 'text-slate-400' : 'text-slate-500'
+                          {({ isDragging, wasJustDragged }) => (
+                            <div
+                              onClick={() => {
+                                if (wasJustDragged()) return;
+                                handleToggleTopic(activeCourse.id, topic.id);
+                              }}
+                              className={`group/item flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-[border-color,background-color,box-shadow] duration-200 liquid-glass-tile ${
+                                isDragging
+                                  ? 'cursor-grabbing'
+                                  : canReorderTopics
+                                  ? 'cursor-grab active:cursor-grabbing'
+                                  : 'cursor-pointer'
+                              } ${
+                                topic.completed
+                                  ? darkMode
+                                    ? 'bg-emerald-500/[0.09] border-emerald-500/35'
+                                    : 'bg-emerald-50/90 border-emerald-300/80'
+                                  : ''
                               }`}
-                              title="Drag to rearrange"
+                              style={
+                                isDragging
+                                  ? { borderColor: activePalette.primary }
+                                  : isLiveNew
+                                  ? {
+                                      borderColor: `${activePalette.primary}85`,
+                                      boxShadow: `0 0 16px ${activePalette.primary}30`,
+                                    }
+                                  : undefined
+                              }
                             >
-                              <GripVertical className="w-3.5 h-3.5" />
-                            </span>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  data-subcard-grip="true"
+                                  className={`shrink-0 touch-none cursor-grab active:cursor-grabbing transition ${
+                                    isDragging
+                                      ? 'opacity-100'
+                                      : 'opacity-35 group-hover/item:opacity-80'
+                                  } ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}
+                                  title="Drag to rearrange"
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
                             {topic.completed ? (
                               <CheckCircle2
                                 className={`w-4 h-4 shrink-0 ${
@@ -2399,11 +2410,13 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                               <Pencil className="w-3 h-3" />
                             </button>
                           </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
+                            </div>
+                          )}
+                        </SubCardReorderItem>
+                      );
+                    })}
+                  </AnimatePresence>
+                </Reorder.Group>
                 {visibleTopics.length === 0 && (
                   <div className="flex flex-col items-center justify-center text-center py-6 px-3 gap-2">
                     <p className={`text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
@@ -2482,33 +2495,6 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           </div>
         </div>
       )}
-
-      {/* Floating Drag Ghost for Course or Topic Reorder */}
-      {(courseDrag.ghost || topicDrag.ghost) &&
-        typeof document !== 'undefined' &&
-        (() => {
-          const activeGhost = (courseDrag.ghost || topicDrag.ghost)!;
-          return createPortal(
-            <div
-              ref={courseDrag.ghost ? courseDrag.ghostNodeRef : topicDrag.ghostNodeRef}
-              className={`fixed top-0 left-0 z-[140] pointer-events-none rounded-xl border px-3 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl flex items-center gap-2 ${
-                darkMode
-                  ? 'bg-slate-900/95 border-white/25 text-white'
-                  : 'bg-white/95 border-slate-300 text-slate-900'
-              }`}
-              style={{
-                width: activeGhost.width,
-                borderColor: `${activePalette.primary}70`,
-                transform: `translate3d(${activeGhost.initialX}px, ${activeGhost.initialY}px, 0) scale(1.015)`,
-                willChange: 'transform',
-              }}
-            >
-              <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-70" />
-              <span className="truncate">{activeGhost.label}</span>
-            </div>,
-            document.body
-          );
-        })()}
     </div>
   );
 });

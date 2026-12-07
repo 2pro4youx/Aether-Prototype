@@ -2197,12 +2197,17 @@ export default function App() {
     }
   }, [activePaletteId, activePalette, darkMode]);
 
-  // Pause hover spotlight overlays & heavy nested blurs briefly during window/slide transitions for locked 120 FPS compositing
+  // Pause hover spotlight overlays & heavy nested blurs briefly during window/studio transitions for locked 60–120 FPS compositing
+  const hasMountedTransitionEffectRef = useRef(false);
   useEffect(() => {
+    if (!hasMountedTransitionEffectRef.current) {
+      hasMountedTransitionEffectRef.current = true;
+      return;
+    }
     document.documentElement.setAttribute('data-window-transitioning', 'true');
     const timer = setTimeout(() => {
       document.documentElement.removeAttribute('data-window-transitioning');
-    }, 340);
+    }, 300);
     return () => {
       clearTimeout(timer);
       document.documentElement.removeAttribute('data-window-transitioning');
@@ -7397,22 +7402,23 @@ export default function App() {
         </main>
       </div>
 
-      {/* Workspace Transition Scrim Curtain — smooth opacity fade without DOM pop */}
-      {(oneNotePresence.shouldRender || geminiPresence.shouldRender) && (
-        <div
-          onClick={() => {
-            setSurfaceTransitionMode('frost');
-            setTransitionNonce((c) => c + 1);
-            setIsOneNoteOpen(false);
-            setIsGeminiWorkspaceOpen(false);
-          }}
-          className={`fixed inset-0 z-40 bg-slate-950/35 transition-opacity duration-[200ms] ease-out ${
-            isOneNoteOpen || isGeminiWorkspaceOpen
-              ? 'opacity-100 pointer-events-auto'
-              : 'opacity-0 pointer-events-none'
-          }`}
-        />
-      )}
+      {/* Workspace Transition Scrim Curtain — slide mode only (omitted in frost mode so studio cross-dissolve has zero dark blink) */}
+      {surfaceTransitionMode === 'slide' &&
+        (oneNotePresence.shouldRender || geminiPresence.shouldRender) && (
+          <div
+            onClick={() => {
+              setSurfaceTransitionMode('frost');
+              setTransitionNonce((c) => c + 1);
+              setIsOneNoteOpen(false);
+              setIsGeminiWorkspaceOpen(false);
+            }}
+            className={`fixed inset-0 z-40 bg-slate-950/35 transition-opacity duration-[200ms] ease-out ${
+              isOneNoteOpen || isGeminiWorkspaceOpen
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-0 pointer-events-none'
+            }`}
+          />
+        )}
 
       {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED HYPRLAND SLIDE) */}
       {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
