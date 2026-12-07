@@ -391,6 +391,26 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const modelDropdownRef = useRef<HTMLDivElement | null>(null);
+  const promptDockContainerRef = useRef<HTMLDivElement | null>(null);
+  const [promptDockHeight, setPromptDockHeight] = useState<number>(148);
+
+  // Track floating prompt dock height so bottom fade mask & final-message clearance stay exact
+  useEffect(() => {
+    if (!isOpen) return;
+    const el = promptDockContainerRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const next = Math.round(el.getBoundingClientRect().height);
+      if (next > 40) {
+        setPromptDockHeight((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isOpen, isMobileViewport]);
 
   // Sync active conversation when conversations update
   useEffect(() => {
@@ -2005,15 +2025,19 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
             </header>
 
-            {/* Chat Thread Messages Area — Protected with .gemini-chat-canvas for 120 FPS Zero-Lag Scrolling */}
-            <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
+            {/* Chat Thread Messages Area — Full-height backdrop scroll with smooth bottom dissolve behind floating dock */}
+            <div
+              className="relative flex-1 min-h-0 overflow-hidden flex flex-col gemini-chat-backdrop-mask"
+              style={{ '--gemini-dock-h': `${promptDockHeight}px` } as React.CSSProperties}
+            >
               <div
                 ref={chatScrollContainerRef}
-                className="flex-1 overflow-y-auto p-2.5 sm:p-6 custom-scrollbar gemini-chat-canvas relative z-10"
+                className="flex-1 overflow-y-auto px-2.5 pt-3 sm:px-6 sm:pt-6 custom-scrollbar gemini-chat-canvas relative z-10"
               >
                 <div
                   ref={chatContentRef}
                   key={currentConversation?.id || 'empty-stage'}
+                  style={{ paddingBottom: `${promptDockHeight + 24}px` }}
                   className="space-y-2.5 sm:space-y-4 onenote-page-content-reveal"
                 >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
@@ -2430,8 +2454,16 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
             </div>
 
-            {/* Bottom Streamlined Prompt Dock */}
-            <div className="px-3 sm:px-6 pb-[calc(0.6rem+env(safe-area-inset-bottom,0px))] md:pb-3 pt-1.5 shrink-0">
+            {/* Bottom Floating Prompt Dock Overlay — Messages smoothly glide & fade beneath */}
+            <div
+              ref={promptDockContainerRef}
+              className="absolute inset-x-0 bottom-0 z-30 pointer-events-none px-3 sm:px-6 pb-[calc(0.6rem+env(safe-area-inset-bottom,0px))] md:pb-3 pt-7"
+              style={{
+                background: darkMode
+                  ? 'linear-gradient(to top, rgba(2, 6, 23, 0.72) 0%, rgba(2, 6, 23, 0.34) 44%, transparent 100%)'
+                  : 'linear-gradient(to top, rgba(248, 250, 252, 0.78) 0%, rgba(248, 250, 252, 0.38) 44%, transparent 100%)',
+              }}
+            >
               {/* Hidden File Input for Image & Multi-document Upload */}
               <input
                 ref={fileInputRef}
@@ -2460,12 +2492,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     handleFiles(e.dataTransfer.files);
                   }
                 }}
-                className={`max-w-3xl mx-auto rounded-2xl border px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
+                className={`pointer-events-auto max-w-3xl mx-auto rounded-2xl border px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
-                    ? 'bg-slate-950/85 md:bg-slate-950/75 backdrop-blur-2xl'
-                    : 'bg-white/95 md:bg-white/90 backdrop-blur-2xl shadow-slate-300/50'
+                    ? 'bg-slate-950/78 md:bg-slate-950/68 backdrop-blur-2xl'
+                    : 'bg-white/88 md:bg-white/80 backdrop-blur-2xl shadow-slate-300/50'
                 }`}
                 style={{
                   borderColor: isDraggingOver

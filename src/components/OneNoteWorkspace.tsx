@@ -100,6 +100,7 @@ import {
   getAllOneNoteFonts,
 } from '../utils/onenoteFonts';
 import { useSmoothHoverHorizontalScroll } from '../hooks/useSmoothHoverHorizontalScroll';
+import { attachOnDemandLenisRaf } from '../hooks/useSmoothScroll';
 import {
   getWorkspaceViewMemory,
   patchOneNoteViewMemory,
@@ -4348,14 +4349,15 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           isNewlyAdded && !isWorkspaceEntering
             ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
             : { type: 'spring', stiffness: 420, damping: 30, mass: 0.65 },
-        layout: isWorkspaceEntering
-          ? { duration: 0 }
-          : {
-              type: 'spring',
-              stiffness: 420,
-              damping: 30,
-              mass: 0.65,
-            },
+        layout:
+          isWorkspaceEntering || !enableLayout
+            ? { duration: 0 }
+            : {
+                type: 'spring',
+                stiffness: 420,
+                damping: 30,
+                mass: 0.65,
+              },
       }}
     >
       <div
@@ -7202,17 +7204,58 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
   accentColor,
   onSelect,
 }) => {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number } | null>(null);
+
+  const showTooltip = useCallback(() => {
+    const el = buttonRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const clampedTop = Math.max(24, Math.min(window.innerHeight - 24, rect.top + rect.height / 2));
+    setTooltipPos({
+      top: clampedTop,
+      left: rect.right + 12,
+    });
+  }, []);
+
+  const hideTooltip = useCallback(() => {
+    setTooltipPos(null);
+  }, []);
+
+  useEffect(() => {
+    if (!tooltipPos) return;
+    const handleDismiss = () => setTooltipPos(null);
+    window.addEventListener('scroll', handleDismiss, { passive: true, capture: true });
+    window.addEventListener('resize', handleDismiss, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleDismiss, true);
+      window.removeEventListener('resize', handleDismiss);
+    };
+  }, [tooltipPos]);
+
+  const displayTitle = page.title?.trim() || 'Untitled Page';
+  const blockCount = page.blocks?.length || 0;
+
   return (
-    <div className="relative group/bubble flex items-center justify-center shrink-0">
+    <div className="relative flex items-center justify-center shrink-0">
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => onSelect(page.id)}
-        className={`w-8 h-8 rounded-full border transition-all duration-200 flex items-center justify-center text-xs font-mono font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
+        onClick={() => {
+          hideTooltip();
+          onSelect(page.id);
+        }}
+        onMouseEnter={showTooltip}
+        onMouseLeave={hideTooltip}
+        onFocus={showTooltip}
+        onBlur={hideTooltip}
+        onPointerDown={hideTooltip}
+        className={`w-8 h-8 rounded-full border transition-all duration-200 flex items-center justify-center text-xs font-mono tabular-nums font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
           isSelected
             ? 'scale-110 shadow-lg text-white font-extrabold'
             : darkMode
-            ? 'border-white/10 bg-slate-900/60 text-slate-400 hover:text-white hover:border-amber-400/50 hover:bg-slate-800'
-            : 'border-slate-300 bg-white/90 text-slate-600 hover:text-slate-900 hover:border-amber-500 shadow-sm'
+            ? 'border-white/10 bg-slate-900/60 text-slate-400 hover:text-white hover:border-white/30 hover:bg-slate-800/80'
+            : 'border-slate-300 bg-white/90 text-slate-600 hover:text-slate-900 hover:border-slate-400 shadow-sm'
         }`}
         style={
           isSelected
@@ -7224,29 +7267,78 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
               }
             : undefined
         }
-        aria-label={`Page ${pageNumber}: ${page.title}`}
-        title={`Page ${pageNumber}: ${page.title}`}
+        aria-label={`Page ${pageNumber}: ${displayTitle}`}
       >
         {pageNumber}
       </button>
 
-      {/* Hover Tooltip displaying Page Title & Index */}
-      <div
-        className={`absolute left-full ml-2.5 px-2.5 py-1.5 rounded-xl text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover/bubble:opacity-100 transition-all duration-150 z-50 shadow-xl border backdrop-blur-md ${
-          darkMode
-            ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
-            : 'bg-white/95 border-slate-300 text-slate-800 shadow-slate-300/60'
-        }`}
-      >
-        <div className="flex items-center gap-1.5">
-          <span
-            className="w-1.5 h-1.5 rounded-full"
-            style={{ backgroundColor: accentColor }}
-          />
-          <span className="font-bold font-mono text-[11px]">#{pageNumber}</span>
-          <span className="max-w-[180px] truncate font-medium">{page.title}</span>
-        </div>
-      </div>
+      {/* Portal-rendered Liquid Glass Hover Name Box (never clipped by collapsed sidebar overflow) */}
+      {tooltipPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            className={`fixed z-[200] pointer-events-none select-none onenote-bubble-tooltip-in rounded-xl border px-3 py-2 text-xs whitespace-nowrap ${
+              darkMode
+                ? 'bg-slate-950/90 border-white/15 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.62)]'
+                : 'bg-white/94 border-slate-300/85 text-slate-900 shadow-[0_12px_28px_rgba(15,23,42,0.16)]'
+            }`}
+            style={{
+              top: `${tooltipPos.top}px`,
+              left: `${tooltipPos.left}px`,
+              backdropFilter: 'blur(20px) saturate(165%)',
+              WebkitBackdropFilter: 'blur(20px) saturate(165%)',
+              borderColor: isSelected
+                ? hexToRgba(accentColor, darkMode ? 0.48 : 0.45)
+                : undefined,
+              boxShadow: isSelected
+                ? darkMode
+                  ? `0 14px 34px rgba(0, 0, 0, 0.62), 0 0 18px ${hexToRgba(accentColor, 0.2)}, inset 0 1px 0 rgba(255, 255, 255, 0.1)`
+                  : `0 12px 28px rgba(15, 23, 42, 0.14), 0 0 16px ${hexToRgba(accentColor, 0.16)}, inset 0 1px 0 rgba(255, 255, 255, 0.85)`
+                : darkMode
+                ? '0 14px 34px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+                : '0 12px 28px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+            }}
+          >
+            {/* Subtle left pointer arrow */}
+            <span
+              aria-hidden="true"
+              className={`absolute -left-[5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 border-l border-b ${
+                darkMode ? 'bg-slate-950/90 border-white/15' : 'bg-white/94 border-slate-300/85'
+              }`}
+              style={
+                isSelected
+                  ? { borderColor: hexToRgba(accentColor, darkMode ? 0.48 : 0.45) }
+                  : undefined
+              }
+            />
+            <div className="relative flex items-center gap-2">
+              <span
+                className="font-mono tabular-nums text-[11px] font-bold shrink-0"
+                style={{ color: isSelected ? accentColor : darkMode ? '#94a3b8' : '#64748b' }}
+              >
+                #{pageNumber}
+              </span>
+              <span className="max-w-[230px] truncate font-semibold tracking-tight">
+                {displayTitle}
+              </span>
+              <span
+                aria-hidden="true"
+                className={darkMode ? 'text-slate-600' : 'text-slate-300'}
+              >
+                ·
+              </span>
+              <span
+                className={`text-[11px] tabular-nums shrink-0 ${
+                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                {blockCount} {blockCount === 1 ? 'block' : 'blocks'}
+              </span>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 });
@@ -7908,14 +8000,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     exitingGhostTimerRef.current = setTimeout(() => {
       exitingGhostTimerRef.current = null;
       setExitingPageGhost((cur) => (cur?.key === key ? null : cur));
-    }, 280);
+    }, 320);
   }, [customFonts]);
 
   const triggerCanvasGlow = useCallback((kind: 'page' | 'section' | 'notebook') => {
     const key = ++fxNonceRef.current;
     setCanvasGlowFx({ key, kind });
     if (canvasGlowTimerRef.current) clearTimeout(canvasGlowTimerRef.current);
-    const maxMs = kind === 'notebook' ? 440 : kind === 'section' ? 400 : 360;
+    const maxMs = kind === 'notebook' ? 760 : kind === 'section' ? 720 : 680;
     canvasGlowTimerRef.current = setTimeout(() => {
       canvasGlowTimerRef.current = null;
       setCanvasGlowFx((cur) => (cur?.key === key ? null : cur));
@@ -7950,6 +8042,17 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (sectionsBlurTimerRef.current) clearTimeout(sectionsBlurTimerRef.current);
     };
   }, []);
+
+  // Automatically clear reveal transition class after animation completes so filter/will-change never linger during scroll
+  useEffect(() => {
+    if (lastTransition === 'none') return;
+    const clearMs =
+      lastTransition === 'notebook' ? 880 : lastTransition === 'section' ? 820 : 760;
+    const timer = setTimeout(() => {
+      setLastTransition('none');
+    }, clearMs);
+    return () => clearTimeout(timer);
+  }, [lastTransition, selectedNotebookId, selectedSectionId, selectedPageId]);
 
   const currentNotebook = notebooks.find((nb) => nb.id === selectedNotebookId) || notebooks[0] || null;
   const currentSection =
@@ -9945,60 +10048,92 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     const targetPagesTop = saved?.pagesSidebarScrollTop || 0;
 
     isRestoringScrollRef.current = true;
-    const applyScroll = () => {
+    let userInterrupted = false;
+    const markInterrupted = () => {
+      userInterrupted = true;
+      isRestoringScrollRef.current = false;
+    };
+
+    const contentEl = contentScrollRef.current;
+    contentEl?.addEventListener('wheel', markInterrupted, { passive: true, once: true });
+    contentEl?.addEventListener('touchstart', markInterrupted, { passive: true, once: true });
+    contentEl?.addEventListener('pointerdown', markInterrupted, { passive: true, once: true });
+
+    const applyScroll = (onlyIfDrifted = false) => {
+      if (userInterrupted) return;
       if (contentLenisRef.current) {
         contentLenisRef.current.resize();
         const clamped = Math.min(targetContentTop, Math.max(0, contentLenisRef.current.limit));
-        contentLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
-        if (contentScrollRef.current) contentScrollRef.current.scrollTop = clamped;
+        const current = contentScrollRef.current?.scrollTop ?? contentLenisRef.current.scroll;
+        if (!onlyIfDrifted || Math.abs(current - clamped) > 2) {
+          contentLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
+          if (contentScrollRef.current) contentScrollRef.current.scrollTop = clamped;
+        }
       } else if (contentScrollRef.current) {
         const max = Math.max(0, contentScrollRef.current.scrollHeight - contentScrollRef.current.clientHeight);
-        contentScrollRef.current.scrollTop = Math.min(targetContentTop, max);
+        const clamped = Math.min(targetContentTop, max);
+        if (!onlyIfDrifted || Math.abs(contentScrollRef.current.scrollTop - clamped) > 2) {
+          contentScrollRef.current.scrollTop = clamped;
+        }
       }
 
       if (includePagesSidebar) {
         if (pagesLenisRef.current) {
           pagesLenisRef.current.resize();
           const clamped = Math.min(targetPagesTop, Math.max(0, pagesLenisRef.current.limit));
-          pagesLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
-          if (pagesScrollRef.current) pagesScrollRef.current.scrollTop = clamped;
+          const current = pagesScrollRef.current?.scrollTop ?? pagesLenisRef.current.scroll;
+          if (!onlyIfDrifted || Math.abs(current - clamped) > 2) {
+            pagesLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
+            if (pagesScrollRef.current) pagesScrollRef.current.scrollTop = clamped;
+          }
         } else if (pagesScrollRef.current) {
           const max = Math.max(0, pagesScrollRef.current.scrollHeight - pagesScrollRef.current.clientHeight);
-          pagesScrollRef.current.scrollTop = Math.min(targetPagesTop, max);
+          const clamped = Math.min(targetPagesTop, max);
+          if (!onlyIfDrifted || Math.abs(pagesScrollRef.current.scrollTop - clamped) > 2) {
+            pagesScrollRef.current.scrollTop = clamped;
+          }
         }
       }
     };
 
-    applyScroll();
+    applyScroll(false);
     const raf1 = requestAnimationFrame(() => {
-      if (targetContentTop > 0) {
-        applyScroll();
-      } else if (contentLenisRef.current) {
-        contentLenisRef.current.resize();
+      if (!userInterrupted) {
+        if (targetContentTop > 0) {
+          applyScroll(true);
+        } else if (contentLenisRef.current) {
+          contentLenisRef.current.resize();
+        }
       }
       isRestoringScrollRef.current = false;
+      contentEl?.removeEventListener('wheel', markInterrupted);
+      contentEl?.removeEventListener('touchstart', markInterrupted);
+      contentEl?.removeEventListener('pointerdown', markInterrupted);
     });
     return () => {
       cancelAnimationFrame(raf1);
       isRestoringScrollRef.current = false;
+      contentEl?.removeEventListener('wheel', markInterrupted);
+      contentEl?.removeEventListener('touchstart', markInterrupted);
+      contentEl?.removeEventListener('pointerdown', markInterrupted);
     };
   }, []);
 
-  // Passively remember user scroll position on both the page canvas and pages sidebar
+  // Passively remember user scroll position on native scroll (when Lenis is disabled or on touch devices)
   useEffect(() => {
     if (!isOpen || !workspaceId) return;
     const contentEl = contentScrollRef.current;
     const pagesEl = pagesScrollRef.current;
 
     const onContentScroll = () => {
-      if (isRestoringScrollRef.current || !contentEl) return;
-      const top = contentLenisRef.current ? contentLenisRef.current.scroll : contentEl.scrollTop;
-      setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, top);
+      if (isRestoringScrollRef.current || !contentEl || contentLenisRef.current) return;
+      setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, contentEl.scrollTop);
     };
     const onPagesScroll = () => {
-      if (isRestoringScrollRef.current || !pagesEl) return;
-      const top = pagesLenisRef.current ? pagesLenisRef.current.scroll : pagesEl.scrollTop;
-      patchOneNoteViewMemory(activeWorkspaceIdRef.current, { pagesSidebarScrollTop: Math.max(0, Math.round(top)) });
+      if (isRestoringScrollRef.current || !pagesEl || pagesLenisRef.current) return;
+      patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
+        pagesSidebarScrollTop: Math.max(0, Math.round(pagesEl.scrollTop)),
+      });
     };
 
     contentEl?.addEventListener('scroll', onContentScroll, { passive: true });
@@ -10009,23 +10144,27 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isOpen, workspaceId]);
 
-  // Smooth Momentum Scrolling for OneNote Workspace via Lenis (desktop only; native touch scroll on mobile)
+  // Smooth Momentum Scrolling for OneNote Workspace via Lenis (desktop only; idle-sleeping RAF, zero global fighting)
   useEffect(() => {
     if (!isOpen || !smoothScroll || isMobileViewport) return;
 
+    const cleanups: Array<() => void> = [];
+
     if (contentScrollRef.current && contentInnerRef.current) {
+      const wrapper = contentScrollRef.current;
+      const content = contentInnerRef.current;
       const lenis = new Lenis({
-        wrapper: contentScrollRef.current,
-        content: contentInnerRef.current,
-        autoRaf: true,
+        wrapper,
+        content,
+        autoRaf: false,
         smoothWheel: true,
         syncTouch: false,
-        wheelMultiplier: 0.9,
+        wheelMultiplier: 1.0,
         touchMultiplier: 1.0,
-        lerp: 0.09, // Pure, uninterrupted liquid momentum
+        lerp: 0.14,
         infinite: false,
         autoResize: true,
-        overscroll: true,
+        overscroll: false,
         respectReducedMotion: false,
         prevent: (node: HTMLElement) => {
           return (
@@ -10040,23 +10179,49 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, e.scroll);
         }
       });
+      const rafController = attachOnDemandLenisRaf(lenis, wrapper);
       contentLenisRef.current = lenis;
       lenis.resize();
+
+      let resizeRaf: number | null = null;
+      const scheduleResize = () => {
+        if (resizeRaf !== null) return;
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = null;
+          lenis.resize();
+        });
+      };
+      let ro: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(scheduleResize);
+        ro.observe(wrapper);
+        ro.observe(content);
+      }
+
+      cleanups.push(() => {
+        if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+        ro?.disconnect();
+        rafController.cleanup();
+        lenis.destroy();
+        contentLenisRef.current = null;
+      });
     }
 
     if (pagesScrollRef.current && pagesInnerRef.current) {
+      const wrapper = pagesScrollRef.current;
+      const content = pagesInnerRef.current;
       const pLenis = new Lenis({
-        wrapper: pagesScrollRef.current,
-        content: pagesInnerRef.current,
-        autoRaf: true,
+        wrapper,
+        content,
+        autoRaf: false,
         smoothWheel: true,
         syncTouch: false,
-        wheelMultiplier: 0.9,
+        wheelMultiplier: 1.0,
         touchMultiplier: 1.0,
-        lerp: 0.09,
+        lerp: 0.14,
         infinite: false,
         autoResize: true,
-        overscroll: true,
+        overscroll: false,
         respectReducedMotion: false,
       });
       pLenis.on('scroll', (e: { scroll: number }) => {
@@ -10066,18 +10231,39 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           });
         }
       });
+      const pRafController = attachOnDemandLenisRaf(pLenis, wrapper);
       pagesLenisRef.current = pLenis;
       pLenis.resize();
+
+      let pResizeRaf: number | null = null;
+      const schedulePResize = () => {
+        if (pResizeRaf !== null) return;
+        pResizeRaf = requestAnimationFrame(() => {
+          pResizeRaf = null;
+          pLenis.resize();
+        });
+      };
+      let pRo: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== 'undefined') {
+        pRo = new ResizeObserver(schedulePResize);
+        pRo.observe(wrapper);
+        pRo.observe(content);
+      }
+
+      cleanups.push(() => {
+        if (pResizeRaf !== null) cancelAnimationFrame(pResizeRaf);
+        pRo?.disconnect();
+        pRafController.cleanup();
+        pLenis.destroy();
+        pagesLenisRef.current = null;
+      });
     }
 
     const cancelRestore = restoreOneNoteScrollPositions();
 
     return () => {
       cancelRestore?.();
-      contentLenisRef.current?.destroy();
-      contentLenisRef.current = null;
-      pagesLenisRef.current?.destroy();
-      pagesLenisRef.current = null;
+      for (const fn of cleanups) fn();
     };
   }, [isOpen, smoothScroll, isMobileViewport, restoreOneNoteScrollPositions]);
 
@@ -10102,6 +10288,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   return (
     <div
+      data-onenote-root="true"
       aria-hidden={!isOpen}
       className={`${
         standalone
@@ -11280,7 +11467,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   )}
                   <div
                     ref={pagesScrollRef}
-                    className="flex-1 overflow-y-auto p-2 [scroll-behavior:auto] overscroll-contain space-y-1.5 custom-scrollbar"
+                    className="flex-1 overflow-y-auto p-2 [scroll-behavior:auto] [overflow-anchor:none] overscroll-contain space-y-1.5 custom-scrollbar"
                   >
                     <div ref={pagesInnerRef} className="space-y-1.5">
                       <div
@@ -11835,6 +12022,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               >
                 <div
                   key={`${selectedNotebookId}-${selectedSectionId}-${selectedPageId}`}
+                  onAnimationEnd={(e) => {
+                    if (e.target === e.currentTarget && lastTransition !== 'none') {
+                      setLastTransition('none');
+                    }
+                  }}
                   className={`space-y-2 md:space-y-4 ${
                     lastTransition === 'notebook'
                       ? 'onenote-notebook-content-reveal'

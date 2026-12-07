@@ -34,7 +34,7 @@ export function resizeLenis(): void {
  * Runs at native display refresh rate (60–120Hz) while scrolling or decelerating, then
  * automatically sleeps with 0% idle CPU/GPU wakeups once momentum settles.
  */
-function attachOnDemandLenisRaf(
+export function attachOnDemandLenisRaf(
   lenis: Lenis,
   target: Window | HTMLElement
 ): { wake: () => void; cleanup: () => void } {
@@ -66,6 +66,8 @@ function attachOnDemandLenisRaf(
     if (destroyed) return;
     lastWakeTime = performance.now();
     if (rafId === null) {
+      // Prime internal timestamp when waking from idle so the first active wheel frame has a normal ~16ms delta
+      lenis.raf(performance.now());
       rafId = requestAnimationFrame(tick);
     }
   };
@@ -341,6 +343,7 @@ export function useSmoothScroll(enabled: boolean = true) {
       prevent: (node: HTMLElement) => {
         return (
           node.hasAttribute('data-lenis-prevent') ||
+          node.hasAttribute('data-onenote-root') ||
           node.classList.contains('lenis-prevent') ||
           node.tagName === 'TEXTAREA' ||
           node.tagName === 'SELECT'
