@@ -253,17 +253,18 @@ function buildClientTemporalAndSelfAwarenessBlock(params: {
   const workspaceName = agentContext?.workspaceName?.trim() || '';
 
   const webStatusLine = enableWebSearch
-    ? 'LIVE WEB SEARCH & URL BROWSING: ACTIVE. You have direct, live Google Search and URL Context tools connected right now. ' +
-      'For ANY question involving current/recent events, breaking news, today\'s happenings, recent releases, live sports/markets/weather, current officeholders/rankings, post-cutoff facts, or any URL/webpage, ' +
-      'you MUST actively use Google Search widely (running broad or multiple targeted searches as needed) and/or URL Context to verify up-to-the-minute facts relative to the current date above. ' +
+    ? 'LIVE WEB BROWSING, SEARCH & IMAGE FETCHING: ACTIVE. You have direct live Google Search and URL Context tools connected right now. ' +
+      'For ANY question involving current/recent events, breaking news, websites/URLs, or finding/showing images, ' +
+      'you MUST actively search the web widely and/or read URLs to verify up-to-the-minute facts relative to the current date above. ' +
+      'When verified https:// image URLs are available, embed them inline with `![Caption](url)`; for original AI visuals use `[[SEND_IMAGE: prompt | 1:1]]`. ' +
       'NEVER claim you cannot browse the web, NEVER say you lack real-time information, and NEVER guess from stale training data when live search is enabled.'
-    : 'LIVE WEB SEARCH: Currently toggled OFF by the user. Answer accurately using your knowledge, live clock context, and provided workspace materials. If the user specifically asks for breaking/real-time news, mention they can toggle the Web button on for live Google Search.';
+    : 'LIVE WEB SEARCH: Currently toggled OFF by the user. Answer accurately using your knowledge, live clock context, and provided workspace materials. If the user specifically asks to browse external websites, fetch web images, or look up breaking news, mention they can toggle the Web button on for live web browsing.';
 
   return (
     `\n\n[Live Clock, Self-Awareness & Capabilities]:\n` +
     `- Current User Local Date & Time: ${ctx.localDateTime} (Time Zone: ${ctx.timeZone}, ${ctx.utcOffset}; UTC ISO: ${ctx.iso}).\n` +
     `- Self-Identity & Environment: You are ${agentName}, operating in ${surfaceLabel}${workspaceName ? ` (Active Workspace: "${workspaceName}")` : ''}, powered by model \`${model}\`.\n` +
-    `- Active Capabilities: Live clock & temporal awareness, multimodal image/PDF/document understanding, real-time image generation ([[SEND_IMAGE:...]]), downloadable PDF creation ([[SEND_PDF:...]])${agentContext?.hasOneNote ? ', and Aether-Note workspace integration' : ''}.\n` +
+    `- Active Capabilities: Live clock & temporal awareness, ${enableWebSearch ? 'live web search & URL browsing, inline web image display, ' : ''}multimodal image/PDF/document understanding, real-time image generation ([[SEND_IMAGE:...]]), downloadable PDF creation ([[SEND_PDF:...]])${agentContext?.hasOneNote ? ', and Aether-Note workspace integration' : ''}.\n` +
     `- Temporal Awareness Rule: You ALWAYS know today's exact date, weekday, year, and time from the live clock above. Use it naturally to anchor "today", "yesterday", "this week", "this year", and recency—never claim you do not know the current date or time.\n` +
     `- ${webStatusLine}`
   );

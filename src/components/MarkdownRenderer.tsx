@@ -241,6 +241,7 @@ function sanitizeRenderedHtml(html: string): string {
           name === 'title' ||
           name === 'alt' ||
           name === 'loading' ||
+          name === 'referrerpolicy' ||
           name === 'target' ||
           name === 'rel' ||
           name === 'type' ||
@@ -369,7 +370,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
           darkMode ? 'border-white/10 bg-slate-950/60 shadow-2xl' : 'border-slate-200 bg-white/80 shadow-md'
         } p-1.5 transition-all duration-200 group"><div class="relative overflow-hidden rounded-xl flex items-center justify-center ${
           darkMode ? 'bg-slate-900/60' : 'bg-slate-100/80'
-        }"><img data-md-img="1" src="${escapeHtml(safeHref)}" alt="${altText}" loading="lazy" class="w-full max-h-[520px] object-contain rounded-xl transition duration-300 hover:scale-[1.01]" /></div>${
+        }"><img data-md-img="1" src="${escapeHtml(safeHref)}" alt="${altText}" loading="lazy" referrerpolicy="no-referrer" class="w-full max-h-[520px] object-contain rounded-xl transition duration-300 hover:scale-[1.01]" /></div>${
           altText ? `<div class="px-3 py-1.5 text-[11px] font-mono text-center truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}">${altText}</div>` : ''
         }</div>`;
       };
@@ -437,6 +438,13 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
 
     for (const img of images) {
       const onError = () => {
+        const currentSrc = img.getAttribute('src') || '';
+        const alreadyProxied = img.getAttribute('data-proxied') === '1';
+        if (!alreadyProxied && /^https?:\/\//i.test(currentSrc)) {
+          img.setAttribute('data-proxied', '1');
+          img.src = `/api/web/image-proxy?url=${encodeURIComponent(currentSrc)}`;
+          return;
+        }
         const parent = img.parentElement;
         if (!parent) return;
         const fallback = document.createElement('div');
@@ -445,7 +453,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         fallback.textContent = 'Visual asset could not be loaded.';
         parent.replaceChildren(fallback);
       };
-      img.addEventListener('error', onError, { once: true });
+      img.addEventListener('error', onError);
       handlers.push({ img, fn: onError });
     }
 

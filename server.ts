@@ -5,6 +5,12 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { sanitizeDecodedTimetableSlots } from './src/utils/timetableParser';
+import {
+  WEB_BROWSER_FUNCTION_DECLARATIONS,
+  dispatchWebBrowserFunctionCall,
+  safePublicFetch,
+  type ToolGroundingSource,
+} from './server/webBrowserTools';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -371,17 +377,22 @@ function buildServerTemporalAndSelfAwarenessBlock(params: {
       : '';
 
   const webStatusLine = enableWebSearch
-    ? 'LIVE WEB SEARCH & URL BROWSING: ACTIVE. You have direct, live Google Search and URL Context tools connected right now. ' +
-      'For ANY question involving current/recent events, breaking news, today\'s happenings, recent releases, live sports/markets/weather, current officeholders/rankings, post-cutoff facts, or any URL/webpage, ' +
-      'you MUST actively use Google Search widely (running broad or multiple targeted searches as needed) and/or URL Context to verify up-to-the-minute facts relative to the current date above. ' +
-      'NEVER claim you cannot browse the web, NEVER say you lack real-time information, and NEVER guess from stale training data when live search is enabled.'
-    : 'LIVE WEB SEARCH: Currently toggled OFF by the user. Answer accurately using your knowledge, live clock context, and provided workspace materials. If the user specifically asks for breaking/real-time news, mention they can toggle the Web button on for live Google Search.';
+    ? 'LIVE WEB BROWSING, SEARCH & IMAGE FETCHING: ACTIVE. You have direct, live web tools connected right now: ' +
+      '`web_search` (search the open web for current events, news, articles, sites), ' +
+      '`browse_webpage` (visit and read ANY public http/https webpage including its text, links, and images), ' +
+      '`search_web_images` (search the open web for real displayable photos, diagrams, and visuals), plus Google Search & URL Context. ' +
+      'For ANY question involving current/recent events, breaking news, websites/URLs, or finding/fetching/showing real images from the web, ' +
+      'you MUST actively call `web_search`, `browse_webpage`, or `search_web_images` right away. ' +
+      'When `search_web_images` or `browse_webpage` returns verified https:// image URLs, embed the best 1–4 images directly inline in your Markdown reply using `![Short descriptive caption](https://...)` so the user sees them immediately (never refuse to display web images). ' +
+      'For original AI-created art/illustrations use `[[SEND_IMAGE: prompt | 1:1]]`; for real photos/diagrams from the web use `search_web_images` and embed with Markdown `![Caption](url)`. ' +
+      'NEVER claim you cannot browse external websites, NEVER say you cannot fetch or display images, and NEVER say you lack real-time information when live web access is active.'
+    : 'LIVE WEB SEARCH: Currently toggled OFF by the user. Answer accurately using your knowledge, live clock context, and provided workspace materials. If the user specifically asks to browse external websites, fetch web images, or look up breaking news, mention they can toggle the Web button on for live web browsing.';
 
   return (
     `\n\n[Live Clock, Self-Awareness & Capabilities]:\n` +
     `- Current User Local Date & Time: ${safeLocal} (Time Zone: ${safeTz}, ${safeOffset}; UTC ISO: ${safeIso}).\n` +
     `- Self-Identity & Environment: You are ${agentName}, operating in ${surfaceLabel}${workspaceName ? ` (Active Workspace: "${workspaceName}")` : ''}, powered by model \`${model}\`.\n` +
-    `- Active Capabilities: Live clock & temporal awareness, multimodal image/PDF/document understanding, real-time image generation ([[SEND_IMAGE:...]]), downloadable PDF creation ([[SEND_PDF:...]])${agentContext?.hasOneNote ? ', and Aether-Note workspace integration' : ''}.\n` +
+    `- Active Capabilities: Live clock & temporal awareness, ${enableWebSearch ? 'live web search (`web_search`), live webpage browsing (`browse_webpage`), real web image search & inline display (`search_web_images`), ' : ''}multimodal image/PDF/document understanding, real-time AI image generation ([[SEND_IMAGE:...]]), downloadable PDF creation ([[SEND_PDF:...]])${agentContext?.hasOneNote ? ', and Aether-Note workspace integration' : ''}.\n` +
     `- Temporal Awareness Rule: You ALWAYS know today's exact date, weekday, year, and time from the live clock above. Use it naturally to anchor "today", "yesterday", "this week", "this year", and recency—never claim you do not know the current date or time.\n` +
     `- ${webStatusLine}`
   );
@@ -1071,13 +1082,49 @@ app.post('/api/gemini/chat', async (req, res) => {
 
     let response: any = null;
     let successfulModel = targetModel;
+    let successfulCfg: Record<string, unknown> = config;
     let usedToolsOnSuccess = false;
     let primaryError: any = null;
     let lastError: any = null;
 
+    const extractPendingFunctionCalls = (resp: any): Array<{ id?: string; name: string; args?: Record<string, any> }> => {
+      const directCalls = Array.isArray(resp?.functionCalls) ? resp.functionCalls : [];
+      if (directCalls.length > 0) {
+        return directCalls
+          .filter((fc: any) => fc && typeof fc.name === 'string')
+          .map((fc: any) => ({
+            id: typeof fc.id === 'string' ? fc.id : undefined,
+            name: fc.name,
+            args: fc.args && typeof fc.args === 'object' ? fc.args : {},
+          }));
+      }
+      const respParts = Array.isArray(resp?.candidates?.[0]?.content?.parts)
+        ? resp.candidates[0].content.parts
+        : [];
+      const fromParts: Array<{ id?: string; name: string; args?: Record<string, any> }> = [];
+      for (const p of respParts) {
+        if (p?.functionCall && typeof p.functionCall.name === 'string') {
+          fromParts.push({
+            id: typeof p.functionCall.id === 'string' ? p.functionCall.id : undefined,
+            name: p.functionCall.name,
+            args: p.functionCall.args && typeof p.functionCall.args === 'object' ? p.functionCall.args : {},
+          });
+        }
+      }
+      return fromParts;
+    };
+
+    type AttemptTier = {
+      label: string;
+      cfg: Record<string, unknown>;
+      usesGoogleSearch: boolean;
+      hasAnyTools: boolean;
+    };
+
     for (let idx = 0; idx < candidateModels.length; idx++) {
       const m = candidateModels[idx];
       const isLegacy25 = m === 'gemini-2.5-flash' || m === 'gemini-2.5-flash-lite';
+      const supportsHybridTools = m.startsWith('gemini-3') || m.startsWith('gemini-4');
       const perAttemptTimeoutMs = isLegacy25
         ? 12000
         : isExtendedModel || webSearchActive
@@ -1085,53 +1132,121 @@ app.post('/api/gemini/chat', async (req, res) => {
         : 32000;
 
       const modelThinkingConfig = buildThinkingConfigForModel(m, Boolean(enableThinking));
-      const candidateConfig: Record<string, unknown> = {
-        ...config,
+      const baseCandidateCfg: Record<string, unknown> = {
+        systemInstruction,
       };
-      if (modelThinkingConfig) {
-        candidateConfig.thinkingConfig = modelThinkingConfig;
-      } else {
-        delete candidateConfig.thinkingConfig;
+      if (isExtendedModel && !m.startsWith('gemini-4-')) {
+        baseCandidateCfg.maxOutputTokens = 8192;
       }
-      if (m.startsWith('gemini-4-')) {
-        delete candidateConfig.maxOutputTokens;
+      if (modelThinkingConfig) {
+        baseCandidateCfg.thinkingConfig = modelThinkingConfig;
       }
 
-      // Build ordered config fallback steps for this candidate model so urlContext / googleSearch quota limits
-      // or thinkingConfig mismatches step down cleanly on the user's chosen model BEFORE trying other models.
-      const configAttempts: Array<{ label: string; cfg: Record<string, unknown> }> = [
-        { label: `Model ${m}`, cfg: candidateConfig },
-      ];
-      if (webSearchActive && Array.isArray(candidateConfig.tools) && candidateConfig.tools.length > 1) {
+      const configAttempts: AttemptTier[] = [];
+      if (webSearchActive) {
+        if (supportsHybridTools && hasUrlInPrompt) {
+          configAttempts.push({
+            label: `Model ${m} (hybrid search + urlContext + web browser tools)`,
+            cfg: {
+              ...baseCandidateCfg,
+              tools: [
+                { googleSearch: {} },
+                { urlContext: {} },
+                { functionDeclarations: WEB_BROWSER_FUNCTION_DECLARATIONS },
+              ],
+              toolConfig: { includeServerSideToolInvocations: true },
+            },
+            usesGoogleSearch: true,
+            hasAnyTools: true,
+          });
+        }
+        if (supportsHybridTools) {
+          configAttempts.push({
+            label: `Model ${m} (hybrid search + web browser tools)`,
+            cfg: {
+              ...baseCandidateCfg,
+              tools: [
+                { googleSearch: {} },
+                { functionDeclarations: WEB_BROWSER_FUNCTION_DECLARATIONS },
+              ],
+              toolConfig: { includeServerSideToolInvocations: true },
+            },
+            usesGoogleSearch: true,
+            hasAnyTools: true,
+          });
+        }
+        // Dedicated live web browser tools (web_search, browse_webpage, search_web_images) — uses standard text quota!
+        configAttempts.push({
+          label: `Model ${m} (live web browser tools)`,
+          cfg: {
+            ...baseCandidateCfg,
+            tools: [{ functionDeclarations: WEB_BROWSER_FUNCTION_DECLARATIONS }],
+          },
+          usesGoogleSearch: false,
+          hasAnyTools: true,
+        });
+        if (baseCandidateCfg.thinkingConfig) {
+          const fnNoThink = { ...baseCandidateCfg };
+          delete fnNoThink.thinkingConfig;
+          configAttempts.push({
+            label: `Model ${m} (live web browser tools, no thinking)`,
+            cfg: {
+              ...fnNoThink,
+              tools: [{ functionDeclarations: WEB_BROWSER_FUNCTION_DECLARATIONS }],
+            },
+            usesGoogleSearch: false,
+            hasAnyTools: true,
+          });
+        }
         configAttempts.push({
           label: `Model ${m} (googleSearch only)`,
-          cfg: { ...candidateConfig, tools: [{ googleSearch: {} }] },
+          cfg: {
+            ...baseCandidateCfg,
+            tools: [{ googleSearch: {} }],
+          },
+          usesGoogleSearch: true,
+          hasAnyTools: true,
         });
-      }
-      if (candidateConfig.thinkingConfig) {
-        const noThink = { ...candidateConfig };
-        delete noThink.thinkingConfig;
-        if (webSearchActive) noThink.tools = [{ googleSearch: {} }];
-        configAttempts.push({ label: `Model ${m} (no thinking)`, cfg: noThink });
-      }
-      if (webSearchActive) {
-        const noTools = { ...candidateConfig };
-        delete noTools.tools;
-        configAttempts.push({ label: `Model ${m} (no tools fallback)`, cfg: noTools });
-        if (candidateConfig.thinkingConfig) {
-          const noToolsNoThink = { ...noTools };
-          delete noToolsNoThink.thinkingConfig;
-          configAttempts.push({ label: `Model ${m} (plain fallback)`, cfg: noToolsNoThink });
+        configAttempts.push({
+          label: `Model ${m} (no tools fallback)`,
+          cfg: { ...baseCandidateCfg },
+          usesGoogleSearch: false,
+          hasAnyTools: false,
+        });
+        if (baseCandidateCfg.thinkingConfig) {
+          const plain = { ...baseCandidateCfg };
+          delete plain.thinkingConfig;
+          configAttempts.push({
+            label: `Model ${m} (plain fallback)`,
+            cfg: plain,
+            usesGoogleSearch: false,
+            hasAnyTools: false,
+          });
+        }
+      } else {
+        configAttempts.push({
+          label: `Model ${m}`,
+          cfg: { ...baseCandidateCfg },
+          usesGoogleSearch: false,
+          hasAnyTools: false,
+        });
+        if (baseCandidateCfg.thinkingConfig) {
+          const noThink = { ...baseCandidateCfg };
+          delete noThink.thinkingConfig;
+          configAttempts.push({
+            label: `Model ${m} (no thinking)`,
+            cfg: noThink,
+            usesGoogleSearch: false,
+            hasAnyTools: false,
+          });
         }
       }
 
-      let failedToolCountOnQuota = Infinity;
+      let googleSearchQuotaBlocked = false;
 
       for (let attemptIdx = 0; attemptIdx < configAttempts.length; attemptIdx++) {
-        const { label, cfg } = configAttempts[attemptIdx];
-        const cfgToolCount = Array.isArray(cfg.tools) ? cfg.tools.length : 0;
-        // Skip redundant attempts that still carry the same failing tool tier after a 429 tool/grounding quota error
-        if (cfgToolCount >= failedToolCountOnQuota && cfgToolCount > 0) {
+        const { label, cfg, usesGoogleSearch, hasAnyTools } = configAttempts[attemptIdx];
+        if (usesGoogleSearch && googleSearchQuotaBlocked) {
           continue;
         }
         try {
@@ -1146,7 +1261,8 @@ app.post('/api/gemini/chat', async (req, res) => {
           );
           response = attempt;
           successfulModel = m;
-          usedToolsOnSuccess = cfgToolCount > 0;
+          successfulCfg = cfg;
+          usedToolsOnSuccess = hasAnyTools;
           break;
         } catch (err: any) {
           lastError = err;
@@ -1162,17 +1278,19 @@ app.post('/api/gemini/chat', async (req, res) => {
             break;
           }
           const isQuotaErr = isQuotaOrRateLimitError(numericStatus, msg);
-          // Step down config on 400 / parameter / tool rejections, OR on 429/quota when web tools (Google Search / URL Context)
-          // have a stricter separate quota than standard text generation on the user's chosen model.
-          if (cfgToolCount > 0 && isQuotaErr) {
-            failedToolCountOnQuota = Math.min(failedToolCountOnQuota, cfgToolCount);
+          // If Google Search grounding hits its stricter quota (429), skip remaining googleSearch tiers
+          // and immediately fall through to our server-side live web browser function tools!
+          if (usesGoogleSearch && isQuotaErr) {
+            googleSearchQuotaBlocked = true;
             continue;
           }
           const canStepDownConfig =
             isToolRejectionError(numericStatus, msg) ||
             numericStatus === 400 ||
             msg.toLowerCase().includes('thinking') ||
-            msg.toLowerCase().includes('invalid argument');
+            msg.toLowerCase().includes('invalid argument') ||
+            msg.toLowerCase().includes('include_server_side_tool_invocations') ||
+            msg.toLowerCase().includes('function');
           if (!canStepDownConfig) {
             break;
           }
@@ -1184,6 +1302,82 @@ app.post('/api/gemini/chat', async (req, res) => {
 
     if (!response && (primaryError || lastError)) {
       throw primaryError || lastError;
+    }
+
+    // Multi-step server-side web browser tool loop (web_search, browse_webpage, search_web_images)
+    const toolGroundingSources: ToolGroundingSource[] = [];
+    const seenToolSourceUris = new Set<string>();
+    const pushToolSources = (sourcesList: ToolGroundingSource[]) => {
+      for (const s of sourcesList) {
+        if (!s?.uri || seenToolSourceUris.has(s.uri)) continue;
+        seenToolSourceUris.add(s.uri);
+        toolGroundingSources.push(s);
+      }
+    };
+
+    if (webSearchActive && response) {
+      const MAX_TOOL_ROUNDS = 4;
+      let workingContents: any[] = [...finalContents];
+
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        const pendingCalls = extractPendingFunctionCalls(response);
+        if (pendingCalls.length === 0) break;
+
+        const previousModelContent = response?.candidates?.[0]?.content;
+        if (!previousModelContent) break;
+
+        const executed = await Promise.all(
+          pendingCalls.slice(0, 5).map(async (fc) => {
+            try {
+              const out = await dispatchWebBrowserFunctionCall(fc.name, fc.args);
+              pushToolSources(out.sources);
+              return {
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: out.response,
+                },
+              };
+            } catch (toolErr: any) {
+              return {
+                functionResponse: {
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { error: String(toolErr?.message || 'Tool execution failed') },
+                },
+              };
+            }
+          })
+        );
+
+        workingContents = [
+          ...workingContents,
+          previousModelContent,
+          { role: 'user', parts: executed },
+        ];
+
+        // On the final round, strip tools so Gemini must synthesize a complete final Markdown reply
+        const nextCfg: Record<string, unknown> =
+          round === MAX_TOOL_ROUNDS - 1
+            ? (() => {
+                const synthCfg = { ...successfulCfg };
+                delete synthCfg.tools;
+                delete synthCfg.toolConfig;
+                return synthCfg;
+              })()
+            : successfulCfg;
+
+        response = await withAttemptTimeout(
+          ai.models.generateContent({
+            model: successfulModel,
+            contents: workingContents,
+            config: nextCfg,
+          }),
+          90000,
+          `Model ${successfulModel} (web tool round ${round + 1})`
+        );
+        usedToolsOnSuccess = true;
+      }
     }
 
     // Extract clean non-thought text from candidate parts
@@ -1207,8 +1401,17 @@ app.post('/api/gemini/chat', async (req, res) => {
       rawReply = 'No response generated from the model.';
     }
 
-    const groundingSources = extractGroundingSources(response);
-    const reply = appendGroundingSourcesMarkdown(cleanGeminiReply(rawReply), groundingSources);
+    const modelGroundingSources = extractGroundingSources(response);
+    const mergedSources: GroundingWebSource[] = [];
+    const seenFinalUris = new Set<string>();
+    for (const s of [...modelGroundingSources, ...toolGroundingSources]) {
+      if (!s?.uri || seenFinalUris.has(s.uri)) continue;
+      seenFinalUris.add(s.uri);
+      mergedSources.push(s);
+      if (mergedSources.length >= 10) break;
+    }
+
+    const reply = appendGroundingSourcesMarkdown(cleanGeminiReply(rawReply), mergedSources);
 
     return res.json({
       reply,
@@ -1218,7 +1421,7 @@ app.post('/api/gemini/chat', async (req, res) => {
           targetModel === 'gemini-4-argon' ||
           targetModel === 'gemini-4-neon'
       ),
-      groundingSources,
+      groundingSources: mergedSources,
       webSearchUsed: usedToolsOnSuccess,
     });
   } catch (err: unknown) {
@@ -1227,6 +1430,54 @@ app.post('/api/gemini/chat', async (req, res) => {
     return res.status(500).json({ error: errorMessage });
   }
 });
+
+// SSRF-safe public raster image proxy for hotlink-protected web images displayed in chat
+const ALLOWED_PROXIED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+app.get(
+  '/api/web/image-proxy',
+  createApiRateLimiter(120, 60_000, 'web-image-proxy'),
+  async (req, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      if (!rawUrl || rawUrl.length > 2048) {
+        return res.status(400).send('Invalid image URL.');
+      }
+
+      const fetched = await safePublicFetch(rawUrl, {
+        timeoutMs: 9000,
+        maxBytes: 8_000_000,
+        headers: {
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5',
+        },
+      });
+
+      if (!fetched.ok || fetched.buffer.length === 0) {
+        return res.status(fetched.status >= 400 ? fetched.status : 502).send('Unable to fetch remote image.');
+      }
+
+      const baseMime = fetched.contentType.split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_PROXIED_IMAGE_MIMES.has(baseMime)) {
+        return res.status(415).send('Unsupported remote media type.');
+      }
+
+      res.setHeader('Content-Type', baseMime);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'");
+      return res.status(200).send(fetched.buffer);
+    } catch {
+      return res.status(502).send('Image proxy failed.');
+    }
+  }
+);
 
 // Helper to extract image bytes and refusal/caption text across all candidate parts (handles camelCase & snake_case)
 function extractImageResultFromPayload(payload: any): {
