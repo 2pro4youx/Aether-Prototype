@@ -16,8 +16,24 @@ import {
   FilePenLine,
   TrendingUp,
   ChevronDown,
+  GripHorizontal,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import {
+  CARD_GAP,
+  GRID_COLS,
+  MIN_CARD_COLS,
+  MAX_CARD_COLS,
+  ResizeDirection,
+  FreeCardRect,
+  computeStableRowLayout,
+  computeRowStableResize,
+  computeMetaverseFreeResize,
+  computeMetaverseExitCards,
+  getCardColSpan,
+  getCardWidthPctClean,
+  getMinCardHeight,
+} from '../utils/dashboardLayout';
 import {
   StudyDay,
   TaskItem,
@@ -109,10 +125,7 @@ function getCardDisplayTitle(card: DashboardCardInstance): string {
 }
 
 function getCardWidthPct(card: DashboardCardInstance): number {
-  if (typeof card.widthPct === 'number' && !Number.isNaN(card.widthPct)) {
-    return clamp(card.widthPct, 25, 100);
-  }
-  return clamp(Math.floor(((card.colSpan || 6) / 12) * 10000) / 100, 25, 100);
+  return getCardWidthPctClean(card);
 }
 
 function getMobileCardHeight(card: DashboardCardInstance): number {
@@ -280,118 +293,6 @@ export function normalizeDashboardCards(rawCards: unknown): DashboardCardInstanc
 
 function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
-}
-
-const CARD_GAP = 24;
-
-type ResizeDirection = 'n' | 's' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se';
-
-interface FreeCardRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-const CLEAN_WIDTH_RATIOS = [25, 33.33, 50, 66.67, 75, 100];
-
-function snapToClosestRatio(rawPct: number): { widthPct: number; colSpan: number } {
-  let best = CLEAN_WIDTH_RATIOS[0];
-  let minDiff = Math.abs(rawPct - best);
-  for (let i = 1; i < CLEAN_WIDTH_RATIOS.length; i++) {
-    const diff = Math.abs(rawPct - CLEAN_WIDTH_RATIOS[i]);
-    if (diff < minDiff) {
-      minDiff = diff;
-      best = CLEAN_WIDTH_RATIOS[i];
-    }
-  }
-  return {
-    widthPct: best,
-    colSpan: clamp(Math.round((best / 100) * 12), 3, 12),
-  };
-}
-
-interface PlacedCardRect {
-  card: DashboardCardInstance;
-  x: number;
-  y: number;
-  slotW: number;
-  cardW: number;
-  h: number;
-}
-
-function computeCornerPackedLayout(
-  cards: DashboardCardInstance[],
-  containerWidth: number
-): { rects: PlacedCardRect[]; totalHeight: number } {
-  const virtualWidth = Math.max(320, containerWidth + CARD_GAP);
-  const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
-  const rects: PlacedCardRect[] = [];
-  const EPS = 0.75;
-  let maxBottom = 0;
-
-  for (const card of cards) {
-    const widthPct = getCardWidthPct(card);
-    const slotW = Math.min(virtualWidth, Math.max(240, (widthPct / 100) * virtualWidth));
-    const slotH = card.height + CARD_GAP;
-
-    const candidateXs = new Set<number>([0]);
-    for (const p of placed) {
-      candidateXs.add(p.x + p.w);
-      if (p.x - slotW >= -EPS) {
-        candidateXs.add(Math.max(0, p.x - slotW));
-      }
-    }
-    if (virtualWidth - slotW >= 0) {
-      candidateXs.add(virtualWidth - slotW);
-    }
-
-    const sortedByY = [...placed].sort((a, b) => a.y - b.y);
-
-    let bestX = 0;
-    let bestY = Infinity;
-
-    for (const rawX of candidateXs) {
-      const cx = Math.max(0, rawX);
-      if (cx + slotW > virtualWidth + EPS) continue;
-
-      let cy = 0;
-      for (const r of sortedByY) {
-        if (r.y >= cy + slotH - EPS) break;
-        const overlapsX = cx < r.x + r.w - EPS && cx + slotW > r.x + EPS;
-        const overlapsY = cy < r.y + r.h - EPS && cy + slotH > r.y + EPS;
-        if (overlapsX && overlapsY) {
-          cy = r.y + r.h;
-        }
-      }
-
-      if (cy < bestY - EPS || (Math.abs(cy - bestY) <= EPS && cx < bestX)) {
-        bestY = cy;
-        bestX = cx;
-      }
-    }
-
-    if (!Number.isFinite(bestY)) {
-      bestX = 0;
-      bestY = maxBottom;
-    }
-
-    placed.push({ x: bestX, y: bestY, w: slotW, h: slotH });
-    maxBottom = Math.max(maxBottom, bestY + slotH);
-    rects.push({
-      card,
-      x: bestX,
-      y: bestY,
-      slotW,
-      cardW: Math.max(200, slotW - CARD_GAP),
-      h: card.height,
-    });
-  }
-
-  return {
-    rects,
-    totalHeight: Math.max(0, maxBottom - CARD_GAP),
-  };
 }
 
 let lastKnownDashboardGridWidth = 0;
@@ -964,13 +865,25 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     return combined;
   }, [timetableSlots, cards]);
 
-  // Drag-and-drop card reordering (no drag icon)
+  // Smooth pointer-driven card drag-and-drop state (Normal Mode)
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
-  const [dragReadyCardId, setDragReadyCardId] = useState<string | null>(null);
+  const [normalDragVisual, setNormalDragVisual] = useState<{
+    cardId: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
 
-  // Corner resizing & responsive 2D corner-packing layout measurement
+  // Corner & edge resizing + row-stable 12-column layout measurement
   const gridRef = useRef<HTMLDivElement | null>(null);
   const [resizingCardId, setResizingCardId] = useState<string | null>(null);
+  const [activeResizeHud, setActiveResizeHud] = useState<{
+    cardId: string;
+    cols: number;
+    height: number;
+    direction: ResizeDirection;
+  } | null>(null);
   const [gridWidth, setGridWidth] = useState<number>(() => lastKnownDashboardGridWidth);
   const [layoutTransitionReady, setLayoutTransitionReady] = useState<boolean>(false);
   const [isDesktopGrid, setIsDesktopGrid] = useState<boolean>(() =>
@@ -1027,8 +940,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
   const packedLayout = useMemo(() => {
     if (!isDesktopGrid || gridWidth <= 0) return null;
-    return computeCornerPackedLayout(cards, gridWidth);
+    return computeStableRowLayout(cards, gridWidth);
   }, [cards, gridWidth, isDesktopGrid]);
+  const packedLayoutRef = useRef(packedLayout);
+  packedLayoutRef.current = packedLayout;
 
   const metaverseTotalHeight = useMemo(() => {
     if (!isMetaverseEdit || cards.length === 0) return 0;
@@ -1095,78 +1010,28 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     topZCounterRef.current = cards.length + 2;
     setFreeLayoutMap(initialMap);
     setFreeZOrder(initialZ);
-    setDragReadyCardId(null);
     setDraggingCardId(null);
+    setNormalDragVisual(null);
     setIsMetaverseEdit(true);
     onMetaverseEditChange?.(true);
   };
 
   const exitMetaverseEdit = () => {
     const cw = gridRef.current?.clientWidth || gridWidth || 1200;
-    const virtualWidth = Math.max(320, cw + CARD_GAP);
-
-    const movableWithRects: Array<{ card: DashboardCardInstance; rect: FreeCardRect }> = [];
-    const pinnedAtIndex = new Map<number, DashboardCardInstance>();
-
-    cards.forEach((card, idx) => {
-      if (isCardPinned(card) || (isMobileViewport && card.type === 'study_matrix')) {
-        pinnedAtIndex.set(idx, card);
-        return;
-      }
-      const fallbackW = clamp((getCardWidthPct(card) / 100) * virtualWidth - CARD_GAP, 220, cw);
-      const fallbackH = isMobileViewport ? getMobileCardHeight(card) : card.height;
-      const rect = freeLayoutMap[card.id] ?? {
-        x: 0,
-        y: idx * (fallbackH + CARD_GAP),
-        w: fallbackW,
-        h: fallbackH,
-      };
-      movableWithRects.push({ card, rect });
+    const fittedCards = computeMetaverseExitCards({
+      cards,
+      freeLayoutMap,
+      containerWidth: cw,
+      isMobileViewport,
+      getMobileHeightFn: getMobileCardHeight,
+      isCardPinnedFn: isCardPinned,
     });
-
-    movableWithRects.sort((a, b) => {
-      const rowA = Math.round(a.rect.y / 48);
-      const rowB = Math.round(b.rect.y / 48);
-      if (rowA !== rowB) return rowA - rowB;
-      if (Math.abs(a.rect.x - b.rect.x) > 12) return a.rect.x - b.rect.x;
-      return a.rect.y - b.rect.y;
-    });
-
-    const fittedMovable: DashboardCardInstance[] = movableWithRects.map(({ card, rect }) => {
-      if (isMobileViewport) {
-        const snappedMobileHeight = clamp(Math.round(rect.h / 20) * 20, 200, 920);
-        return {
-          ...card,
-          mobileHeight: snappedMobileHeight,
-        };
-      }
-      const rawWidthPct = clamp(((rect.w + CARD_GAP) / virtualWidth) * 100, 25, 100);
-      const { widthPct, colSpan } = snapToClosestRatio(rawWidthPct);
-      const minH = card.type === 'study_matrix' ? 220 : 280;
-      const snappedHeight = clamp(Math.round(rect.h / 20) * 20, minH, 920);
-      return {
-        ...card,
-        widthPct,
-        colSpan,
-        height: snappedHeight,
-      };
-    });
-
-    const fittedCards: DashboardCardInstance[] = [];
-    let movableCursor = 0;
-    for (let i = 0; i < cards.length; i++) {
-      const pinnedCard = pinnedAtIndex.get(i);
-      if (pinnedCard) {
-        fittedCards.push(pinnedCard);
-      } else if (movableCursor < fittedMovable.length) {
-        fittedCards.push(fittedMovable[movableCursor++]);
-      }
-    }
 
     setCards(fittedCards);
     setIsMetaverseEdit(false);
     setActiveFreeDragId(null);
     setResizingCardId(null);
+    setActiveResizeHud(null);
     onMetaverseEditChange?.(false);
   };
 
@@ -1197,11 +1062,15 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
     const startX = e.clientX;
     const startY = e.clientY;
-    const rawGridW = gridRef.current?.clientWidth || gridWidth || 1200;
+    const gridRect = gridRef.current?.getBoundingClientRect();
+    const rawGridW = gridRect?.width || gridWidth || 1200;
+    const gridLeftEdge = gridRect?.left ?? 0;
+    const gridRightEdge = gridRect?.right ?? window.innerWidth;
     const containerWidth = rawGridW + CARD_GAP;
 
     setResizingCardId(card.id);
-    setDragReadyCardId(null);
+    setDraggingCardId(null);
+    setNormalDragVisual(null);
 
     const prevBodyCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
@@ -1229,7 +1098,24 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     };
     window.addEventListener('touchmove', preventTouchScroll, { passive: false });
 
+    const isEastDir = direction === 'e' || direction === 'ne' || direction === 'se';
+    const isWestDir = direction === 'w' || direction === 'nw' || direction === 'sw';
+    const EDGE_PUSH_ZONE = 28;
+
+    let wallBoostPx = 0;
+    let wallTickRaf: number | null = null;
+    let lastWallTickTime = 0;
+
+    const stopWallBoost = () => {
+      if (wallTickRaf !== null) {
+        window.cancelAnimationFrame(wallTickRaf);
+        wallTickRaf = null;
+      }
+      lastWallTickTime = 0;
+    };
+
     const cleanupCommon = () => {
+      stopWallBoost();
       try {
         if (captureTarget?.hasPointerCapture?.(pointerId)) {
           captureTarget.releasePointerCapture(pointerId);
@@ -1245,6 +1131,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       lenis?.start();
       resizeLenis();
       setResizingCardId(null);
+      setActiveResizeHud(null);
     };
 
     if (isMetaverseEdit) {
@@ -1264,49 +1151,90 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
       let latestClientX = startX;
       let latestClientY = startY;
+      let latestAltKey = e.altKey;
       let rafId: number | null = null;
+      let latestComputedW = startRect.w;
+
+      setActiveResizeHud({
+        cardId: card.id,
+        cols: clamp(Math.round(((startRect.w + CARD_GAP) / containerWidth) * GRID_COLS), MIN_CARD_COLS, MAX_CARD_COLS),
+        height: Math.round(startRect.h),
+        direction,
+      });
 
       const applyFreeResize = () => {
         rafId = null;
-        const dx = latestClientX - startX;
+        let rawDx = latestClientX - startX;
         const dy = latestClientY - startY;
 
-        let nextW = startRect.w;
-        let nextX = startRect.x;
-        let nextH = startRect.h;
-        let nextY = startRect.y;
-
-        if (direction === 'w' || direction === 'nw' || direction === 'sw') {
-          const maxLeftGrow = startRect.x + startRect.w;
-          nextW = clamp(startRect.w - dx, minW, Math.min(maxW, maxLeftGrow));
-          nextX = startRect.x + (startRect.w - nextW);
-        } else if (direction === 'e' || direction === 'ne' || direction === 'se') {
-          nextW = clamp(startRect.w + dx, minW, Math.max(minW, maxW - startRect.x));
+        // Amplify outward pull past the grid walls and add smooth bezel-push boost
+        if (isEastDir) {
+          const pastRightWall = Math.max(0, latestClientX - gridRightEdge);
+          rawDx += pastRightWall * 0.65 + wallBoostPx;
+        } else if (isWestDir) {
+          const pastLeftWall = Math.max(0, gridLeftEdge - latestClientX);
+          rawDx -= pastLeftWall * 0.65 + wallBoostPx;
         }
 
-        if (direction === 'n' || direction === 'nw' || direction === 'ne') {
-          const maxTopGrow = startRect.y + startRect.h;
-          nextH = clamp(startRect.h - dy, minH, Math.min(maxH, maxTopGrow));
-          nextY = startRect.y + (startRect.h - nextH);
-        } else if (direction === 's' || direction === 'sw' || direction === 'se') {
-          nextH = clamp(startRect.h + dy, minH, maxH);
-        }
+        const nextRect = computeMetaverseFreeResize({
+          startRect,
+          direction,
+          dx: rawDx,
+          dy,
+          maxW,
+          minW,
+          minH,
+          maxH,
+          disableSnap: latestAltKey,
+        });
+        latestComputedW = nextRect.w;
 
         setFreeLayoutMap((prev) => ({
           ...prev,
-          [card.id]: {
-            x: Math.round(nextX),
-            y: Math.round(nextY),
-            w: Math.round(nextW),
-            h: Math.round(nextH),
-          },
+          [card.id]: nextRect,
         }));
+        setActiveResizeHud({
+          cardId: card.id,
+          cols: clamp(Math.round(((nextRect.w + CARD_GAP) / containerWidth) * GRID_COLS), MIN_CARD_COLS, MAX_CARD_COLS),
+          height: nextRect.h,
+          direction,
+        });
+      };
+
+      const checkWallPush = () => {
+        const pushingRight = isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && latestClientX >= startX - 6 && latestComputedW < maxW - 2;
+        const pushingLeft = isWestDir && latestClientX <= EDGE_PUSH_ZONE && latestClientX <= startX + 6 && latestComputedW < maxW - 2;
+
+        if (pushingRight || pushingLeft) {
+          if (wallTickRaf === null) {
+            lastWallTickTime = performance.now();
+            const tick = (now: number) => {
+              const dt = Math.min(0.06, Math.max(0, (now - lastWallTickTime) / 1000));
+              lastWallTickTime = now;
+              wallBoostPx = Math.min(maxW, wallBoostPx + dt * 320);
+              applyFreeResize();
+              const stillPushing =
+                (isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && latestComputedW < maxW - 2) ||
+                (isWestDir && latestClientX <= EDGE_PUSH_ZONE && latestComputedW < maxW - 2);
+              if (stillPushing) {
+                wallTickRaf = window.requestAnimationFrame(tick);
+              } else {
+                wallTickRaf = null;
+              }
+            };
+            wallTickRaf = window.requestAnimationFrame(tick);
+          }
+        } else {
+          stopWallBoost();
+        }
       };
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
         if (moveEvent.pointerId !== pointerId) return;
         latestClientX = moveEvent.clientX;
         latestClientY = moveEvent.clientY;
+        latestAltKey = moveEvent.altKey;
+        checkWallPush();
         if (rafId === null) {
           rafId = window.requestAnimationFrame(applyFreeResize);
         }
@@ -1314,6 +1242,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
       const handlePointerUp = (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return;
+        stopWallBoost();
         if (rafId !== null) {
           window.cancelAnimationFrame(rafId);
           applyFreeResize();
@@ -1330,25 +1259,34 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       return;
     }
 
-    const startWidthPct = getCardWidthPct(card);
-    const startWidthPx = (startWidthPct / 100) * containerWidth;
+    // Normal Mode: Deterministic, Row-Stable 12-Column Resize from pointer-down snapshot
+    const startCardsSnapshot = cardsRef.current;
+    const startLayoutSnapshot = computeStableRowLayout(startCardsSnapshot, rawGridW);
+    const activeStartRect = startLayoutSnapshot.rects.find((r) => r?.card.id === card.id);
+    const startCols = activeStartRect ? activeStartRect.colSpan : getCardColSpan(card);
+    const colUnitPx = containerWidth / GRID_COLS;
     const startHeightPx = isMobileViewport ? getMobileCardHeight(card) : card.height;
+    const minHeight = getMinCardHeight(card);
 
     let latestClientX = startX;
     let latestClientY = startY;
     let rafId: number | null = null;
+    let lastAppliedCols = startCols;
+    let lastAppliedHeight = startHeightPx;
 
-    const applyResize = () => {
+    setActiveResizeHud({
+      cardId: card.id,
+      cols: startCols,
+      height: startHeightPx,
+      direction,
+    });
+
+    const applyResize = (snapFinalHeight = false) => {
       rafId = null;
       const rawDx = latestClientX - startX;
       const rawDy = latestClientY - startY;
 
-      const signedDx =
-        direction === 'ne' || direction === 'se' || direction === 'e'
-          ? rawDx
-          : direction === 'nw' || direction === 'sw' || direction === 'w'
-          ? -rawDx
-          : 0;
+      let signedDx = isEastDir ? rawDx : isWestDir ? -rawDx : 0;
       const signedDy =
         direction === 'se' || direction === 'sw' || direction === 's'
           ? rawDy
@@ -1358,47 +1296,356 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
       if (isMobileViewport) {
         const nextMobileHeight = clamp(Math.round(startHeightPx + signedDy), 200, 920);
-        setCards((prev) =>
-          prev.map((c) => (c.id === card.id ? { ...c, mobileHeight: nextMobileHeight } : c))
-        );
+        if (nextMobileHeight !== lastAppliedHeight) {
+          lastAppliedHeight = nextMobileHeight;
+          setCards((prev) =>
+            prev.map((c) => (c.id === card.id ? { ...c, mobileHeight: nextMobileHeight } : c))
+          );
+          setActiveResizeHud({
+            cardId: card.id,
+            cols: startCols,
+            height: nextMobileHeight,
+            direction,
+          });
+        }
         return;
       }
 
-      const targetWidthPx = startWidthPx + signedDx;
-      const nextWidthPct = clamp(
-        Math.round(((targetWidthPx / containerWidth) * 100) * 100) / 100,
-        25,
-        100
-      );
-      const nextColSpan = clamp(Math.round((nextWidthPct / 100) * 12), 3, 12);
-      const minHeight = card.type === 'study_matrix' ? 220 : 280;
-      const nextHeight = clamp(Math.round(startHeightPx + signedDy), minHeight, 920);
+      // Smooth wall leverage + bezel-push extension so right-wall and left-wall cards always extend effortlessly
+      if (isEastDir) {
+        const pastRightWall = Math.max(0, latestClientX - gridRightEdge);
+        signedDx += pastRightWall * 0.75 + wallBoostPx;
+      } else if (isWestDir) {
+        const pastLeftWall = Math.max(0, gridLeftEdge - latestClientX);
+        signedDx += pastLeftWall * 0.75 + wallBoostPx;
+      }
 
-      setCards((prev) =>
-        prev.map((c) =>
-          c.id === card.id
-            ? { ...c, widthPct: nextWidthPct, colSpan: nextColSpan, height: nextHeight }
-            : c
-        )
-      );
+      const deltaCols = isEastDir || isWestDir ? Math.round(signedDx / colUnitPx) : 0;
+      const targetCols = clamp(startCols + deltaCols, MIN_CARD_COLS, MAX_CARD_COLS);
+      const rawNextHeight = clamp(Math.round(startHeightPx + signedDy), minHeight, 920);
+      const nextHeight = snapFinalHeight
+        ? clamp(Math.round(rawNextHeight / 10) * 10, minHeight, 920)
+        : rawNextHeight;
+
+      if (targetCols !== lastAppliedCols || nextHeight !== lastAppliedHeight) {
+        lastAppliedCols = targetCols;
+        lastAppliedHeight = nextHeight;
+        const nextCards = computeRowStableResize({
+          startCards: startCardsSnapshot,
+          startLayout: startLayoutSnapshot,
+          cardId: card.id,
+          direction,
+          targetCols,
+          nextHeight,
+          isCardPinnedFn: isCardPinned,
+        });
+        setCards(nextCards);
+        setActiveResizeHud({
+          cardId: card.id,
+          cols: targetCols,
+          height: nextHeight,
+          direction,
+        });
+      }
+    };
+
+    const checkNormalWallPush = () => {
+      if (isMobileViewport) return;
+      const pushingRight =
+        isEastDir &&
+        latestClientX >= window.innerWidth - EDGE_PUSH_ZONE &&
+        latestClientX >= startX - 6 &&
+        lastAppliedCols < MAX_CARD_COLS;
+      const pushingLeft =
+        isWestDir &&
+        latestClientX <= EDGE_PUSH_ZONE &&
+        latestClientX <= startX + 6 &&
+        lastAppliedCols < MAX_CARD_COLS;
+
+      if (pushingRight || pushingLeft) {
+        if (wallTickRaf === null) {
+          lastWallTickTime = performance.now();
+          const tick = (now: number) => {
+            const dt = Math.min(0.06, Math.max(0, (now - lastWallTickTime) / 1000));
+            lastWallTickTime = now;
+            wallBoostPx = Math.min(containerWidth, wallBoostPx + dt * 310);
+            applyResize(false);
+            const stillPushing =
+              (isEastDir && latestClientX >= window.innerWidth - EDGE_PUSH_ZONE && lastAppliedCols < MAX_CARD_COLS) ||
+              (isWestDir && latestClientX <= EDGE_PUSH_ZONE && lastAppliedCols < MAX_CARD_COLS);
+            if (stillPushing) {
+              wallTickRaf = window.requestAnimationFrame(tick);
+            } else {
+              wallTickRaf = null;
+            }
+          };
+          wallTickRaf = window.requestAnimationFrame(tick);
+        }
+      } else {
+        stopWallBoost();
+      }
     };
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
       latestClientX = moveEvent.clientX;
       latestClientY = moveEvent.clientY;
+      checkNormalWallPush();
       if (rafId === null) {
-        rafId = window.requestAnimationFrame(applyResize);
+        rafId = window.requestAnimationFrame(() => applyResize(false));
       }
     };
 
     const handlePointerUp = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== pointerId) return;
+      stopWallBoost();
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
-        applyResize();
       }
+      applyResize(true);
       cleanupCommon();
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  };
+
+  // Smooth, zero-jitter pointer-driven drag-to-arrange in Normal Mode (replaces HTML5 native drag)
+  const startNormalCardDrag = (e: React.PointerEvent, card: DashboardCardInstance) => {
+    if (
+      isMetaverseEdit ||
+      isCardPinned(card) ||
+      resizingCardId !== null ||
+      (e.pointerType === 'mouse' && e.button !== 0)
+    ) {
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (e.pointerType === 'touch' && !target?.closest('[data-card-drag-handle]')) {
+      return;
+    }
+    if (
+      target?.closest(
+        'button, input, textarea, select, label, a, [contenteditable="true"], [data-resize-corner], [data-resize-edge], [data-no-drag], [data-subcard-drag]'
+      )
+    ) {
+      return;
+    }
+
+    const pointerId = e.pointerId;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const cardEl = e.currentTarget as HTMLElement;
+    const initialCardDomRect = cardEl.getBoundingClientRect();
+    const initialGridDomRect = gridRef.current?.getBoundingClientRect();
+    const startRelX = initialGridDomRect ? initialCardDomRect.left - initialGridDomRect.left : 0;
+    const startRelY = initialGridDomRect ? initialCardDomRect.top - initialGridDomRect.top : 0;
+    const pointerOffsetInCardX = startClientX - initialCardDomRect.left;
+    const pointerOffsetInCardY = startClientY - initialCardDomRect.top;
+
+    let hasActivated = false;
+    let latestClientX = startClientX;
+    let latestClientY = startClientY;
+    let rafId: number | null = null;
+    let autoScrollRaf: number | null = null;
+    let lastSwapTime = 0;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    const prevBodyTouchAction = document.body.style.touchAction;
+    const prevHtmlTouchAction = document.documentElement.style.touchAction;
+    const lenis = getLenis();
+
+    const preventTouchScroll = (touchEvent: TouchEvent) => {
+      if (hasActivated && touchEvent.cancelable) {
+        touchEvent.preventDefault();
+      }
+    };
+    window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+
+    const stopAutoScroll = () => {
+      if (autoScrollRaf !== null) {
+        window.cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = null;
+      }
+    };
+
+    const reorderToTargetCard = (targetCardId: string) => {
+      const now = performance.now();
+      if (now - lastSwapTime < 150) return;
+
+      const prev = cardsRef.current;
+      const fromIdx = prev.findIndex((c) => c.id === card.id);
+      const toIdx = prev.findIndex((c) => c.id === targetCardId);
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+      if (isCardPinned(prev[fromIdx]) || isCardPinned(prev[toIdx])) return;
+
+      const pinnedAtIndex = new Map<number, DashboardCardInstance>();
+      const unpinned: DashboardCardInstance[] = [];
+      prev.forEach((item, index) => {
+        if (isCardPinned(item)) {
+          pinnedAtIndex.set(index, item);
+        } else {
+          unpinned.push(item);
+        }
+      });
+
+      const uFrom = unpinned.findIndex((c) => c.id === card.id);
+      const uTo = unpinned.findIndex((c) => c.id === targetCardId);
+      if (uFrom === -1 || uTo === -1 || uFrom === uTo) return;
+
+      const [movedRaw] = unpinned.splice(uFrom, 1);
+      // Clear stale rowBreak on moved card so it flows cleanly into its destination row
+      const moved = movedRaw.rowBreak ? { ...movedRaw, rowBreak: undefined } : movedRaw;
+      unpinned.splice(uTo, 0, moved);
+
+      const next: DashboardCardInstance[] = [];
+      let uCursor = 0;
+      for (let i = 0; i < prev.length; i++) {
+        const pinnedItem = pinnedAtIndex.get(i);
+        if (pinnedItem) {
+          next.push(pinnedItem);
+        } else if (uCursor < unpinned.length) {
+          next.push(unpinned[uCursor++]);
+        }
+      }
+
+      lastSwapTime = now;
+      setCards(next);
+    };
+
+    const applyDragFrame = () => {
+      rafId = null;
+      const liveGridRect = gridRef.current?.getBoundingClientRect();
+      if (!liveGridRect) return;
+
+      const pointerInGridX = latestClientX - liveGridRect.left;
+      const pointerInGridY = latestClientY - liveGridRect.top;
+      const visualX = clamp(
+        pointerInGridX - pointerOffsetInCardX,
+        -24,
+        Math.max(0, liveGridRect.width - initialCardDomRect.width + 24)
+      );
+      const visualY = Math.max(-20, pointerInGridY - pointerOffsetInCardY);
+
+      setNormalDragVisual({
+        cardId: card.id,
+        x: Math.round(visualX),
+        y: Math.round(visualY),
+        w: Math.round(initialCardDomRect.width),
+        h: Math.round(initialCardDomRect.height),
+      });
+
+      // Desktop row-stable hit-testing with inner dead-zone hysteresis
+      const liveLayout = packedLayoutRef.current;
+      if (liveLayout) {
+        const DEAD_ZONE = 16;
+        for (const r of liveLayout.rects) {
+          if (!r || r.card.id === card.id || isCardPinned(r.card)) continue;
+          const insideX =
+            pointerInGridX >= r.x + DEAD_ZONE &&
+            pointerInGridX <= r.x + r.cardW - DEAD_ZONE;
+          const insideY =
+            pointerInGridY >= r.y + DEAD_ZONE &&
+            pointerInGridY <= r.y + r.h - DEAD_ZONE;
+          if (insideX && insideY) {
+            reorderToTargetCard(r.card.id);
+            break;
+          }
+        }
+      } else {
+        // Mobile vertical stack hit-testing
+        const cardEls = gridRef.current?.querySelectorAll<HTMLElement>('[data-dashboard-card="true"]');
+        if (cardEls) {
+          for (const el of Array.from(cardEls)) {
+            const targetId = el.getAttribute('data-card-id');
+            if (!targetId || targetId === card.id) continue;
+            const rect = el.getBoundingClientRect();
+            if (latestClientY >= rect.top + 16 && latestClientY <= rect.bottom - 16) {
+              reorderToTargetCard(targetId);
+              break;
+            }
+          }
+        }
+      }
+    };
+
+    const runAutoScroll = () => {
+      const SCROLL_ZONE = 76;
+      let deltaY = 0;
+      if (latestClientY < SCROLL_ZONE) {
+        deltaY = -Math.round(((SCROLL_ZONE - latestClientY) / SCROLL_ZONE) * 14);
+      } else if (latestClientY > window.innerHeight - SCROLL_ZONE) {
+        deltaY = Math.round(((latestClientY - (window.innerHeight - SCROLL_ZONE)) / SCROLL_ZONE) * 14);
+      }
+
+      if (deltaY !== 0) {
+        window.scrollBy(0, deltaY);
+        applyDragFrame();
+        autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+      } else {
+        autoScrollRaf = null;
+      }
+    };
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      latestClientX = moveEvent.clientX;
+      latestClientY = moveEvent.clientY;
+
+      if (!hasActivated) {
+        const dist = Math.hypot(latestClientX - startClientX, latestClientY - startClientY);
+        if (dist < 7) return;
+        hasActivated = true;
+        setDraggingCardId(card.id);
+        setNormalDragVisual({
+          cardId: card.id,
+          x: Math.round(startRelX),
+          y: Math.round(startRelY),
+          w: Math.round(initialCardDomRect.width),
+          h: Math.round(initialCardDomRect.height),
+        });
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+        document.body.style.touchAction = 'none';
+        document.documentElement.style.touchAction = 'none';
+        lenis?.stop();
+      }
+
+      if (
+        (latestClientY < 76 || latestClientY > window.innerHeight - 76) &&
+        autoScrollRaf === null
+      ) {
+        autoScrollRaf = window.requestAnimationFrame(runAutoScroll);
+      }
+
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(applyDragFrame);
+      }
+    };
+
+    const handlePointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      stopAutoScroll();
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      window.removeEventListener('touchmove', preventTouchScroll);
+      if (hasActivated) {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.touchAction = prevBodyTouchAction;
+        document.documentElement.style.touchAction = prevHtmlTouchAction;
+        lenis?.start();
+        resizeLenis();
+        setDraggingCardId(null);
+        setNormalDragVisual(null);
+      }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
@@ -1433,7 +1680,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     const startY = e.clientY;
     const pointerId = e.pointerId;
     const rawGridW = gridRef.current?.clientWidth || gridWidth || 1200;
-    const fallbackW = clamp((getCardWidthPct(card) / 100) * (rawGridW + CARD_GAP) - CARD_GAP, 220, rawGridW);
+    const virtualW = Math.max(320, rawGridW + CARD_GAP);
+    const colUnit = virtualW / GRID_COLS;
+    const fallbackW = clamp((getCardWidthPct(card) / 100) * virtualW - CARD_GAP, 220, rawGridW);
     const fallbackH = isMobileViewport ? getMobileCardHeight(card) : card.height;
     const startRect: FreeCardRect = freeLayoutMap[card.id] ?? {
       x: 0,
@@ -1445,6 +1694,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     let hasActivatedDrag = false;
     let latestClientX = startX;
     let latestClientY = startY;
+    let latestAltKey = e.altKey;
     let rafId: number | null = null;
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
@@ -1464,14 +1714,25 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       const dx = latestClientX - startX;
       const dy = latestClientY - startY;
       const maxX = Math.max(0, rawGridW - startRect.w);
-      const nextX = clamp(Math.round(startRect.x + dx), 0, maxX);
+      let nextX = clamp(startRect.x + dx, 0, maxX);
+
+      // Soft magnetic snap to 12-column tracks in Metaverse mode (hold Alt to free-glide)
+      if (!latestAltKey && !isMobileViewport) {
+        const nearestColX = Math.round(nextX / colUnit) * colUnit;
+        if (Math.abs(nextX - nearestColX) <= 10) {
+          nextX = clamp(nearestColX, 0, maxX);
+        } else if (Math.abs(nextX - maxX) <= 10) {
+          nextX = maxX;
+        }
+      }
+
       const nextY = Math.max(0, Math.round(startRect.y + dy));
 
       setFreeLayoutMap((prev) => ({
         ...prev,
         [card.id]: {
           ...startRect,
-          x: nextX,
+          x: Math.round(nextX),
           y: nextY,
         },
       }));
@@ -1481,6 +1742,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       if (moveEvent.pointerId !== pointerId) return;
       latestClientX = moveEvent.clientX;
       latestClientY = moveEvent.clientY;
+      latestAltKey = moveEvent.altKey;
 
       if (!hasActivatedDrag) {
         const dist = Math.hypot(latestClientX - startX, latestClientY - startY);
@@ -1598,7 +1860,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   };
 
   const handleToggleCardPin = (cardId: string) => {
-    setDragReadyCardId(null);
+    setNormalDragVisual(null);
     setDraggingCardId(null);
     setCards((prev) =>
       prev.map((c) => {
@@ -1801,7 +2063,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         </button>
       </div>
 
-      {/* Modular Resizable & Drag-Reorderable Cards Grid (2D Corner-Fitting Packing in Normal Mode / Freeform Floating in Metaverse Edit) */}
+      {/* Modular Resizable & Drag-Reorderable Cards Grid (Row-Stable 12-Col Grid in Normal Mode / Freeform in Metaverse Edit) */}
       <div
         ref={gridRef}
         style={
@@ -1821,6 +2083,50 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             : 'flex flex-col gap-3.5 md:gap-6'
         }`}
       >
+        {/* Subtle 12-Column Alignment Guides (visible ONLY while actively resizing or dragging on desktop) */}
+        {isDesktopGrid && (resizingCardId !== null || draggingCardId !== null || activeFreeDragId !== null) && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-0 grid grid-cols-12 gap-6"
+          >
+            {Array.from({ length: GRID_COLS }).map((_, colIdx) => (
+              <div
+                key={colIdx}
+                className="h-full rounded-xl border border-dashed transition-opacity duration-200"
+                style={{
+                  borderColor: darkMode
+                    ? `${activePalette.primary}1c`
+                    : `${activePalette.primary}26`,
+                  backgroundColor: darkMode
+                    ? `${activePalette.primary}05`
+                    : `${activePalette.primary}06`,
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Crisp Drop Destination Silhouette while dragging a card in Normal Mode */}
+        {!isMetaverseEdit && normalDragVisual && packedLayout && (() => {
+          const targetRect = packedLayout.rects.find((r) => r?.card.id === normalDragVisual.cardId);
+          if (!targetRect) return null;
+          return (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute rounded-2xl border-2 border-dashed transition-[left,top,width,height] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] z-10"
+              style={{
+                left: `${targetRect.x}px`,
+                top: `${targetRect.y}px`,
+                width: `${targetRect.cardW}px`,
+                height: `${targetRect.h}px`,
+                borderColor: `${activePalette.primary}75`,
+                backgroundColor: `${activePalette.primary}10`,
+                boxShadow: `inset 0 0 24px ${activePalette.primary}14`,
+              }}
+            />
+          );
+        })()}
+
         <AnimatePresence initial={false}>
           {cards.map((card, idx) => {
             if (isMobileViewport && card.type === 'study_matrix') {
@@ -1830,18 +2136,27 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             const freeRect = isMetaverseEdit ? freeLayoutMap[card.id] : undefined;
             const widthPct = getCardWidthPct(card);
             const isPinned = isCardPinned(card);
+            const isNormalDragging = !isMetaverseEdit && normalDragVisual?.cardId === card.id;
             const isDragging = draggingCardId === card.id || activeFreeDragId === card.id;
             const isResizing = resizingCardId === card.id;
             const isAnyResizing = resizingCardId !== null;
             const isActiveFreeAction = activeFreeDragId === card.id || (isMetaverseEdit && isResizing);
             const displayHeight = freeRect
               ? freeRect.h
+              : isNormalDragging && normalDragVisual
+              ? normalDragVisual.h
               : rect
               ? rect.h
               : isMobileViewport
               ? getMobileCardHeight(card)
               : card.height;
-            const cardZIndex = isMetaverseEdit ? (freeZOrder[card.id] ?? idx + 1) : undefined;
+            const cardZIndex = isMetaverseEdit
+              ? freeZOrder[card.id] ?? idx + 1
+              : isNormalDragging
+              ? 70
+              : isResizing
+              ? 40
+              : undefined;
 
             const positionedStyle: React.CSSProperties = freeRect
               ? {
@@ -1852,6 +2167,15 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   height: `${freeRect.h}px`,
                   zIndex: isActiveFreeAction ? topZCounterRef.current + 10 : cardZIndex,
                 }
+              : isNormalDragging && normalDragVisual && rect
+              ? {
+                  position: 'absolute',
+                  left: `${normalDragVisual.x}px`,
+                  top: `${normalDragVisual.y}px`,
+                  width: `${normalDragVisual.w}px`,
+                  height: `${normalDragVisual.h}px`,
+                  zIndex: 70,
+                }
               : rect
               ? {
                   position: 'absolute',
@@ -1859,6 +2183,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   top: `${rect.y}px`,
                   width: `${rect.cardW}px`,
                   height: `${rect.h}px`,
+                  zIndex: cardZIndex,
                 }
               : ({
                   '--card-width-pct': `${widthPct}%`,
@@ -1882,10 +2207,16 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 }
               : {
                   height: `${displayHeight}px`,
-                  ...(isDragging
+                  ...(isNormalDragging
                     ? {
                         borderColor: activePalette.primary,
-                        opacity: 0.68,
+                        boxShadow: `0 28px 64px -12px rgba(0, 0, 0, 0.52), 0 0 28px -6px ${activePalette.primary}45`,
+                        transform: 'scale(1.012)',
+                      }
+                    : isResizing
+                    ? {
+                        borderColor: `${activePalette.primary}90`,
+                        boxShadow: `0 20px 48px -12px rgba(0, 0, 0, 0.42), 0 0 20px -4px ${activePalette.primary}35`,
                       }
                     : {}),
                 };
@@ -1916,90 +2247,15 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   e.stopPropagation();
                   setCardPendingDelete(card);
                 }}
-                draggable={!isMetaverseEdit && !isPinned && dragReadyCardId === card.id && resizingCardId === null}
                 onPointerDown={(e) => {
                   if ((e.target as HTMLElement | null)?.closest?.('[data-subcard-drag]')) {
                     return;
                   }
                   if (isMetaverseEdit && !isPinned) {
                     startFreeDrag(e, card);
+                  } else if (!isMetaverseEdit && !isPinned) {
+                    startNormalCardDrag(e, card);
                   }
-                }}
-                onPointerDownCapture={(e) => {
-                  if (isMetaverseEdit || isPinned) {
-                    setDragReadyCardId(null);
-                    return;
-                  }
-                  const target = e.target as HTMLElement;
-                  if (
-                    target.closest(
-                      'button, input, textarea, select, label, a, [data-resize-corner], [data-resize-edge], [data-no-drag], [data-subcard-drag]'
-                    )
-                  ) {
-                    setDragReadyCardId(null);
-                  } else {
-                    setDragReadyCardId(card.id);
-                  }
-                }}
-                onDragStart={(e: any) => {
-                  if (
-                    isMetaverseEdit ||
-                    isPinned ||
-                    resizingCardId !== null ||
-                    (e.target as HTMLElement | null)?.closest?.('[data-subcard-drag]')
-                  ) {
-                    e.preventDefault();
-                    return;
-                  }
-                  setDraggingCardId(card.id);
-                  if (e.dataTransfer) {
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', card.id);
-                  }
-                }}
-                onDragOver={(e: any) => {
-                  if (isMetaverseEdit || isPinned) return;
-                  e.preventDefault();
-                  if (!draggingCardId || draggingCardId === card.id) return;
-                  setCards((prev) => {
-                    const fromIdx = prev.findIndex((c) => c.id === draggingCardId);
-                    const toIdx = prev.findIndex((c) => c.id === card.id);
-                    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
-                    if (isCardPinned(prev[fromIdx]) || isCardPinned(prev[toIdx])) return prev;
-
-                    // Keep pinned cards anchored at their exact indices while reordering unpinned cards
-                    const pinnedAtIndex = new Map<number, DashboardCardInstance>();
-                    const unpinned: DashboardCardInstance[] = [];
-                    prev.forEach((item, index) => {
-                      if (isCardPinned(item)) {
-                        pinnedAtIndex.set(index, item);
-                      } else {
-                        unpinned.push(item);
-                      }
-                    });
-
-                    const uFrom = unpinned.findIndex((c) => c.id === draggingCardId);
-                    const uTo = unpinned.findIndex((c) => c.id === card.id);
-                    if (uFrom === -1 || uTo === -1 || uFrom === uTo) return prev;
-                    const [moved] = unpinned.splice(uFrom, 1);
-                    unpinned.splice(uTo, 0, moved);
-
-                    const next: DashboardCardInstance[] = [];
-                    let uCursor = 0;
-                    for (let i = 0; i < prev.length; i++) {
-                      const pinnedItem = pinnedAtIndex.get(i);
-                      if (pinnedItem) {
-                        next.push(pinnedItem);
-                      } else if (uCursor < unpinned.length) {
-                        next.push(unpinned[uCursor++]);
-                      }
-                    }
-                    return next;
-                  });
-                }}
-                onDragEnd={() => {
-                  setDraggingCardId(null);
-                  setDragReadyCardId(null);
                 }}
                 style={positionedStyle}
                 className={
@@ -2010,18 +2266,60 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       ? 'cursor-grabbing touch-none'
                       : 'cursor-grab touch-none'
                     : rect
-                    ? isAnyResizing || !layoutTransitionReady
+                    ? isNormalDragging
+                      ? 'cursor-grabbing touch-none'
+                      : !layoutTransitionReady
                       ? ''
-                      : 'transition-[left,top,width,height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      : isAnyResizing
+                      ? 'transition-[left,top,width,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      : 'transition-[left,top,width,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     : 'w-full shrink-0'
                 }
               >
                 <div
                   style={depthVisualStyle}
-                  className={`w-full group/card relative liquid-glass perf-contain-panel rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-clip ${
-                    isResizing || activeFreeDragId === card.id ? 'select-none no-tilt' : ''
+                  className={`w-full group/card relative liquid-glass perf-contain-panel rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-clip transition-[border-color,box-shadow,transform] duration-200 ${
+                    isResizing || isDragging ? 'select-none no-tilt' : ''
                   }`}
                 >
+                  {/* Quiet top-center drag affordance on hover for unpinned cards */}
+                  {!isPinned && !isMobileViewport && (
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center transition-opacity duration-150 ${
+                        isDragging
+                          ? 'opacity-90'
+                          : isMetaverseEdit
+                          ? 'opacity-50 group-hover/card:opacity-85'
+                          : 'opacity-0 group-hover/card:opacity-45'
+                      }`}
+                    >
+                      <GripHorizontal
+                        className="w-4 h-3.5"
+                        style={{ color: isDragging ? activePalette.primary : undefined }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Crisp Live Dimension Readout (shown ONLY while actively resizing this card) */}
+                  {isResizing && activeResizeHud?.cardId === card.id && (
+                    <div
+                      aria-live="polite"
+                      className={`pointer-events-none absolute top-2.5 right-3 z-40 px-2 py-0.5 rounded-lg border text-[10px] font-mono font-semibold tabular-nums backdrop-blur-md shadow-sm ${
+                        darkMode
+                          ? 'bg-slate-950/88 border-white/15 text-slate-100'
+                          : 'bg-white/92 border-slate-300 text-slate-900'
+                      }`}
+                      style={{ borderColor: `${activePalette.primary}65` }}
+                    >
+                      <span style={{ color: activePalette.primary }}>
+                        {activeResizeHud.cols}/{GRID_COLS} cols
+                      </span>
+                      <span className="opacity-50 mx-1">·</span>
+                      <span>{activeResizeHud.height}px</span>
+                    </div>
+                  )}
+
                   {/* All 4 Corner Resize Hitzones (disabled while card is pinned) */}
                   {!isPinned && (
                     <>
@@ -2030,14 +2328,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'nw')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/corner absolute top-0 left-0 w-10 h-10 md:w-4 md:h-4 z-30 cursor-nwse-resize touch-none flex items-start justify-start p-1.5 md:p-1"
+                        className="group/corner absolute top-0 left-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nwse-resize touch-none flex items-start justify-start p-1.5 md:p-1"
                         title="Drag corner to resize"
                       >
                         <span
-                          className={`w-2.5 h-2.5 md:w-2 md:h-2 border-t-2 border-l-2 rounded-tl transition-opacity ${
+                          className={`w-2.5 h-2.5 md:w-2.5 md:h-2.5 border-t-2 border-l-2 rounded-tl transition-opacity duration-150 ${
                             isMetaverseEdit
                               ? 'opacity-55 group-hover/card:opacity-90'
-                              : 'opacity-40 md:opacity-0 md:group-hover/corner:opacity-80'
+                              : 'opacity-40 md:opacity-0 md:group-hover/card:opacity-45 md:group-hover/corner:opacity-100'
                           }`}
                           style={{ borderColor: activePalette.primary }}
                         />
@@ -2047,14 +2345,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'ne')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/corner absolute top-0 right-0 w-10 h-10 md:w-4 md:h-4 z-30 cursor-nesw-resize touch-none flex items-start justify-end p-1.5 md:p-1"
+                        className="group/corner absolute top-0 right-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nesw-resize touch-none flex items-start justify-end p-1.5 md:p-1"
                         title="Drag corner to resize"
                       >
                         <span
-                          className={`w-2.5 h-2.5 md:w-2 md:h-2 border-t-2 border-r-2 rounded-tr transition-opacity ${
+                          className={`w-2.5 h-2.5 md:w-2.5 md:h-2.5 border-t-2 border-r-2 rounded-tr transition-opacity duration-150 ${
                             isMetaverseEdit
                               ? 'opacity-55 group-hover/card:opacity-90'
-                              : 'opacity-40 md:opacity-0 md:group-hover/corner:opacity-80'
+                              : 'opacity-40 md:opacity-0 md:group-hover/card:opacity-45 md:group-hover/corner:opacity-100'
                           }`}
                           style={{ borderColor: activePalette.primary }}
                         />
@@ -2064,14 +2362,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'sw')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/corner absolute bottom-0 left-0 w-10 h-10 md:w-4 md:h-4 z-30 cursor-nesw-resize touch-none flex items-end justify-start p-1.5 md:p-1"
+                        className="group/corner absolute bottom-0 left-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nesw-resize touch-none flex items-end justify-start p-1.5 md:p-1"
                         title="Drag corner to resize"
                       >
                         <span
-                          className={`w-2.5 h-2.5 md:w-2 md:h-2 border-b-2 border-l-2 rounded-bl transition-opacity ${
+                          className={`w-2.5 h-2.5 md:w-2.5 md:h-2.5 border-b-2 border-l-2 rounded-bl transition-opacity duration-150 ${
                             isMetaverseEdit
                               ? 'opacity-55 group-hover/card:opacity-90'
-                              : 'opacity-40 md:opacity-0 md:group-hover/corner:opacity-80'
+                              : 'opacity-40 md:opacity-0 md:group-hover/card:opacity-45 md:group-hover/corner:opacity-100'
                           }`}
                           style={{ borderColor: activePalette.primary }}
                         />
@@ -2081,14 +2379,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'se')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/corner absolute bottom-0 right-0 w-10 h-10 md:w-4 md:h-4 z-30 cursor-nwse-resize touch-none flex items-end justify-end p-1.5 md:p-1"
+                        className="group/corner absolute bottom-0 right-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nwse-resize touch-none flex items-end justify-end p-1.5 md:p-1"
                         title="Drag corner to resize"
                       >
                         <span
-                          className={`w-2.5 h-2.5 md:w-2 md:h-2 border-b-2 border-r-2 rounded-br transition-opacity ${
+                          className={`w-2.5 h-2.5 md:w-2.5 md:h-2.5 border-b-2 border-r-2 rounded-br transition-opacity duration-150 ${
                             isMetaverseEdit
                               ? 'opacity-55 group-hover/card:opacity-90'
-                              : 'opacity-40 md:opacity-0 md:group-hover/corner:opacity-80'
+                              : 'opacity-40 md:opacity-0 md:group-hover/card:opacity-45 md:group-hover/corner:opacity-100'
                           }`}
                           style={{ borderColor: activePalette.primary }}
                         />
@@ -2113,19 +2411,25 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     </div>
                   )}
 
-                  {/* Pure Vertical & Horizontal Edge Resize Handles in Metaverse Edit (disabled while pinned) */}
-                  {isMetaverseEdit && !isPinned && (
+                  {/* All 4 Edge Resize Handles (available on desktop in BOTH Normal Mode & Metaverse Mode, plus Metaverse mobile) */}
+                  {(!isMobileViewport || isMetaverseEdit) && !isPinned && (
                     <>
                       <div
                         data-resize-edge="true"
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'n')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/edge absolute top-0 left-10 right-10 md:left-5 md:right-5 h-5 md:h-2.5 z-30 cursor-ns-resize touch-none flex items-start justify-center"
+                        className="group/edge absolute top-0 left-10 right-10 md:left-6 md:right-6 h-5 md:h-2.5 z-30 cursor-ns-resize touch-none flex items-start justify-center"
                         title="Drag top edge vertically"
                       >
                         <span
-                          className="mt-1 md:mt-0.5 w-10 h-1 rounded-full opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100 transition-opacity"
+                          className={`mt-1 md:mt-0.5 w-10 h-1 rounded-full transition-opacity duration-150 ${
+                            isResizing && activeResizeHud?.direction === 'n'
+                              ? 'opacity-100'
+                              : isMetaverseEdit
+                              ? 'opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100'
+                              : 'opacity-0 md:group-hover/card:opacity-35 md:group-hover/edge:opacity-100'
+                          }`}
                           style={{ backgroundColor: activePalette.primary }}
                         />
                       </div>
@@ -2134,11 +2438,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 's')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/edge absolute bottom-0 left-10 right-10 md:left-5 md:right-5 h-5 md:h-2.5 z-30 cursor-ns-resize touch-none flex items-end justify-center"
+                        className="group/edge absolute bottom-0 left-10 right-10 md:left-6 md:right-6 h-5 md:h-2.5 z-30 cursor-ns-resize touch-none flex items-end justify-center"
                         title="Drag bottom edge vertically"
                       >
                         <span
-                          className="mb-1 md:mb-0.5 w-10 h-1 rounded-full opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100 transition-opacity"
+                          className={`mb-1 md:mb-0.5 w-10 h-1 rounded-full transition-opacity duration-150 ${
+                            isResizing && activeResizeHud?.direction === 's'
+                              ? 'opacity-100'
+                              : isMetaverseEdit
+                              ? 'opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100'
+                              : 'opacity-0 md:group-hover/card:opacity-40 md:group-hover/edge:opacity-100'
+                          }`}
                           style={{ backgroundColor: activePalette.primary }}
                         />
                       </div>
@@ -2147,11 +2457,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'w')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/edge absolute left-0 top-10 bottom-10 md:top-5 md:bottom-5 w-5 md:w-2.5 z-30 cursor-ew-resize touch-none flex items-center justify-start"
-                        title="Drag left edge horizontally"
+                        className="group/edge absolute left-0 top-10 bottom-10 md:top-6 md:bottom-6 w-5 md:w-3 z-30 cursor-ew-resize touch-none flex items-center justify-start"
+                        title="Drag left edge horizontally (push against wall to keep extending)"
                       >
                         <span
-                          className="ml-1 md:ml-0.5 h-10 w-1 rounded-full opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100 transition-opacity"
+                          className={`ml-1 md:ml-0.5 h-10 w-1 rounded-full transition-opacity duration-150 ${
+                            isResizing && activeResizeHud?.direction === 'w'
+                              ? 'opacity-100'
+                              : isMetaverseEdit
+                              ? 'opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100'
+                              : 'opacity-0 md:group-hover/card:opacity-40 md:group-hover/edge:opacity-100'
+                          }`}
                           style={{ backgroundColor: activePalette.primary }}
                         />
                       </div>
@@ -2160,11 +2476,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                         data-lenis-prevent="true"
                         onPointerDown={(e) => startResize(e, card, 'e')}
                         onTouchStart={(e) => e.stopPropagation()}
-                        className="group/edge absolute right-0 top-10 bottom-10 md:top-5 md:bottom-5 w-5 md:w-2.5 z-30 cursor-ew-resize touch-none flex items-center justify-end"
-                        title="Drag right edge horizontally"
+                        className="group/edge absolute right-0 top-10 bottom-10 md:top-6 md:bottom-6 w-5 md:w-3 z-30 cursor-ew-resize touch-none flex items-center justify-end"
+                        title="Drag right edge horizontally (push against wall to keep extending)"
                       >
                         <span
-                          className="mr-1 md:mr-0.5 h-10 w-1 rounded-full opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100 transition-opacity"
+                          className={`mr-1 md:mr-0.5 h-10 w-1 rounded-full transition-opacity duration-150 ${
+                            isResizing && activeResizeHud?.direction === 'e'
+                              ? 'opacity-100'
+                              : isMetaverseEdit
+                              ? 'opacity-45 md:opacity-0 md:group-hover/card:opacity-65 md:group-hover/edge:opacity-100'
+                              : 'opacity-0 md:group-hover/card:opacity-40 md:group-hover/edge:opacity-100'
+                          }`}
                           style={{ backgroundColor: activePalette.primary }}
                         />
                       </div>

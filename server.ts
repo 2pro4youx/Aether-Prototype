@@ -441,6 +441,33 @@ function isToolRejectionError(status: number | undefined, message: string): bool
   );
 }
 
+function isQuotaOrRateLimitError(status: number | undefined, message: string): boolean {
+  if (status === 429) return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('limit: 0')
+  );
+}
+
+function conversationContainsUrl(message: unknown, history: unknown): boolean {
+  const urlPattern = /https?:\/\/[^\s<>"']+/i;
+  if (typeof message === 'string' && urlPattern.test(message)) {
+    return true;
+  }
+  if (Array.isArray(history)) {
+    for (const item of history.slice(-6)) {
+      if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') {
+        if (urlPattern.test((item as { text: string }).text)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: string; mode?: string; error?: string }> {
   const cleanKey = apiKey.replace(/^["']|["']$/g, '').trim();
   if (!cleanKey || cleanKey.length < 16 || /\s/.test(cleanKey)) {
@@ -604,10 +631,10 @@ async function callVertexExpressRest(
 
     let resp = await sendVertex(buildBody());
 
-    if (!resp.ok && resp.status === 400 && Array.isArray(config?.tools) && config.tools.length > 1) {
+    if (!resp.ok && (resp.status === 400 || resp.status === 429) && Array.isArray(config?.tools) && config.tools.length > 1) {
       resp = await sendVertex(buildBody([{ googleSearch: {} }]));
     }
-    if (!resp.ok && resp.status === 400 && Array.isArray(config?.tools) && config.tools.length > 0) {
+    if (!resp.ok && (resp.status === 400 || resp.status === 429) && Array.isArray(config?.tools) && config.tools.length > 0) {
       resp = await sendVertex(buildBody(null));
     }
 
@@ -955,8 +982,11 @@ app.post('/api/gemini/chat', async (req, res) => {
       systemInstruction,
     };
 
+    const hasUrlInPrompt = webSearchActive && conversationContainsUrl(message, history);
     if (webSearchActive) {
-      config.tools = [{ googleSearch: {} }, { urlContext: {} }];
+      config.tools = hasUrlInPrompt
+        ? [{ googleSearch: {} }, { urlContext: {} }]
+        : [{ googleSearch: {} }];
     }
 
     // Never cap maxOutputTokens on Gemini 4 models (thinking + response share the budget)
@@ -1041,6 +1071,7 @@ app.post('/api/gemini/chat', async (req, res) => {
 
     let response: any = null;
     let successfulModel = targetModel;
+    let usedToolsOnSuccess = false;
     let primaryError: any = null;
     let lastError: any = null;
 
@@ -1066,7 +1097,8 @@ app.post('/api/gemini/chat', async (req, res) => {
         delete candidateConfig.maxOutputTokens;
       }
 
-      // Build ordered config fallback steps for this candidate model so urlContext / thinkingConfig never break Google Search
+      // Build ordered config fallback steps for this candidate model so urlContext / googleSearch quota limits
+      // or thinkingConfig mismatches step down cleanly on the user's chosen model BEFORE trying other models.
       const configAttempts: Array<{ label: string; cfg: Record<string, unknown> }> = [
         { label: `Model ${m}`, cfg: candidateConfig },
       ];
@@ -1086,10 +1118,22 @@ app.post('/api/gemini/chat', async (req, res) => {
         const noTools = { ...candidateConfig };
         delete noTools.tools;
         configAttempts.push({ label: `Model ${m} (no tools fallback)`, cfg: noTools });
+        if (candidateConfig.thinkingConfig) {
+          const noToolsNoThink = { ...noTools };
+          delete noToolsNoThink.thinkingConfig;
+          configAttempts.push({ label: `Model ${m} (plain fallback)`, cfg: noToolsNoThink });
+        }
       }
+
+      let failedToolCountOnQuota = Infinity;
 
       for (let attemptIdx = 0; attemptIdx < configAttempts.length; attemptIdx++) {
         const { label, cfg } = configAttempts[attemptIdx];
+        const cfgToolCount = Array.isArray(cfg.tools) ? cfg.tools.length : 0;
+        // Skip redundant attempts that still carry the same failing tool tier after a 429 tool/grounding quota error
+        if (cfgToolCount >= failedToolCountOnQuota && cfgToolCount > 0) {
+          continue;
+        }
         try {
           const attempt = await withAttemptTimeout(
             ai.models.generateContent({
@@ -1102,6 +1146,7 @@ app.post('/api/gemini/chat', async (req, res) => {
           );
           response = attempt;
           successfulModel = m;
+          usedToolsOnSuccess = cfgToolCount > 0;
           break;
         } catch (err: any) {
           lastError = err;
@@ -1116,7 +1161,13 @@ app.post('/api/gemini/chat', async (req, res) => {
           if (isDeprecationOrNotFoundError(numericStatus, msg)) {
             break;
           }
-          // Only step down config variants on 400 / parameter / tool rejections
+          const isQuotaErr = isQuotaOrRateLimitError(numericStatus, msg);
+          // Step down config on 400 / parameter / tool rejections, OR on 429/quota when web tools (Google Search / URL Context)
+          // have a stricter separate quota than standard text generation on the user's chosen model.
+          if (cfgToolCount > 0 && isQuotaErr) {
+            failedToolCountOnQuota = Math.min(failedToolCountOnQuota, cfgToolCount);
+            continue;
+          }
           const canStepDownConfig =
             isToolRejectionError(numericStatus, msg) ||
             numericStatus === 400 ||
@@ -1168,7 +1219,7 @@ app.post('/api/gemini/chat', async (req, res) => {
           targetModel === 'gemini-4-neon'
       ),
       groundingSources,
-      webSearchUsed: webSearchActive,
+      webSearchUsed: usedToolsOnSuccess,
     });
   } catch (err: unknown) {
     const errorMessage = safeErrorMessage(err, 'Internal Gemini Server Error');
@@ -1514,8 +1565,11 @@ app.post('/api/gemini/stream', async (req, res) => {
     );
 
     const config: Record<string, unknown> = { systemInstruction };
+    const hasStreamUrl = webSearchActive && conversationContainsUrl(message, history);
     if (webSearchActive) {
-      config.tools = [{ googleSearch: {} }, { urlContext: {} }];
+      config.tools = hasStreamUrl
+        ? [{ googleSearch: {} }, { urlContext: {} }]
+        : [{ googleSearch: {} }];
     }
     if (isExtendedModel && !isGemini4Model) config.maxOutputTokens = 8192;
     const streamThinkingConfig = buildThinkingConfigForModel(targetModel, Boolean(enableThinking));
@@ -1586,8 +1640,24 @@ app.post('/api/gemini/stream', async (req, res) => {
         if (webSearchActive) noThink.tools = [{ googleSearch: {} }];
         streamConfigs.push(noThink);
       }
+      if (webSearchActive) {
+        const noTools = { ...candidateConfig };
+        delete noTools.tools;
+        streamConfigs.push(noTools);
+        if (candidateConfig.thinkingConfig) {
+          const noToolsNoThink = { ...noTools };
+          delete noToolsNoThink.thinkingConfig;
+          streamConfigs.push(noToolsNoThink);
+        }
+      }
+
+      let failedStreamToolCountOnQuota = Infinity;
 
       for (const cfg of streamConfigs) {
+        const cfgToolCount = Array.isArray(cfg.tools) ? cfg.tools.length : 0;
+        if (cfgToolCount >= failedStreamToolCountOnQuota && cfgToolCount > 0) {
+          continue;
+        }
         try {
           stream = await ai.models.generateContentStream({
             model: m,
@@ -1607,6 +1677,10 @@ app.post('/api/gemini/stream', async (req, res) => {
           }
           if (isDeprecationOrNotFoundError(status, msg)) {
             break;
+          }
+          if (cfgToolCount > 0 && isQuotaOrRateLimitError(status, msg)) {
+            failedStreamToolCountOnQuota = Math.min(failedStreamToolCountOnQuota, cfgToolCount);
+            continue;
           }
           if (!isToolRejectionError(status, msg) && status !== 400 && !msg.toLowerCase().includes('thinking')) {
             break;
@@ -2491,7 +2565,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
     };
 
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
-      const vertexRes = await callVertexExpressRest(apiKey, 'gemini-4-hydrogen', extractionPrompt, config);
+      const vertexRes = await callVertexExpressRest(apiKey, 'gemini-3.5-flash-lite', extractionPrompt, config);
       let parsed: { memories?: Array<{ text: string; category?: string }> } = { memories: [] };
       try {
         parsed = JSON.parse(vertexRes.text.trim());
@@ -2509,7 +2583,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
 
     const { response } = await generateWithModelFallback(
       ai,
-      'gemini-4-hydrogen',
+      'gemini-3.5-flash-lite',
       extractionPrompt,
       config
     );

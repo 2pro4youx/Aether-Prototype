@@ -2584,6 +2584,43 @@ html:not(.lenis) {
   pointer-events: none;
 }
 
+/* Aether-Notebook Refined Glow Attenuation: prevents excessive stacked glare between 3 large glass panes and nested source/studio tiles */
+.aether-notebook-root {
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.44);
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.48);
+}
+
+.dark .aether-notebook-root {
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.36);
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.42);
+}
+
+.aether-notebook-root .liquid-glass:hover::before {
+  opacity: calc(var(--tile-glow-opacity, 0.1) * 0.42) !important;
+}
+
+.aether-notebook-root .liquid-glass:hover::after {
+  opacity: calc(var(--tile-border-glow-opacity, 0.25) * 0.55) !important;
+}
+
+.aether-notebook-root .liquid-glass-tile:hover::before {
+  opacity: calc(var(--tile-glow-opacity, 0.1) * 0.85) !important;
+}
+
+.aether-notebook-root .liquid-glass-tile:hover::after {
+  opacity: calc(var(--tile-border-glow-opacity, 0.25) * 0.82) !important;
+}
+
+.aether-notebook-root .onenote-section-tile {
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.44) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.48) !important;
+}
+
+.dark .aether-notebook-root .onenote-section-tile {
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.36) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.42) !important;
+}
+
 .workspace-studio-panel .liquidglass {
   position: absolute;
   inset: 0;

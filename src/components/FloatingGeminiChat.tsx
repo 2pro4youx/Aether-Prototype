@@ -584,6 +584,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
   const [panelSize, setPanelSize] = useState<{ width: number; height: number } | null>(null);
+  const [isVerticallyMaximized, setIsVerticallyMaximized] = useState(false);
+  const [viewportTick, setViewportTick] = useState(0);
   const [isResizing, setIsResizing] = useState(false);
   const [dockedMetrics, setDockedMetrics] = useState<{ top: number; height: number; defaultWidth: number }>({
     top: 128,
@@ -691,10 +693,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   workspaceConversationsRef.current = workspaceConversations;
 
   // Legacy default size (384x520) everywhere, including Aether-Note;
-  // Aether-Note split-shift effects ONLY activate when the user enlarges Eclipse!
-  const isEnlarged =
-    panelSize !== null &&
-    (panelSize.width > DEFAULT_PANEL_WIDTH + 4 || panelSize.height > DEFAULT_PANEL_HEIGHT + 4);
+  // Aether-Note split-shift effects ONLY activate when the user enlarges or maximizes Eclipse!
+  const isWidthResized = panelSize !== null && panelSize.width > DEFAULT_PANEL_WIDTH + 4;
+  const isEnlarged = isVerticallyMaximized || isWidthResized;
   const isDockedInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible && isEnlarged;
 
   const toggleTucked = (next: boolean) => {
@@ -830,16 +831,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const handleViewportResize = () => {
       const desktopNow = window.innerWidth >= 768;
       setIsDesktop(desktopNow);
+      setViewportTick((t) => t + 1);
       if (!desktopNow) return;
       setPanelSize((prev) => {
         if (!prev) return null;
         const bounds = getResizeBounds();
         const clampedW = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, prev.width));
-        const clampedH = Math.max(bounds.minHeight, Math.min(bounds.maxHeight, prev.height));
-        if (clampedW <= DEFAULT_PANEL_WIDTH + 4 && clampedH <= DEFAULT_PANEL_HEIGHT + 4) {
+        if (clampedW <= DEFAULT_PANEL_WIDTH + 4) {
           return null;
         }
-        return { width: clampedW, height: clampedH };
+        return { width: clampedW, height: DEFAULT_PANEL_HEIGHT };
       });
     };
     window.addEventListener('resize', handleViewportResize);
@@ -847,10 +848,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   }, [getResizeBounds]);
 
   const activeWidth = panelSize ? panelSize.width : DEFAULT_PANEL_WIDTH;
-  const activeHeight = panelSize
-    ? Math.min(panelSize.height, isDockedInOneNote ? dockedMetrics.height : panelSize.height)
-    : DEFAULT_PANEL_HEIGHT;
-  const isResized = isEnlarged;
+  const maximizedHeight = useMemo(() => {
+    void viewportTick;
+    const bounds = getResizeBounds();
+    return isDockedInOneNote ? dockedMetrics.height : bounds.maxHeight;
+  }, [viewportTick, getResizeBounds, isDockedInOneNote, dockedMetrics.height]);
+  const activeHeight = isVerticallyMaximized ? maximizedHeight : DEFAULT_PANEL_HEIGHT;
+  const isResized = isWidthResized;
   const isWideLayout = isDesktop && activeWidth >= 460;
 
   // Sync live CSS variable & docked attribute so Aether-Note smoothly shifts left and shares the viewport dynamically
@@ -964,10 +968,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       document.body.style.userSelect = prevUserSelect;
       document.body.style.cursor = prevCursor;
       setIsResizing(false);
-      if (latestW <= DEFAULT_PANEL_WIDTH + 4 && latestH <= DEFAULT_PANEL_HEIGHT + 4) {
+      if (latestW <= DEFAULT_PANEL_WIDTH + 4) {
         setPanelSize(null);
       } else {
-        setPanelSize({ width: latestW, height: latestH });
+        setPanelSize({ width: latestW, height: DEFAULT_PANEL_HEIGHT });
       }
     };
 
@@ -978,6 +982,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const handleResetResize = () => {
     setPanelSize(null);
+    setIsVerticallyMaximized(false);
   };
 
   const firstName = extractFirstName(userName);
@@ -1894,31 +1899,32 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               )}
             </AnimatePresence>
 
-            {/* Header */}
+            {/* Header (clean 2-row layout: Row 1 identity + window controls, Row 2 toggleable AI controls with zero clipping) */}
             <div
-              className={`p-3.5 flex items-center justify-between shrink-0 select-none relative z-10 ${
+              className={`px-3.5 py-2.5 flex flex-col gap-2 shrink-0 select-none relative z-10 ${
                 darkMode
                   ? 'border-b border-white/10 bg-white/[0.04]'
                   : 'border-b border-slate-200/60 bg-white/40'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-950 shadow-sm font-bold relative shrink-0"
-                  style={{
-                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                  }}
-                >
-                  <Bot className="w-4 h-4" />
-                  <span
-                    className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-slate-950 ${
-                      hasGeminiApiKey
-                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
-                        : 'bg-slate-400'
-                    }`}
-                  />
-                </div>
-                <div className="min-w-0 truncate">
+              {/* Row 1: Identity & Window Actions */}
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-950 shadow-sm font-bold relative shrink-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                  >
+                    <Bot className="w-4 h-4" />
+                    <span
+                      className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-slate-950 ${
+                        hasGeminiApiKey
+                          ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                  </div>
                   <div className="flex items-center gap-1.5 min-w-0">
                     <h4
                       className={`text-xs font-bold leading-tight shrink-0 ${
@@ -1929,7 +1935,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     </h4>
                     {workspaceName && (
                       <span
-                        className={`text-[10px] font-medium truncate ${
+                        className={`text-[10.5px] font-medium truncate ${
                           darkMode ? 'text-slate-400' : 'text-slate-500'
                         }`}
                         title={`Eclipse history scoped to ${workspaceName}`}
@@ -1938,131 +1944,193 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       </span>
                     )}
                   </div>
-                  <div
-                    className={`flex items-center gap-1.5 text-[10px] font-mono leading-none mt-0.5 relative ${
-                      darkMode ? 'text-slate-400' : 'text-slate-600'
-                    }`}
-                  >
-                    <ModelSelectorDropdown
-                      selectedModel={selectedModel}
-                      onSelectModel={(id) => onChangeModel?.(id)}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      compact={true}
-                      align="left"
-                      title="Switch Gemini model on the go"
-                    />
-                    <ResponseLengthDropdown
-                      value={responseLength}
-                      onChange={setResponseLength}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      compact={true}
-                      align="left"
-                      direction="down"
-                    />
-                    <button
+                </div>
+
+                {/* Window Controls: Reset Width (when widened), Vertical Maximize Fullscreen, Hide-to-Edge (>), Close (X) */}
+                <div className="flex items-center gap-1 shrink-0">
+                  {isDesktop && isResized && (
+                    <motion.button
+                      initial={{ opacity: 0, scale: 0.85 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.85 }}
+                      whileHover={{ scale: 1.05 }}
+                      whileTap={{ scale: 0.92 }}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setEnableWebSearch((prev) => !prev);
+                        handleResetResize();
                       }}
-                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border text-[9px] font-semibold transition cursor-pointer shrink-0 ${
-                        enableWebSearch
+                      className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 border transition-colors cursor-pointer ${
+                        darkMode
+                          ? 'bg-white/[0.06] hover:bg-white/15 border-white/12 text-slate-200'
+                          : 'bg-white/80 hover:bg-slate-200/80 border-slate-300/80 text-slate-700'
+                      }`}
+                      title="Reset Eclipse to default size"
+                      aria-label="Reset Eclipse size"
+                    >
+                      <RotateCcw className="w-3 h-3" style={{ color: activePalette.primary }} />
+                      <span>Reset</span>
+                    </motion.button>
+                  )}
+                  {isDesktop && (
+                    <motion.button
+                      whileHover={{ scale: 1.1 }}
+                      whileTap={{ scale: 0.9 }}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsVerticallyMaximized((prev) => !prev);
+                      }}
+                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                        isVerticallyMaximized
                           ? ''
                           : darkMode
-                          ? 'border-white/10 text-slate-400 hover:text-slate-200 hover:bg-white/5'
-                          : 'border-slate-300/80 text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                          ? 'hover:bg-white/10 hover:text-white text-slate-300'
+                          : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
                       }`}
                       style={
-                        enableWebSearch
+                        isVerticallyMaximized
                           ? {
                               backgroundColor: `${activePalette.primary}22`,
-                              borderColor: `${activePalette.primary}55`,
                               color: activePalette.primary,
                             }
                           : undefined
                       }
-                      title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
-                      aria-pressed={enableWebSearch}
+                      title={
+                        isVerticallyMaximized
+                          ? 'Restore Eclipse height'
+                          : 'Maximize Eclipse vertically'
+                      }
+                      aria-label={
+                        isVerticallyMaximized
+                          ? 'Restore Eclipse height'
+                          : 'Maximize Eclipse vertically'
+                      }
+                      aria-pressed={isVerticallyMaximized}
                     >
-                      <Globe className="w-2.5 h-2.5" />
-                      <span>Web</span>
-                    </button>
-                    {enableThinking && (
-                      <span className="text-red-400 font-bold shrink-0">· High</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Window Controls: Reset Resize (when enlarged), Hide-to-Edge Arrow & Close Button */}
-              <div className="flex items-center gap-1 shrink-0 ml-2">
-                {isDesktop && isResized && (
+                      {isVerticallyMaximized ? (
+                        <Minimize2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      )}
+                    </motion.button>
+                  )}
                   <motion.button
-                    initial={{ opacity: 0, scale: 0.85 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.85 }}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.92 }}
+                    whileHover={{ scale: 1.12 }}
+                    whileTap={{ scale: 0.9 }}
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleResetResize();
+                      toggleTucked(true);
                     }}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 border transition-colors cursor-pointer ${
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                       darkMode
-                        ? 'bg-white/[0.06] hover:bg-white/15 border-white/12 text-slate-200'
-                        : 'bg-white/80 hover:bg-slate-200/80 border-slate-300/80 text-slate-700'
+                        ? 'hover:bg-white/10 hover:text-white text-slate-300'
+                        : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
                     }`}
-                    title="Reset Eclipse to default size"
-                    aria-label="Reset Eclipse size"
+                    title="Hide Eclipse to edge"
+                    aria-label="Hide Eclipse to edge"
                   >
-                    <RotateCcw className="w-3 h-3" style={{ color: activePalette.primary }} />
-                    <span>Reset</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </motion.button>
-                )}
-                <motion.button
-                  whileHover={{ scale: 1.12 }}
-                  whileTap={{ scale: 0.9 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleTucked(true);
-                  }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    darkMode
-                      ? 'hover:bg-white/10 hover:text-white text-slate-300'
-                      : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
-                  }`}
-                  title="Hide Eclipse to edge"
-                  aria-label="Hide Eclipse to edge"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </motion.button>
-                <motion.button
-                  whileHover={{ scale: 1.15 }}
-                  whileTap={{ scale: 0.9 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    saveCurrentEclipseScrollNow(activeWsKey);
-                    setWasOpenBeforeTuck(false);
-                    try {
-                      localStorage.setItem('aether_assistant_was_open_v1', 'false');
-                    } catch {
-                      // Ignore storage quota errors
+                  <motion.button
+                    whileHover={{ scale: 1.15 }}
+                    whileTap={{ scale: 0.9 }}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      saveCurrentEclipseScrollNow(activeWsKey);
+                      setWasOpenBeforeTuck(false);
+                      try {
+                        localStorage.setItem('aether_assistant_was_open_v1', 'false');
+                      } catch {
+                        // Ignore storage quota errors
+                      }
+                      setIsOpen(false);
+                    }}
+                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                      darkMode
+                        ? 'hover:bg-red-500/20 hover:text-red-300 text-slate-300'
+                        : 'hover:bg-red-100 hover:text-red-600 text-slate-600'
+                    }`}
+                    title="Minimize"
+                    aria-label="Minimize Eclipse"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </motion.button>
+                </div>
+              </div>
+
+              {/* Row 2: Toggleable AI Controls Strip (clean spacing, zero overlap or edge clipping) */}
+              <div
+                className={`flex items-center justify-between gap-1.5 flex-wrap text-[10px] ${
+                  darkMode ? 'text-slate-300' : 'text-slate-600'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <ModelSelectorDropdown
+                    selectedModel={selectedModel}
+                    onSelectModel={(id) => onChangeModel?.(id)}
+                    activePalette={activePalette}
+                    darkMode={darkMode}
+                    compact={true}
+                    align="left"
+                    triggerClassName={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 max-w-[165px] ${
+                      darkMode
+                        ? 'bg-white/[0.06] border-white/14 hover:bg-white/12'
+                        : 'bg-white/85 border-slate-300/90 hover:bg-slate-100'
+                    }`}
+                    title="Switch Gemini model on the go"
+                  />
+                  <ResponseLengthDropdown
+                    value={responseLength}
+                    onChange={setResponseLength}
+                    activePalette={activePalette}
+                    darkMode={darkMode}
+                    compact={true}
+                    align="left"
+                    direction="down"
+                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEnableWebSearch((prev) => !prev);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 ${
+                      enableWebSearch
+                        ? ''
+                        : darkMode
+                        ? 'bg-white/[0.04] border-white/12 text-slate-400 hover:text-slate-200 hover:bg-white/10'
+                        : 'bg-white/75 border-slate-300/80 text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                    }`}
+                    style={
+                      enableWebSearch
+                        ? {
+                            backgroundColor: `${activePalette.primary}20`,
+                            borderColor: `${activePalette.primary}55`,
+                            color: activePalette.primary,
+                          }
+                        : undefined
                     }
-                    setIsOpen(false);
-                  }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    darkMode
-                      ? 'hover:bg-red-500/20 hover:text-red-300 text-slate-300'
-                      : 'hover:bg-red-100 hover:text-red-600 text-slate-600'
-                  }`}
-                  title="Minimize"
-                  aria-label="Minimize Eclipse"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </motion.button>
+                    title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
+                    aria-pressed={enableWebSearch}
+                  >
+                    <Globe className="w-2.5 h-2.5 shrink-0" />
+                    <span>Web</span>
+                  </button>
+                  {enableThinking && (
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9.5px] font-mono font-bold shrink-0 ${
+                        darkMode
+                          ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                          : 'bg-rose-50 border-rose-200 text-rose-600'
+                      }`}
+                    >
+                      High
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -2500,49 +2568,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </form>
             </div>
 
-            {/* Dashboard-Matched Top-Left Corner Drag-to-Enlarge Handle (rendered LAST at z-50 so header/body never block pointer events) */}
-            <div
-              data-resize-corner="true"
-              data-lenis-prevent="true"
-              onPointerDown={(e) => startResize('both', e)}
-              onTouchStart={(e) => e.stopPropagation()}
-              style={{ zIndex: 50 }}
-              title="Drag corner to resize Eclipse"
-              aria-label="Drag corner to resize Eclipse assistant"
-              className="hidden md:flex group/corner absolute top-0 left-0 w-7 h-7 cursor-nwse-resize touch-none select-none items-start justify-start p-2"
-            >
-              <span
-                className={`w-3 h-3 border-t-2 border-l-2 rounded-tl-lg transition-opacity ${
-                  isResizing
-                    ? 'opacity-100'
-                    : 'opacity-50 group-hover/eclipse:opacity-85 group-hover/corner:opacity-100'
-                }`}
-                style={{ borderColor: activePalette.primary }}
-              />
-            </div>
-
-            {/* Dashboard-Matched Top Edge Vertical Drag-to-Enlarge Handle */}
-            <div
-              data-resize-edge="true"
-              data-lenis-prevent="true"
-              onPointerDown={(e) => startResize('y', e)}
-              onTouchStart={(e) => e.stopPropagation()}
-              style={{ zIndex: 45 }}
-              title="Drag top edge vertically"
-              aria-label="Drag top edge to heighten Eclipse assistant"
-              className="hidden md:flex group/edge absolute top-0 left-8 right-20 h-3 cursor-ns-resize touch-none select-none items-start justify-center"
-            >
-              <span
-                className={`mt-0.5 w-10 h-1 rounded-full transition-opacity ${
-                  isResizing
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover/eclipse:opacity-65 group-hover/edge:opacity-100'
-                }`}
-                style={{ backgroundColor: activePalette.primary }}
-              />
-            </div>
-
-            {/* Dashboard-Matched Left Edge Horizontal Drag-to-Enlarge Handle */}
+            {/* Left Edge Horizontal Drag-to-Widen Handle (vertical height is controlled by the Maximize button in the header) */}
             <div
               data-resize-edge="true"
               data-lenis-prevent="true"

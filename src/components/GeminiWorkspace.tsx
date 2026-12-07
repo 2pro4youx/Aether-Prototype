@@ -50,7 +50,7 @@ import {
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
-import { OneNoteScopeBar } from './OneNoteScopeBar';
+import { OneNoteScopeDropdown } from './OneNoteScopeBar';
 import { callGeminiChat, AVAILABLE_GEMINI_MODELS, GeminiModelInfo, mapClientRestModel } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
@@ -2642,58 +2642,19 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       <span>Think</span>
                     </button>
 
-                    {/* Aether-Note Live Grounding Toggle + Animated Scope Selector */}
+                    {/* Aether-Note Live Grounding Toggle + Vertical Scope Arrow Dropdown */}
                     {geminiOneNoteBundle && geminiOneNoteBundle.allPagesCount > 0 && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setIncludeOneNoteNotes((prev) => !prev)}
-                          className={`h-9 md:h-auto px-2.5 md:px-2 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
-                            includeOneNoteNotes
-                              ? 'border-transparent'
-                              : darkMode
-                              ? 'text-slate-300 border-white/10 md:border-transparent hover:bg-white/5 hover:text-white'
-                              : 'text-slate-600 border-slate-200 md:border-transparent hover:bg-slate-100'
-                          }`}
-                          style={{
-                            backgroundColor: includeOneNoteNotes ? `${activePalette.accent}22` : undefined,
-                            borderColor: includeOneNoteNotes ? `${activePalette.accent}60` : undefined,
-                            color: includeOneNoteNotes ? activePalette.accent : undefined,
-                          }}
-                          title={
-                            includeOneNoteNotes
-                              ? `Reading Aether-Note (${geminiOneNoteBundle.scopeLabel}: ${geminiOneNoteBundle.scopeTargetName}) — click to pause`
-                              : 'Enable live Aether-Note reading & page awareness'
-                          }
-                        >
-                          <NotebookPen
-                            className="w-3.5 h-3.5 md:w-3 md:h-3"
-                            style={{ color: includeOneNoteNotes ? activePalette.accent : undefined }}
-                          />
-                          <span>Notes</span>
-                        </button>
-
-                        <AnimatePresence initial={false}>
-                          {includeOneNoteNotes && (
-                            <motion.div
-                              initial={{ opacity: 0, scale: 0.94 }}
-                              animate={{ opacity: 1, scale: 1 }}
-                              exit={{ opacity: 0, scale: 0.94 }}
-                              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                              className="w-[216px] shrink-0"
-                            >
-                              <OneNoteScopeBar
-                                scope={oneNoteScope}
-                                onChangeScope={setOneNoteScope}
-                                bundle={geminiOneNoteBundle}
-                                activePalette={activePalette}
-                                darkMode={darkMode}
-                                variant="compact"
-                              />
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
+                      <OneNoteScopeDropdown
+                        enabled={includeOneNoteNotes}
+                        onToggleEnabled={() => setIncludeOneNoteNotes((prev) => !prev)}
+                        scope={oneNoteScope}
+                        onChangeScope={setOneNoteScope}
+                        bundle={geminiOneNoteBundle}
+                        activePalette={activePalette}
+                        darkMode={darkMode}
+                        align="left"
+                        direction="up"
+                      />
                     )}
                   </div>
 

@@ -758,7 +758,7 @@ async function callDirectGoogleRest(options: {
   systemInstruction?: string;
   generationConfig?: Record<string, any>;
   timeoutMs?: number;
-}): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> {
+}): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[]; webSearchUsed: boolean }> {
   const {
     apiKey,
     model,
@@ -778,10 +778,29 @@ async function callDirectGoogleRest(options: {
   const candidates = buildClientCandidateModels(mappedModel);
   const hasJsonSchema = Boolean(generationConfig?.responseMimeType || generationConfig?.responseSchema);
   const allowWebTools = Boolean(enableWebSearch && !hasJsonSchema);
+  const urlPattern = /https?:\/\/[^\s<>"']+/i;
+  const hasUrlInContents =
+    allowWebTools &&
+    contents.slice(-6).some((turn) =>
+      Array.isArray(turn.parts) &&
+      turn.parts.some((p: any) => typeof p?.text === 'string' && urlPattern.test(p.text))
+    );
+
+  const isClientQuotaError = (status: number, message: string): boolean => {
+    if (status === 429) return true;
+    const lower = message.toLowerCase();
+    return (
+      lower.includes('resource_exhausted') ||
+      lower.includes('quota') ||
+      lower.includes('rate limit') ||
+      lower.includes('too many requests') ||
+      lower.includes('limit: 0')
+    );
+  };
 
   const attemptEndpoint = async (
     useVertex: boolean
-  ): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[] }> => {
+  ): Promise<{ text: string; modelUsed: string; groundingSources: GroundingWebSource[]; webSearchUsed: boolean }> => {
     let primaryError: Error | null = null;
     let lastError: Error | null = null;
 
@@ -848,10 +867,11 @@ async function callDirectGoogleRest(options: {
       try {
         const attemptMatrix: Array<{ thinking: boolean; tools: 'both' | 'search' | 'none' }> = allowWebTools
           ? [
-              { thinking: true, tools: 'both' },
-              { thinking: true, tools: 'search' },
+              ...(hasUrlInContents ? [{ thinking: true, tools: 'both' as const }] : []),
+              { thinking: true, tools: 'search' as const },
               ...(modelThinking ? [{ thinking: false, tools: 'search' as const }] : []),
-              { thinking: false, tools: 'none' },
+              { thinking: true, tools: 'none' as const },
+              ...(modelThinking ? [{ thinking: false, tools: 'none' as const }] : []),
             ]
           : [
               { thinking: true, tools: 'none' },
@@ -859,16 +879,32 @@ async function callDirectGoogleRest(options: {
             ];
 
         let resp: Response | null = null;
+        let succeededTools: 'both' | 'search' | 'none' = 'none';
+        let failedToolsRankOnQuota = Infinity;
+        const toolRank = (mode: 'both' | 'search' | 'none') => (mode === 'both' ? 2 : mode === 'search' ? 1 : 0);
+
         for (let step = 0; step < attemptMatrix.length; step++) {
           const { thinking, tools } = attemptMatrix[step];
+          const rank = toolRank(tools);
+          if (rank >= failedToolsRankOnQuota && rank > 0) {
+            continue;
+          }
           resp = await sendRequest(buildPayload(thinking, tools));
-          if (resp.ok) break;
-          if (resp.status !== 400 || step === attemptMatrix.length - 1) break;
+          if (resp.ok) {
+            succeededTools = tools;
+            break;
+          }
+          if (step === attemptMatrix.length - 1) break;
           const checkData = await resp.clone().json().catch(() => null);
           const checkMsg = String(checkData?.error?.message || '');
           if (isClientDeprecationOrNotFoundError(resp.status, checkMsg) || isAuthErrorResponse(resp.status, checkMsg)) {
             break;
           }
+          if (rank > 0 && isClientQuotaError(resp.status, checkMsg)) {
+            failedToolsRankOnQuota = Math.min(failedToolsRankOnQuota, rank);
+            continue;
+          }
+          if (resp.status !== 400) break;
         }
 
         if (resp && resp.ok) {
@@ -885,6 +921,7 @@ async function callDirectGoogleRest(options: {
             text: text || 'No response generated from the model.',
             modelUsed: m,
             groundingSources,
+            webSearchUsed: succeededTools !== 'none',
           };
         }
 
@@ -1116,7 +1153,7 @@ async function scheduleGeminiMemoryLearning(params: {
 
       const restRes = await callDirectGoogleRest({
         apiKey,
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json' },
         timeoutMs: 12000,
@@ -1396,7 +1433,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
           requestedModel === 'gemini-4-neon'
       ),
       groundingSources: restResult.groundingSources,
-      webSearchUsed: Boolean(enableWebSearch),
+      webSearchUsed: restResult.webSearchUsed,
     };
   } catch (err: any) {
     const errMessage = err?.message || 'Network error';

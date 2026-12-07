@@ -1902,7 +1902,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   };
 
   return (
-    <div className="relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-5 md:pb-6 px-0 md:px-6 lg:px-8 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-3.5 select-none overflow-hidden">
+    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-5 md:pb-6 px-0 md:px-6 lg:px-8 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-3.5 select-none overflow-hidden">
       {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
       <header
         className={`md:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b backdrop-blur-md relative z-30 ${
