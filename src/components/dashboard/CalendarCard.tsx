@@ -135,6 +135,22 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
     }
   }, [viewMode]);
 
+  useEffect(() => {
+    const onViewModeSync = (e: Event) => {
+      const next = (e as CustomEvent<string>).detail;
+      if (
+        next === 'compact' ||
+        next === 'legacy' ||
+        next === 'modern-left' ||
+        next === 'modern-right'
+      ) {
+        setViewMode(next);
+      }
+    };
+    window.addEventListener('aether-calendar-view-mode-changed', onViewModeSync);
+    return () => window.removeEventListener('aether-calendar-view-mode-changed', onViewModeSync);
+  }, []);
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEventEntry | null>(null);
 

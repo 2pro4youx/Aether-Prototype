@@ -586,6 +586,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       return false;
     }
   });
+
+  useEffect(() => {
+    const onTuckedSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ tucked?: boolean; wasOpen?: boolean }>).detail;
+      if (typeof detail?.tucked === 'boolean') setIsTucked(detail.tucked);
+      if (typeof detail?.wasOpen === 'boolean') setWasOpenBeforeTuck(detail.wasOpen);
+    };
+    window.addEventListener('aether-assistant-tucked-changed', onTuckedSync);
+    return () => window.removeEventListener('aether-assistant-tucked-changed', onTuckedSync);
+  }, []);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );

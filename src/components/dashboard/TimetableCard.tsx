@@ -193,6 +193,17 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     }
   }, [lunchWindow]);
 
+  useEffect(() => {
+    const onLunchWindowSync = (e: Event) => {
+      const next = (e as CustomEvent<{ startTime?: string; endTime?: string }>).detail;
+      if (next?.startTime && next?.endTime) {
+        setLunchWindow({ startTime: String(next.startTime), endTime: String(next.endTime) });
+      }
+    };
+    window.addEventListener('aether-timetable-lunch-window-changed', onLunchWindowSync);
+    return () => window.removeEventListener('aether-timetable-lunch-window-changed', onLunchWindowSync);
+  }, []);
+
   // Google Calendar & Tasks sync menu state
   // Unimported Google Calendar sessions stay hidden by default until explicitly enabled
   const [showCalendarSyncModal, setShowCalendarSyncModal] = useState(false);

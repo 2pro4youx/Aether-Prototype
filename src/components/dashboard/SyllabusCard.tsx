@@ -2069,7 +2069,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
         <>
           <div
             ref={courseChipsScrollRef}
-            className="relative overflow-x-auto overscroll-x-contain no-scrollbar pb-1 pt-0.5 shrink-0"
+            className="relative overflow-x-auto overscroll-x-contain no-scrollbar -mx-3.5 md:-mx-5 px-3.5 md:px-5 -my-2 py-2 shrink-0"
           >
             <Reorder.Group
               as="div"
@@ -2266,7 +2266,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
               <div
                 ref={topicsScrollRef}
                 data-dashboard-scroll="true"
-                className="flex flex-col relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1"
+                className="flex flex-col relative flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-3.5 md:-mx-5 px-3.5 md:px-5 -my-2 py-2"
               >
                 <Reorder.Group
                   as="div"

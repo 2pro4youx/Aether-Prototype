@@ -138,12 +138,12 @@ export function SubCardReorderItem<T>({
       }}
       exit={isChip ? CARD_CHIP_EXIT : CARD_ITEM_EXIT}
       whileDrag={{
-        scale: isChip ? 1.06 : 1.03,
-        y: isChip ? -3 : -2,
-        zIndex: 60,
+        scale: isChip ? 1.05 : 1.025,
+        y: isChip ? -2 : -2,
+        zIndex: 80,
         boxShadow: darkMode
-          ? `0 16px 36px -8px rgba(0, 0, 0, 0.55), 0 0 22px -2px ${activePalette.primary}45`
-          : `0 14px 32px -8px rgba(15, 23, 42, 0.2), 0 0 20px -2px ${activePalette.primary}38`,
+          ? `0 16px 34px -8px rgba(0, 0, 0, 0.58), 0 0 20px -2px ${activePalette.primary}45`
+          : `0 14px 30px -8px rgba(15, 23, 42, 0.22), 0 0 18px -2px ${activePalette.primary}38`,
       }}
       transition={{
         layout: SPRING_TRANSITION,
@@ -152,11 +152,13 @@ export function SubCardReorderItem<T>({
       }}
       style={{
         position: 'relative',
+        zIndex: isDragging ? 80 : undefined,
+        transformOrigin: 'center center',
         willChange: isDragging ? 'transform' : undefined,
         borderRadius: isChip ? '0.5rem' : '0.75rem',
       }}
       className={`dashboard-item-motion select-none ${
-        isDragging ? 'z-50 cursor-grabbing' : ''
+        isDragging ? 'z-[80] cursor-grabbing' : ''
       } ${className}`}
     >
       {children({

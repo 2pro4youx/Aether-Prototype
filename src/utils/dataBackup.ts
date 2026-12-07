@@ -8,6 +8,7 @@ import {
   ExamScheduleEntry,
   LibraryItem,
   PlannerEntry,
+  ScratchpadNote,
   SyllabusCourse,
   TaskItem,
   TimetableSlot,
@@ -15,9 +16,23 @@ import {
 } from '../types';
 import type { FloatingChatMessage } from './firebaseSync';
 import type { GeminiPersonalizationConfig } from './personalization';
+import type { WorkspaceViewMemory } from './workspaceViewMemory';
+import type { CustomOneNoteFont } from './onenoteFonts';
+import type { AiResponseLength } from './geminiClient';
+import {
+  sanitizeTimelineGraphView,
+  type TimelineGraphViewState,
+} from '../components/analytics/StudyTimelineGraph';
 
 export const BACKUP_FORMAT_ID = 'aether-studio-backup' as const;
 export const BACKUP_FORMAT_VERSION = 1 as const;
+
+export interface AetherBackupUserProfile {
+  displayName?: string;
+  email?: string;
+  photoURL?: string;
+  authMode?: 'google' | 'guest';
+}
 
 export interface AetherBackupPreferences {
   darkMode?: boolean;
@@ -29,28 +44,43 @@ export interface AetherBackupPreferences {
   cursorColorAdapter?: number;
   smoothScroll?: boolean;
   glowMultiplier?: number;
+  canvasQuality?: 'eco' | 'balanced' | 'high' | 'ultra';
+  aiResponseLength?: AiResponseLength;
+  customOneNoteFonts?: CustomOneNoteFont[];
+  notebookIncludeOneNote?: boolean;
+  notebookUnhingedMode?: boolean;
+  assistantTucked?: boolean;
+  assistantWasOpen?: boolean;
   personalization?: GeminiPersonalizationConfig;
 }
 
 export interface AetherBackupData {
+  userProfile?: AetherBackupUserProfile;
   workspaces: Workspace[];
   activeWorkspaceId: string;
+  workspaceViewMemory?: Record<string, WorkspaceViewMemory>;
   folders: string[];
   libraryItems: LibraryItem[];
   dashboard: {
     cards: DashboardCardInstance[];
+    studyMatrixDeleted?: boolean;
     tasks: TaskItem[];
     planners: PlannerEntry[];
+    scratchpadNotes?: ScratchpadNote[];
     syllabusCourses: SyllabusCourse[];
     examSchedules: ExamScheduleEntry[];
     timetableSlots: TimetableSlot[];
     localCalendarEvents: CalendarEventEntry[];
+    calendarViewMode?: 'compact' | 'legacy' | 'modern-left' | 'modern-right';
+    timetableLunchWindow?: { startTime: string; endTime: string };
   };
   analytics: {
     dailyStudySeconds: Record<string, number>;
     workspaceSeconds: Record<string, number>;
     workspaceInteractions: Record<string, number>;
     auditLogs: AuditLog[];
+    timelineGraphView?: TimelineGraphViewState;
+    breakdownMode?: 'workspaces' | 'folders';
   };
   floatingChat: {
     messages: FloatingChatMessage[];
@@ -84,10 +114,14 @@ export interface BackupSummary {
   sourceCount: number;
   conversationCount: number;
   folderCount: number;
+  libraryItemCount: number;
+  cardLayoutCount: number;
   taskCount: number;
   plannerCount: number;
+  scratchpadCount: number;
   calendarEventCount: number;
   studyDayCount: number;
+  auditCount: number;
 }
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -139,12 +173,18 @@ export function summarizeBackupData(
     sourceCount,
     conversationCount,
     folderCount: Array.isArray(data.folders) ? data.folders.length : 0,
+    libraryItemCount: Array.isArray(data.libraryItems) ? data.libraryItems.length : 0,
+    cardLayoutCount: Array.isArray(data.dashboard?.cards) ? data.dashboard.cards.length : 0,
     taskCount: Array.isArray(data.dashboard?.tasks) ? data.dashboard.tasks.length : 0,
     plannerCount: Array.isArray(data.dashboard?.planners) ? data.dashboard.planners.length : 0,
+    scratchpadCount: Array.isArray(data.dashboard?.scratchpadNotes)
+      ? data.dashboard.scratchpadNotes.length
+      : 0,
     calendarEventCount: Array.isArray(data.dashboard?.localCalendarEvents)
       ? data.dashboard.localCalendarEvents.length
       : 0,
     studyDayCount: Object.keys(data.analytics?.dailyStudySeconds || {}).length,
+    auditCount: Array.isArray(data.analytics?.auditLogs) ? data.analytics.auditLogs.length : 0,
   };
 }
 
@@ -339,18 +379,85 @@ export function parseAndValidateBackupFile(rawText: string):
       )
     : [];
 
+  const rawProfile =
+    rawData.userProfile && typeof rawData.userProfile === 'object' && !Array.isArray(rawData.userProfile)
+      ? (rawData.userProfile as Record<string, unknown>)
+      : null;
+  const normalizedProfile: AetherBackupUserProfile | undefined = rawProfile
+    ? {
+        ...(typeof rawProfile.displayName === 'string' ? { displayName: rawProfile.displayName } : {}),
+        ...(typeof rawProfile.email === 'string' ? { email: rawProfile.email } : {}),
+        ...(typeof rawProfile.photoURL === 'string' ? { photoURL: rawProfile.photoURL } : {}),
+        ...(rawProfile.authMode === 'google' || rawProfile.authMode === 'guest'
+          ? { authMode: rawProfile.authMode }
+          : {}),
+      }
+    : undefined;
+
+  const normalizedViewMemory: Record<string, WorkspaceViewMemory> | undefined =
+    !isStandaloneWorkspaceExport &&
+    rawData.workspaceViewMemory &&
+    typeof rawData.workspaceViewMemory === 'object' &&
+    !Array.isArray(rawData.workspaceViewMemory)
+      ? Object.fromEntries(
+          Object.entries(rawData.workspaceViewMemory as Record<string, unknown>).filter(
+            ([k, v]) => Boolean(k) && Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+          )
+        ) as Record<string, WorkspaceViewMemory>
+      : undefined;
+
+  const rawCalendarViewMode = rawDash.calendarViewMode;
+  const calendarViewMode =
+    rawCalendarViewMode === 'compact' ||
+    rawCalendarViewMode === 'legacy' ||
+    rawCalendarViewMode === 'modern-left' ||
+    rawCalendarViewMode === 'modern-right'
+      ? rawCalendarViewMode
+      : undefined;
+
+  const rawLunch =
+    rawDash.timetableLunchWindow &&
+    typeof rawDash.timetableLunchWindow === 'object' &&
+    !Array.isArray(rawDash.timetableLunchWindow)
+      ? (rawDash.timetableLunchWindow as Record<string, unknown>)
+      : null;
+  const timetableLunchWindow =
+    rawLunch && typeof rawLunch.startTime === 'string' && typeof rawLunch.endTime === 'string'
+      ? { startTime: rawLunch.startTime, endTime: rawLunch.endTime }
+      : undefined;
+
+  const timelineGraphView =
+    rawAnalytics.timelineGraphView &&
+    typeof rawAnalytics.timelineGraphView === 'object' &&
+    !Array.isArray(rawAnalytics.timelineGraphView)
+      ? sanitizeTimelineGraphView(rawAnalytics.timelineGraphView)
+      : undefined;
+
+  const breakdownMode =
+    rawAnalytics.breakdownMode === 'workspaces' || rawAnalytics.breakdownMode === 'folders'
+      ? rawAnalytics.breakdownMode
+      : undefined;
+
   const normalizedData: AetherBackupData = {
+    ...(normalizedProfile ? { userProfile: normalizedProfile } : {}),
     workspaces: normalizedWorkspaces,
     activeWorkspaceId:
       typeof rawData.activeWorkspaceId === 'string'
         ? rawData.activeWorkspaceId
         : normalizedWorkspaces[0]?.id || '',
+    ...(normalizedViewMemory ? { workspaceViewMemory: normalizedViewMemory } : {}),
     folders: normalizedFolders,
     libraryItems: normalizedLibraryItems,
     dashboard: {
       cards: Array.isArray(rawDash.cards) ? (rawDash.cards as DashboardCardInstance[]) : [],
+      ...(typeof rawDash.studyMatrixDeleted === 'boolean'
+        ? { studyMatrixDeleted: rawDash.studyMatrixDeleted }
+        : {}),
       tasks: Array.isArray(rawDash.tasks) ? (rawDash.tasks as TaskItem[]) : [],
       planners: Array.isArray(rawDash.planners) ? (rawDash.planners as PlannerEntry[]) : [],
+      scratchpadNotes: Array.isArray(rawDash.scratchpadNotes)
+        ? (rawDash.scratchpadNotes as ScratchpadNote[])
+        : [],
       syllabusCourses: Array.isArray(rawDash.syllabusCourses)
         ? (rawDash.syllabusCourses as SyllabusCourse[])
         : [],
@@ -363,12 +470,18 @@ export function parseAndValidateBackupFile(rawText: string):
       localCalendarEvents: Array.isArray(rawDash.localCalendarEvents)
         ? (rawDash.localCalendarEvents as CalendarEventEntry[])
         : [],
+      ...(calendarViewMode ? { calendarViewMode } : {}),
+      ...(timetableLunchWindow ? { timetableLunchWindow } : {}),
     },
     analytics: {
       dailyStudySeconds: sanitizeNumberMap(rawAnalytics.dailyStudySeconds),
       workspaceSeconds: sanitizeNumberMap(rawAnalytics.workspaceSeconds),
       workspaceInteractions: sanitizeNumberMap(rawAnalytics.workspaceInteractions),
-      auditLogs: Array.isArray(rawAnalytics.auditLogs) ? (rawAnalytics.auditLogs as AuditLog[]).slice(0, 250) : [],
+      auditLogs: Array.isArray(rawAnalytics.auditLogs)
+        ? (rawAnalytics.auditLogs as AuditLog[]).slice(0, 500)
+        : [],
+      ...(timelineGraphView ? { timelineGraphView } : {}),
+      ...(breakdownMode ? { breakdownMode } : {}),
     },
     floatingChat: {
       messages: Array.isArray(rawFloating.messages) ? (rawFloating.messages as FloatingChatMessage[]) : [],

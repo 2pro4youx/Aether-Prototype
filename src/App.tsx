@@ -13,6 +13,8 @@ import {
   getRememberedGoogleApiKey,
   setRememberedGoogleApiKey,
   mapClientRestModel,
+  getStoredResponseLength,
+  setStoredResponseLength,
 } from './utils/geminiClient';
 import {
   getGoogleCalendarAccessToken,
@@ -122,8 +124,15 @@ import {
   getWorkspaceViewMemory,
   patchWorkspaceViewMemory,
   removeWorkspaceViewMemory,
+  getAllWorkspaceViewMemory,
+  restoreWorkspaceViewMemory,
   clearAllWorkspaceViewMemory,
 } from './utils/workspaceViewMemory';
+import { loadSavedCustomFonts, saveCustomFonts } from './utils/onenoteFonts';
+import {
+  getStoredTimelineGraphView,
+  setStoredTimelineGraphView,
+} from './components/analytics/StudyTimelineGraph';
 import {
   putSourceBinary,
   getMultipleSourceBinaries,
@@ -1006,7 +1015,9 @@ export default function App() {
         'aether_gemini_conversations',
         'aether_tasks',
         'aether_planners_v1',
+        'aether_scratchpad_notes_v1',
         'aether_dashboard_cards_v1',
+        'aether_study_matrix_deleted_v1',
         'aether_syllabus_v1',
         'aether_exam_schedule_v1',
         'aether_timetable_v1',
@@ -1015,6 +1026,8 @@ export default function App() {
         'aether_workspace_seconds_v1',
         'aether_workspace_interactions_v1',
         'aether_audit_logs_v2',
+        'aether_timeline_graph_view_v1',
+        'aether_analytics_breakdown_mode_v1',
         'aether_folders_v3',
         'aether_library_v2',
         'aether_floating_chat_v1',
@@ -1032,6 +1045,7 @@ export default function App() {
       setActiveAccountBaseName('');
       setTasks([]);
       setPlanners([]);
+      setScratchpadNotes([]);
       setDashboardCards(DEFAULT_DASHBOARD_CARDS);
       setSyllabusCourses([]);
       setExamSchedules([]);
@@ -2875,12 +2889,16 @@ export default function App() {
   const isOneNoteOpenRef = useRef(isOneNoteOpen);
   isOneNoteOpenRef.current = isOneNoteOpen;
 
+  const auditLogsRef = useRef(auditLogs);
+  auditLogsRef.current = auditLogs;
+
   // Refs holding latest state slices for initial seeding upon first-ever Google sign-in
   const latestSlicesRef = useRef({
     dashboard: {
       cards: dashboardCards,
       tasks,
       planners,
+      scratchpadNotes,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -2921,6 +2939,7 @@ export default function App() {
       cards: dashboardCards,
       tasks,
       planners,
+      scratchpadNotes,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -2967,6 +2986,9 @@ export default function App() {
       Array.isArray(d.tasks) && stableStringify(d.tasks) !== stableStringify(cur.tasks);
     const plannersChanged =
       Array.isArray(d.planners) && stableStringify(d.planners) !== stableStringify(cur.planners);
+    const scratchpadChanged =
+      Array.isArray(d.scratchpadNotes) &&
+      stableStringify(d.scratchpadNotes) !== stableStringify(cur.scratchpadNotes || []);
     const syllabusChanged =
       Array.isArray(d.syllabusCourses) &&
       stableStringify(d.syllabusCourses) !== stableStringify(cur.syllabusCourses);
@@ -2984,6 +3006,7 @@ export default function App() {
       !cardsChanged &&
       !tasksChanged &&
       !plannersChanged &&
+      !scratchpadChanged &&
       !syllabusChanged &&
       !examsChanged &&
       !timetableChanged &&
@@ -2996,6 +3019,9 @@ export default function App() {
     if (cardsChanged && nextCards) setDashboardCards(nextCards);
     if (tasksChanged && Array.isArray(d.tasks)) setTasks([...d.tasks]);
     if (plannersChanged && Array.isArray(d.planners)) setPlanners([...d.planners]);
+    if (scratchpadChanged && Array.isArray(d.scratchpadNotes)) {
+      setScratchpadNotes([...d.scratchpadNotes]);
+    }
     if (syllabusChanged && Array.isArray(d.syllabusCourses)) {
       setSyllabusCourses([...d.syllabusCourses]);
     }
@@ -3099,6 +3125,17 @@ export default function App() {
       }
       if (shouldAdoptActiveWs && a.activeWorkspaceId) {
         setActiveWorkspaceId(a.activeWorkspaceId);
+      }
+      if (a.timelineGraphView && typeof a.timelineGraphView === 'object') {
+        setStoredTimelineGraphView(a.timelineGraphView);
+      }
+      if (a.breakdownMode === 'workspaces' || a.breakdownMode === 'folders') {
+        safeSetLocalStorage('aether_analytics_breakdown_mode_v1', a.breakdownMode);
+        window.dispatchEvent(
+          new CustomEvent<'workspaces' | 'folders'>('aether-analytics-breakdown-changed', {
+            detail: a.breakdownMode,
+          })
+        );
       }
     },
     []
@@ -3433,6 +3470,9 @@ export default function App() {
             planners: localWins
               ? mergeById(cloudD.planners || [], localD.planners || [])
               : mergeById(localD.planners || [], cloudD.planners || []),
+            scratchpadNotes: localWins
+              ? mergeById(cloudD.scratchpadNotes || [], localD.scratchpadNotes || [])
+              : mergeById(localD.scratchpadNotes || [], cloudD.scratchpadNotes || []),
             syllabusCourses: localWins
               ? mergeById(cloudD.syllabusCourses || [], localD.syllabusCourses || [])
               : mergeById(localD.syllabusCourses || [], cloudD.syllabusCourses || []),
@@ -4442,6 +4482,7 @@ export default function App() {
     dashboardCards,
     tasks,
     planners,
+    scratchpadNotes,
     syllabusCourses,
     examSchedules,
     timetableSlots,
@@ -4648,13 +4689,14 @@ export default function App() {
     persistDirtySlices,
   ]);
 
-  // Continuous debounced Cloud Sync: Dashboard cards, tasks, planners, syllabus, exams, timetable, calendar
+  // Continuous debounced Cloud Sync: Dashboard cards, tasks, planners, scratchpad, syllabus, exams, timetable, calendar
   useEffect(() => {
     const prev = prevDashboardSyncRef.current;
     const didChange =
       prev.dashboardCards !== dashboardCards ||
       prev.tasks !== tasks ||
       prev.planners !== planners ||
+      prev.scratchpadNotes !== scratchpadNotes ||
       prev.syllabusCourses !== syllabusCourses ||
       prev.examSchedules !== examSchedules ||
       prev.timetableSlots !== timetableSlots ||
@@ -4663,6 +4705,7 @@ export default function App() {
       dashboardCards,
       tasks,
       planners,
+      scratchpadNotes,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -4731,6 +4774,7 @@ export default function App() {
     dashboardCards,
     tasks,
     planners,
+    scratchpadNotes,
     syllabusCourses,
     examSchedules,
     timetableSlots,
@@ -6511,42 +6555,154 @@ export default function App() {
     }
   };
 
-  // Export complete local + synced study snapshot as a JSON backup (API keys excluded)
+  // Export complete local + synced user snapshot as a JSON backup (API keys excluded)
   const handleExportData = useCallback((): {
     filename: string;
     sizeBytes: number;
     summary: BackupSummary;
   } => {
-    const { backup, summary } = buildBackupFile({
-      workspaces: workspacesRef.current,
-      activeWorkspaceId: activeWorkspaceIdRef.current,
-      folders: foldersRef.current,
-      libraryItems: libraryItemsRef.current,
-      dashboard: latestSlicesRef.current.dashboard,
-      analytics: {
-        dailyStudySeconds: liveDailyStudySecondsRef.current,
-        workspaceSeconds: liveWorkspaceSecondsRef.current,
-        workspaceInteractions: latestSlicesRef.current.analytics.workspaceInteractions,
-        auditLogs: latestSlicesRef.current.analytics.auditLogs,
+    let studyMatrixDeleted = false;
+    let calendarViewMode: 'compact' | 'legacy' | 'modern-left' | 'modern-right' | undefined;
+    let timetableLunchWindow: { startTime: string; endTime: string } | undefined;
+    let breakdownMode: 'workspaces' | 'folders' | undefined;
+    let canvasQuality: 'eco' | 'balanced' | 'high' | 'ultra' | undefined;
+    let notebookIncludeOneNote: boolean | undefined;
+    let notebookUnhingedMode: boolean | undefined;
+    let assistantTucked: boolean | undefined;
+    let assistantWasOpen: boolean | undefined;
+
+    try {
+      studyMatrixDeleted = localStorage.getItem('aether_study_matrix_deleted_v1') === '1';
+
+      const savedCalMode = localStorage.getItem('aether_calendar_view_mode_v1');
+      if (
+        savedCalMode === 'compact' ||
+        savedCalMode === 'legacy' ||
+        savedCalMode === 'modern-left' ||
+        savedCalMode === 'modern-right'
+      ) {
+        calendarViewMode = savedCalMode;
+      }
+
+      const rawLunch = localStorage.getItem('aether_timetable_lunch_window_v1');
+      if (rawLunch) {
+        const parsedLunch = JSON.parse(rawLunch);
+        if (parsedLunch?.startTime && parsedLunch?.endTime) {
+          timetableLunchWindow = {
+            startTime: String(parsedLunch.startTime),
+            endTime: String(parsedLunch.endTime),
+          };
+        }
+      }
+
+      const savedBreakdown = localStorage.getItem('aether_analytics_breakdown_mode_v1');
+      if (savedBreakdown === 'workspaces' || savedBreakdown === 'folders') {
+        breakdownMode = savedBreakdown;
+      }
+
+      const savedQuality = localStorage.getItem('aether_canvas_quality');
+      if (
+        savedQuality === 'eco' ||
+        savedQuality === 'balanced' ||
+        savedQuality === 'high' ||
+        savedQuality === 'ultra'
+      ) {
+        canvasQuality = savedQuality;
+      }
+
+      const savedIncludeNotes = localStorage.getItem('aether_notebook_include_onenote_v1');
+      if (savedIncludeNotes !== null) {
+        notebookIncludeOneNote = savedIncludeNotes === 'true';
+      }
+
+      const savedUnhinged = localStorage.getItem('aether_notebook_unhinged_mode_v1');
+      if (savedUnhinged !== null) {
+        notebookUnhingedMode = savedUnhinged === 'true';
+      }
+
+      const savedTucked = localStorage.getItem('aether_assistant_tucked_v1');
+      if (savedTucked !== null) {
+        assistantTucked = savedTucked === 'true';
+      }
+
+      const savedWasOpen = localStorage.getItem('aether_assistant_was_open_v1');
+      if (savedWasOpen !== null) {
+        assistantWasOpen = savedWasOpen === 'true';
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+
+    const fbUser = firebaseUserRef.current || auth.currentUser;
+    const savedProfile = authProfileRef.current;
+    const displayName =
+      geminiPersonalization.customName?.trim() ||
+      fbUser?.displayName ||
+      savedProfile.name ||
+      undefined;
+    const email = fbUser?.email || (!savedProfile.isGuest ? savedProfile.email : undefined);
+    const photoURL = fbUser?.photoURL || undefined;
+    const authMode: 'google' | 'guest' = fbUser && !fbUser.isAnonymous ? 'google' : 'guest';
+
+    const timelineGraphView = getStoredTimelineGraphView();
+    const customOneNoteFonts = loadSavedCustomFonts();
+    const workspaceViewMemory = getAllWorkspaceViewMemory();
+
+    const { backup, summary } = buildBackupFile(
+      {
+        userProfile: {
+          ...(displayName ? { displayName } : {}),
+          ...(email ? { email } : {}),
+          ...(photoURL ? { photoURL } : {}),
+          authMode,
+        },
+        workspaces: workspacesRef.current,
+        activeWorkspaceId: activeWorkspaceIdRef.current,
+        workspaceViewMemory,
+        folders: foldersRef.current,
+        libraryItems: libraryItemsRef.current,
+        dashboard: {
+          ...latestSlicesRef.current.dashboard,
+          scratchpadNotes: latestSlicesRef.current.dashboard.scratchpadNotes || [],
+          studyMatrixDeleted,
+          ...(calendarViewMode ? { calendarViewMode } : {}),
+          ...(timetableLunchWindow ? { timetableLunchWindow } : {}),
+        },
+        analytics: {
+          dailyStudySeconds: liveDailyStudySecondsRef.current,
+          workspaceSeconds: liveWorkspaceSecondsRef.current,
+          workspaceInteractions: latestSlicesRef.current.analytics.workspaceInteractions,
+          auditLogs: auditLogsRef.current,
+          timelineGraphView,
+          ...(breakdownMode ? { breakdownMode } : {}),
+        },
+        floatingChat: latestSlicesRef.current.floatingChat,
+        preferences: {
+          darkMode: latestSlicesRef.current.preferences.darkMode,
+          activePaletteId: latestSlicesRef.current.preferences.activePaletteId,
+          customPaletteConfig: latestSlicesRef.current.preferences.customPaletteConfig,
+          selectedModel: latestSlicesRef.current.preferences.selectedModel,
+          enableThinking: latestSlicesRef.current.preferences.enableThinking,
+          cursorStyle: latestSlicesRef.current.preferences.cursorStyle,
+          cursorColorAdapter: latestSlicesRef.current.preferences.cursorColorAdapter,
+          smoothScroll: latestSlicesRef.current.preferences.smoothScroll,
+          glowMultiplier: latestSlicesRef.current.preferences.glowMultiplier,
+          ...(canvasQuality ? { canvasQuality } : {}),
+          aiResponseLength: getStoredResponseLength(),
+          ...(customOneNoteFonts.length > 0 ? { customOneNoteFonts } : {}),
+          ...(typeof notebookIncludeOneNote === 'boolean' ? { notebookIncludeOneNote } : {}),
+          ...(typeof notebookUnhingedMode === 'boolean' ? { notebookUnhingedMode } : {}),
+          ...(typeof assistantTucked === 'boolean' ? { assistantTucked } : {}),
+          ...(typeof assistantWasOpen === 'boolean' ? { assistantWasOpen } : {}),
+          personalization: geminiPersonalization,
+        },
       },
-      floatingChat: latestSlicesRef.current.floatingChat,
-      preferences: {
-        darkMode: latestSlicesRef.current.preferences.darkMode,
-        activePaletteId: latestSlicesRef.current.preferences.activePaletteId,
-        customPaletteConfig: latestSlicesRef.current.preferences.customPaletteConfig,
-        selectedModel: latestSlicesRef.current.preferences.selectedModel,
-        enableThinking: latestSlicesRef.current.preferences.enableThinking,
-        cursorStyle: latestSlicesRef.current.preferences.cursorStyle,
-        cursorColorAdapter: latestSlicesRef.current.preferences.cursorColorAdapter,
-        smoothScroll: latestSlicesRef.current.preferences.smoothScroll,
-        glowMultiplier: latestSlicesRef.current.preferences.glowMultiplier,
-        personalization: geminiPersonalization,
-      },
-    });
+      'full'
+    );
     const { filename, sizeBytes } = downloadBackupJson(backup);
     logAudit(
       'Data Backup Exported',
-      `Exported ${summary.workspaceCount} workspace(s), ${summary.taskCount} task(s), and study records to ${filename}`,
+      `Exported full backup (${summary.workspaceCount} workspace(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.auditCount} audit(s), settings & analytics) to ${filename}`,
       'system'
     );
     return { filename, sizeBytes, summary };
@@ -6583,7 +6739,32 @@ export default function App() {
           ? activeWorkspaceIdRef.current
           : nextWorkspaces[0]?.id || '';
 
+        // Restore studyMatrixDeleted flag BEFORE normalizing cards so deleted matrix layouts stay exact
+        if (typeof incoming.dashboard.studyMatrixDeleted === 'boolean') {
+          try {
+            if (incoming.dashboard.studyMatrixDeleted) {
+              localStorage.setItem('aether_study_matrix_deleted_v1', '1');
+            } else {
+              localStorage.removeItem('aether_study_matrix_deleted_v1');
+            }
+          } catch {
+            // Ignore storage errors
+          }
+        } else if (
+          incoming.dashboard.cards.length > 0 &&
+          !incoming.dashboard.cards.some((c) => c?.type === 'study_matrix')
+        ) {
+          try {
+            localStorage.setItem('aether_study_matrix_deleted_v1', '1');
+          } catch {
+            // Ignore storage errors
+          }
+        }
+
         const curDash = latestSlicesRef.current.dashboard;
+        const incomingScratchpad = Array.isArray(incoming.dashboard.scratchpadNotes)
+          ? incoming.dashboard.scratchpadNotes
+          : [];
         const nextDashboard: DashboardStatePayload = {
           cards:
             incoming.dashboard.cards.length > 0
@@ -6595,6 +6776,9 @@ export default function App() {
           planners: isMerge
             ? mergeById(curDash.planners, incoming.dashboard.planners)
             : [...incoming.dashboard.planners],
+          scratchpadNotes: isMerge
+            ? mergeById(curDash.scratchpadNotes || [], incomingScratchpad)
+            : [...incomingScratchpad],
           syllabusCourses: isMerge
             ? mergeById(curDash.syllabusCourses, incoming.dashboard.syllabusCourses)
             : [...incoming.dashboard.syllabusCourses],
@@ -6623,9 +6807,9 @@ export default function App() {
           : { ...incoming.analytics.workspaceInteractions };
         const nextAuditLogs = (
           isMerge
-            ? mergeById(latestSlicesRef.current.analytics.auditLogs, incoming.analytics.auditLogs)
+            ? mergeById(auditLogsRef.current, incoming.analytics.auditLogs)
             : [...incoming.analytics.auditLogs]
-        ).slice(0, 150);
+        ).slice(0, 250);
 
         const nextFloatingMessages =
           incoming.floatingChat.messages.length > 0
@@ -6661,6 +6845,7 @@ export default function App() {
           ...(typeof p.cursorColorAdapter === 'number' ? { cursorColorAdapter: p.cursorColorAdapter } : {}),
           ...(typeof p.smoothScroll === 'boolean' ? { smoothScroll: p.smoothScroll } : {}),
           ...(typeof p.glowMultiplier === 'number' ? { glowMultiplier: p.glowMultiplier } : {}),
+          ...(typeof p.canvasQuality === 'string' ? { canvasQuality: p.canvasQuality } : {}),
           ...(p.personalization
             ? {
                 customUserName: p.personalization.customName,
@@ -6696,6 +6881,7 @@ export default function App() {
         activeWorkspaceIdRef.current = nextActiveWorkspaceId;
         liveDailyStudySecondsRef.current = nextDailySec;
         liveWorkspaceSecondsRef.current = nextWsSec;
+        auditLogsRef.current = nextAuditLogs;
 
         latestSlicesRef.current = {
           dashboard: nextDashboard,
@@ -6703,10 +6889,16 @@ export default function App() {
             dailyStudySeconds: nextDailySec,
             workspaceSeconds: nextWsSec,
             workspaceInteractions: nextInteractions,
-            auditLogs: nextAuditLogs,
+            auditLogs: nextAuditLogs.slice(0, 150),
             folders: nextFolders,
             libraryItems: nextLibrary,
             activeWorkspaceId: nextActiveWorkspaceId,
+            ...(incoming.analytics.timelineGraphView
+              ? { timelineGraphView: incoming.analytics.timelineGraphView }
+              : {}),
+            ...(incoming.analytics.breakdownMode
+              ? { breakdownMode: incoming.analytics.breakdownMode }
+              : {}),
           },
           preferences: nextPrefsWithSyncMeta,
           floatingChat: {
@@ -6727,6 +6919,10 @@ export default function App() {
         safeSetLocalStorage('aether_dashboard_cards_v1', JSON.stringify(nextDashboard.cards));
         safeSetLocalStorage('aether_tasks', JSON.stringify(nextDashboard.tasks));
         safeSetLocalStorage('aether_planners_v1', JSON.stringify(nextDashboard.planners));
+        safeSetLocalStorage(
+          'aether_scratchpad_notes_v1',
+          JSON.stringify(nextDashboard.scratchpadNotes || [])
+        );
         safeSetLocalStorage('aether_syllabus_v1', JSON.stringify(nextDashboard.syllabusCourses));
         safeSetLocalStorage('aether_exam_schedule_v1', JSON.stringify(nextDashboard.examSchedules));
         safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextDashboard.timetableSlots));
@@ -6740,6 +6936,91 @@ export default function App() {
           'aether_floating_chat_by_workspace_v1',
           JSON.stringify(nextFloatingByWorkspace)
         );
+
+        // Restore workspace view memory, graph analytic view mode, dashboard card view preferences, and auxiliary settings
+        if (incoming.workspaceViewMemory || !isMerge) {
+          restoreWorkspaceViewMemory(incoming.workspaceViewMemory, mode);
+        }
+
+        if (incoming.analytics.timelineGraphView) {
+          setStoredTimelineGraphView(incoming.analytics.timelineGraphView);
+        }
+
+        if (incoming.analytics.breakdownMode) {
+          safeSetLocalStorage('aether_analytics_breakdown_mode_v1', incoming.analytics.breakdownMode);
+          window.dispatchEvent(
+            new CustomEvent<'workspaces' | 'folders'>('aether-analytics-breakdown-changed', {
+              detail: incoming.analytics.breakdownMode,
+            })
+          );
+        }
+
+        if (incoming.dashboard.calendarViewMode) {
+          safeSetLocalStorage('aether_calendar_view_mode_v1', incoming.dashboard.calendarViewMode);
+          window.dispatchEvent(
+            new CustomEvent<string>('aether-calendar-view-mode-changed', {
+              detail: incoming.dashboard.calendarViewMode,
+            })
+          );
+        }
+
+        if (incoming.dashboard.timetableLunchWindow) {
+          safeSetLocalStorage(
+            'aether_timetable_lunch_window_v1',
+            JSON.stringify(incoming.dashboard.timetableLunchWindow)
+          );
+          window.dispatchEvent(
+            new CustomEvent('aether-timetable-lunch-window-changed', {
+              detail: incoming.dashboard.timetableLunchWindow,
+            })
+          );
+        }
+
+        if (p.canvasQuality) {
+          safeSetLocalStorage('aether_canvas_quality', p.canvasQuality);
+          window.dispatchEvent(
+            new CustomEvent<string>('aether-canvas-quality-changed', { detail: p.canvasQuality })
+          );
+        }
+
+        if (p.aiResponseLength) {
+          setStoredResponseLength(p.aiResponseLength);
+        }
+
+        if (Array.isArray(p.customOneNoteFonts) && p.customOneNoteFonts.length > 0) {
+          const nextFonts = isMerge
+            ? mergeById(loadSavedCustomFonts(), p.customOneNoteFonts)
+            : p.customOneNoteFonts;
+          saveCustomFonts(nextFonts);
+          loadSavedCustomFonts();
+        } else if (!isMerge && Array.isArray(p.customOneNoteFonts)) {
+          saveCustomFonts([]);
+        }
+
+        if (typeof p.notebookIncludeOneNote === 'boolean') {
+          safeSetLocalStorage('aether_notebook_include_onenote_v1', String(p.notebookIncludeOneNote));
+        }
+
+        if (typeof p.notebookUnhingedMode === 'boolean') {
+          safeSetLocalStorage('aether_notebook_unhinged_mode_v1', String(p.notebookUnhingedMode));
+        }
+
+        if (typeof p.assistantTucked === 'boolean' || typeof p.assistantWasOpen === 'boolean') {
+          if (typeof p.assistantTucked === 'boolean') {
+            safeSetLocalStorage('aether_assistant_tucked_v1', String(p.assistantTucked));
+          }
+          if (typeof p.assistantWasOpen === 'boolean') {
+            safeSetLocalStorage('aether_assistant_was_open_v1', String(p.assistantWasOpen));
+          }
+          window.dispatchEvent(
+            new CustomEvent('aether-assistant-tucked-changed', {
+              detail: {
+                tucked: p.assistantTucked,
+                wasOpen: p.assistantWasOpen,
+              },
+            })
+          );
+        }
 
         // Suppress duplicate debounced pushes while our authoritative backup sync commits cleanly
         suppressNextSyncRef.current = {
@@ -6758,6 +7039,7 @@ export default function App() {
         setDashboardCards(nextDashboard.cards);
         setTasks(nextDashboard.tasks);
         setPlanners(nextDashboard.planners);
+        setScratchpadNotes(nextDashboard.scratchpadNotes || []);
         setSyllabusCourses(nextDashboard.syllabusCourses);
         setExamSchedules(nextDashboard.examSchedules);
         setTimetableSlots(nextDashboard.timetableSlots);
@@ -6813,7 +7095,7 @@ export default function App() {
 
         logAudit(
           'Data Backup Imported',
-          `Imported backup (${mode === 'merge' ? 'merged' : 'replaced'} ${incoming.workspaces.length} workspace(s), ${incoming.dashboard.tasks.length} task(s)) as fresh sync`,
+          `Imported backup (${mode === 'merge' ? 'merged' : 'replaced'} ${incoming.workspaces.length} workspace(s), ${nextDashboard.cards.length} dashboard card(s), ${incoming.dashboard.tasks.length} task(s), ${incoming.analytics.auditLogs.length} audit(s)) as fresh sync`,
           'system'
         );
 
@@ -6857,6 +7139,7 @@ export default function App() {
     liveWorkspaceSecondsRef.current = {};
     setTasks([]);
     setPlanners([]);
+    setScratchpadNotes([]);
     setDashboardCards(DEFAULT_DASHBOARD_CARDS);
     setSyllabusCourses([]);
     setExamSchedules([]);
@@ -6873,6 +7156,7 @@ export default function App() {
     setAuditLogs([]);
     setFloatingChatMessages(DEFAULT_FLOATING_MESSAGES);
     setFloatingChatByWorkspace({});
+    setStoredTimelineGraphView({ granularity: 'month' });
     setActivePaletteId('gold-obsidian');
     setDarkMode(true);
     setCursorStyle('circle');

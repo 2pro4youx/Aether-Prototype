@@ -5,6 +5,72 @@ import { ColorPalette } from '../../types';
 
 export type TimelineGranularity = 'day' | 'month' | 'year';
 
+export interface TimelineGraphViewState {
+  granularity: TimelineGranularity;
+  selectedYear?: number;
+  selectedMonth?: number;
+}
+
+export const TIMELINE_GRAPH_VIEW_STORAGE_KEY = 'aether_timeline_graph_view_v1';
+export const TIMELINE_GRAPH_VIEW_EVENT = 'aether-timeline-graph-view-changed';
+
+export function sanitizeTimelineGraphView(raw: unknown): TimelineGraphViewState {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { granularity: 'month', selectedYear: currentYear, selectedMonth: currentMonth };
+  }
+  const obj = raw as Record<string, unknown>;
+  const granularity: TimelineGranularity =
+    obj.granularity === 'day' || obj.granularity === 'month' || obj.granularity === 'year'
+      ? obj.granularity
+      : 'month';
+  const rawYear = typeof obj.selectedYear === 'number' ? Math.trunc(obj.selectedYear) : currentYear;
+  const selectedYear =
+    Number.isFinite(rawYear) && rawYear >= 2000 && rawYear <= currentYear + 1 ? rawYear : currentYear;
+  const rawMonth = typeof obj.selectedMonth === 'number' ? Math.trunc(obj.selectedMonth) : currentMonth;
+  const selectedMonth =
+    Number.isFinite(rawMonth) && rawMonth >= 0 && rawMonth <= 11 ? rawMonth : currentMonth;
+  return { granularity, selectedYear, selectedMonth };
+}
+
+export function getStoredTimelineGraphView(): TimelineGraphViewState {
+  if (typeof window === 'undefined') {
+    return sanitizeTimelineGraphView(null);
+  }
+  try {
+    const raw = window.localStorage.getItem(TIMELINE_GRAPH_VIEW_STORAGE_KEY);
+    if (!raw) return sanitizeTimelineGraphView(null);
+    return sanitizeTimelineGraphView(JSON.parse(raw));
+  } catch {
+    return sanitizeTimelineGraphView(null);
+  }
+}
+
+export function setStoredTimelineGraphView(
+  next: Partial<TimelineGraphViewState>,
+  options?: { silent?: boolean }
+): TimelineGraphViewState {
+  const merged = sanitizeTimelineGraphView({
+    ...getStoredTimelineGraphView(),
+    ...next,
+  });
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(TIMELINE_GRAPH_VIEW_STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (!options?.silent) {
+      window.dispatchEvent(
+        new CustomEvent<TimelineGraphViewState>(TIMELINE_GRAPH_VIEW_EVENT, { detail: merged })
+      );
+    }
+  }
+  return merged;
+}
+
 interface StudyTimelineGraphProps {
   dailyStudySeconds: Record<string, number>;
   darkMode: boolean;
@@ -99,9 +165,10 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
   const currentYear = currentDate.getFullYear();
   const currentMonth = currentDate.getMonth();
 
-  const [granularity, setGranularity] = useState<TimelineGranularity>('month');
-  const [selectedYear, setSelectedYear] = useState<number>(currentYear);
-  const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
+  const initialView = useMemo(() => getStoredTimelineGraphView(), []);
+  const [granularity, setGranularity] = useState<TimelineGranularity>(initialView.granularity);
+  const [selectedYear, setSelectedYear] = useState<number>(initialView.selectedYear ?? currentYear);
+  const [selectedMonth, setSelectedMonth] = useState<number>(initialView.selectedMonth ?? currentMonth);
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
   const [monthMenuOpen, setMonthMenuOpen] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -114,6 +181,32 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
   const monthBtnRef = useRef<HTMLDivElement | null>(null);
   const svgContainerRef = useRef<HTMLDivElement | null>(null);
   const uid = useRef(`stg-${Math.random().toString(36).slice(2, 8)}`).current;
+
+  const updateViewState = (patch: Partial<TimelineGraphViewState>) => {
+    const saved = setStoredTimelineGraphView({
+      granularity,
+      selectedYear,
+      selectedMonth,
+      ...patch,
+    });
+    setGranularity(saved.granularity);
+    if (typeof saved.selectedYear === 'number') setSelectedYear(saved.selectedYear);
+    if (typeof saved.selectedMonth === 'number') setSelectedMonth(saved.selectedMonth);
+  };
+
+  // Sync live across Dashboard + Analytics graph instances and backup imports
+  useEffect(() => {
+    const handleSync = (e: Event) => {
+      const detail = (e as CustomEvent<TimelineGraphViewState>).detail;
+      const next = detail ? sanitizeTimelineGraphView(detail) : getStoredTimelineGraphView();
+      setGranularity(next.granularity);
+      if (typeof next.selectedYear === 'number') setSelectedYear(next.selectedYear);
+      if (typeof next.selectedMonth === 'number') setSelectedMonth(next.selectedMonth);
+      setHoveredIdx(null);
+    };
+    window.addEventListener(TIMELINE_GRAPH_VIEW_EVENT, handleSync);
+    return () => window.removeEventListener(TIMELINE_GRAPH_VIEW_EVENT, handleSync);
+  }, []);
 
   // Measure real container pixel dimensions so SVG renders 1:1 with zero text or stroke stretching
   useEffect(() => {
@@ -382,7 +475,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                               key={yr}
                               type="button"
                               onClick={() => {
-                                setSelectedYear(yr);
+                                updateViewState({ selectedYear: yr });
                                 setYearMenuOpen(false);
                               }}
                               className={`w-full px-2.5 py-1 rounded-lg text-[11px] font-medium tabular-nums text-left transition cursor-pointer flex items-center justify-between ${
@@ -457,7 +550,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                               key={m}
                               type="button"
                               onClick={() => {
-                                setSelectedMonth(idx);
+                                updateViewState({ selectedMonth: idx });
                                 setMonthMenuOpen(false);
                                 setHoveredIdx(null);
                               }}
@@ -525,7 +618,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => {
-                  setGranularity(opt.id);
+                  updateViewState({ granularity: opt.id });
                   setHoveredIdx(null);
                 }}
                 title={opt.label}

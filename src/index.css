@@ -2034,53 +2034,53 @@ html:not(.lenis) {
 
 /* =========================================================================
    Aether-Notes Section, Page & Notebook Switch Animations
-   - Top theme-accent light glow sweep + specular crest over editor canvas
-   - Smooth text fade-out -> glow peak -> fade-in
-   - Frosted blur-out -> blur-in loading animation for Sections & Pages sidebars
+   - Centered top-middle theme-accent light source flash (soft orb + radial bloom)
+   - Simultaneous overlapping text cross-fade (0ms instant switch)
+   - Synchronized frosted blur loading for Sections & Pages sidebars with page content
    ========================================================================= */
 
 @keyframes onenoteTopGlowEnvelope {
   0% {
     opacity: 0;
   }
-  20% {
+  18% {
     opacity: 1;
   }
-  56% {
-    opacity: 0.56;
+  54% {
+    opacity: 0.46;
   }
   100% {
     opacity: 0;
+  }
+}
+
+@keyframes onenoteTopGlowCore {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -18px, 0) scale(0.68);
+  }
+  22% {
+    opacity: 1;
+    transform: translate3d(-50%, 0px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(1.18);
   }
 }
 
 @keyframes onenoteTopGlowBloom {
   0% {
     opacity: 0;
-    transform: translate3d(0, -18px, 0) scale(0.95);
+    transform: translate3d(-50%, -14px, 0) scale(0.84);
   }
   24% {
     opacity: 1;
-    transform: translate3d(0, 0px, 0) scale(1);
+    transform: translate3d(-50%, 0px, 0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(1.03);
-  }
-}
-
-@keyframes onenoteTopGlowCrest {
-  0% {
-    opacity: 0;
-    transform: scaleX(0.45);
-  }
-  22% {
-    opacity: 1;
-    transform: scaleX(1);
-  }
-  100% {
-    opacity: 0;
-    transform: scaleX(1.06);
+    transform: translate3d(-50%, 14px, 0) scale(1.08);
   }
 }
 
@@ -2092,131 +2092,164 @@ html:not(.lenis) {
   pointer-events: none;
   contain: strict;
   will-change: opacity;
-  animation: onenoteTopGlowEnvelope 390ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteTopGlowEnvelope 350ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .onenote-top-glow-sweep--section {
-  animation-duration: 430ms;
+  animation-duration: 390ms;
 }
 
 .onenote-top-glow-sweep--notebook {
-  animation-duration: 480ms;
+  animation-duration: 430ms;
 }
 
-.onenote-top-glow-bloom {
+/* Concentrated soft light source at top-middle (no full-width line) */
+.onenote-top-glow-core {
   position: absolute;
-  top: -10%;
-  left: -6%;
-  right: -6%;
-  height: 54%;
+  top: -54px;
+  left: 50%;
+  width: min(320px, 52%);
+  height: 118px;
+  border-radius: 9999px;
   pointer-events: none;
   will-change: transform, opacity;
   background: radial-gradient(
-    ellipse 76% 68% at 50% 8%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 26%, rgba(255, 255, 255, 0.18)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 14%, transparent) 44%,
+    ellipse 64% 62% at 50% 48%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 62%, white) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 34%, transparent) 46%,
+    transparent 76%
+  );
+  filter: blur(16px);
+  animation: onenoteTopGlowCore 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.dark .onenote-top-glow-core {
+  background: radial-gradient(
+    ellipse 64% 62% at 50% 48%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 72%, white) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 38%, transparent) 48%,
     transparent 78%
   );
-  animation: onenoteTopGlowBloom 390ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.onenote-top-glow-sweep--section .onenote-top-glow-core {
+  width: min(380px, 60%);
+  height: 132px;
+  animation-duration: 380ms;
+}
+
+.onenote-top-glow-sweep--notebook .onenote-top-glow-core {
+  width: min(440px, 68%);
+  height: 148px;
+  animation-duration: 420ms;
+}
+
+/* Wide soft radial atmospheric wash radiating from the top-middle source */
+.onenote-top-glow-bloom {
+  position: absolute;
+  top: -8%;
+  left: 50%;
+  width: min(760px, 92%);
+  height: 52%;
+  pointer-events: none;
+  will-change: transform, opacity;
+  background: radial-gradient(
+    ellipse 66% 72% at 50% 4%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(255, 255, 255, 0.16)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 12%, transparent) 44%,
+    transparent 76%
+  );
+  animation: onenoteTopGlowBloom 350ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .dark .onenote-top-glow-bloom {
   background: radial-gradient(
-    ellipse 76% 68% at 50% 8%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 30%, rgba(255, 255, 255, 0.08)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 16%, transparent) 46%,
-    transparent 80%
+    ellipse 66% 72% at 50% 4%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(255, 255, 255, 0.08)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 14%, transparent) 46%,
+    transparent 78%
   );
 }
 
 .onenote-top-glow-sweep--section .onenote-top-glow-bloom {
-  height: 60%;
-  animation-duration: 430ms;
+  width: min(860px, 96%);
+  height: 58%;
+  animation-duration: 390ms;
   background: radial-gradient(
-    ellipse 82% 72% at 50% 6%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 30%, rgba(255, 255, 255, 0.22)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 17%, transparent) 46%,
-    transparent 80%
+    ellipse 70% 74% at 50% 4%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(255, 255, 255, 0.18)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 15%, transparent) 46%,
+    transparent 78%
   );
 }
 
 .dark .onenote-top-glow-sweep--section .onenote-top-glow-bloom {
   background: radial-gradient(
-    ellipse 82% 72% at 50% 6%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 35%, rgba(255, 255, 255, 0.1)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 20%, transparent) 48%,
-    transparent 82%
+    ellipse 70% 74% at 50% 4%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 34%, rgba(255, 255, 255, 0.09)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 18%, transparent) 48%,
+    transparent 80%
   );
 }
 
 .onenote-top-glow-sweep--notebook .onenote-top-glow-bloom {
-  height: 68%;
-  animation-duration: 480ms;
+  width: min(960px, 100%);
+  height: 64%;
+  animation-duration: 430ms;
   background: radial-gradient(
-    ellipse 90% 76% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 34%, rgba(255, 255, 255, 0.25)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 20%, transparent) 48%,
-    transparent 84%
+    ellipse 74% 76% at 50% 4%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 32%, rgba(255, 255, 255, 0.22)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 18%, transparent) 48%,
+    transparent 82%
   );
 }
 
 .dark .onenote-top-glow-sweep--notebook .onenote-top-glow-bloom {
   background: radial-gradient(
-    ellipse 90% 76% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 40%, rgba(255, 255, 255, 0.12)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 22%, transparent) 50%,
-    transparent 85%
+    ellipse 74% 76% at 50% 4%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 38%, rgba(255, 255, 255, 0.11)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 20%, transparent) 50%,
+    transparent 82%
   );
 }
 
-.onenote-top-glow-crest {
-  position: absolute;
-  top: 0;
-  left: 8%;
-  right: 8%;
-  height: 2px;
-  border-radius: 999px;
-  pointer-events: none;
-  will-change: transform, opacity;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 75%, white) 28%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 65%, white) 50%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 75%, white) 72%,
-    transparent 100%
-  );
-  box-shadow:
-    0 0 18px 2px color-mix(in srgb, var(--palette-primary, #f59e0b) 55%, transparent),
-    0 2px 32px 4px color-mix(in srgb, var(--palette-accent, #ec4899) 35%, transparent);
-  animation: onenoteTopGlowCrest 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+/* Simultaneous overlapping outgoing text ghost dissolve */
+@keyframes onenoteCanvasCrossfadeOut {
+  0% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0);
+    filter: blur(2.5px);
+  }
 }
 
-.onenote-top-glow-sweep--section .onenote-top-glow-crest {
-  left: 4%;
-  right: 4%;
-  animation-duration: 420ms;
-}
-
-.onenote-top-glow-sweep--notebook .onenote-top-glow-crest {
-  left: 2%;
-  right: 2%;
-  height: 2.5px;
-  animation-duration: 470ms;
-}
-
-/* Canvas text smooth fade-out lead right before content swap */
-.onenote-canvas-fade-out {
-  opacity: 0 !important;
-  transform: translate3d(0, -4px, 0);
-  transition:
-    opacity 85ms cubic-bezier(0.4, 0, 1, 1),
-    transform 85ms cubic-bezier(0.4, 0, 1, 1);
+.onenote-canvas-crossfade-out {
+  animation: onenoteCanvasCrossfadeOut 175ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: opacity, transform, filter;
   pointer-events: none;
 }
 
-/* OneNote Page / Section / Notebook Content Fade-In Reveals (pure GPU opacity + micro-glide) */
+/* Incoming Page / Section / Notebook Content Fade-In — overlaps seamlessly with outgoing text */
 @keyframes onenotePageContentReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.onenote-page-content-reveal {
+  animation: onenotePageContentReveal 235ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes onenoteSectionContentReveal {
   0% {
     opacity: 0;
     transform: translate3d(0, 6px, 0);
@@ -2227,29 +2260,14 @@ html:not(.lenis) {
   }
 }
 
-.onenote-page-content-reveal {
-  animation: onenotePageContentReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes onenoteSectionContentReveal {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 .onenote-section-content-reveal {
-  animation: onenoteSectionContentReveal 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteSectionContentReveal 255ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes onenoteNotebookContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.996);
+    transform: translate3d(0, 7px, 0) scale(0.996);
   }
   100% {
     opacity: 1;
@@ -2258,30 +2276,19 @@ html:not(.lenis) {
 }
 
 .onenote-notebook-content-reveal {
-  animation: onenoteNotebookContentReveal 330ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteNotebookContentReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Sidebar Frosted Blur Loading Animation (Pages Sidebar & Sections Strip) */
-.onenote-sidebar-blur-out {
-  opacity: 0.14;
-  filter: blur(5px);
-  transform: translate3d(0, -3px, 0) scale(0.99);
-  transition:
-    opacity 85ms ease-out,
-    filter 85ms ease-out,
-    transform 85ms ease-out;
-  pointer-events: none;
-}
-
+/* Sidebar Frosted Blur Loading Animation — synchronized in lockstep with page content */
 @keyframes onenoteSidebarBlurLoad {
   0% {
     opacity: 0;
-    filter: blur(7px);
-    transform: translate3d(0, 6px, 0) scale(0.985);
+    filter: blur(6px);
+    transform: translate3d(0, 5px, 0) scale(0.988);
   }
-  58% {
+  60% {
     opacity: 0.94;
-    filter: blur(1.4px);
+    filter: blur(1.2px);
   }
   100% {
     opacity: 1;
@@ -2291,7 +2298,7 @@ html:not(.lenis) {
 }
 
 .onenote-sidebar-blur-load {
-  animation: onenoteSidebarBlurLoad 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteSidebarBlurLoad 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform, filter;
 }
 
@@ -2299,7 +2306,7 @@ html:not(.lenis) {
   0% {
     opacity: 0;
   }
-  24% {
+  20% {
     opacity: 1;
   }
   100% {
@@ -2312,25 +2319,25 @@ html:not(.lenis) {
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  backdrop-filter: blur(6px) saturate(1.18);
-  -webkit-backdrop-filter: blur(6px) saturate(1.18);
+  backdrop-filter: blur(5px) saturate(1.16);
+  -webkit-backdrop-filter: blur(5px) saturate(1.16);
   background: radial-gradient(
-    ellipse 110% 55% at 50% 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 20%, rgba(255, 255, 255, 0.14)) 0%,
+    ellipse 85% 55% at 50% 0%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 18%, rgba(255, 255, 255, 0.12)) 0%,
     color-mix(in srgb, var(--palette-accent, #ec4899) 8%, transparent) 48%,
-    transparent 88%
+    transparent 86%
   );
-  animation: onenoteSidebarBlurVeil 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteSidebarBlurVeil 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: opacity;
   contain: strict;
 }
 
 .dark .onenote-sidebar-blur-veil {
   background: radial-gradient(
-    ellipse 110% 55% at 50% 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(255, 255, 255, 0.06)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 10%, rgba(15, 23, 42, 0.18)) 52%,
-    transparent 90%
+    ellipse 85% 55% at 50% 0%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 22%, rgba(255, 255, 255, 0.05)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 10%, rgba(15, 23, 42, 0.16)) 52%,
+    transparent 88%
   );
 }
 

@@ -209,6 +209,17 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
   };
 
   useEffect(() => {
+    const onQualitySync = (e: Event) => {
+      const next = (e as CustomEvent<QualityTier>).detail;
+      if (next && QUALITY_PRESETS[next]) {
+        setQuality(next);
+      }
+    };
+    window.addEventListener('aether-canvas-quality-changed', onQualitySync);
+    return () => window.removeEventListener('aether-canvas-quality-changed', onQualitySync);
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 

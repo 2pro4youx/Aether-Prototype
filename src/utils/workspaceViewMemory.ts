@@ -309,6 +309,35 @@ export function removeWorkspaceViewMemory(workspaceId: string): void {
   }
 }
 
+export function getAllWorkspaceViewMemory(): Record<string, WorkspaceViewMemory> {
+  const cache = loadCache();
+  try {
+    return JSON.parse(JSON.stringify(cache)) as Record<string, WorkspaceViewMemory>;
+  } catch {
+    return { ...cache };
+  }
+}
+
+export function restoreWorkspaceViewMemory(
+  incoming: Record<string, WorkspaceViewMemory> | undefined,
+  mode: 'merge' | 'replace'
+): void {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+    if (mode === 'replace') {
+      clearAllWorkspaceViewMemory();
+    }
+    return;
+  }
+  const current = mode === 'merge' ? loadCache() : {};
+  const next: Record<string, WorkspaceViewMemory> = { ...current };
+  for (const [wsId, mem] of Object.entries(incoming)) {
+    if (!wsId || !mem || typeof mem !== 'object' || Array.isArray(mem)) continue;
+    next[wsId] = mem;
+  }
+  memoryCache = next;
+  flushWorkspaceViewMemoryNow();
+}
+
 export function clearAllWorkspaceViewMemory(): void {
   memoryCache = {};
   if (flushTimer) {

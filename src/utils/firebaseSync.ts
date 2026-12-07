@@ -25,12 +25,14 @@ import {
   ExamScheduleEntry,
   LibraryItem,
   PlannerEntry,
+  ScratchpadNote,
   SyllabusCourse,
   TaskItem,
   TimetableSlot,
   Workspace,
 } from '../types';
 import type { LearnedMemoryItem } from './personalization';
+import type { TimelineGraphViewState } from '../components/analytics/StudyTimelineGraph';
 
 export interface FloatingChatMessage {
   id: string;
@@ -78,6 +80,7 @@ export interface DashboardStatePayload {
   cards: DashboardCardInstance[];
   tasks: TaskItem[];
   planners: PlannerEntry[];
+  scratchpadNotes?: ScratchpadNote[];
   syllabusCourses: SyllabusCourse[];
   examSchedules: ExamScheduleEntry[];
   timetableSlots: TimetableSlot[];
@@ -92,6 +95,8 @@ export interface AnalyticsStatePayload {
   folders: string[];
   libraryItems: LibraryItem[];
   activeWorkspaceId: string;
+  timelineGraphView?: TimelineGraphViewState;
+  breakdownMode?: 'workspaces' | 'folders';
 }
 
 export interface CloudSyncMeta {

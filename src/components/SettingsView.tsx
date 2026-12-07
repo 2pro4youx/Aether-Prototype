@@ -682,7 +682,13 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         type: 'success',
         message: `Exported ${res.filename} (${formatBackupSize(res.sizeBytes)}) · ${res.summary.workspaceCount} workspace${
           res.summary.workspaceCount === 1 ? '' : 's'
-        }, ${res.summary.taskCount} task${res.summary.taskCount === 1 ? '' : 's'}`,
+        }, ${res.summary.cardLayoutCount} dashboard card${
+          res.summary.cardLayoutCount === 1 ? '' : 's'
+        }, ${res.summary.taskCount} task${
+          res.summary.taskCount === 1 ? '' : 's'
+        }, ${res.summary.auditCount} audit${
+          res.summary.auditCount === 1 ? '' : 's'
+        } & settings`,
       });
     } catch (err) {
       setBackupFeedback({
@@ -2766,10 +2772,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </span>
                 </div>
                 <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Export a full portable JSON snapshot of your {workspaceCount}{' '}
+                  Export a complete portable JSON snapshot of your profile, {workspaceCount}{' '}
                   {workspaceCount === 1 ? 'workspace' : 'workspaces'}, {folderCount}{' '}
-                  {folderCount === 1 ? 'folder' : 'folders'}, {taskCount}{' '}
-                  {taskCount === 1 ? 'task' : 'tasks'}, notes, chats, planners, and study logs — or restore from a backup file anytime.
+                  {folderCount === 1 ? 'folder' : 'folders'} &amp; library, full dashboard ({taskCount}{' '}
+                  {taskCount === 1 ? 'task' : 'tasks'}, planners, scratchpad, schedules &amp; card layouts), audits, analytics graph view, and all settings.
                 </p>
               </div>
             </div>
@@ -2835,13 +2841,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     {pendingImport.summary.workspaceCount} Workspaces
                   </span>
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
-                    {pendingImport.summary.notebookCount} Notebooks
+                    {pendingImport.summary.libraryItemCount} Library Items
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                    {pendingImport.summary.cardLayoutCount} Dashboard Cards
                   </span>
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
                     {pendingImport.summary.taskCount} Tasks
                   </span>
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
-                    {pendingImport.summary.plannerCount} Planners
+                    {pendingImport.summary.auditCount} Audits
                   </span>
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
                     {pendingImport.summary.studyDayCount} Study Days

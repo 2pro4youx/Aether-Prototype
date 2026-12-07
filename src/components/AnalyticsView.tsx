@@ -158,13 +158,40 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   activePalette,
   darkMode,
 }) => {
-  // Default remains 'workspaces' per requirement
-  const [breakdownMode, setBreakdownMode] = useState<'workspaces' | 'folders'>('workspaces');
+  // Default remains 'workspaces' per requirement, persisted locally and in backups
+  const [breakdownMode, setBreakdownMode] = useState<'workspaces' | 'folders'>(() => {
+    try {
+      const saved = window.localStorage.getItem('aether_analytics_breakdown_mode_v1');
+      if (saved === 'workspaces' || saved === 'folders') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'workspaces';
+  });
   const [currentPage, setCurrentPage] = useState(0);
   const [pageDirection, setPageDirection] = useState<1 | -1>(1);
   const [logFilter, setLogFilter] = useState<'all' | 'system' | 'ai' | 'note' | 'source' | 'task'>('all');
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [auditPage, setAuditPage] = useState(0);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('aether_analytics_breakdown_mode_v1', breakdownMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [breakdownMode]);
+
+  useEffect(() => {
+    const handleBreakdownSync = (e: Event) => {
+      const next = (e as CustomEvent<'workspaces' | 'folders'>).detail;
+      if (next === 'workspaces' || next === 'folders') {
+        setBreakdownMode(next);
+      }
+    };
+    window.addEventListener('aether-analytics-breakdown-changed', handleBreakdownSync);
+    return () => window.removeEventListener('aether-analytics-breakdown-changed', handleBreakdownSync);
+  }, []);
 
   const primaryAccent = activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary;
   const themeColors = useMemo(

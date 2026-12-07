@@ -7861,9 +7861,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isOpen]);
 
-  // Transition type & optical effect trackers for smooth page, section & notebook switches
+  // Transition type & optical effect trackers for instant, overlapping page, section & notebook switches
   const [lastTransition, setLastTransition] = useState<'none' | 'section' | 'page' | 'notebook'>('none');
-  const [fadingStage, setFadingStage] = useState<null | 'page' | 'section' | 'notebook'>(null);
+  const [exitingPageGhost, setExitingPageGhost] = useState<{
+    key: number;
+    title: string;
+    blocks: NoteBlock[];
+    scrollTop: number;
+    fontFamily?: string;
+    fontSizeScale?: number;
+  } | null>(null);
   const [canvasGlowFx, setCanvasGlowFx] = useState<{
     key: number;
     kind: 'page' | 'section' | 'notebook';
@@ -7875,16 +7882,40 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [sectionsBarBlurFx, setSectionsBarBlurFx] = useState<number | null>(null);
 
   const fxNonceRef = useRef(0);
-  const switchCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitingGhostTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canvasGlowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pagesBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sectionsBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const captureExitingPageGhost = useCallback(() => {
+    const { notebookId, sectionId, pageId } = activeIdsRef.current;
+    const activePage = notebooksRef.current
+      .find((nb) => nb.id === notebookId)
+      ?.sections.find((sec) => sec.id === sectionId)
+      ?.pages.find((p) => p.id === pageId);
+    if (!activePage) return;
+    const key = ++fxNonceRef.current;
+    const scrollTop = contentScrollRef.current?.scrollTop || 0;
+    setExitingPageGhost({
+      key,
+      title: activePage.title,
+      blocks: activePage.blocks.slice(0, 22),
+      scrollTop,
+      fontFamily: resolveOneNoteFontCss(activePage.fontFamily, customFonts),
+      fontSizeScale: activePage.fontSizeScale,
+    });
+    if (exitingGhostTimerRef.current) clearTimeout(exitingGhostTimerRef.current);
+    exitingGhostTimerRef.current = setTimeout(() => {
+      exitingGhostTimerRef.current = null;
+      setExitingPageGhost((cur) => (cur?.key === key ? null : cur));
+    }, 230);
+  }, [customFonts]);
 
   const triggerCanvasGlow = useCallback((kind: 'page' | 'section' | 'notebook') => {
     const key = ++fxNonceRef.current;
     setCanvasGlowFx({ key, kind });
     if (canvasGlowTimerRef.current) clearTimeout(canvasGlowTimerRef.current);
-    const maxMs = kind === 'notebook' ? 540 : kind === 'section' ? 490 : 450;
+    const maxMs = kind === 'notebook' ? 470 : kind === 'section' ? 430 : 390;
     canvasGlowTimerRef.current = setTimeout(() => {
       canvasGlowTimerRef.current = null;
       setCanvasGlowFx((cur) => (cur?.key === key ? null : cur));
@@ -7898,7 +7929,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     pagesBlurTimerRef.current = setTimeout(() => {
       pagesBlurTimerRef.current = null;
       setPagesSidebarBlurFx((cur) => (cur?.key === key ? null : cur));
-    }, 440);
+    }, 340);
   }, []);
 
   const triggerSectionsBarBlur = useCallback(() => {
@@ -7908,12 +7939,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     sectionsBlurTimerRef.current = setTimeout(() => {
       sectionsBlurTimerRef.current = null;
       setSectionsBarBlurFx((cur) => (cur === key ? null : cur));
-    }, 440);
+    }, 340);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (switchCommitTimerRef.current) clearTimeout(switchCommitTimerRef.current);
+      if (exitingGhostTimerRef.current) clearTimeout(exitingGhostTimerRef.current);
       if (canvasGlowTimerRef.current) clearTimeout(canvasGlowTimerRef.current);
       if (pagesBlurTimerRef.current) clearTimeout(pagesBlurTimerRef.current);
       if (sectionsBlurTimerRef.current) clearTimeout(sectionsBlurTimerRef.current);
@@ -8787,38 +8818,27 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleSelectPage = React.useCallback(
     (pageId: string) => {
-      if (!pageId) return;
-      if (pageId === activeIdsRef.current.pageId && !switchCommitTimerRef.current) return;
-      if (switchCommitTimerRef.current) {
-        clearTimeout(switchCommitTimerRef.current);
-        switchCommitTimerRef.current = null;
-      }
-
+      if (!pageId || pageId === activeIdsRef.current.pageId) return;
+      captureExitingPageGhost();
       triggerCanvasGlow('page');
-      setFadingStage('page');
 
-      switchCommitTimerRef.current = setTimeout(() => {
-        switchCommitTimerRef.current = null;
-        const secId = activeIdsRef.current.sectionId;
-        if (secId) {
-          sectionLastPageMapRef.current[secId] = pageId;
-          setOneNoteSectionLastPage(activeWorkspaceIdRef.current, secId, pageId);
-        }
-        setLastTransition('page');
-        setSelectedPageId(pageId);
-        setFadingStage(null);
-      }, 85);
+      const secId = activeIdsRef.current.sectionId;
+      if (secId) {
+        sectionLastPageMapRef.current[secId] = pageId;
+        setOneNoteSectionLastPage(activeWorkspaceIdRef.current, secId, pageId);
+      }
+      setLastTransition('page');
+      setSelectedPageId(pageId);
     },
-    [triggerCanvasGlow]
+    [captureExitingPageGhost, triggerCanvasGlow]
   );
 
   const handleSelectSection = React.useCallback(
     (section: OneNoteSection) => {
-      if (section.id === activeIdsRef.current.sectionId && !switchCommitTimerRef.current) return;
-      if (switchCommitTimerRef.current) {
-        clearTimeout(switchCommitTimerRef.current);
-        switchCommitTimerRef.current = null;
-      }
+      if (section.id === activeIdsRef.current.sectionId) return;
+      captureExitingPageGhost();
+      triggerCanvasGlow('section');
+      triggerPagesSidebarBlur('section');
 
       const prevSecId = activeIdsRef.current.sectionId;
       const prevPageId = activeIdsRef.current.pageId;
@@ -8827,38 +8847,30 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         setOneNoteSectionLastPage(activeWorkspaceIdRef.current, prevSecId, prevPageId);
       }
 
-      triggerCanvasGlow('section');
-      triggerPagesSidebarBlur('section');
-      setFadingStage('section');
-
-      switchCommitTimerRef.current = setTimeout(() => {
-        switchCommitTimerRef.current = null;
-        const rememberedPageId = sectionLastPageMapRef.current[section.id];
-        const targetPage =
-          (rememberedPageId && section.pages.find((p) => p.id === rememberedPageId)) ||
-          section.pages[0] ||
-          null;
-        setLastTransition('section');
-        setSelectedSectionId(section.id);
-        if (targetPage) {
-          sectionLastPageMapRef.current[section.id] = targetPage.id;
-          setOneNoteSectionLastPage(activeWorkspaceIdRef.current, section.id, targetPage.id);
-          setSelectedPageId(targetPage.id);
-        }
-        setFadingStage(null);
-      }, 85);
+      const rememberedPageId = sectionLastPageMapRef.current[section.id];
+      const targetPage =
+        (rememberedPageId && section.pages.find((p) => p.id === rememberedPageId)) ||
+        section.pages[0] ||
+        null;
+      setLastTransition('section');
+      setSelectedSectionId(section.id);
+      if (targetPage) {
+        sectionLastPageMapRef.current[section.id] = targetPage.id;
+        setOneNoteSectionLastPage(activeWorkspaceIdRef.current, section.id, targetPage.id);
+        setSelectedPageId(targetPage.id);
+      }
     },
-    [triggerCanvasGlow, triggerPagesSidebarBlur]
+    [captureExitingPageGhost, triggerCanvasGlow, triggerPagesSidebarBlur]
   );
 
   const handleSelectNotebook = React.useCallback(
     (nb: OneNoteNotebook) => {
       setIsNotebookDropdownOpen(false);
-      if (nb.id === activeIdsRef.current.notebookId && !switchCommitTimerRef.current) return;
-      if (switchCommitTimerRef.current) {
-        clearTimeout(switchCommitTimerRef.current);
-        switchCommitTimerRef.current = null;
-      }
+      if (nb.id === activeIdsRef.current.notebookId) return;
+      captureExitingPageGhost();
+      triggerCanvasGlow('notebook');
+      triggerPagesSidebarBlur('notebook');
+      triggerSectionsBarBlur();
 
       const prevSecId = activeIdsRef.current.sectionId;
       const prevPageId = activeIdsRef.current.pageId;
@@ -8867,40 +8879,31 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         setOneNoteSectionLastPage(activeWorkspaceIdRef.current, prevSecId, prevPageId);
       }
 
-      triggerCanvasGlow('notebook');
-      triggerPagesSidebarBlur('notebook');
-      triggerSectionsBarBlur();
-      setFadingStage('notebook');
+      const targetSec = nb.sections && nb.sections.length > 0 ? nb.sections[0] : null;
+      const rememberedPageId = targetSec ? sectionLastPageMapRef.current[targetSec.id] : undefined;
+      const targetPage = targetSec
+        ? (rememberedPageId && targetSec.pages.find((p) => p.id === rememberedPageId)) ||
+          targetSec.pages[0] ||
+          null
+        : null;
 
-      switchCommitTimerRef.current = setTimeout(() => {
-        switchCommitTimerRef.current = null;
-        const targetSec = nb.sections && nb.sections.length > 0 ? nb.sections[0] : null;
-        const rememberedPageId = targetSec ? sectionLastPageMapRef.current[targetSec.id] : undefined;
-        const targetPage = targetSec
-          ? (rememberedPageId && targetSec.pages.find((p) => p.id === rememberedPageId)) ||
-            targetSec.pages[0] ||
-            null
-          : null;
-
-        setLastTransition('notebook');
-        setSelectedNotebookId(nb.id);
-        if (targetSec) {
-          setSelectedSectionId(targetSec.id);
-          if (targetPage) {
-            sectionLastPageMapRef.current[targetSec.id] = targetPage.id;
-            setOneNoteSectionLastPage(activeWorkspaceIdRef.current, targetSec.id, targetPage.id);
-            setSelectedPageId(targetPage.id);
-          } else {
-            setSelectedPageId('');
-          }
+      setLastTransition('notebook');
+      setSelectedNotebookId(nb.id);
+      if (targetSec) {
+        setSelectedSectionId(targetSec.id);
+        if (targetPage) {
+          sectionLastPageMapRef.current[targetSec.id] = targetPage.id;
+          setOneNoteSectionLastPage(activeWorkspaceIdRef.current, targetSec.id, targetPage.id);
+          setSelectedPageId(targetPage.id);
         } else {
-          setSelectedSectionId('');
           setSelectedPageId('');
         }
-        setFadingStage(null);
-      }, 90);
+      } else {
+        setSelectedSectionId('');
+        setSelectedPageId('');
+      }
     },
-    [triggerCanvasGlow, triggerPagesSidebarBlur, triggerSectionsBarBlur]
+    [captureExitingPageGhost, triggerCanvasGlow, triggerPagesSidebarBlur, triggerSectionsBarBlur]
   );
 
   // Trigger animated spotlight pulse & smooth glide to a matched search block/title
@@ -10274,11 +10277,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             <div
               key={currentNotebook.id}
               className={`px-2.5 pb-2 pt-0.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar ${
-                fadingStage === 'notebook'
-                  ? 'onenote-sidebar-blur-out'
-                  : lastTransition === 'notebook'
-                  ? 'onenote-sidebar-blur-load'
-                  : ''
+                lastTransition === 'notebook' ? 'onenote-sidebar-blur-load' : ''
               }`}
             >
               {(currentNotebook.sections || []).map((section) => {
@@ -10602,11 +10601,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div
                   key={currentNotebook?.id || 'no-notebook'}
                   className={`flex items-center gap-1 md:gap-1.5 min-w-0 shrink-0 ${
-                    fadingStage === 'notebook'
-                      ? 'onenote-sidebar-blur-out'
-                      : lastTransition === 'notebook'
-                      ? 'onenote-sidebar-blur-load'
-                      : ''
+                    lastTransition === 'notebook' ? 'onenote-sidebar-blur-load' : ''
                   }`}
                 >
                   <Reorder.Group
@@ -10930,9 +10925,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         <div
                           key={`${selectedNotebookId}-${selectedSectionId}`}
                           className={`space-y-1.5 ${
-                            fadingStage === 'section' || fadingStage === 'notebook'
-                              ? 'onenote-sidebar-blur-out'
-                              : lastTransition === 'section' || lastTransition === 'notebook'
+                            lastTransition === 'section' || lastTransition === 'notebook'
                               ? 'onenote-sidebar-blur-load'
                               : ''
                           }`}
@@ -11155,9 +11148,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   onReorder={handleReorderPages}
                   layoutScroll
                   className={`flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2 py-1 ${
-                    fadingStage === 'section' || fadingStage === 'notebook'
-                      ? 'onenote-sidebar-blur-out'
-                      : lastTransition === 'section' || lastTransition === 'notebook'
+                    lastTransition === 'section' || lastTransition === 'notebook'
                       ? 'onenote-sidebar-blur-load'
                       : ''
                   }`}
@@ -11295,9 +11286,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       <div
                         key={`${selectedNotebookId}-${selectedSectionId}`}
                         className={`space-y-1.5 ${
-                          fadingStage === 'section' || fadingStage === 'notebook'
-                            ? 'onenote-sidebar-blur-out'
-                            : lastTransition === 'section' || lastTransition === 'notebook'
+                          lastTransition === 'section' || lastTransition === 'notebook'
                             ? 'onenote-sidebar-blur-load'
                             : ''
                         }`}
@@ -11686,7 +11675,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
             {/* Editable Content Stream (Spacious 16:9 widescreen canvas — reacts live to Eclip5e resize) */}
             <div className="relative flex-1 min-h-0 overflow-hidden w-full">
-              {/* Top Theme-Accent Light Glow Sweep on Page / Section / Notebook Switch */}
+              {/* Centered Top-Middle Theme-Accent Light Source Glow on Page / Section / Notebook Switch */}
               {canvasGlowFx && (
                 <div
                   key={`canvas-top-glow-${canvasGlowFx.key}`}
@@ -11698,8 +11687,78 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     setCanvasGlowFx((cur) => (cur?.key === activeKey ? null : cur));
                   }}
                 >
-                  <div className="onenote-top-glow-crest" />
+                  <div className="onenote-top-glow-core" />
                   <div className="onenote-top-glow-bloom" />
+                </div>
+              )}
+
+              {/* Simultaneous Overlapping Outgoing Text Cross-Fade Layer */}
+              {exitingPageGhost && (
+                <div
+                  key={`exiting-ghost-${exitingPageGhost.key}`}
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[12] pointer-events-none overflow-hidden onenote-canvas-crossfade-out"
+                  onAnimationEnd={() => {
+                    const activeKey = exitingPageGhost.key;
+                    setExitingPageGhost((cur) => (cur?.key === activeKey ? null : cur));
+                  }}
+                >
+                  <div
+                    style={{
+                      transform: `translate3d(0, -${exitingPageGhost.scrollTop}px, 0)`,
+                      ...(exitingPageGhost.fontFamily
+                        ? { fontFamily: exitingPageGhost.fontFamily }
+                        : {}),
+                      ...(typeof exitingPageGhost.fontSizeScale === 'number' &&
+                      Math.abs(exitingPageGhost.fontSizeScale - 1) > 0.001
+                        ? ({
+                            '--onenote-font-scale': String(exitingPageGhost.fontSizeScale),
+                          } as React.CSSProperties)
+                        : {}),
+                    }}
+                    className={`max-w-5xl xl:max-w-6xl mx-auto px-4 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 onenote-eclip5e-reactive${
+                      typeof exitingPageGhost.fontSizeScale === 'number' &&
+                      Math.abs(exitingPageGhost.fontSizeScale - 1) > 0.001
+                        ? ' onenote-scaled-canvas'
+                        : ''
+                    }`}
+                  >
+                    <div
+                      className={`w-full text-2xl sm:text-4xl font-extrabold pb-1 md:pb-2 truncate ${
+                        darkMode ? 'text-slate-100' : 'text-slate-900'
+                      }`}
+                    >
+                      {exitingPageGhost.title}
+                    </div>
+                    <div className="space-y-2.5 md:space-y-1.5 pt-2">
+                      {exitingPageGhost.blocks.map((b) => {
+                        const text = (b.content || '').trim();
+                        if (!text) return null;
+                        const sizeCls =
+                          b.type === 'h1'
+                            ? 'text-2xl font-extrabold'
+                            : b.type === 'h2'
+                            ? 'text-xl font-bold'
+                            : b.type === 'h3'
+                            ? 'text-lg font-semibold'
+                            : b.type === 'h4'
+                            ? 'text-base font-semibold'
+                            : b.type === 'code'
+                            ? 'text-xs font-mono opacity-80'
+                            : 'text-sm md:text-[15px] leading-relaxed';
+                        return (
+                          <div
+                            key={b.id}
+                            className={`md:pl-14 whitespace-pre-wrap break-words line-clamp-3 ${sizeCls} ${
+                              darkMode ? 'text-slate-200/90' : 'text-slate-800/90'
+                            }`}
+                          >
+                            {text}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -11777,9 +11836,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div
                   key={`${selectedNotebookId}-${selectedSectionId}-${selectedPageId}`}
                   className={`space-y-2 md:space-y-4 ${
-                    fadingStage !== null
-                      ? 'onenote-canvas-fade-out'
-                      : lastTransition === 'notebook'
+                    lastTransition === 'notebook'
                       ? 'onenote-notebook-content-reveal'
                       : lastTransition === 'section'
                       ? 'onenote-section-content-reveal'
