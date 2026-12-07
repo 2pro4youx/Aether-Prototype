@@ -486,6 +486,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   }, []);
 
   // Current selected conversation
+  const conversationsRef = useRef<GeminiConversation[]>(conversations);
+  conversationsRef.current = conversations;
+
   const currentConversation = useMemo(() => {
     return conversations.find((c) => c.id === selectedConvId) || conversations[0] || null;
   }, [conversations, selectedConvId]);
@@ -744,8 +747,26 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     onUpdateConversations(sorted);
   };
 
-  // Create new conversation
+  // Switch active conversation cleanly without leaking reply quotes, attachments, or in-flight requests
+  const handleSelectConversation = useCallback((convId: string) => {
+    if (convId === activeConvIdRef.current) return;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setIsLoading(false);
+    }
+    setReplyingTo(null);
+    setAttachments([]);
+    setSelectedConvId(convId);
+  }, []);
+
+  // Create brand-new, strictly isolated conversation with a completely clean slate
   const handleCreateNewChat = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setIsLoading(false);
+    }
     const newId = `conv-${Date.now()}`;
     const newConv: GeminiConversation = {
       id: newId,
@@ -755,13 +776,20 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       model: selectedModel,
       messages: [],
     };
-    onUpdateConversations([newConv, ...conversations]);
+    const latestList = conversationsRef.current;
+    onUpdateConversations([newConv, ...latestList]);
     setSelectedConvId(newId);
     setSearchQuery('');
+    setReplyingTo(null);
+    setAttachments([]);
+    setInputMessage('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
     setTimeout(() => {
       textareaRef.current?.focus();
     }, 150);
-  }, [conversations, onUpdateConversations, selectedModel]);
+  }, [onUpdateConversations, selectedModel]);
 
   // Request permanent delete
   const handleRequestDelete = (e: React.MouseEvent, conv: GeminiConversation) => {
@@ -1001,9 +1029,24 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         ? `${oneNotePrefix}User Message:\n${promptWithContext}`
         : promptWithContext;
 
+      // Strict per-conversation history: ONLY messages inside this exact conversation (empty [] on new chats)
+      const isolatedHistory = targetConv.messages
+        .filter(
+          (m) =>
+            m.content.trim().length > 0 &&
+            !m.content.startsWith('⏹️') &&
+            !m.content.startsWith('⚠️')
+        )
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
       const result = await callGeminiChat({
         message: finalMessageToSend,
         rawUserMessage: query,
+        skipMemoryLearning: true,
+        isolateConversation: true,
         model: selectedModel,
         enableThinking,
         enableWebSearch,
@@ -1011,10 +1054,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         skipResponseLengthCap: wantsNoteAction,
         sources: noteSources.length > 0 ? noteSources : undefined,
         attachments: currentAttachments,
-        history: targetConv.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
+        history: isolatedHistory,
         agentContext: {
           agentName: 'Gemini',
           surface: 'gemini-workspace',
@@ -1113,11 +1153,13 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         messages: [...updatedConversation.messages, botMessage],
       };
 
-      if (isBrandNewConv) {
-        onUpdateConversations([finalConversation, ...conversations]);
+      const latestConvs = conversationsRef.current;
+      const existsInLatest = latestConvs.some((c) => c.id === targetConv!.id);
+      if (isBrandNewConv && !existsInLatest) {
+        onUpdateConversations([finalConversation, ...latestConvs]);
       } else {
         onUpdateConversations(
-          conversations.map((c) => (c.id === targetConv!.id ? finalConversation : c))
+          latestConvs.map((c) => (c.id === targetConv!.id ? finalConversation : c))
         );
       }
     } catch (err: unknown) {
@@ -1137,16 +1179,20 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         messages: [...updatedConversation.messages, botMessage],
       };
 
-      if (isBrandNewConv) {
-        onUpdateConversations([finalConversation, ...conversations]);
+      const latestConvs = conversationsRef.current;
+      const existsInLatest = latestConvs.some((c) => c.id === targetConv!.id);
+      if (isBrandNewConv && !existsInLatest) {
+        onUpdateConversations([finalConversation, ...latestConvs]);
       } else {
         onUpdateConversations(
-          conversations.map((c) => (c.id === targetConv!.id ? finalConversation : c))
+          latestConvs.map((c) => (c.id === targetConv!.id ? finalConversation : c))
         );
       }
     } finally {
-      abortControllerRef.current = null;
-      setIsLoading(false);
+      if (abortControllerRef.current === ac) {
+        abortControllerRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
 
@@ -1278,7 +1324,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     <div
                       key={conv.id}
                       onClick={() => {
-                        setSelectedConvId(conv.id);
+                        handleSelectConversation(conv.id);
                         setIsMobileDrawerOpen(false);
                       }}
                       className={`min-h-[56px] px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2 transition active:scale-[0.99] ${
@@ -1337,447 +1383,472 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
       {/* ================= MAIN LIQUID FROST GLASS BUBBLE CONTAINER ================= */}
       <div className="flex-1 h-full p-0 md:p-6 flex flex-col min-w-0 overflow-hidden relative">
-        {/* Ambient atmospheric liquid frost aura radiating around the workspace bubble */}
+        {/* Refined Ambient Atmospheric Frost Aura */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 pointer-events-none -z-10 opacity-75 transition-opacity duration-700"
+          className="absolute inset-0 pointer-events-none -z-10 opacity-55 transition-opacity duration-500"
           style={{
-            background: `radial-gradient(circle 800px at 70% 30%, ${activePalette.primary}22, transparent 70%), radial-gradient(circle 600px at 20% 70%, ${activePalette.accent}18, transparent 65%)`,
+            background: darkMode
+              ? `radial-gradient(640px circle at 74% 24%, ${activePalette.primary}1a, transparent 68%), radial-gradient(520px circle at 22% 78%, ${activePalette.accent}14, transparent 65%)`
+              : `radial-gradient(640px circle at 74% 24%, ${activePalette.primary}14, transparent 68%), radial-gradient(520px circle at 22% 78%, ${activePalette.accent}10, transparent 65%)`,
           }}
         />
 
         <div
           className={`relative flex-1 h-full rounded-none md:rounded-3xl border-0 md:border shadow-none md:shadow-2xl overflow-hidden flex flex-col md:flex-row transition-[box-shadow,border-color] duration-300 gemini-workspace-bubble acrylic-glass-panel ${
             darkMode
-              ? 'bg-transparent md:bg-slate-900/60 md:border-white/20 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]'
-              : 'bg-transparent md:bg-white/70 md:border-slate-300/80 md:shadow-[0_16px_48px_-12px_rgba(0,0,0,0.12)]'
+              ? 'bg-transparent md:bg-slate-950/55 md:border-white/15 md:shadow-[0_20px_52px_-14px_rgba(0,0,0,0.68)]'
+              : 'bg-transparent md:bg-white/74 md:border-slate-300/80 md:shadow-[0_18px_46px_-14px_rgba(15,23,42,0.12)]'
           }`}
           style={{
-            borderColor: `${activePalette.primary}50`,
+            borderColor: darkMode ? `${activePalette.primary}38` : `${activePalette.primary}42`,
           }}
         >
-          {/* Liquid Glass Frosted Layer — Layered strictly BELOW the left conversation list (z-0) */}
+          {/* Subtle Specular Frost Sheen Layer — Layered strictly BELOW the left conversation list (z-0) */}
           <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
 
-          {/* ================= LEFT SIDEBAR (CHATS, SEARCH, ACTIONS - Desktop >= 768px) ================= */}
-          <aside
-            className={`relative z-20 hidden md:flex flex-col shrink-0 transition-[width] duration-300 border-r liquid-glass-frost-sidebar perf-contain-panel ${
-              isSidebarCollapsed
-                ? 'w-14 sm:w-16 items-center p-2.5 justify-between h-full'
-                : 'w-full md:w-[236px] lg:w-[252px] p-2.5'
-            } ${
-              darkMode
-                ? 'border-white/15 bg-slate-950/40 text-slate-100'
-                : 'border-slate-300/80 bg-white/55 text-slate-900 shadow-sm'
-            }`}
-            style={{
-              backdropFilter: 'blur(28px) saturate(1.4)',
-              WebkitBackdropFilter: 'blur(28px) saturate(1.4)',
+          {/* ================= LEFT SIDEBAR (Aether-Notebook Smooth Spring Motion + Dual Crossfade) ================= */}
+          <motion.aside
+            initial={false}
+            animate={{
+              width: isSidebarCollapsed ? 60 : 252,
             }}
+            transition={{
+              type: 'spring',
+              stiffness: 460,
+              damping: 34,
+              mass: 0.65,
+            }}
+            className={`relative z-20 hidden md:flex flex-col shrink-0 h-full overflow-hidden border-r liquid-glass-frost-sidebar ${
+              darkMode
+                ? 'border-white/12 bg-slate-950/36 text-slate-100'
+                : 'border-slate-300/75 bg-white/52 text-slate-900'
+            }`}
           >
-            {isSidebarCollapsed ? (
-              /* Minimized Sidebar View — Inspired by OneNote Pages Rail */
-              <div className="flex flex-col items-center justify-between h-full w-full py-1 select-none">
-                {/* Top Actions: Expand & New Conversation */}
-                <div className="flex flex-col items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsSidebarCollapsed(false)}
-                    className="p-2 rounded-xl transition shadow-sm hover:scale-105 cursor-pointer border"
-                    style={{
-                      backgroundColor: `${activePalette.primary}20`,
-                      borderColor: `${activePalette.primary}40`,
-                      color: activePalette.primary,
-                    }}
-                    title="Expand Conversations Sidebar"
-                    aria-label="Expand Conversations Sidebar"
-                  >
-                    <PanelLeftOpen className="w-4 h-4" />
-                  </button>
+            {/* Minimized Sidebar Strip (Animated Crossfade — zero reflow jitter) */}
+            <motion.div
+              initial={false}
+              animate={{
+                opacity: isSidebarCollapsed ? 1 : 0,
+                pointerEvents: isSidebarCollapsed ? 'auto' : 'none',
+              }}
+              transition={{ duration: 0.16 }}
+              className="absolute inset-0 w-[60px] flex flex-col items-center justify-between h-full p-2.5 py-3 select-none"
+            >
+              {/* Top Actions: Expand & New Conversation */}
+              <div className="flex flex-col items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarCollapsed(false)}
+                  className="p-2 rounded-xl transition shadow-sm hover:scale-105 cursor-pointer border"
+                  style={{
+                    backgroundColor: `${activePalette.primary}20`,
+                    borderColor: `${activePalette.primary}40`,
+                    color: activePalette.primary,
+                  }}
+                  title="Expand Conversations Sidebar"
+                  aria-label="Expand Conversations Sidebar"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={handleCreateNewChat}
-                    className="p-1.5 rounded-lg border border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-white hover:bg-white/5 transition cursor-pointer"
-                    title="New Conversation"
+                <button
+                  type="button"
+                  onClick={handleCreateNewChat}
+                  className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                    darkMode
+                      ? 'border-white/10 hover:border-white/25 text-slate-300 hover:text-white hover:bg-white/8'
+                      : 'border-slate-200 hover:border-slate-300 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                  title="New Conversation"
+                  aria-label="New Conversation"
+                >
+                  <Plus
+                    className="w-3.5 h-3.5"
+                    style={{
+                      color: activePalette.id === 'black-night' ? (darkMode ? '#f1f5f9' : '#0f172a') : activePalette.primary,
+                    }}
+                  />
+                </button>
+              </div>
+
+              {/* Subtle Divider */}
+              <div className={`w-6 h-px my-2 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
+
+              {/* Scrollable Indexed Conversation Bubbles */}
+              <div className="flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2 py-2 px-1">
+                <Reorder.Group
+                  axis="y"
+                  values={conversations}
+                  onReorder={onUpdateConversations}
+                  layoutScroll
+                  className="flex flex-col items-center gap-2 w-full"
+                >
+                  {conversations.map((conv, index) => {
+                    const isSelected = selectedConvId === conv.id;
+                    return (
+                      <Reorder.Item
+                        key={conv.id}
+                        value={conv}
+                        dragElastic={0.1}
+                        dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                        whileDrag={{ scale: 1.08, zIndex: 60 }}
+                        className="relative group/bubble cursor-grab active:cursor-grabbing select-none"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectConversation(conv.id)}
+                          className={`w-9 h-9 rounded-xl text-xs font-mono font-bold flex items-center justify-center transition-colors duration-150 border cursor-pointer select-none ${
+                            isSelected
+                              ? 'shadow-md scale-105 active-conv'
+                              : darkMode
+                              ? 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white'
+                              : 'border-slate-300 bg-white/60 text-slate-600 hover:bg-white'
+                          }`}
+                          style={
+                            isSelected
+                              ? {
+                                  backgroundColor: `${activePalette.primary}22`,
+                                  borderColor: `${activePalette.primary}75`,
+                                  color: darkMode ? '#ffffff' : activePalette.primary,
+                                  boxShadow: `0 0 12px ${activePalette.primary}34`,
+                                }
+                              : {
+                                  boxShadow: 'none',
+                                }
+                          }
+                          title={`#${index + 1} · ${conv.title}`}
+                        >
+                          <MessageSquare
+                            className={`w-4 h-4 ${
+                              isSelected
+                                ? activePalette.id === 'black-night'
+                                  ? 'text-slate-100'
+                                  : ''
+                                : darkMode
+                                ? 'text-slate-300'
+                                : 'text-slate-600'
+                            }`}
+                            style={{
+                              color: isSelected && activePalette.id !== 'black-night' ? activePalette.primary : undefined,
+                            }}
+                          />
+                        </button>
+                      </Reorder.Item>
+                    );
+                  })}
+                </Reorder.Group>
+              </div>
+
+              {/* Subtle Divider */}
+              <div className={`w-6 h-px my-2 shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-300/80'}`} />
+
+              {/* Bottom Total Indicator Button */}
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed(false)}
+                className={`w-full py-1.5 text-[9px] font-mono tabular-nums rounded-lg border flex flex-col items-center justify-center transition cursor-pointer select-none shrink-0 ${
+                  darkMode
+                    ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/5'
+                    : 'border-slate-200 text-slate-600 hover:text-slate-950 hover:bg-black/5'
+                }`}
+                title="Click to expand full sidebar"
+              >
+                <span className="font-bold">{conversations.length}</span>
+              </button>
+            </motion.div>
+
+            {/* Maximized Sidebar View (Animated Crossfade — fixed 252px width prevents text wrap jitter) */}
+            <motion.div
+              initial={false}
+              animate={{
+                opacity: isSidebarCollapsed ? 0 : 1,
+                pointerEvents: isSidebarCollapsed ? 'none' : 'auto',
+              }}
+              transition={{ duration: 0.16 }}
+              className="absolute inset-0 w-[252px] p-2.5 flex flex-col min-h-0"
+            >
+              {/* Sidebar Top: Logo, Total Count & Collapse Toggle Button */}
+              <div className="flex items-center justify-between gap-1.5 mb-2.5 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="w-7 h-7 rounded-lg flex items-center justify-center border shadow-sm shrink-0"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}28, ${activePalette.accent}24)`,
+                      borderColor: `${activePalette.primary}55`,
+                    }}
                   >
-                    <Plus className="w-3.5 h-3.5 text-slate-100" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
-                  </button>
+                    <Sparkles
+                      className="w-3.5 h-3.5"
+                      style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }}
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-xs font-bold tracking-tight flex items-center gap-1.5 truncate">
+                      <span className="truncate">Gemini Chats</span>
+                      <span
+                        className="text-[10px] font-mono tabular-nums opacity-70 shrink-0"
+                        style={{ color: darkMode ? '#cbd5e1' : activePalette.primary }}
+                      >
+                        · {conversations.length}
+                      </span>
+                    </h2>
+                  </div>
                 </div>
 
-                {/* Subtle Divider */}
-                <div className="w-6 h-px bg-white/10 my-2 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarCollapsed(true)}
+                  className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
+                    darkMode
+                      ? 'border-white/10 hover:bg-white/10 text-slate-300 hover:text-white'
+                      : 'border-slate-300/80 hover:bg-white text-slate-600 hover:text-slate-900 shadow-xs'
+                  }`}
+                  title="Minimize sidebar"
+                  aria-label="Minimize sidebar"
+                >
+                  <PanelLeftClose className="w-3.5 h-3.5" />
+                </button>
+              </div>
 
-                {/* Scrollable Indexed Conversation Bubbles (OneNote Rail Style with Reorder) */}
-                <div className="flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2 py-2 px-1">
+              {/* "+ New Conversation" Button */}
+              <button
+                type="button"
+                onClick={handleCreateNewChat}
+                className={`w-full py-2 px-2.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 select-none border mb-2 shadow-sm cursor-pointer liquid-glass-tile gemini-conv-tile shrink-0 ${
+                  darkMode
+                    ? 'text-white border-white/20 hover:border-white/40 bg-white/5 hover:bg-white/15'
+                    : 'text-slate-900 border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 shadow-xs'
+                }`}
+                style={{
+                  borderColor: `${activePalette.primary}58`,
+                }}
+                title="Start a new isolated AI conversation"
+              >
+                <Plus
+                  className="w-3.5 h-3.5 shrink-0 relative z-10"
+                  style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }}
+                />
+                <span className="relative z-10 font-bold">New Chat</span>
+              </button>
+
+              {/* Global Search Bar */}
+              <div className="relative mb-2 shrink-0">
+                <Search className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search chats..."
+                  className={`w-full pl-7 pr-6 py-1.5 text-[11px] rounded-xl border focus:outline-none transition placeholder:text-slate-400 ${
+                    darkMode
+                      ? 'bg-slate-900/55 border-white/10 focus:border-cyan-400 text-slate-200'
+                      : 'bg-white/80 border-slate-300/80 focus:border-cyan-600 text-slate-800'
+                  }`}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Compact Conversation List Tiles */}
+              <div
+                ref={sidebarScrollRef}
+                className="flex-1 overflow-y-auto space-y-1.5 custom-scrollbar min-h-0 -mx-0.5 px-1 py-1"
+              >
+                {filteredConversations.length === 0 ? (
+                  <div className="text-center py-6 text-[11px] text-slate-500 font-mono">
+                    No chats match "{searchQuery}"
+                  </div>
+                ) : (
                   <Reorder.Group
                     axis="y"
                     values={conversations}
                     onReorder={onUpdateConversations}
                     layoutScroll
-                    className="flex flex-col items-center gap-2 w-full"
+                    className="space-y-1.5"
                   >
-                    {conversations.map((conv, index) => {
+                    {filteredConversations.map((conv) => {
                       const isSelected = selectedConvId === conv.id;
+                      const isEditing = editingTitleId === conv.id;
+
                       return (
                         <Reorder.Item
                           key={conv.id}
                           value={conv}
+                          dragListener={!searchQuery.trim()}
                           dragElastic={0.1}
                           dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
-                          whileDrag={{ scale: 1.08, zIndex: 60 }}
-                          className="relative group/bubble cursor-grab active:cursor-grabbing select-none"
+                          whileDrag={{
+                            scale: 1.02,
+                            zIndex: 60,
+                            boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)',
+                          }}
+                          onClick={() => handleSelectConversation(conv.id)}
+                          className={`px-2.5 py-2 rounded-xl select-none border transition-all duration-200 group relative gemini-conv-tile perf-contain-panel ${
+                            conv.id === deletingConvId
+                              ? 'opacity-0 scale-90 -translate-x-4 max-h-0 py-0 my-0 overflow-hidden pointer-events-none'
+                              : ''
+                          } ${
+                            isSelected ? 'active-conv is-opened' : ''
+                          } ${
+                            !searchQuery.trim() ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                          } ${
+                            isSelected
+                              ? darkMode
+                                ? 'bg-white/12 text-white font-semibold'
+                                : 'bg-white text-slate-950 font-semibold'
+                              : darkMode
+                              ? 'bg-slate-900/55 hover:bg-slate-900/80 text-slate-200 border-white/10 hover:border-white/25'
+                              : 'bg-white/80 hover:bg-white text-slate-800 border-slate-200/90 hover:border-slate-300'
+                          }`}
+                          style={{
+                            borderColor: isSelected
+                              ? activePalette.primary
+                              : undefined,
+                            boxShadow: isSelected
+                              ? `0 0 8px 0px ${activePalette.primary}38, inset 0 0 6px -1px ${activePalette.primary}1c`
+                              : 'none',
+                          }}
                         >
-                          <button
-                            type="button"
-                            onClick={() => setSelectedConvId(conv.id)}
-                            className={`w-9 h-9 rounded-xl text-xs font-mono font-bold flex items-center justify-center transition-colors duration-150 border cursor-pointer select-none ${
-                              isSelected
-                                ? 'shadow-md scale-105 active-conv'
-                                : darkMode
-                                ? 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white'
-                                : 'border-slate-300 bg-white/60 text-slate-600 hover:bg-white'
-                            }`}
-                            style={
-                              isSelected
-                                ? {
-                                    backgroundColor: `${activePalette.primary}25`,
-                                    borderColor: `${activePalette.primary}80`,
-                                    color: darkMode ? '#ffffff' : activePalette.primary,
-                                    boxShadow: `0 0 14px ${activePalette.primary}40`,
-                                  }
-                                : {
-                                    boxShadow: 'none',
-                                  }
-                            }
-                            title={conv.title}
-                          >
-                            <MessageSquare
-                              className={`w-4 h-4 ${isSelected ? (activePalette.id === 'black-night' ? 'text-slate-100' : '') : 'text-slate-300'}`}
-                              style={{ color: isSelected && activePalette.id !== 'black-night' ? activePalette.primary : undefined }}
-                            />
-                          </button>
-
-                          {/* Hover Tooltip displaying Chat Title & Index */}
-                          <div
-                            className={`absolute left-full ml-2.5 px-2.5 py-1.5 rounded-xl text-xs whitespace-nowrap pointer-events-none opacity-0 group-hover/bubble:opacity-100 transition-all duration-150 z-50 shadow-xl border backdrop-blur-md ${
-                              darkMode
-                                ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
-                                : 'bg-white/95 border-slate-300 text-slate-800 shadow-slate-300/60'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="w-1.5 h-1.5 rounded-full"
-                                style={{ backgroundColor: activePalette.primary }}
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-all duration-200 group-hover:scale-105 pointer-events-none"
+                              style={{
+                                background: isSelected
+                                  ? `linear-gradient(135deg, ${activePalette.primary}28, ${activePalette.accent}1c)`
+                                  : darkMode
+                                  ? 'rgba(255, 255, 255, 0.04)'
+                                  : 'rgba(0, 0, 0, 0.04)',
+                                borderColor: isSelected
+                                  ? `${activePalette.primary}68`
+                                  : darkMode
+                                  ? 'rgba(255, 255, 255, 0.08)'
+                                  : 'rgba(0, 0, 0, 0.08)',
+                              }}
+                            >
+                              <MessageSquare
+                                className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                                  isSelected
+                                    ? darkMode
+                                      ? 'text-slate-100'
+                                      : ''
+                                    : darkMode
+                                    ? 'text-slate-300 group-hover:text-white'
+                                    : 'text-slate-600 group-hover:text-slate-900'
+                                }`}
+                                style={{
+                                  color: isSelected ? (darkMode ? '#f1f5f9' : activePalette.primary) : undefined,
+                                }}
                               />
-                              <span className="font-bold font-mono text-[11px]">#{index + 1}</span>
-                              <span className="max-w-[200px] truncate font-medium">{conv.title}</span>
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-1.5">
+                                {isEditing ? (
+                                  <input
+                                    autoFocus
+                                    type="text"
+                                    value={tempTitle}
+                                    onChange={(e) => setTempTitle(e.target.value)}
+                                    onBlur={() => handleSaveTitle(conv.id)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') handleSaveTitle(conv.id);
+                                      if (e.key === 'Escape') setEditingTitleId(null);
+                                    }}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    className="w-full text-xs font-semibold bg-transparent border-b border-cyan-400 focus:outline-none"
+                                  />
+                                ) : (
+                                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                    {conv.pinned && (
+                                      <Pin
+                                        className="w-3 h-3 shrink-0 rotate-45"
+                                        style={{ color: activePalette.primary }}
+                                      />
+                                    )}
+                                    <h4
+                                      className={`text-xs font-semibold truncate ${
+                                        isSelected
+                                          ? darkMode
+                                            ? 'text-white'
+                                            : 'text-slate-950'
+                                          : darkMode
+                                          ? 'text-slate-200 group-hover:text-white'
+                                          : 'text-slate-800 group-hover:text-slate-950'
+                                      } transition-colors`}
+                                    >
+                                      {conv.title}
+                                    </h4>
+                                  </div>
+                                )}
+
+                                {/* Right Action Icons (Pin, Edit Title & Trash) */}
+                                {!isEditing && (
+                                  <div
+                                    className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition shrink-0"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleTogglePin(e, conv.id)}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      className={`p-1 rounded hover:bg-white/20 transition cursor-pointer ${
+                                        conv.pinned ? 'text-amber-400' : 'text-slate-400 hover:text-white'
+                                      }`}
+                                      title={conv.pinned ? 'Unpin chat' : 'Pin chat to top'}
+                                    >
+                                      <Pin className={`w-3 h-3 ${conv.pinned ? 'fill-current' : ''}`} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingTitleId(conv.id);
+                                        setTempTitle(conv.title);
+                                      }}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      className="p-1 rounded hover:bg-white/20 text-slate-400 hover:text-white transition cursor-pointer"
+                                      title="Rename chat"
+                                    >
+                                      <Edit2 className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleRequestDelete(e, conv)}
+                                      onPointerDown={(e) => e.stopPropagation()}
+                                      className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                                      title="Permanently delete conversation"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Bottom Meta Row */}
+                              <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono tabular-nums mt-1 pointer-events-none">
+                                <span>{conv.updatedAt || 'Just now'}</span>
+                                <span>{conv.messages.length} msgs</span>
+                              </div>
                             </div>
                           </div>
                         </Reorder.Item>
                       );
                     })}
                   </Reorder.Group>
-                </div>
-
-                {/* Subtle Divider */}
-                <div className="w-6 h-px bg-white/10 my-2 shrink-0" />
-
-                {/* Bottom Total Indicator Button */}
-                <button
-                  type="button"
-                  onClick={() => setIsSidebarCollapsed(false)}
-                  className={`w-full py-1.5 text-[9px] font-mono rounded-lg border flex flex-col items-center justify-center transition cursor-pointer select-none shrink-0 ${
-                    darkMode
-                      ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/5'
-                      : 'border-slate-200 text-slate-600 hover:text-slate-950 hover:bg-black/5'
-                  }`}
-                  title="Click to expand full sidebar"
-                >
-                  <span className="font-bold">{conversations.length} chats</span>
-                </button>
+                )}
               </div>
-            ) : (
-              /* Maximized Sidebar View — Replicating Previous Look with OneNote Page Tile Inspiration */
-              <>
-                {/* Sidebar Top: Logo, Total Count & Collapse Toggle Button */}
-                <div className="flex items-center justify-between gap-1.5 mb-2.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div
-                      className="w-7 h-7 rounded-lg flex items-center justify-center border shadow-sm shrink-0"
-                      style={{
-                        background: `linear-gradient(135deg, ${activePalette.primary}30, ${activePalette.accent}30)`,
-                        borderColor: `${activePalette.primary}60`,
-                      }}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-slate-100" style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }} />
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="text-xs font-bold tracking-tight flex items-center gap-1 truncate">
-                        <span className="truncate">Gemini Chats</span>
-                        <span
-                          className="text-[9px] font-mono px-1 py-0.2 rounded-full border shrink-0"
-                          style={{
-                            backgroundColor: `${activePalette.primary}15`,
-                            borderColor: `${activePalette.primary}40`,
-                            color: darkMode ? '#f1f5f9' : activePalette.primary,
-                          }}
-                        >
-                          {conversations.length}
-                        </span>
-                      </h2>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsSidebarCollapsed(true)}
-                    className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
-                      darkMode
-                        ? 'border-white/10 hover:bg-white/10 text-slate-300 hover:text-white'
-                        : 'border-slate-300/80 hover:bg-white text-slate-600 hover:text-slate-900 shadow-xs'
-                    }`}
-                    title="Minimize sidebar"
-                    aria-label="Minimize sidebar"
-                  >
-                    <PanelLeftClose className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {/* "+ New Conversation" Button */}
-                <button
-                  type="button"
-                  onClick={handleCreateNewChat}
-                  className={`w-full py-2 px-2.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5 select-none border mb-2 shadow-sm cursor-pointer liquid-glass-tile gemini-conv-tile ${
-                    darkMode
-                      ? 'text-white border-white/20 hover:border-white/40 bg-white/5 hover:bg-white/15'
-                      : 'text-slate-900 border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 shadow-xs'
-                  }`}
-                  style={{
-                    borderColor: `${activePalette.primary}60`,
-                  }}
-                  title="Start a new AI conversation"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0 relative z-10 text-slate-100" style={{ color: darkMode ? '#f1f5f9' : activePalette.primary }} />
-                  <span className="relative z-10 font-bold">New Chat</span>
-                </button>
-
-                {/* Global Search Bar */}
-                <div className="relative mb-2 shrink-0">
-                  <Search className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search chats..."
-                    className={`w-full pl-7 pr-6 py-1.5 text-[11px] rounded-xl border focus:outline-none transition placeholder:text-slate-400 ${
-                      darkMode
-                        ? 'bg-slate-900/60 border-white/10 focus:border-cyan-400 text-slate-200'
-                        : 'bg-white/80 border-slate-300/80 focus:border-cyan-600 text-slate-800'
-                    }`}
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Compact Conversation List Tiles */}
-                <div className="flex-1 overflow-y-auto space-y-1.5 custom-scrollbar min-h-0 -mx-0.5 px-1 py-1">
-                  {filteredConversations.length === 0 ? (
-                    <div className="text-center py-6 text-[11px] text-slate-500 font-mono">
-                      No chats match "{searchQuery}"
-                    </div>
-                  ) : (
-                    <Reorder.Group
-                      axis="y"
-                      values={conversations}
-                      onReorder={onUpdateConversations}
-                      layoutScroll
-                      className="space-y-1.5"
-                    >
-                      {filteredConversations.map((conv) => {
-                        const isSelected = selectedConvId === conv.id;
-                        const isEditing = editingTitleId === conv.id;
-
-                        return (
-                          <Reorder.Item
-                            key={conv.id}
-                            value={conv}
-                            dragListener={!searchQuery.trim()}
-                            dragElastic={0.1}
-                            dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
-                            whileDrag={{
-                              scale: 1.02,
-                              zIndex: 60,
-                              boxShadow: '0 12px 28px rgba(0, 0, 0, 0.5)',
-                            }}
-                            onClick={() => setSelectedConvId(conv.id)}
-                            className={`px-2.5 py-2 rounded-xl select-none border transition-all duration-200 group relative gemini-conv-tile perf-contain-panel ${
-                              conv.id === deletingConvId
-                                ? 'opacity-0 scale-90 -translate-x-4 max-h-0 py-0 my-0 overflow-hidden pointer-events-none'
-                                : ''
-                            } ${
-                              isSelected ? 'active-conv is-opened' : ''
-                            } ${
-                              !searchQuery.trim() ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-                            } ${
-                              isSelected
-                                ? darkMode
-                                  ? 'bg-white/12 text-white font-semibold'
-                                  : 'bg-white text-slate-950 font-semibold'
-                                : darkMode
-                                ? 'bg-slate-900/60 hover:bg-slate-900/80 text-slate-200 border-white/10 hover:border-white/25'
-                                : 'bg-white/80 hover:bg-white text-slate-800 border-slate-200/90 hover:border-slate-300'
-                            }`}
-                            style={{
-                              borderColor: isSelected
-                                ? activePalette.primary
-                                : undefined,
-                              boxShadow: isSelected
-                                ? `0 0 8px 0px ${activePalette.primary}40, inset 0 0 6px -1px ${activePalette.primary}20`
-                                : 'none',
-                            }}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <div
-                                className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border transition-all duration-200 group-hover:scale-105 pointer-events-none"
-                                style={{
-                                  background: isSelected
-                                    ? `linear-gradient(135deg, ${activePalette.primary}30, ${activePalette.accent}20)`
-                                    : darkMode
-                                    ? 'rgba(255, 255, 255, 0.04)'
-                                    : 'rgba(0, 0, 0, 0.04)',
-                                  borderColor: isSelected
-                                    ? `${activePalette.primary}70`
-                                    : darkMode
-                                    ? 'rgba(255, 255, 255, 0.08)'
-                                    : 'rgba(0, 0, 0, 0.08)',
-                                }}
-                              >
-                                <MessageSquare
-                                  className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                                    isSelected
-                                      ? darkMode
-                                        ? 'text-slate-100'
-                                        : ''
-                                      : 'text-slate-300 group-hover:text-white'
-                                  }`}
-                                  style={{
-                                    color: isSelected ? (darkMode ? '#f1f5f9' : activePalette.primary) : undefined,
-                                  }}
-                                />
-                              </div>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center justify-between gap-1.5">
-                                  {isEditing ? (
-                                    <input
-                                      autoFocus
-                                      type="text"
-                                      value={tempTitle}
-                                      onChange={(e) => setTempTitle(e.target.value)}
-                                      onBlur={() => handleSaveTitle(conv.id)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') handleSaveTitle(conv.id);
-                                        if (e.key === 'Escape') setEditingTitleId(null);
-                                      }}
-                                      onClick={(e) => e.stopPropagation()}
-                                      onPointerDown={(e) => e.stopPropagation()}
-                                      className="w-full text-xs font-semibold bg-transparent border-b border-cyan-400 focus:outline-none"
-                                    />
-                                  ) : (
-                                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                      {conv.pinned && (
-                                        <Pin
-                                          className="w-3 h-3 shrink-0 rotate-45"
-                                          style={{ color: activePalette.primary }}
-                                        />
-                                      )}
-                                      <h4
-                                        className={`text-xs font-semibold truncate ${
-                                          isSelected
-                                            ? 'text-white'
-                                            : 'text-slate-200 group-hover:text-white'
-                                        } transition-colors`}
-                                      >
-                                        {conv.title}
-                                      </h4>
-                                      {isSelected && (
-                                        <span
-                                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                                          style={{ backgroundColor: activePalette.primary }}
-                                        />
-                                      )}
-                                    </div>
-                                  )}
-
-                                  {/* Right Action Icons (Pin, Edit Title & Trash) */}
-                                  {!isEditing && (
-                                    <div
-                                      className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition shrink-0"
-                                      onPointerDown={(e) => e.stopPropagation()}
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={(e) => handleTogglePin(e, conv.id)}
-                                        onPointerDown={(e) => e.stopPropagation()}
-                                        className={`p-1 rounded hover:bg-white/20 transition cursor-pointer ${
-                                          conv.pinned ? 'text-amber-400' : 'text-slate-400 hover:text-white'
-                                        }`}
-                                        title={conv.pinned ? 'Unpin chat' : 'Pin chat to top'}
-                                      >
-                                        <Pin className={`w-3 h-3 ${conv.pinned ? 'fill-current' : ''}`} />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setEditingTitleId(conv.id);
-                                          setTempTitle(conv.title);
-                                        }}
-                                        onPointerDown={(e) => e.stopPropagation()}
-                                        className="p-1 rounded hover:bg-white/20 text-slate-400 hover:text-white transition cursor-pointer"
-                                        title="Rename chat"
-                                      >
-                                        <Edit2 className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => handleRequestDelete(e, conv)}
-                                        onPointerDown={(e) => e.stopPropagation()}
-                                        className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition cursor-pointer"
-                                        title="Permanently delete conversation"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Bottom Meta Row (Just now / 6 msgs) matching previous look & OneNote PageListItem */}
-                                <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono mt-1 pointer-events-none">
-                                  <span>{conv.updatedAt || 'Just now'}</span>
-                                  <span>{conv.messages.length} msgs</span>
-                                </div>
-                              </div>
-                            </div>
-                          </Reorder.Item>
-                        );
-                      })}
-                    </Reorder.Group>
-                  )}
-                </div>
-              </>
-            )}
-          </aside>
+            </motion.div>
+          </motion.aside>
 
           {/* ================= RIGHT MAIN CHAT STAGE ================= */}
           <main

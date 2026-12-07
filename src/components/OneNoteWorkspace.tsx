@@ -7908,14 +7908,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     exitingGhostTimerRef.current = setTimeout(() => {
       exitingGhostTimerRef.current = null;
       setExitingPageGhost((cur) => (cur?.key === key ? null : cur));
-    }, 230);
+    }, 280);
   }, [customFonts]);
 
   const triggerCanvasGlow = useCallback((kind: 'page' | 'section' | 'notebook') => {
     const key = ++fxNonceRef.current;
     setCanvasGlowFx({ key, kind });
     if (canvasGlowTimerRef.current) clearTimeout(canvasGlowTimerRef.current);
-    const maxMs = kind === 'notebook' ? 470 : kind === 'section' ? 430 : 390;
+    const maxMs = kind === 'notebook' ? 440 : kind === 'section' ? 400 : 360;
     canvasGlowTimerRef.current = setTimeout(() => {
       canvasGlowTimerRef.current = null;
       setCanvasGlowFx((cur) => (cur?.key === key ? null : cur));

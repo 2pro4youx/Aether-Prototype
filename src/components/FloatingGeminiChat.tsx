@@ -34,7 +34,7 @@ import { ColorPalette, OneNoteNotebook, ChatAttachment, GeminiChatMessage, Gemin
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
-import { OneNoteScopeBar } from './OneNoteScopeBar';
+import { OneNoteScopeDropdown } from './OneNoteScopeBar';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import { callGeminiChat } from '../utils/geminiClient';
@@ -609,6 +609,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [isDragOver, setIsDragOver] = useState(false);
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [responseLength, setResponseLength] = useAiResponseLength();
+  const [includeOneNoteNotes, setIncludeOneNoteNotes] = useState<boolean>(() => {
+    const savedWs = getWorkspaceViewMemory(workspaceId)?.eclipse?.includeOneNoteNotes;
+    if (typeof savedWs === 'boolean') return savedWs;
+    try {
+      const saved = localStorage.getItem('aether_eclipse_include_onenote_v1');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
   const [oneNoteScope, setOneNoteScope] = useState<OneNoteReadScope>(() => {
     const savedWs = getWorkspaceViewMemory(workspaceId)?.eclipse?.oneNoteReadScope;
     if (savedWs) return savedWs;
@@ -641,20 +653,27 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   }, [workspaceId]);
 
   useEffect(() => {
-    const savedScope = getWorkspaceViewMemory(workspaceId)?.eclipse?.oneNoteReadScope;
-    if (savedScope) setOneNoteScope(savedScope);
+    const savedEclipse = getWorkspaceViewMemory(workspaceId)?.eclipse;
+    if (savedEclipse?.oneNoteReadScope) setOneNoteScope(savedEclipse.oneNoteReadScope);
+    if (typeof savedEclipse?.includeOneNoteNotes === 'boolean') {
+      setIncludeOneNoteNotes(savedEclipse.includeOneNoteNotes);
+    }
   }, [workspaceId]);
 
   useEffect(() => {
     if (workspaceId && workspaceId !== '__general__') {
-      patchEclipseViewMemory(workspaceId, { oneNoteReadScope: oneNoteScope });
+      patchEclipseViewMemory(workspaceId, {
+        includeOneNoteNotes,
+        oneNoteReadScope: oneNoteScope,
+      });
     }
     try {
+      localStorage.setItem('aether_eclipse_include_onenote_v1', String(includeOneNoteNotes));
       localStorage.setItem('aether_eclipse_onenote_scope_v1', oneNoteScope);
     } catch {
       // ignore storage quota errors
     }
-  }, [workspaceId, oneNoteScope]);
+  }, [workspaceId, includeOneNoteNotes, oneNoteScope]);
 
   const notebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   notebooksRef.current = oneNoteNotebooks;
@@ -762,8 +781,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     });
   }, []);
 
+  // Eagerly keep docked metrics accurate whenever Eclipse is open in Aether-Note so toggling
+  // vertical Maximize expands in ONE single fluid spring glide without any 2-step height jump.
   useEffect(() => {
-    if (!isDockedInOneNote) return;
+    if (!isOpen || hidden || !isDesktop || !isOneNoteVisible) return;
     measureDockedMetrics();
     const raf = requestAnimationFrame(measureDockedMetrics);
     const t = window.setTimeout(measureDockedMetrics, 220);
@@ -773,7 +794,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       window.clearTimeout(t);
       window.removeEventListener('resize', measureDockedMetrics);
     };
-  }, [isDockedInOneNote, measureDockedMetrics]);
+  }, [isOpen, hidden, isDesktop, isOneNoteVisible, isDockedInOneNote, measureDockedMetrics]);
 
   // Compute dynamic resize bounds so Eclipse stays beneath the Insert Block bar
   // and always leaves enough room for Aether-Note notes to remain fully visible.
@@ -984,6 +1005,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     setPanelSize(null);
     setIsVerticallyMaximized(false);
   };
+
+  const handleToggleVerticalMaximize = useCallback(() => {
+    if (isOneNoteVisible) {
+      measureDockedMetrics();
+    }
+    setViewportTick((t) => t + 1);
+    setIsVerticallyMaximized((prev) => !prev);
+  }, [isOneNoteVisible, measureDockedMetrics]);
 
   const firstName = extractFirstName(userName);
   const welcomeGreetingText = firstName
@@ -1541,13 +1570,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }.${workspaceConvContext ? `\n\n${workspaceConvContext}` : ''}\n\n`
           : '';
 
-      // ALWAYS extract full scoped Aether-Note content whenever notebooks exist so Eclipse
-      // NEVER goes blank when asked about any page, section, or concept in the user's notes!
+      // Extract full scoped Aether-Note content whenever Notes toggle is ON (or user explicitly asks to write/update notes)
       let promptToSend = `${continuityHeader}${replyContextPrefix}${userText}`;
       let noteSources: Array<{ title: string; content: string }> = [];
       let scopeContextHeader = '';
 
-      if (currentNotebooks.length > 0) {
+      if (currentNotebooks.length > 0 && (includeOneNoteNotes || wantsNoteAction)) {
         const bundle = extractOneNoteGroundingSources(currentNotebooks, {
           scope: oneNoteScope,
           workspaceId: effectiveWsId,
@@ -1831,18 +1859,50 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </button>
           </motion.div>
         ) : (
-          /* Floating / Split-Docked Chat Window (with drag-and-drop file upload + dynamic Aether-Note right dock) */
+          /* Floating / Split-Docked Chat Window (silky spring vertical maximize + dynamic Aether-Note right dock) */
           <motion.div
             ref={panelRef}
             key="gemini-chat-window"
-            initial={isDockedInOneNote ? { x: 40, opacity: 0, scale: 0.97 } : { scale: 0.9, opacity: 0, y: 14 }}
-            animate={isDockedInOneNote ? { x: 0, opacity: 1, scale: 1 } : { scale: 1, opacity: 1, y: 0 }}
-            exit={isDockedInOneNote ? { x: 40, opacity: 0, scale: 0.97 } : { scale: 0.9, opacity: 0, y: 14 }}
+            initial={
+              isDesktop
+                ? {
+                    opacity: 0,
+                    scale: 0.94,
+                    y: 12,
+                    width: activeWidth,
+                    height: activeHeight,
+                  }
+                : { scale: 0.92, opacity: 0, y: 14 }
+            }
+            animate={
+              isDesktop
+                ? {
+                    opacity: 1,
+                    scale: 1,
+                    x: 0,
+                    y: 0,
+                    width: activeWidth,
+                    height: activeHeight,
+                  }
+                : { scale: 1, opacity: 1, x: 0, y: 0 }
+            }
+            exit={
+              isDockedInOneNote
+                ? { x: 32, opacity: 0, scale: 0.97 }
+                : { scale: 0.92, opacity: 0, y: 12 }
+            }
             transition={{
               type: 'spring',
-              stiffness: 380,
-              damping: 30,
-              opacity: { duration: 0.2 },
+              stiffness: 360,
+              damping: 32,
+              mass: 0.78,
+              opacity: { duration: 0.18 },
+              width: isResizing
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
+              height: isResizing
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
             }}
             onDragOver={(e) => {
               e.preventDefault();
@@ -1865,18 +1925,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             className={`group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
               isResizing
                 ? 'select-none'
-                : 'transition-[width,height,box-shadow,border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                : 'transition-[box-shadow,border-color,border-radius,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]'
             } liquid-glass liquid-glass-tile floating-gemini-tile border ${
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
               borderColor: isDragOver || isResizing ? activePalette.primary : `${activePalette.primary}50`,
-              ...(isDesktop
-                ? {
-                    width: `${activeWidth}px`,
-                    height: `${activeHeight}px`,
-                  }
-                : {}),
             }}
           >
             {/* Liquid Glass Chromatic Filter Layer */}
@@ -1974,12 +2028,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   )}
                   {isDesktop && (
                     <motion.button
-                      whileHover={{ scale: 1.1 }}
+                      whileHover={{ scale: 1.08 }}
                       whileTap={{ scale: 0.9 }}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setIsVerticallyMaximized((prev) => !prev);
+                        handleToggleVerticalMaximize();
                       }}
                       className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                         isVerticallyMaximized
@@ -2008,11 +2062,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       }
                       aria-pressed={isVerticallyMaximized}
                     >
-                      {isVerticallyMaximized ? (
-                        <Minimize2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      )}
+                      <AnimatePresence mode="wait" initial={false}>
+                        {isVerticallyMaximized ? (
+                          <motion.span
+                            key="eclipse-restore-icon"
+                            initial={{ opacity: 0, scale: 0.72, rotate: -20 }}
+                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                            exit={{ opacity: 0, scale: 0.72, rotate: 20 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="flex items-center justify-center"
+                          >
+                            <Minimize2 className="w-3.5 h-3.5" />
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="eclipse-maximize-icon"
+                            initial={{ opacity: 0, scale: 0.72, rotate: 20 }}
+                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                            exit={{ opacity: 0, scale: 0.72, rotate: -20 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="flex items-center justify-center"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
                     </motion.button>
                   )}
                   <motion.button
@@ -2061,7 +2135,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </div>
               </div>
 
-              {/* Row 2: Toggleable AI Controls Strip (clean spacing, zero overlap or edge clipping) */}
+              {/* Row 2: Toggleable AI Controls Strip (clean spacing, compact Notes dropdown matching Gemini Workspace) */}
               <div
                 className={`flex items-center justify-between gap-1.5 flex-wrap text-[10px] ${
                   darkMode ? 'text-slate-300' : 'text-slate-600'
@@ -2075,7 +2149,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     darkMode={darkMode}
                     compact={true}
                     align="left"
-                    triggerClassName={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 max-w-[165px] ${
+                    triggerClassName={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 max-w-[155px] ${
                       darkMode
                         ? 'bg-white/[0.06] border-white/14 hover:bg-white/12'
                         : 'bg-white/85 border-slate-300/90 hover:bg-slate-100'
@@ -2119,6 +2193,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     <Globe className="w-2.5 h-2.5 shrink-0" />
                     <span>Web</span>
                   </button>
+                  {eclipseOneNoteBundle && eclipseOneNoteBundle.allPagesCount > 0 && (
+                    <OneNoteScopeDropdown
+                      enabled={includeOneNoteNotes}
+                      onToggleEnabled={() => setIncludeOneNoteNotes((prev) => !prev)}
+                      scope={oneNoteScope}
+                      onChangeScope={setOneNoteScope}
+                      bundle={eclipseOneNoteBundle}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      align="right"
+                      direction="down"
+                      compact={true}
+                    />
+                  )}
                   {enableThinking && (
                     <span
                       className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9.5px] font-mono font-bold shrink-0 ${
@@ -2133,47 +2221,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </div>
               </div>
             </div>
-
-            {/* Compact Animated Aether-Note Scope Bar (visible when workspace has Aether-Note pages) */}
-            {eclipseOneNoteBundle && eclipseOneNoteBundle.allPagesCount > 0 && (
-              <div
-                className={`px-3 py-2 shrink-0 relative z-10 border-b ${
-                  darkMode
-                    ? 'border-white/10 bg-slate-950/35'
-                    : 'border-slate-200/70 bg-slate-50/75'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1 text-[10px] font-semibold truncate ${
-                      darkMode ? 'text-slate-300' : 'text-slate-700'
-                    }`}
-                  >
-                    <NotebookPen
-                      className="w-3 h-3 shrink-0"
-                      style={{ color: activePalette.accent }}
-                    />
-                    <span className="truncate">Notes Scope</span>
-                  </span>
-                  <span
-                    className={`text-[9.5px] font-mono tabular-nums truncate max-w-[60%] ${
-                      darkMode ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                    title={`${eclipseOneNoteBundle.scopeTargetName} · ${eclipseOneNoteBundle.totalPages} pages · ${eclipseOneNoteBundle.totalWords.toLocaleString()} words`}
-                  >
-                    {eclipseOneNoteBundle.scopeTargetName} · {eclipseOneNoteBundle.totalPages}p
-                  </span>
-                </div>
-                <OneNoteScopeBar
-                  scope={oneNoteScope}
-                  onChangeScope={setOneNoteScope}
-                  bundle={eclipseOneNoteBundle}
-                  activePalette={activePalette}
-                  darkMode={darkMode}
-                  variant="compact"
-                />
-              </div>
-            )}
 
             {/* Chat Body: Messages + Input Form */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">

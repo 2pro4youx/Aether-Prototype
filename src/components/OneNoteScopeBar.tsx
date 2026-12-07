@@ -202,10 +202,11 @@ interface OneNoteScopeDropdownProps {
   darkMode: boolean;
   align?: 'left' | 'right';
   direction?: 'up' | 'down';
+  compact?: boolean;
 }
 
 /**
- * Split Notes control for Gemini Workspace:
+ * Split Notes control for Gemini Workspace & Eclipse:
  * - Left button toggles live Aether-Note grounding ON/OFF
  * - Right arrow opens a vertical portal dropdown to pick Page / Section / Notebook / All
  */
@@ -219,6 +220,7 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
   darkMode,
   align = 'left',
   direction = 'up',
+  compact = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const groupRef = useRef<HTMLDivElement | null>(null);
@@ -284,18 +286,20 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
     <>
       <div
         ref={groupRef}
-        className={`inline-flex items-stretch h-9 md:h-auto rounded-xl md:rounded-lg border transition select-none shrink-0 overflow-hidden ${
+        className={`inline-flex items-stretch ${
+          compact ? 'rounded-lg' : 'h-9 md:h-auto rounded-xl md:rounded-lg'
+        } border transition select-none shrink-0 overflow-hidden ${
           enabled || isOpen
             ? ''
             : darkMode
-            ? 'text-slate-300 border-white/10 hover:border-white/20 bg-white/[0.03]'
-            : 'text-slate-600 border-slate-200 hover:border-slate-300 bg-white/80'
+            ? 'text-slate-300 border-white/12 hover:border-white/22 bg-white/[0.04]'
+            : 'text-slate-600 border-slate-300/80 hover:border-slate-400 bg-white/80'
         }`}
         style={
           enabled || isOpen
             ? {
                 backgroundColor: enabled ? `${activePalette.accent}20` : `${activePalette.accent}10`,
-                borderColor: `${activePalette.accent}${enabled ? '60' : '45'}`,
+                borderColor: `${activePalette.accent}${enabled ? '58' : '42'}`,
                 color: enabled ? (darkMode ? '#f8fafc' : activePalette.accent) : undefined,
               }
             : undefined
@@ -308,7 +312,11 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
             e.stopPropagation();
             onToggleEnabled();
           }}
-          className={`px-2.5 md:px-2 py-1.5 md:py-1 text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 transition cursor-pointer active:scale-95 ${
+          className={`${
+            compact
+              ? 'px-1.5 py-0.5 text-[10px] font-semibold'
+              : 'px-2.5 md:px-2 py-1.5 md:py-1 text-[11px] md:text-[10px] font-semibold md:font-medium'
+          } flex items-center gap-1 transition cursor-pointer active:scale-95 whitespace-nowrap ${
             enabled
               ? ''
               : darkMode
@@ -323,13 +331,13 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
           aria-pressed={enabled}
         >
           <NotebookPen
-            className="w-3.5 h-3.5 md:w-3 md:h-3 shrink-0"
+            className={`${compact ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5 md:w-3 md:h-3'} shrink-0`}
             style={{ color: enabled ? activePalette.accent : undefined }}
           />
           <span>Notes</span>
           {enabled && (
             <span
-              className="text-[9.5px] font-mono opacity-80 hidden sm:inline"
+              className={`${compact ? 'text-[9px]' : 'text-[9.5px] hidden sm:inline'} font-mono opacity-85`}
               style={{ color: activePalette.accent }}
             >
               · {activeOpt.shortLabel}
@@ -357,7 +365,9 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
             e.stopPropagation();
             setIsOpen((prev) => !prev);
           }}
-          className={`px-1.5 py-1.5 md:py-1 flex items-center justify-center transition cursor-pointer ${
+          className={`${
+            compact ? 'px-1 py-0.5' : 'px-1.5 py-1.5 md:py-1'
+          } flex items-center justify-center transition cursor-pointer ${
             darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-200/70'
           }`}
           title={`Select Aether-Note scope (${activeOpt.fullLabel})`}
@@ -365,7 +375,7 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
           aria-expanded={isOpen}
         >
           <ChevronDown
-            className={`w-3 h-3 transition-transform duration-200 ${
+            className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} transition-transform duration-200 ${
               isOpen ? 'rotate-180' : ''
             }`}
             style={{ color: enabled || isOpen ? activePalette.accent : undefined }}

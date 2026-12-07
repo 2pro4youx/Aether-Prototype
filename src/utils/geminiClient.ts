@@ -313,6 +313,7 @@ export interface GeminiRequestOptions {
   message: string;
   rawUserMessage?: string;
   skipMemoryLearning?: boolean;
+  isolateConversation?: boolean;
   model?: string;
   enableThinking?: boolean;
   enableWebSearch?: boolean;
@@ -1190,6 +1191,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     message,
     rawUserMessage,
     skipMemoryLearning = false,
+    isolateConversation = false,
     model = 'gemini-4-hydrogen',
     enableThinking = false,
     enableWebSearch = false,
@@ -1220,7 +1222,17 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
   }));
 
   const requestedModel = mapClientRestModel(model);
-  const personalization = buildActiveGeminiPersonalizationPayload();
+  const rawPersonalization = buildActiveGeminiPersonalizationPayload();
+  // When isolateConversation is enabled (e.g. Gemini Workspace), strictly prevent cross-chat
+  // learned memories from leaking prior conversation topics into brand-new or separate chats.
+  const personalization = isolateConversation
+    ? {
+        ...rawPersonalization,
+        memoryLevel: 0,
+        memories: [],
+      }
+    : rawPersonalization;
+  const shouldLearnMemory = !skipMemoryLearning && !isolateConversation;
   const effectiveTimeContext = clientTimeContext || buildClientTimeContext();
   const effectiveAgentContext: AgentContextInfo = {
     agentName: agentContext?.agentName || 'Gemini',
@@ -1260,6 +1272,12 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     fullMessage = `${lengthDirective}\n\n${fullMessage}`;
   }
 
+  if (isolateConversation && history.length === 0) {
+    fullMessage =
+      `[Isolated Fresh Conversation]: This is a brand-new conversation with zero prior chat history. ` +
+      `Answer strictly from this message (and any explicitly enabled notes/sources/attachments) without carrying over context from other conversations.\n\n${fullMessage}`;
+  }
+
   // Strategy 1: Attempt Server Endpoint (/api/gemini/chat)
   const backendRes = await postBackendJson<{
     reply?: string;
@@ -1291,7 +1309,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
   if (backendRes.status === 'ok') {
     const cleaned = backendRes.data?.reply ? cleanGeminiReply(backendRes.data.reply) : '';
     const finalReply = cleaned.trim() || 'Sorry, I could not generate a response.';
-    if (!skipMemoryLearning) {
+    if (shouldLearnMemory) {
       void scheduleGeminiMemoryLearning({
         apiKey,
         userMessage: rawUserMessage || message,
@@ -1416,7 +1434,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       cleanGeminiReply(restResult.text),
       restResult.groundingSources
     );
-    if (!skipMemoryLearning) {
+    if (shouldLearnMemory) {
       void scheduleGeminiMemoryLearning({
         apiKey,
         userMessage: rawUserMessage || message,

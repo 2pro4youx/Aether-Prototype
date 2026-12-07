@@ -49,6 +49,7 @@ export interface GeminiViewMemory {
 
 export interface EclipseViewMemory {
   chatScrollTop?: number;
+  includeOneNoteNotes?: boolean;
   oneNoteReadScope?: OneNoteReadScope;
 }
 

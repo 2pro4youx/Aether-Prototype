@@ -2092,191 +2092,201 @@ html:not(.lenis) {
   pointer-events: none;
   contain: strict;
   will-change: opacity;
-  animation: onenoteTopGlowEnvelope 350ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteTopGlowEnvelope 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .onenote-top-glow-sweep--section {
-  animation-duration: 390ms;
+  animation-duration: 360ms;
 }
 
 .onenote-top-glow-sweep--notebook {
-  animation-duration: 430ms;
+  animation-duration: 400ms;
 }
 
-/* Concentrated soft light source at top-middle (no full-width line) */
+/* Soft understated atmospheric sheen that breathes with the optical blur transition */
 .onenote-top-glow-core {
   position: absolute;
-  top: -54px;
+  top: -48px;
   left: 50%;
-  width: min(320px, 52%);
-  height: 118px;
+  width: min(300px, 46%);
+  height: 92px;
   border-radius: 9999px;
   pointer-events: none;
   will-change: transform, opacity;
   background: radial-gradient(
-    ellipse 64% 62% at 50% 48%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 62%, white) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 34%, transparent) 46%,
-    transparent 76%
+    ellipse 62% 58% at 50% 48%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(255, 255, 255, 0.25)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 14%, transparent) 48%,
+    transparent 78%
   );
-  filter: blur(16px);
-  animation: onenoteTopGlowCore 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  filter: blur(18px);
+  animation: onenoteTopGlowCore 310ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .dark .onenote-top-glow-core {
   background: radial-gradient(
-    ellipse 64% 62% at 50% 48%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 72%, white) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 38%, transparent) 48%,
+    ellipse 62% 58% at 50% 48%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 34%, rgba(255, 255, 255, 0.14)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 18%, transparent) 50%,
     transparent 78%
   );
 }
 
 .onenote-top-glow-sweep--section .onenote-top-glow-core {
-  width: min(380px, 60%);
-  height: 132px;
-  animation-duration: 380ms;
+  width: min(360px, 54%);
+  height: 108px;
+  animation-duration: 350ms;
 }
 
 .onenote-top-glow-sweep--notebook .onenote-top-glow-core {
-  width: min(440px, 68%);
-  height: 148px;
-  animation-duration: 420ms;
+  width: min(420px, 62%);
+  height: 122px;
+  animation-duration: 390ms;
 }
 
-/* Wide soft radial atmospheric wash radiating from the top-middle source */
+/* Subtle glass mist bloom synced with focus-pull */
 .onenote-top-glow-bloom {
   position: absolute;
-  top: -8%;
+  top: -6%;
   left: 50%;
-  width: min(760px, 92%);
-  height: 52%;
+  width: min(680px, 86%);
+  height: 44%;
   pointer-events: none;
   will-change: transform, opacity;
   background: radial-gradient(
-    ellipse 66% 72% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(255, 255, 255, 0.16)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 12%, transparent) 44%,
+    ellipse 64% 70% at 50% 8%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 12%, rgba(255, 255, 255, 0.10)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 6%, transparent) 46%,
     transparent 76%
   );
-  animation: onenoteTopGlowBloom 350ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteTopGlowBloom 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .dark .onenote-top-glow-bloom {
   background: radial-gradient(
-    ellipse 66% 72% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(255, 255, 255, 0.08)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 14%, transparent) 46%,
+    ellipse 64% 70% at 50% 8%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 15%, rgba(255, 255, 255, 0.04)) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 8%, transparent) 48%,
     transparent 78%
   );
 }
 
 .onenote-top-glow-sweep--section .onenote-top-glow-bloom {
-  width: min(860px, 96%);
-  height: 58%;
-  animation-duration: 390ms;
-  background: radial-gradient(
-    ellipse 70% 74% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(255, 255, 255, 0.18)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 15%, transparent) 46%,
-    transparent 78%
-  );
-}
-
-.dark .onenote-top-glow-sweep--section .onenote-top-glow-bloom {
-  background: radial-gradient(
-    ellipse 70% 74% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 34%, rgba(255, 255, 255, 0.09)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 18%, transparent) 48%,
-    transparent 80%
-  );
+  width: min(760px, 92%);
+  height: 50%;
+  animation-duration: 360ms;
 }
 
 .onenote-top-glow-sweep--notebook .onenote-top-glow-bloom {
-  width: min(960px, 100%);
-  height: 64%;
-  animation-duration: 430ms;
-  background: radial-gradient(
-    ellipse 74% 76% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 32%, rgba(255, 255, 255, 0.22)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 18%, transparent) 48%,
-    transparent 82%
-  );
+  width: min(860px, 96%);
+  height: 56%;
+  animation-duration: 400ms;
 }
 
-.dark .onenote-top-glow-sweep--notebook .onenote-top-glow-bloom {
-  background: radial-gradient(
-    ellipse 74% 76% at 50% 4%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 38%, rgba(255, 255, 255, 0.11)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 20%, transparent) 50%,
-    transparent 82%
-  );
-}
-
-/* Simultaneous overlapping outgoing text ghost dissolve */
+/* Sleek Optical Blur-Out for Outgoing Page / Section Ghost */
 @keyframes onenoteCanvasCrossfadeOut {
   0% {
-    opacity: 0.92;
-    transform: translate3d(0, 0, 0);
+    opacity: 0.94;
+    transform: translate3d(0, 0, 0) scale(1);
     filter: blur(0px);
+  }
+  45% {
+    opacity: 0.42;
+    transform: translate3d(0, -3px, 0) scale(0.996);
+    filter: blur(5px);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -5px, 0);
-    filter: blur(2.5px);
+    transform: translate3d(0, -7px, 0) scale(0.991);
+    filter: blur(11px);
   }
 }
 
 .onenote-canvas-crossfade-out {
-  animation: onenoteCanvasCrossfadeOut 175ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteCanvasCrossfadeOut 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: opacity, transform, filter;
+  transform-origin: 50% 18%;
   pointer-events: none;
 }
 
-/* Incoming Page / Section / Notebook Content Fade-In — overlaps seamlessly with outgoing text */
+/* Sleek Optical Focus-Pull Blur-In for Incoming Page / Section / Notebook */
 @keyframes onenotePageContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 5px, 0);
+    transform: translate3d(0, 7px, 0) scale(1.006);
+    filter: blur(9px);
+  }
+  58% {
+    opacity: 0.92;
+    filter: blur(1.4px);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
   }
 }
 
 .onenote-page-content-reveal {
-  animation: onenotePageContentReveal 235ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenotePageContentReveal 290ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform, filter;
+  transform-origin: 50% 18%;
 }
 
 @keyframes onenoteSectionContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 9px, 0) scale(1.009);
+    filter: blur(12px);
+  }
+  55% {
+    opacity: 0.9;
+    filter: blur(1.8px);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
   }
 }
 
 .onenote-section-content-reveal {
-  animation: onenoteSectionContentReveal 255ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteSectionContentReveal 330ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform, filter;
+  transform-origin: 50% 18%;
 }
 
 @keyframes onenoteNotebookContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 7px, 0) scale(0.996);
+    transform: translate3d(0, 11px, 0) scale(1.012);
+    filter: blur(14px);
+  }
+  55% {
+    opacity: 0.88;
+    filter: blur(2px);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
   }
 }
 
 .onenote-notebook-content-reveal {
-  animation: onenoteNotebookContentReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteNotebookContentReveal 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform, filter;
+  transform-origin: 50% 18%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onenote-canvas-crossfade-out,
+  .onenote-page-content-reveal,
+  .onenote-section-content-reveal,
+  .onenote-notebook-content-reveal {
+    animation-duration: 120ms;
+    filter: none !important;
+  }
 }
 
 /* Sidebar Frosted Blur Loading Animation — synchronized in lockstep with page content */
@@ -2540,12 +2550,24 @@ html:not(.lenis) {
   }
 }
 
-/* Gemini Workspace Floating Window Bubble - Liquid Glass & Frost Effects */
+/* Gemini Workspace Floating Window Bubble — Refined Liquid Frost Texture & Balanced Glow */
 .gemini-workspace-bubble {
   position: relative;
   isolation: isolate;
-  --tile-glow-opacity: 0.50 !important;
-  --tile-border-glow-opacity: 0.92 !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.92) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.96) !important;
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  background-image:
+    radial-gradient(ellipse 75% 45% at 22% 0%, rgba(255, 255, 255, 0.58) 0%, transparent 65%),
+    radial-gradient(ellipse 65% 50% at 88% 100%, color-mix(in srgb, var(--palette-primary, #f59e0b) 8%, transparent) 0%, transparent 68%),
+    linear-gradient(150deg, rgba(255, 255, 255, 0.62) 0%, rgba(248, 250, 252, 0.54) 55%, rgba(241, 245, 249, 0.64) 100%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.42) !important;
+  backdrop-filter: blur(22px) saturate(1.42) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.32),
+    0 22px 54px -16px rgba(15, 23, 42, 0.16),
+    0 4px 16px -4px rgba(15, 23, 42, 0.06) !important;
   transform: translateZ(0);
 }
 
@@ -2566,59 +2588,122 @@ html:not(.lenis) {
 }
 
 .dark .gemini-workspace-bubble {
-  --tile-glow-opacity: 0.60 !important;
-  --tile-border-glow-opacity: 0.98 !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.88) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.92) !important;
+  background-color: rgba(9, 14, 26, 0.72) !important;
+  background-image:
+    radial-gradient(ellipse 70% 42% at 18% 0%, rgba(255, 255, 255, 0.09) 0%, transparent 62%),
+    radial-gradient(ellipse 65% 52% at 86% 100%, color-mix(in srgb, var(--palette-primary, #f59e0b) 10%, transparent) 0%, transparent 66%),
+    linear-gradient(155deg, rgba(22, 31, 52, 0.56) 0%, rgba(11, 17, 32, 0.68) 52%, rgba(7, 11, 22, 0.80) 100%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.48) !important;
+  backdrop-filter: blur(22px) saturate(1.48) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 24px 62px -14px rgba(0, 0, 0, 0.72),
+    0 6px 20px -4px rgba(0, 0, 0, 0.45) !important;
 }
 
 .gemini-workspace-bubble:hover {
-  box-shadow: 
-    0 24px 64px -16px rgba(0, 0, 0, 0.65),
-    0 0 36px -4px color-mix(in srgb, var(--palette-primary, #f59e0b) 25%, transparent) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36),
+    0 24px 58px -16px rgba(15, 23, 42, 0.18),
+    0 0 28px -8px color-mix(in srgb, var(--palette-primary, #f59e0b) 18%, transparent) !important;
 }
 
-/* Eliminate double-pass backdrop-filter on .liquidglass inside already-frosted .gemini-workspace-bubble (keeps specular rim shadow at 0 extra blur cost) */
+.dark .gemini-workspace-bubble:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 26px 64px -14px rgba(0, 0, 0, 0.74),
+    0 0 32px -6px color-mix(in srgb, var(--palette-primary, #f59e0b) 20%, transparent) !important;
+}
+
+/* Specular frost sheen overlay inside already-frosted .gemini-workspace-bubble (0 extra backdrop-filter cost) */
 .gemini-workspace-bubble .liquidglass {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.02) 45%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.32),
+    inset 0 -1px 2px rgba(15, 23, 42, 0.04);
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   contain: strict;
   pointer-events: none;
 }
 
-/* Aether-Notebook Refined Glow Attenuation: prevents excessive stacked glare between 3 large glass panes and nested source/studio tiles */
+.dark .gemini-workspace-bubble .liquidglass {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(15, 23, 42, 0.02) 46%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.30);
+}
+
+/* Aether-Notebook Balanced Hover Glow: restores crisp, luminous pointer spotlight + specular border beam without stacked glare */
 .aether-notebook-root {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.44);
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.48);
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.86);
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.96);
 }
 
 .dark .aether-notebook-root {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.36);
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.42);
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.84);
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.96);
 }
 
 .aether-notebook-root .liquid-glass:hover::before {
-  opacity: calc(var(--tile-glow-opacity, 0.1) * 0.42) !important;
+  opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.82) !important;
+}
+
+.dark .aether-notebook-root .liquid-glass:hover::before {
+  opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.82) !important;
 }
 
 .aether-notebook-root .liquid-glass:hover::after {
-  opacity: calc(var(--tile-border-glow-opacity, 0.25) * 0.55) !important;
+  opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.94) !important;
+}
+
+.dark .aether-notebook-root .liquid-glass:hover::after {
+  opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.96) !important;
 }
 
 .aether-notebook-root .liquid-glass-tile:hover::before {
-  opacity: calc(var(--tile-glow-opacity, 0.1) * 0.85) !important;
+  opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
+}
+
+.dark .aether-notebook-root .liquid-glass-tile:hover::before {
+  opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.12) !important;
 }
 
 .aether-notebook-root .liquid-glass-tile:hover::after {
-  opacity: calc(var(--tile-border-glow-opacity, 0.25) * 0.82) !important;
+  opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.12) !important;
+}
+
+.dark .aether-notebook-root .liquid-glass-tile:hover::after {
+  opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.10) !important;
 }
 
 .aether-notebook-root .onenote-section-tile {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.44) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.48) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.05) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.08) !important;
 }
 
 .dark .aether-notebook-root .onenote-section-tile {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.36) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.42) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.05) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.08) !important;
 }
 
 .workspace-studio-panel .liquidglass {
@@ -2673,7 +2758,7 @@ html:not(.lenis) {
   backdrop-filter: none;
 }
 
-/* Gemini Workspace Chat Stage Glow — Zero-repaint pre-rasterized GPU spotlight disc moved strictly via translate3d */
+/* Gemini Workspace Chat Stage Glow — Sleek zero-repaint GPU spotlight halo */
 .gemini-stage-glow {
   position: relative;
   overflow: hidden;
@@ -2683,21 +2768,22 @@ html:not(.lenis) {
 .gemini-stage-glow::before {
   content: '';
   position: absolute;
-  top: -280px;
-  left: -280px;
-  width: 560px;
-  height: 560px;
+  top: -260px;
+  left: -260px;
+  width: 520px;
+  height: 520px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
   background: radial-gradient(
     circle at center,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, transparent) 0%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 11%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 4%, transparent) 42%,
     transparent 70%
   );
   opacity: 0;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .gemini-stage-glow:hover::before {
@@ -2708,24 +2794,25 @@ html:not(.lenis) {
 .dark .gemini-stage-glow::before {
   background: radial-gradient(
     circle at center,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 22%, transparent) 0%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 6%, transparent) 44%,
     transparent 70%
   );
 }
 
-/* Frosted Liquid Glass Sidebar Deck for Gemini Workspace */
+/* Frosted Liquid Glass Sidebar Deck for Gemini Workspace (avoids nested double backdrop-filter seam inside .gemini-workspace-bubble) */
 .liquid-glass-frost-sidebar {
-  backdrop-filter: blur(20px) saturate(1.45);
-  -webkit-backdrop-filter: blur(20px) saturate(1.45);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   box-shadow:
-    inset -1px 0 0 rgba(0, 0, 0, 0.06),
-    6px 0 24px rgba(0, 0, 0, 0.06);
+    inset -1px 0 0 rgba(15, 23, 42, 0.06),
+    4px 0 18px rgba(15, 23, 42, 0.04);
 }
 
 .dark .liquid-glass-frost-sidebar {
   box-shadow:
-    inset -1px 0 0 rgba(255, 255, 255, 0.09),
-    6px 0 28px rgba(0, 0, 0, 0.34);
+    inset -1px 0 0 rgba(255, 255, 255, 0.08),
+    4px 0 22px rgba(0, 0, 0, 0.28);
 }
 
 /* Conversation list tiles in both minimized and maximized views (no nested backdrop-filter — sidebar already blurs) */
