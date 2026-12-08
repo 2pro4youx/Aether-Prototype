@@ -1,4 +1,6 @@
-export type MemoryCategory = 'study' | 'preference' | 'goal' | 'background' | 'context';
+export type MemoryCategory = 'trait' | 'style' | 'preference' | 'background' | 'study' | 'goal' | 'context';
+
+export type AgentSurfaceRole = 'gemini-workspace' | 'eclipse' | 'notebooklm';
 
 export interface LearnedMemoryItem {
   id: string;
@@ -10,13 +12,20 @@ export interface LearnedMemoryItem {
 
 export interface GeminiPersonalizationConfig {
   customName: string;
+  geminiName: string;
+  eclipseName: string;
+  sharePersonalizationSettings: boolean;
   memoryLevel: number;
+  eclipseMemoryLevel: number;
   memories: LearnedMemoryItem[];
   customInstructions: string;
+  eclipseCustomInstructions: string;
 }
 
 export interface ActiveGeminiPersonalizationPayload {
   firstName: string;
+  agentName: string;
+  agentSurface: AgentSurfaceRole;
   memoryLevel: number;
   memories: string[];
   customInstructions: string;
@@ -33,11 +42,19 @@ export interface MemoryTierInfo {
 export const PERSONALIZATION_STORAGE_KEY = 'aether_personalization_v1';
 export const PERSONALIZATION_EVENT = 'aether-personalization-updated';
 
+export const DEFAULT_GEMINI_AGENT_NAME = 'Gemini';
+export const DEFAULT_ECLIPSE_AGENT_NAME = 'Eclipse';
+
 export const DEFAULT_GEMINI_PERSONALIZATION: GeminiPersonalizationConfig = {
   customName: '',
+  geminiName: DEFAULT_GEMINI_AGENT_NAME,
+  eclipseName: DEFAULT_ECLIPSE_AGENT_NAME,
+  sharePersonalizationSettings: true,
   memoryLevel: 65,
+  eclipseMemoryLevel: 65,
   memories: [],
   customInstructions: '',
+  eclipseCustomInstructions: '',
 };
 
 export const GEMINI_INSTRUCTION_STARTERS: Array<{
@@ -80,6 +97,52 @@ export function setActiveAccountBaseName(name?: string | null): void {
 
 export function getActiveAccountBaseName(): string {
   return activeAccountBaseName;
+}
+
+export function getAgentDisplayNames(
+  config?: Partial<GeminiPersonalizationConfig> | null
+): { geminiName: string; eclipseName: string } {
+  const gRaw = typeof config?.geminiName === 'string' ? config.geminiName.trim() : '';
+  const eRaw = typeof config?.eclipseName === 'string' ? config.eclipseName.trim() : '';
+  return {
+    geminiName: gRaw.slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME,
+    eclipseName: eRaw.slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME,
+  };
+}
+
+/**
+ * Distinct built-in personality directives so Gemini and Eclipse feel genuinely different
+ * in voice, pacing, and approach while honoring the user's custom agent names.
+ */
+export function buildAgentPersonalityBlock(
+  surface: AgentSurfaceRole,
+  agentName: string
+): string {
+  const safeName = agentName.trim() || (surface === 'eclipse' ? DEFAULT_ECLIPSE_AGENT_NAME : DEFAULT_GEMINI_AGENT_NAME);
+
+  if (surface === 'eclipse') {
+    return (
+      `[Agent Persona — ${safeName} (In-Workspace Copilot)]:\n` +
+      `- Identity: Your name is ${safeName}. You are the user's quick-witted, high-momentum in-workspace study copilot—distinct from Gemini Workspace.\n` +
+      `- Voice & Energy: Sharp, upbeat, incisive, and warmly conversational with a touch of clever wit. Lead immediately with the crux or actionable move, keep momentum brisk, use punchy phrasing, and feel like a brilliant study partner sitting right beside the user's notes.\n` +
+      `- Style: Avoid stiff academic boilerplate or long wind-ups. Be proactive, tactile, and practical—highlight subtle traps, offer crisp shortcuts, and keep every response energetic yet crystal-clear.`
+    );
+  }
+
+  if (surface === 'notebooklm') {
+    return (
+      `[Agent Persona — ${safeName} (Source-Grounded Research Studio)]:\n` +
+      `- Identity: Your name is ${safeName}. You are a meticulous, source-grounded research synthesizer.\n` +
+      `- Voice & Energy: Rigorous, evidence-anchored, and clear—prioritizing exact citations, deep cross-source connections, and structured comprehension.`
+    );
+  }
+
+  return (
+    `[Agent Persona — ${safeName} (Deep-Thinking Strategist)]:\n` +
+    `- Identity: Your name is ${safeName}. You are the user's composed, research-grade strategist and deep-thinking partner—distinct from the floating Eclipse copilot.\n` +
+    `- Voice & Energy: Calm, articulate, thoughtful, and intellectually rigorous. Favor clean conceptual architecture, first-principles clarity, measured nuance, and well-crafted synthesis over rushed chatter.\n` +
+    `- Style: Think like a seasoned mentor and systems architect—illuminating the underlying "why", organizing complex ideas elegantly, and maintaining poised depth.`
+  );
 }
 
 /**
@@ -133,27 +196,54 @@ export function resolvePreferredNames(
 
 function normalizeCategory(cat: unknown): MemoryCategory {
   if (
-    cat === 'study' ||
+    cat === 'trait' ||
+    cat === 'style' ||
     cat === 'preference' ||
-    cat === 'goal' ||
     cat === 'background' ||
+    cat === 'study' ||
+    cat === 'goal' ||
     cat === 'context'
   ) {
     return cat;
   }
-  return 'context';
+  return 'trait';
 }
 
 export function sanitizePersonalizationConfig(
   raw: Partial<GeminiPersonalizationConfig> | null | undefined
 ): GeminiPersonalizationConfig {
   const customName = typeof raw?.customName === 'string' ? raw.customName.slice(0, 80) : '';
-  const rawLevel = typeof raw?.memoryLevel === 'number' && !Number.isNaN(raw.memoryLevel)
-    ? raw.memoryLevel
-    : DEFAULT_GEMINI_PERSONALIZATION.memoryLevel;
+  const geminiName =
+    typeof raw?.geminiName === 'string' && raw.geminiName.trim()
+      ? raw.geminiName.trim().slice(0, 40)
+      : DEFAULT_GEMINI_AGENT_NAME;
+  const eclipseName =
+    typeof raw?.eclipseName === 'string' && raw.eclipseName.trim()
+      ? raw.eclipseName.trim().slice(0, 40)
+      : DEFAULT_ECLIPSE_AGENT_NAME;
+  const sharePersonalizationSettings =
+    typeof raw?.sharePersonalizationSettings === 'boolean'
+      ? raw.sharePersonalizationSettings
+      : DEFAULT_GEMINI_PERSONALIZATION.sharePersonalizationSettings;
+
+  const rawLevel =
+    typeof raw?.memoryLevel === 'number' && !Number.isNaN(raw.memoryLevel)
+      ? raw.memoryLevel
+      : DEFAULT_GEMINI_PERSONALIZATION.memoryLevel;
   const memoryLevel = Math.max(0, Math.min(100, Math.round(rawLevel)));
+
+  const rawEclipseLevel =
+    typeof raw?.eclipseMemoryLevel === 'number' && !Number.isNaN(raw.eclipseMemoryLevel)
+      ? raw.eclipseMemoryLevel
+      : memoryLevel;
+  const eclipseMemoryLevel = Math.max(0, Math.min(100, Math.round(rawEclipseLevel)));
+
   const customInstructions =
     typeof raw?.customInstructions === 'string' ? raw.customInstructions.slice(0, 4000) : '';
+  const eclipseCustomInstructions =
+    typeof raw?.eclipseCustomInstructions === 'string'
+      ? raw.eclipseCustomInstructions.slice(0, 4000)
+      : '';
 
   const memories: LearnedMemoryItem[] = Array.isArray(raw?.memories)
     ? raw!.memories
@@ -173,9 +263,14 @@ export function sanitizePersonalizationConfig(
 
   return {
     customName,
+    geminiName,
+    eclipseName,
+    sharePersonalizationSettings,
     memoryLevel,
+    eclipseMemoryLevel,
     memories,
     customInstructions,
+    eclipseCustomInstructions,
   };
 }
 
@@ -216,38 +311,59 @@ export function getMemoryTierInfo(level: number): MemoryTierInfo {
   const clamped = Math.max(0, Math.min(100, Math.round(level)));
   if (clamped === 0) {
     return {
-      label: 'Off · Incognito Recall',
+      label: 'Off · Incognito',
       shortLabel: 'Off',
-      description: 'Gemini will neither save new facts nor reference stored memories in conversations.',
+      description: 'No personal characteristics are learned or injected into conversations.',
       maxRecallCount: 0,
       learnSensitivity: 'off',
     };
   }
   if (clamped <= 35) {
     return {
-      label: 'Light · Essential Preferences',
+      label: 'Light · Core Preferences',
       shortLabel: 'Light',
-      description: 'Captures only explicit personal preferences and core subjects you directly state.',
+      description: 'Learns only explicit traits and communication preferences you directly state—never your tasks or doings.',
       maxRecallCount: 4,
       learnSensitivity: 'conservative',
     };
   }
   if (clamped <= 70) {
     return {
-      label: 'Balanced · Adaptive Learning',
+      label: 'Balanced · Trait Profile',
       shortLabel: 'Balanced',
-      description: 'Automatically learns your courses, study habits, goals, and explanation preferences as you chat.',
+      description: 'Learns your enduring characteristics, learning style, and explanation preferences—never transient tasks or doings.',
       maxRecallCount: 12,
       learnSensitivity: 'balanced',
     };
   }
   return {
-    label: 'Deep · Continuous Memory',
+    label: 'Deep · Nuanced Characteristics',
     shortLabel: 'Deep',
-    description: 'Richly adapts across sessions, recalling nuanced academic interests, milestones, and weak spots.',
+    description: 'Builds a nuanced profile of how you think, communicate, and learn best—ignoring one-off tasks, topics, and doings.',
     maxRecallCount: 25,
     learnSensitivity: 'deep',
   };
+}
+
+/**
+ * Returns true if a candidate auto-learned memory describes a transient "doing"
+ * (task, activity, homework, topic asked about, exam date, note edit) rather than
+ * an enduring user characteristic (personality trait, cognitive/learning style, preference).
+ */
+export function isUserDoingNotCharacteristic(text: string): boolean {
+  const t = (text || '').trim().toLowerCase();
+  if (!t) return true;
+
+  const doingPatterns: RegExp[] = [
+    /^(?:user\s+)?(?:is\s+|was\s+|has\s+been\s+|currently\s+)?(?:studying|working\s+on|preparing\s+for|reviewing|reading|writing|building|making|creating|creating\s+a|doing|solving|debugging|fixing|researching|exploring|looking\s+up|searching\s+for|asking\s+about|asked\s+about|inquired\s+about|wants\s+to|wanted\s+to|trying\s+to|planning\s+to|needs\s+help\s+with|adding|appending|saving|editing|updating|taking\s+notes|making\s+notes|completing|finishing|submitting)\b/i,
+    /\b(?:asked\s+(?:me|gemini|eclipse|for|about)|requested\s+(?:a|an|to)|wants\s+(?:a|an|me|to)\s+(?:add|make|create|draw|generate|write|explain|summarize|solve))\b/i,
+    /\b(?:homework|assignment|quiz\s+tomorrow|exam\s+(?:on|next|this|tomorrow|friday|monday|tuesday|wednesday|thursday|saturday|sunday)|midterm\s+(?:on|next|this)|due\s+(?:on|tomorrow|next|tonight)|chapter\s+\d+|lecture\s+\d+|module\s+\d+|problem\s+\d+|question\s+\d+|slide\s+\d+|page\s+\d+)\b/i,
+    /^goal\s*\/\s*milestone:/i,
+    /^studying\s*\/\s*preparing\s+for\b/i,
+    /\b(?:today|yesterday|tomorrow|this\s+week|next\s+week|tonight|right\s+now|at\s+the\s+moment)\b/i,
+  ];
+
+  return doingPatterns.some((re) => re.test(t));
 }
 
 function isNearDuplicateMemory(existingText: string, candidateText: string): boolean {
@@ -278,6 +394,8 @@ export function mergeLearnedMemories(
   for (const entry of incoming) {
     const cleanText = (entry.text || '').trim().replace(/\s+/g, ' ').slice(0, 220);
     if (cleanText.length < 5) continue;
+    // Enforce characteristic-only learning for automatic extraction (never store transient doings)
+    if (source === 'auto' && isUserDoingNotCharacteristic(cleanText)) continue;
     const duplicate = existing.some((item) => isNearDuplicateMemory(item.text, cleanText));
     if (duplicate) continue;
 
@@ -303,23 +421,44 @@ export function mergeLearnedMemories(
 }
 
 export function buildActiveGeminiPersonalizationPayload(
-  fallbackAccountName?: string
+  fallbackAccountName?: string,
+  surface: AgentSurfaceRole = 'gemini-workspace'
 ): ActiveGeminiPersonalizationPayload {
   const cfg = getGeminiPersonalization();
-  const tier = getMemoryTierInfo(cfg.memoryLevel);
+  const { geminiName, eclipseName } = getAgentDisplayNames(cfg);
+  const useEclipseOwn = surface === 'eclipse' && !cfg.sharePersonalizationSettings;
+
+  const effectiveMemoryLevel = useEclipseOwn ? cfg.eclipseMemoryLevel : cfg.memoryLevel;
+  const effectiveInstructions = useEclipseOwn
+    ? cfg.eclipseCustomInstructions.trim()
+    : cfg.customInstructions.trim();
+  const effectiveAgentName =
+    surface === 'eclipse'
+      ? eclipseName
+      : surface === 'notebooklm'
+      ? 'Aether-Notebook'
+      : geminiName;
+
+  const tier = getMemoryTierInfo(effectiveMemoryLevel);
   const baseName = fallbackAccountName || activeAccountBaseName;
   const { firstName } = resolvePreferredNames(baseName, cfg.customName);
 
+  // Filter out any legacy auto-learned "doings" so only enduring characteristics are recalled
+  const traitMemories = cfg.memories.filter(
+    (m) => m.source === 'manual' || !isUserDoingNotCharacteristic(m.text)
+  );
   const activeMemories =
     tier.maxRecallCount > 0
-      ? cfg.memories.slice(0, tier.maxRecallCount).map((m) => m.text)
+      ? traitMemories.slice(0, tier.maxRecallCount).map((m) => m.text)
       : [];
 
   return {
     firstName,
-    memoryLevel: cfg.memoryLevel,
+    agentName: effectiveAgentName,
+    agentSurface: surface,
+    memoryLevel: effectiveMemoryLevel,
     memories: activeMemories,
-    customInstructions: cfg.customInstructions.trim(),
+    customInstructions: effectiveInstructions,
   };
 }
 
@@ -329,6 +468,16 @@ export function appendPersonalizationToSystemInstruction(
 ): string {
   if (!personalization) return baseInstruction;
   const sections: string[] = [];
+
+  const surface: AgentSurfaceRole = personalization.agentSurface || 'gemini-workspace';
+  const agentName =
+    typeof personalization.agentName === 'string' && personalization.agentName.trim()
+      ? personalization.agentName.trim()
+      : surface === 'eclipse'
+      ? DEFAULT_ECLIPSE_AGENT_NAME
+      : DEFAULT_GEMINI_AGENT_NAME;
+
+  sections.push(buildAgentPersonalityBlock(surface, agentName));
 
   const firstName = typeof personalization.firstName === 'string' ? personalization.firstName.trim() : '';
   if (firstName) {
@@ -343,7 +492,7 @@ export function appendPersonalizationToSystemInstruction(
       : '';
   if (instructions) {
     sections.push(
-      `[Custom Instructions for Gemini from User]:\nFollow these user-defined preferences and instructions consistently:\n${instructions}`
+      `[Custom Instructions for ${agentName} from User]:\nFollow these user-defined preferences and instructions consistently:\n${instructions}`
     );
   }
 
@@ -355,10 +504,10 @@ export function appendPersonalizationToSystemInstruction(
   if (memLevel > 0 && memList.length > 0) {
     const tier = getMemoryTierInfo(memLevel);
     sections.push(
-      `[Learned User Memory · ${tier.shortLabel} (${memLevel}%)]:\nUse these learned details about the user naturally to personalize explanations, analogies, and recommendations without awkwardly parroting them back unless relevant:\n` +
+      `[Learned User Characteristics · ${tier.shortLabel} (${memLevel}%)]:\nAdapt your tone, pacing, analogies, and depth naturally to these enduring traits and learning preferences of the user without awkwardly stating them aloud:\n` +
         memList.slice(0, tier.maxRecallCount).map((m) => `- ${m}`).join('\n') +
         (memLevel >= 71
-          ? '\n(Deep memory active: proactively connect concepts to their ongoing goals, coursework, and preferred reasoning style.)'
+          ? '\n(Deep profile active: subtly tailor examples, intuition-building, and structure to match their thinking and communication style.)'
           : '')
     );
   }
@@ -367,6 +516,10 @@ export function appendPersonalizationToSystemInstruction(
   return `${baseInstruction}\n\n${sections.join('\n\n')}`;
 }
 
+/**
+ * Deterministic fallback extractor that captures ONLY enduring user characteristics,
+ * communication preferences, and learning style—strictly ignoring transient doings/tasks.
+ */
 export function extractDeterministicLocalSignals(
   userMessage: string,
   memoryLevel: number
@@ -377,32 +530,34 @@ export function extractDeterministicLocalSignals(
 
   const results: Array<{ text: string; category: MemoryCategory }> = [];
 
-  const rememberMatch = clean.match(/(?:please\s+)?remember\s+(?:that\s+)?([^.!?\n]{8,140})/i);
-  if (rememberMatch?.[1]) {
-    const fact = rememberMatch[1].trim();
-    results.push({ text: fact.charAt(0).toUpperCase() + fact.slice(1), category: 'preference' });
-  }
-
-  const studyingMatch = clean.match(
-    /\bi(?:'m| am)\s+(?:currently\s+)?(?:studying|learning|majoring in|taking|preparing for)\s+([^.!?\n]{4,100})/i
-  );
-  if (studyingMatch?.[1]) {
-    results.push({ text: `Studying / preparing for ${studyingMatch[1].trim()}`, category: 'study' });
-  }
-
   const preferMatch = clean.match(
-    /\bi\s+(?:prefer|learn best|like responses?|want answers?)\s+(?:when\s+|with\s+|to be\s+|in\s+)?([^.!?\n]{6,110})/i
+    /\bi\s+(?:prefer|learn\s+best|think\s+best|understand\s+best|like\s+(?:responses?|explanations?|answers?))\s+(?:when\s+|with\s+|to\s+be\s+|in\s+|using\s+|through\s+)?([^.!?\n]{6,110})/i
   );
   if (preferMatch?.[1]) {
-    results.push({ text: `Prefers ${preferMatch[1].trim()}`, category: 'preference' });
+    const candidate = `Prefers ${preferMatch[1].trim()}`;
+    if (!isUserDoingNotCharacteristic(candidate)) {
+      results.push({ text: candidate, category: 'style' });
+    }
   }
 
-  if (memoryLevel >= 36) {
-    const goalMatch = clean.match(
-      /\bmy\s+(?:goal|exam|midterm|final|project|thesis)\s+(?:is|on|next)\s+([^.!?\n]{5,110})/i
-    );
-    if (goalMatch?.[1]) {
-      results.push({ text: `Goal / milestone: ${goalMatch[1].trim()}`, category: 'goal' });
+  const traitMatch = clean.match(
+    /\bi(?:'m| am)\s+(?:a\s+|an\s+)?((?:visual|auditory|kinesthetic|hands-on|practical|analytical|detail-oriented|big-picture|concise|curious|fast|slow|systematic|creative|logical|intuitive|introverted|extroverted|neurodivergent|adhd|dyslexic)[^.!?\n]{0,80})/i
+  );
+  if (traitMatch?.[1]) {
+    const trait = traitMatch[1].trim();
+    const candidate = `Self-described as ${trait}`;
+    if (!isUserDoingNotCharacteristic(candidate)) {
+      results.push({ text: candidate, category: 'trait' });
+    }
+  }
+
+  const dislikeMatch = clean.match(
+    /\bi\s+(?:hate|dislike|don't like|do not like)\s+(?:long|wordy|fluffy|overly formal|vague|surface-level|rushed|bloated)([^.!?\n]{0,90})/i
+  );
+  if (dislikeMatch?.[0]) {
+    const cleanedPref = dislikeMatch[0].replace(/^i\s+/i, 'Dislikes ').replace(/^Dislikes (?:don't like|do not like|dislike|hate)\s+/i, 'Dislikes ');
+    if (!isUserDoingNotCharacteristic(cleanedPref)) {
+      results.push({ text: cleanedPref.trim(), category: 'preference' });
     }
   }
 

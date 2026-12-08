@@ -1,4 +1,19 @@
-import { NoteBlock } from '../types';
+import {
+  DiagramData,
+  DiagramEdge,
+  DiagramNode,
+  DiagramPortSide,
+  DiagramShapeType,
+  DrawingData,
+  DrawingPaperTemplate,
+  DrawingPenType,
+  DrawingShape,
+  DrawingShapeKind,
+  DrawingStroke,
+  DrawingSurfaceTheme,
+  DrawingTextItem,
+  NoteBlock,
+} from '../types';
 import { renderKatex, normalizeMathExpression } from './mathRenderer';
 
 export interface OneNoteColorSwatch {
@@ -1734,6 +1749,404 @@ export function shouldParsePastedMarkdown(text: string): boolean {
   );
 }
 
+const DIAGRAM_PALETTE = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f472b6', '#fb923c', '#22d3ee'];
+const VALID_DIAGRAM_SHAPES = new Set<DiagramShapeType>(['rect', 'rounded', 'diamond', 'ellipse', 'pill']);
+const VALID_DIAGRAM_PORTS = new Set<DiagramPortSide>(['top', 'right', 'bottom', 'left']);
+const VALID_DRAWING_TEMPLATES = new Set<DrawingPaperTemplate>(['blank', 'dots', 'grid', 'ruled', 'cornell']);
+const VALID_DRAWING_SURFACES = new Set<DrawingSurfaceTheme>(['auto', 'light', 'dark', 'cream']);
+const VALID_DRAWING_PENS = new Set<DrawingPenType>(['fountain', 'ballpoint', 'pencil', 'highlighter']);
+const VALID_DRAWING_SHAPES = new Set<DrawingShapeKind>(['line', 'arrow', 'rect', 'ellipse', 'triangle']);
+
+function safeParseVisualJson(raw: string): Record<string, unknown> | null {
+  const cleaned = raw
+    .trim()
+    .replace(/,\s*([}\]])/g, '$1');
+  try {
+    const parsed = JSON.parse(cleaned);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    // Attempt extracting outermost JSON object if extra prose crept inside fence
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        const parsed = JSON.parse(cleaned.slice(start, end + 1));
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function parseDiagramJsonBlock(rawJson: string, nextId: (prefix: string) => string): DiagramData | null {
+  const parsed = safeParseVisualJson(rawJson);
+  if (!parsed) return null;
+
+  const rawNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
+  if (rawNodes.length === 0) return null;
+
+  const rawEdges = Array.isArray(parsed.edges) ? parsed.edges : [];
+  const idMap = new Map<string, string>();
+  let needsAutoLayout = false;
+
+  const prelimNodes: Array<{
+    id: string;
+    label: string;
+    shape: DiagramShapeType;
+    color: string;
+    x?: number;
+    y?: number;
+    w: number;
+    h: number;
+  }> = [];
+
+  rawNodes.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const origId = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `n${idx + 1}`;
+    const safeId = nextId('dn');
+    idMap.set(origId, safeId);
+
+    const label = String(obj.label ?? obj.text ?? obj.name ?? `Node ${idx + 1}`).trim() || `Node ${idx + 1}`;
+    const rawShape = String(obj.shape ?? 'rounded').toLowerCase() as DiagramShapeType;
+    const shape: DiagramShapeType = VALID_DIAGRAM_SHAPES.has(rawShape) ? rawShape : 'rounded';
+    const rawColor = typeof obj.color === 'string' && SAFE_HEX_RE.test(obj.color.trim())
+      ? obj.color.trim()
+      : DIAGRAM_PALETTE[idx % DIAGRAM_PALETTE.length];
+
+    const estWidth = Math.max(132, Math.min(220, Math.round(label.length * 7.6 + 44)));
+    const w = typeof obj.w === 'number' && Number.isFinite(obj.w) ? Math.max(96, Math.min(320, obj.w)) : estWidth;
+    const h = typeof obj.h === 'number' && Number.isFinite(obj.h) ? Math.max(44, Math.min(180, obj.h)) : shape === 'diamond' ? 76 : 56;
+    const x = typeof obj.x === 'number' && Number.isFinite(obj.x) ? obj.x : undefined;
+    const y = typeof obj.y === 'number' && Number.isFinite(obj.y) ? obj.y : undefined;
+    if (x === undefined || y === undefined) {
+      needsAutoLayout = true;
+    }
+
+    prelimNodes.push({ id: safeId, label, shape, color: rawColor, x, y, w, h });
+  });
+
+  if (prelimNodes.length === 0) return null;
+
+  // Check if explicit coordinates heavily overlap -> trigger clean auto-layout
+  if (!needsAutoLayout && prelimNodes.length >= 2) {
+    let overlapCount = 0;
+    for (let a = 0; a < prelimNodes.length; a++) {
+      for (let b = a + 1; b < prelimNodes.length; b++) {
+        const na = prelimNodes[a];
+        const nb = prelimNodes[b];
+        if (
+          Math.abs((na.x ?? 0) - (nb.x ?? 0)) < 48 &&
+          Math.abs((na.y ?? 0) - (nb.y ?? 0)) < 32
+        ) {
+          overlapCount++;
+        }
+      }
+    }
+    if (overlapCount > 0) needsAutoLayout = true;
+  }
+
+  // Normalize edges first so topological layering can use them
+  const normalizedEdges: DiagramEdge[] = [];
+  rawEdges.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const rawFrom = String(obj.from ?? obj.source ?? '').trim();
+    const rawTo = String(obj.to ?? obj.target ?? '').trim();
+    const fromId = idMap.get(rawFrom);
+    const toId = idMap.get(rawTo);
+    if (!fromId || !toId || fromId === toId) return;
+
+    const rawFromPort = String(obj.fromPort ?? '').toLowerCase() as DiagramPortSide;
+    const rawToPort = String(obj.toPort ?? '').toLowerCase() as DiagramPortSide;
+
+    normalizedEdges.push({
+      id: nextId('de'),
+      from: fromId,
+      to: toId,
+      fromPort: VALID_DIAGRAM_PORTS.has(rawFromPort) ? rawFromPort : undefined,
+      toPort: VALID_DIAGRAM_PORTS.has(rawToPort) ? rawToPort : undefined,
+      label: typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined,
+      dashed: Boolean(obj.dashed),
+      arrowEnd: obj.arrowEnd === false ? false : true,
+      arrowStart: Boolean(obj.arrowStart),
+    });
+  });
+
+  // Compute clean layered auto-layout when needed
+  let finalNodes: DiagramNode[];
+  if (needsAutoLayout) {
+    const incoming = new Map<string, number>();
+    const outgoing = new Map<string, string[]>();
+    prelimNodes.forEach((n) => {
+      incoming.set(n.id, 0);
+      outgoing.set(n.id, []);
+    });
+    normalizedEdges.forEach((e) => {
+      outgoing.get(e.from)?.push(e.to);
+      incoming.set(e.to, (incoming.get(e.to) || 0) + 1);
+    });
+
+    const layerOf = new Map<string, number>();
+    const queue: string[] = [];
+    prelimNodes.forEach((n) => {
+      if ((incoming.get(n.id) || 0) === 0) {
+        layerOf.set(n.id, 0);
+        queue.push(n.id);
+      }
+    });
+    if (queue.length === 0) {
+      layerOf.set(prelimNodes[0].id, 0);
+      queue.push(prelimNodes[0].id);
+    }
+
+    let safety = 0;
+    while (queue.length > 0 && safety < prelimNodes.length * 6) {
+      safety++;
+      const cur = queue.shift()!;
+      const curLayer = layerOf.get(cur) ?? 0;
+      const children = outgoing.get(cur) || [];
+      for (const child of children) {
+        const nextLayer = curLayer + 1;
+        if (!layerOf.has(child) || (layerOf.get(child)! < nextLayer && nextLayer < prelimNodes.length)) {
+          layerOf.set(child, nextLayer);
+          queue.push(child);
+        }
+      }
+    }
+
+    // Assign any disconnected or cyclic nodes cleanly
+    prelimNodes.forEach((n, idx) => {
+      if (!layerOf.has(n.id)) {
+        layerOf.set(n.id, Math.floor(idx / 3));
+      }
+    });
+
+    const layers = new Map<number, typeof prelimNodes>();
+    prelimNodes.forEach((n) => {
+      const l = layerOf.get(n.id) ?? 0;
+      const arr = layers.get(l) || [];
+      arr.push(n);
+      layers.set(l, arr);
+    });
+
+    const sortedLayers = Array.from(layers.keys()).sort((a, b) => a - b);
+    const canvasWidth = 760;
+    const rowGap = 112;
+    const colGap = 40;
+    const placed = new Map<string, { x: number; y: number }>();
+
+    sortedLayers.forEach((layerKey, rowIdx) => {
+      const rowNodes = layers.get(layerKey) || [];
+      const totalRowWidth =
+        rowNodes.reduce((sum, n) => sum + n.w, 0) + Math.max(0, rowNodes.length - 1) * colGap;
+      let cursorX = Math.max(36, Math.round((canvasWidth - totalRowWidth) / 2));
+      const y = 36 + rowIdx * rowGap;
+      rowNodes.forEach((n) => {
+        placed.set(n.id, { x: cursorX, y });
+        cursorX += n.w + colGap;
+      });
+    });
+
+    finalNodes = prelimNodes.map((n) => {
+      const pos = placed.get(n.id) || { x: 48, y: 48 };
+      return {
+        id: n.id,
+        label: n.label,
+        shape: n.shape,
+        color: n.color,
+        x: pos.x,
+        y: pos.y,
+        w: n.w,
+        h: n.h,
+      };
+    });
+  } else {
+    finalNodes = prelimNodes.map((n) => ({
+      id: n.id,
+      label: n.label,
+      shape: n.shape,
+      color: n.color,
+      x: n.x ?? 48,
+      y: n.y ?? 48,
+      w: n.w,
+      h: n.h,
+    }));
+  }
+
+  // Auto-select crisp edge ports when omitted based on relative node centers
+  const nodeById = new Map(finalNodes.map((n) => [n.id, n]));
+  const finalEdges: DiagramEdge[] = normalizedEdges.map((e) => {
+    if (e.fromPort && e.toPort) return e;
+    const a = nodeById.get(e.from);
+    const b = nodeById.get(e.to);
+    if (!a || !b) return e;
+    const dx = b.x + b.w / 2 - (a.x + a.w / 2);
+    const dy = b.y + b.h / 2 - (a.y + a.h / 2);
+    let fromPort: DiagramPortSide = 'bottom';
+    let toPort: DiagramPortSide = 'top';
+    if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+      fromPort = dx >= 0 ? 'right' : 'left';
+      toPort = dx >= 0 ? 'left' : 'right';
+    } else if (dy < 0) {
+      fromPort = 'top';
+      toPort = 'bottom';
+    }
+    return {
+      ...e,
+      fromPort: e.fromPort || fromPort,
+      toPort: e.toPort || toPort,
+    };
+  });
+
+  const maxBottom = finalNodes.reduce((m, n) => Math.max(m, n.y + n.h), 240);
+  const requestedHeight =
+    typeof parsed.height === 'number' && Number.isFinite(parsed.height) ? parsed.height : maxBottom + 64;
+
+  return {
+    title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : 'Interactive Diagram',
+    height: Math.max(300, Math.min(680, Math.round(requestedHeight))),
+    nodes: finalNodes,
+    edges: finalEdges,
+  };
+}
+
+function parseDrawingJsonBlock(rawJson: string, nextId: (prefix: string) => string): DrawingData | null {
+  const parsed = safeParseVisualJson(rawJson);
+  if (!parsed) return null;
+
+  const rawStrokes = Array.isArray(parsed.strokes) ? parsed.strokes : [];
+  const rawShapes = Array.isArray(parsed.shapes) ? parsed.shapes : [];
+  const rawTexts = Array.isArray(parsed.texts) ? parsed.texts : [];
+
+  if (rawStrokes.length === 0 && rawShapes.length === 0 && rawTexts.length === 0) {
+    return null;
+  }
+
+  const strokes: DrawingStroke[] = [];
+  rawStrokes.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const rawPts = Array.isArray(obj.points) ? obj.points : [];
+    const points = rawPts
+      .map((pt) => {
+        if (!pt || typeof pt !== 'object') return null;
+        const pObj = pt as Record<string, unknown>;
+        const x = Number(pObj.x);
+        const y = Number(pObj.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        const p = typeof pObj.p === 'number' && Number.isFinite(pObj.p) ? Math.max(0.1, Math.min(1, pObj.p)) : undefined;
+        return p !== undefined ? { x, y, p } : { x, y };
+      })
+      .filter((pt): pt is { x: number; y: number; p?: number } => pt !== null);
+
+    if (points.length < 2) return;
+    const rawPen = String(obj.pen ?? 'fountain').toLowerCase() as DrawingPenType;
+    const color =
+      typeof obj.color === 'string' && SAFE_HEX_RE.test(obj.color.trim())
+        ? obj.color.trim()
+        : DIAGRAM_PALETTE[idx % DIAGRAM_PALETTE.length];
+    const size = typeof obj.size === 'number' && Number.isFinite(obj.size) ? Math.max(1, Math.min(28, obj.size)) : 3;
+    const opacity =
+      typeof obj.opacity === 'number' && Number.isFinite(obj.opacity)
+        ? Math.max(0.1, Math.min(1, obj.opacity))
+        : undefined;
+
+    strokes.push({
+      id: nextId('ds'),
+      pen: VALID_DRAWING_PENS.has(rawPen) ? rawPen : 'fountain',
+      color,
+      size,
+      opacity,
+      points,
+    });
+  });
+
+  const shapes: DrawingShape[] = [];
+  rawShapes.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const rawKind = String(obj.kind ?? obj.type ?? 'rect').toLowerCase() as DrawingShapeKind;
+    const x1 = Number(obj.x1);
+    const y1 = Number(obj.y1);
+    const x2 = Number(obj.x2);
+    const y2 = Number(obj.y2);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return;
+    const color =
+      typeof obj.color === 'string' && SAFE_HEX_RE.test(obj.color.trim())
+        ? obj.color.trim()
+        : DIAGRAM_PALETTE[idx % DIAGRAM_PALETTE.length];
+    const size = typeof obj.size === 'number' && Number.isFinite(obj.size) ? Math.max(1, Math.min(18, obj.size)) : 2.5;
+    const fill =
+      typeof obj.fill === 'string' && SAFE_HEX_RE.test(obj.fill.trim()) ? obj.fill.trim() : undefined;
+    const opacity =
+      typeof obj.opacity === 'number' && Number.isFinite(obj.opacity)
+        ? Math.max(0.1, Math.min(1, obj.opacity))
+        : undefined;
+
+    shapes.push({
+      id: nextId('dsh'),
+      kind: VALID_DRAWING_SHAPES.has(rawKind) ? rawKind : 'rect',
+      x1,
+      y1,
+      x2,
+      y2,
+      color,
+      size,
+      fill,
+      opacity,
+    });
+  });
+
+  const texts: DrawingTextItem[] = [];
+  rawTexts.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const obj = item as Record<string, unknown>;
+    const x = Number(obj.x);
+    const y = Number(obj.y);
+    const text = String(obj.text ?? obj.label ?? '').trim();
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !text) return;
+    const color =
+      typeof obj.color === 'string' && SAFE_HEX_RE.test(obj.color.trim()) ? obj.color.trim() : '#e2e8f0';
+    const fontSize =
+      typeof obj.fontSize === 'number' && Number.isFinite(obj.fontSize)
+        ? Math.max(10, Math.min(40, obj.fontSize))
+        : 15;
+
+    texts.push({
+      id: nextId('dt'),
+      x,
+      y,
+      text,
+      color,
+      fontSize,
+    });
+  });
+
+  if (strokes.length === 0 && shapes.length === 0 && texts.length === 0) {
+    return null;
+  }
+
+  const rawTemplate = String(parsed.template ?? 'dots').toLowerCase() as DrawingPaperTemplate;
+  const rawSurface = String(parsed.surface ?? 'auto').toLowerCase() as DrawingSurfaceTheme;
+  const requestedHeight =
+    typeof parsed.height === 'number' && Number.isFinite(parsed.height) ? parsed.height : 380;
+
+  return {
+    title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : 'Sketch',
+    height: Math.max(260, Math.min(720, Math.round(requestedHeight))),
+    template: VALID_DRAWING_TEMPLATES.has(rawTemplate) ? rawTemplate : 'dots',
+    surface: VALID_DRAWING_SURFACES.has(rawSurface) ? rawSurface : 'auto',
+    strokes,
+    shapes: shapes.length > 0 ? shapes : undefined,
+    texts: texts.length > 0 ? texts : undefined,
+  };
+}
+
+const STANDALONE_MD_IMAGE_RE = /^!\[([^\]]*)\]\(((?:data:image\/[a-zA-Z0-9.+-]+;base64,[^\s)]+|https?:\/\/[^\s)]+|\/assets\/[^\s)]+))\)\s*$/;
+
 export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const blocks: NoteBlock[] = [];
@@ -1751,9 +2164,25 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
       continue;
     }
 
-    // 1. Fenced code block ```lang
+    // 0. Standalone Markdown image ![caption](url) -> native image block
+    const imgMatch = trimmed.match(STANDALONE_MD_IMAGE_RE);
+    if (imgMatch) {
+      blocks.push({
+        id: nextId('b'),
+        type: 'image',
+        content: '',
+        imageUrl: imgMatch[2],
+        caption: imgMatch[1].trim() || undefined,
+        width: 85,
+      });
+      i++;
+      continue;
+    }
+
+    // 1. Fenced code block ```lang (plus native aether-diagram / diagram / aether-drawing / drawing blocks)
     if (trimmed.startsWith('```')) {
       const lang = trimmed.slice(3).trim() || 'python';
+      const langLower = lang.toLowerCase();
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trim().startsWith('```')) {
@@ -1761,11 +2190,39 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
         i++;
       }
       if (i < lines.length) i++; // skip closing ```
+      const body = codeLines.join('\n');
+
+      if (langLower === 'aether-diagram' || langLower === 'diagram') {
+        const diagramData = parseDiagramJsonBlock(body, nextId);
+        if (diagramData) {
+          blocks.push({
+            id: nextId('b'),
+            type: 'diagram',
+            content: diagramData.title || 'Interactive Diagram',
+            diagramData,
+          });
+          continue;
+        }
+      }
+
+      if (langLower === 'aether-drawing' || langLower === 'drawing') {
+        const drawingData = parseDrawingJsonBlock(body, nextId);
+        if (drawingData) {
+          blocks.push({
+            id: nextId('b'),
+            type: 'drawing',
+            content: drawingData.title || 'Sketch',
+            drawingData,
+          });
+          continue;
+        }
+      }
+
       blocks.push({
         id: nextId('b'),
         type: 'code',
         language: lang,
-        content: codeLines.join('\n'),
+        content: body,
       });
       continue;
     }
@@ -1923,6 +2380,7 @@ export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
+      !STANDALONE_MD_IMAGE_RE.test(lines[i].trim()) &&
       !/^#{1,6}\s+/.test(lines[i]) &&
       !/^\s*(?:\*{3,}|-{3,}|_{3,})\s*$/.test(lines[i]) &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&

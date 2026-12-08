@@ -113,6 +113,7 @@ import {
   OneNoteSearchMatch,
   OneNoteSearchScope,
 } from './OneNoteSearchPanel';
+import { LiquidGlassTooltip } from './LiquidGlassTooltip';
 
 interface ActiveTextSelection {
   blockId: string;
@@ -902,6 +903,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     colIdx: number;
     isHeader: boolean;
   } | null>(null);
+  const [isTableMultiSelectMode, setIsTableMultiSelectMode] = useState(false);
+  const [selectedTableCells, setSelectedTableCells] = useState<string[]>([]);
+  const [tableSelectionAnchor, setTableSelectionAnchor] = useState<{ row: number; col: number } | null>(null);
+  const [copiedTableCellsNotice, setCopiedTableCellsNotice] = useState(false);
+  const isDraggingTableSelectRef = useRef(false);
   const [hoveredDeleteRowIdx, setHoveredDeleteRowIdx] = useState<number | null>(null);
   const [isMathPresetsOpen, setIsMathPresetsOpen] = useState(false);
   const [isCopiedMath, setIsCopiedMath] = useState(false);
@@ -1643,6 +1649,194 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       onUpdateBlock(block.id, { tableRows: rows });
     }
     setCellContextMenu(null);
+  };
+
+  // Multi-cell table selection helpers (row = -1 for header cells, 0..N-1 for body cells)
+  const makeTableCellKey = (row: number, col: number) => (row === -1 ? `th-${col}` : `${row}-${col}`);
+
+  const buildTableRectKeys = (
+    a: { row: number; col: number },
+    b: { row: number; col: number }
+  ): string[] => {
+    const rMin = Math.min(a.row, b.row);
+    const rMax = Math.max(a.row, b.row);
+    const cMin = Math.min(a.col, b.col);
+    const cMax = Math.max(a.col, b.col);
+    const keys: string[] = [];
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        keys.push(makeTableCellKey(r, c));
+      }
+    }
+    return keys;
+  };
+
+  useEffect(() => {
+    if (block.type !== 'table') return;
+    const handlePointerUp = () => {
+      isDraggingTableSelectRef.current = false;
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (selectedTableCells.length === 0) return;
+      if (ev.key === 'Escape') {
+        setSelectedTableCells([]);
+        setTableSelectionAnchor(null);
+        setIsTableMultiSelectMode(false);
+        return;
+      }
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
+      const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+      if (!isTyping && (ev.key === 'Delete' || ev.key === 'Backspace')) {
+        ev.preventDefault();
+        const headers = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
+        const rows = (block.tableRows || [['', '', '']]).map((r) => [...r]);
+        selectedTableCells.forEach((key) => {
+          if (key.startsWith('th-')) {
+            const c = parseInt(key.slice(3), 10);
+            if (!Number.isNaN(c) && c >= 0 && c < headers.length) headers[c] = '';
+          } else {
+            const [rStr, cStr] = key.split('-');
+            const r = parseInt(rStr, 10);
+            const c = parseInt(cStr, 10);
+            if (!Number.isNaN(r) && !Number.isNaN(c) && rows[r] && c >= 0 && c < rows[r].length) {
+              rows[r][c] = '';
+            }
+          }
+        });
+        onUpdateBlock(block.id, { tableHeaders: headers, tableRows: rows });
+      }
+    };
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [block.type, block.id, block.tableHeaders, block.tableRows, selectedTableCells, onUpdateBlock]);
+
+  const handleTableCellPointerDown = (
+    e: React.PointerEvent,
+    row: number,
+    col: number
+  ) => {
+    if (e.button !== 0) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button, [draggable="true"], .cursor-col-resize, .cursor-row-resize')) {
+      return;
+    }
+    const isMod = e.metaKey || e.ctrlKey;
+    const isShift = e.shiftKey;
+    if (!isTableMultiSelectMode && !isMod && !isShift) {
+      if (selectedTableCells.length > 0) {
+        setSelectedTableCells([]);
+        setTableSelectionAnchor(null);
+      }
+      return;
+    }
+
+    e.preventDefault();
+    setEditingField(null);
+    const key = makeTableCellKey(row, col);
+
+    if (isShift && tableSelectionAnchor) {
+      setSelectedTableCells(buildTableRectKeys(tableSelectionAnchor, { row, col }));
+      return;
+    }
+
+    if (isMod) {
+      setSelectedTableCells((prev) =>
+        prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+      );
+      setTableSelectionAnchor({ row, col });
+      return;
+    }
+
+    // Select mode drag-start
+    isDraggingTableSelectRef.current = true;
+    setTableSelectionAnchor({ row, col });
+    setSelectedTableCells([key]);
+  };
+
+  const handleTableCellPointerEnter = (row: number, col: number) => {
+    if (!isDraggingTableSelectRef.current || !tableSelectionAnchor) return;
+    setSelectedTableCells(buildTableRectKeys(tableSelectionAnchor, { row, col }));
+  };
+
+  const handleApplyColorToCells = (cellKeys: string[], paletteId: string | null) => {
+    const newColors = { ...(block.tableCellColors || {}) };
+    cellKeys.forEach((k) => {
+      if (paletteId) {
+        newColors[k] = paletteId;
+      } else {
+        delete newColors[k];
+      }
+    });
+    onUpdateBlock(block.id, { tableCellColors: newColors });
+  };
+
+  const handleClearCellsContent = (cellKeys: string[]) => {
+    const headers = [...(block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'])];
+    const rows = (block.tableRows || [['', '', '']]).map((r) => [...r]);
+    cellKeys.forEach((key) => {
+      if (key.startsWith('th-')) {
+        const c = parseInt(key.slice(3), 10);
+        if (!Number.isNaN(c) && c >= 0 && c < headers.length) headers[c] = '';
+      } else {
+        const [rStr, cStr] = key.split('-');
+        const r = parseInt(rStr, 10);
+        const c = parseInt(cStr, 10);
+        if (!Number.isNaN(r) && !Number.isNaN(c) && rows[r] && c >= 0 && c < rows[r].length) {
+          rows[r][c] = '';
+        }
+      }
+    });
+    onUpdateBlock(block.id, { tableHeaders: headers, tableRows: rows });
+  };
+
+  const handleCopySelectedCells = () => {
+    if (selectedTableCells.length === 0) return;
+    const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
+    const rows = block.tableRows || [['', '', '']];
+    const selectedSet = new Set(selectedTableCells);
+    const coords = selectedTableCells.map((k) => {
+      if (k.startsWith('th-')) return { r: -1, c: parseInt(k.slice(3), 10) };
+      const [rs, cs] = k.split('-');
+      return { r: parseInt(rs, 10), c: parseInt(cs, 10) };
+    });
+    const rMin = Math.min(...coords.map((p) => p.r));
+    const rMax = Math.max(...coords.map((p) => p.r));
+    const cMin = Math.min(...coords.map((p) => p.c));
+    const cMax = Math.max(...coords.map((p) => p.c));
+    const lines: string[] = [];
+    for (let r = rMin; r <= rMax; r++) {
+      const cols: string[] = [];
+      for (let c = cMin; c <= cMax; c++) {
+        const key = makeTableCellKey(r, c);
+        if (!selectedSet.has(key)) {
+          cols.push('');
+        } else if (r === -1) {
+          cols.push(headers[c] || '');
+        } else {
+          cols.push(rows[r]?.[c] || '');
+        }
+      }
+      lines.push(cols.join('\t'));
+    }
+    navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+    setCopiedTableCellsNotice(true);
+    setTimeout(() => setCopiedTableCellsNotice(false), 1600);
+  };
+
+  const handleSelectAllTableCells = () => {
+    const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
+    const rows = block.tableRows || [['', '', '']];
+    const keys: string[] = [];
+    for (let c = 0; c < headers.length; c++) keys.push(`th-${c}`);
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < headers.length; c++) keys.push(`${r}-${c}`);
+    }
+    setSelectedTableCells(keys);
+    setTableSelectionAnchor({ row: -1, col: 0 });
   };
 
   // 4 Assorted colors for table cell highlighting (Color 1 is the primary Theme Tint matching the top header row)
@@ -6300,7 +6494,48 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   ({(block.tableRows || []).length} rows × {(block.tableHeaders || []).length} cols)
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsTableMultiSelectMode((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setSelectedTableCells([]);
+                        setTableSelectionAnchor(null);
+                      } else {
+                        setEditingField(null);
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border cursor-pointer ${
+                    isTableMultiSelectMode || selectedTableCells.length > 0
+                      ? 'font-semibold shadow-xs'
+                      : darkMode
+                      ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white hover:bg-slate-700'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100 shadow-xs'
+                  }`}
+                  style={
+                    isTableMultiSelectMode || selectedTableCells.length > 0
+                      ? {
+                          backgroundColor: `${effectiveThemeColor}24`,
+                          borderColor: `${effectiveThemeColor}70`,
+                          color: darkMode ? '#ffffff' : effectiveThemeColor,
+                        }
+                      : undefined
+                  }
+                  title="Multi-select cells (click & drag, Shift+click, or Ctrl/Cmd+click)"
+                >
+                  <CheckSquare className="w-3 h-3" style={{ color: effectiveThemeColor }} />
+                  <span>
+                    {selectedTableCells.length > 0
+                      ? `Selected (${selectedTableCells.length})`
+                      : isTableMultiSelectMode
+                      ? 'Selecting Cells'
+                      : 'Select Cells'}
+                  </span>
+                </button>
                 {Boolean(block.tableColWidths && block.tableColWidths.some((w) => w > 0)) && (
                   <button
                     type="button"
@@ -6363,6 +6598,107 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               </div>
             </div>
 
+            {/* Multi-Cell Selection Batch Action Bar */}
+            {(isTableMultiSelectMode || selectedTableCells.length > 0) && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b text-[11px] select-none ${
+                  darkMode
+                    ? 'bg-slate-900/70 border-slate-800 text-slate-200'
+                    : 'bg-slate-50/95 border-slate-200 text-slate-700'
+                }`}
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold" style={{ color: effectiveThemeColor }}>
+                    {selectedTableCells.length > 0
+                      ? `${selectedTableCells.length} cell${selectedTableCells.length === 1 ? '' : 's'} selected`
+                      : 'Drag across cells, Shift+Click range, or Ctrl/Cmd+Click to multi-select'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllTableCells}
+                    className={`px-1.5 py-0.5 rounded border text-[10.5px] transition cursor-pointer ${
+                      darkMode
+                        ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
+                        : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    Select All
+                  </button>
+                </div>
+
+                {selectedTableCells.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1 pr-1.5 border-r border-inherit">
+                      {TABLE_CELL_PALETTE.map((pal) => (
+                        <button
+                          key={pal.id}
+                          type="button"
+                          onClick={() => handleApplyColorToCells(selectedTableCells, pal.id)}
+                          className="p-1 rounded hover:scale-110 active:scale-95 transition cursor-pointer"
+                          title={`Fill ${selectedTableCells.length} cells with ${pal.name}`}
+                        >
+                          <span
+                            className="block w-3.5 h-3.5 rounded-full border border-white/25"
+                            style={{ backgroundColor: pal.dotColor }}
+                          />
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => handleApplyColorToCells(selectedTableCells, null)}
+                        className="p-1 rounded text-slate-400 hover:text-rose-400 transition cursor-pointer"
+                        title="Clear highlight color on selected cells"
+                      >
+                        <RemoveFormatting className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopySelectedCells}
+                      className={`px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 transition cursor-pointer ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
+                          : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
+                      }`}
+                      title="Copy selected cells as tab-separated values"
+                    >
+                      {copiedTableCellsNotice ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedTableCellsNotice ? 'Copied' : 'Copy'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleClearCellsContent(selectedTableCells)}
+                      className={`px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 transition cursor-pointer ${
+                        darkMode
+                          ? 'border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
+                          : 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                      }`}
+                      title="Clear text in all selected cells"
+                    >
+                      <Eraser className="w-3 h-3" />
+                      <span>Clear Text</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTableCells([]);
+                        setTableSelectionAnchor(null);
+                        setIsTableMultiSelectMode(false);
+                      }}
+                      className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                      title="Clear selection"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Responsive Table Grid — always fits 100% edge-to-edge with zero scrollbar */}
             {(() => {
               const headers = block.tableHeaders || ['Column 1', 'Column 2', 'Column 3'];
@@ -6411,14 +6747,24 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         style={effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : undefined}
                       >
                         {headers.map((header, colIdx) => {
-                          const customStyle = getCustomCellStyle(`th-${colIdx}`, true);
+                          const cellKey = `th-${colIdx}`;
+                          const isCellSelected = selectedTableCells.includes(cellKey);
+                          const customStyle = getCustomCellStyle(cellKey, true);
                           const thStyle: React.CSSProperties = {
                             ...customStyle,
                             ...(effectiveHeaderH && effectiveHeaderH > 0 ? { height: `${effectiveHeaderH}px` } : {}),
+                            ...(isCellSelected
+                              ? {
+                                  boxShadow: `inset 0 0 0 2px ${effectiveThemeColor}`,
+                                  backgroundColor:
+                                    customStyle?.backgroundColor ||
+                                    hexToRgba(effectiveThemeColor, darkMode ? 0.2 : 0.14),
+                                }
+                              : {}),
                           };
 
                           const handleRightClick = (e: React.MouseEvent) => {
-                            openTableContextMenu(e, `th-${colIdx}`, colIdx, true);
+                            openTableContextMenu(e, cellKey, colIdx, true);
                           };
 
                           const isResizingThisCol =
@@ -6429,12 +6775,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                           return (
                             <th
                               key={colIdx}
+                              onPointerDown={(e) => handleTableCellPointerDown(e, -1, colIdx)}
+                              onPointerEnter={() => handleTableCellPointerEnter(-1, colIdx)}
                               onDragOver={(e) => handleColDragOver(e, colIdx)}
                               onDrop={(e) => handleColDrop(e, colIdx)}
                               onContextMenu={handleRightClick}
                               style={thStyle}
-                              title="Right-click for options | Drag borders to resize"
+                              title="Shift/Ctrl+click to multi-select | Right-click for options | Drag borders to resize"
                               className={`group/th p-2 sm:p-2.5 font-semibold text-xs relative border-b border-r last:border-r-0 border-inherit min-w-0 overflow-hidden transition-colors ${
+                                isTableMultiSelectMode ? 'select-none cursor-cell' : ''
+                              } ${
                                 draggedColIdx === colIdx
                                   ? 'opacity-30'
                                   : dragOverColIdx === colIdx
@@ -6640,17 +6990,27 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                             }`}
                           >
                             {row.map((cellValue, colIdx) => {
+                              const cellKey = `${rowIdx}-${colIdx}`;
+                              const isCellSelected = selectedTableCells.includes(cellKey);
                               const isLastCell = rowIdx === totalRows - 1 && colIdx === totalCols - 1;
-                              const customCellStyle = getCustomCellStyle(`${rowIdx}-${colIdx}`, false);
+                              const customCellStyle = getCustomCellStyle(cellKey, false);
                               const tdStyle: React.CSSProperties = {
                                 ...customCellStyle,
                                 ...(rowH && rowH > 0 ? { height: `${rowH}px` } : {}),
+                                ...(isCellSelected
+                                  ? {
+                                      boxShadow: `inset 0 0 0 2px ${effectiveThemeColor}`,
+                                      backgroundColor:
+                                        customCellStyle?.backgroundColor ||
+                                        hexToRgba(effectiveThemeColor, darkMode ? 0.2 : 0.14),
+                                    }
+                                  : {}),
                               };
                               const isResizingThisCol =
                                 activeTableResize?.kind === 'col' && activeTableResize.index === colIdx;
 
                               const handleRightClick = (e: React.MouseEvent) => {
-                                openTableContextMenu(e, `${rowIdx}-${colIdx}`, colIdx, false, rowIdx);
+                                openTableContextMenu(e, cellKey, colIdx, false, rowIdx);
                               };
 
                               const focusTableTarget = (fieldKey: string, elId: string) => {
@@ -6664,14 +7024,18 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                               return (
                                 <td
                                   key={colIdx}
+                                  onPointerDown={(e) => handleTableCellPointerDown(e, rowIdx, colIdx)}
+                                  onPointerEnter={() => handleTableCellPointerEnter(rowIdx, colIdx)}
                                   onContextMenu={handleRightClick}
                                   onDragOver={(e) => handleColDragOver(e, colIdx)}
                                   onDrop={(e) => handleColDrop(e, colIdx)}
                                   style={tdStyle}
-                                  title="Click to edit Markdown (**bold**, *italic*, `code`, $math$) | Right-click for options"
+                                  title="Click to edit | Shift/Ctrl+click to multi-select | Right-click for options"
                                   className={`relative p-1 sm:p-1.5 border-r last:border-r-0 align-top min-w-0 overflow-hidden ${
                                     rowIdx < totalRows - 1 ? 'border-b' : ''
                                   } border-inherit transition-colors ${
+                                    isTableMultiSelectMode ? 'select-none cursor-cell' : ''
+                                  } ${
                                     draggedColIdx === colIdx
                                       ? 'opacity-30'
                                       : dragOverColIdx === colIdx
@@ -6909,53 +7273,65 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 }}
               >
                 {/* Header title */}
-                <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider opacity-60 font-semibold border-b border-inherit flex items-center justify-between">
-                  <span>
-                    {cellContextMenu.isHeader
-                      ? `Column ${cellContextMenu.colIdx + 1}`
-                      : `Row ${(cellContextMenu.rowIdx ?? 0) + 1}, Col ${cellContextMenu.colIdx + 1}`}
-                  </span>
-                  <span className="text-[9px] opacity-70">Table Menu</span>
-                </div>
+                {(() => {
+                  const isMultiTarget =
+                    selectedTableCells.length > 1 &&
+                    selectedTableCells.includes(cellContextMenu.cellKey);
+                  const targetKeys = isMultiTarget
+                    ? selectedTableCells
+                    : [cellContextMenu.cellKey];
+                  return (
+                    <>
+                      <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider opacity-60 font-semibold border-b border-inherit flex items-center justify-between">
+                        <span>
+                          {isMultiTarget
+                            ? `${selectedTableCells.length} Selected Cells`
+                            : cellContextMenu.isHeader
+                            ? `Column ${cellContextMenu.colIdx + 1}`
+                            : `Row ${(cellContextMenu.rowIdx ?? 0) + 1}, Col ${cellContextMenu.colIdx + 1}`}
+                        </span>
+                        <span className="text-[9px] opacity-70">Table Menu</span>
+                      </div>
 
-                {/* Highlight cell color palette */}
-                <div className="px-2 pt-1 text-[10px] font-semibold opacity-50 uppercase tracking-wider">Highlight Color</div>
-                <div className="grid grid-cols-5 gap-1 px-1.5 py-1">
-                  {TABLE_CELL_PALETTE.map((pal) => (
-                    <button
-                      key={pal.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const newColors = { ...(block.tableCellColors || {}) };
-                        newColors[cellContextMenu.cellKey] = pal.id;
-                        onUpdateBlock(block.id, { tableCellColors: newColors });
-                        setCellContextMenu(null);
-                      }}
-                      className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10"
-                      title={pal.name}
-                    >
-                      <span
-                        className="w-4 h-4 rounded-full border border-white/20 shadow-xs"
-                        style={{ backgroundColor: pal.dotColor }}
-                      />
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const newColors = { ...(block.tableCellColors || {}) };
-                      delete newColors[cellContextMenu.cellKey];
-                      onUpdateBlock(block.id, { tableCellColors: newColors });
-                      setCellContextMenu(null);
-                    }}
-                    className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10 text-slate-400 hover:text-red-400"
-                    title="Clear highlight color"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                      {/* Highlight cell color palette */}
+                      <div className="px-2 pt-1 text-[10px] font-semibold opacity-50 uppercase tracking-wider">
+                        {isMultiTarget ? `Highlight ${targetKeys.length} Cells` : 'Highlight Color'}
+                      </div>
+                      <div className="grid grid-cols-5 gap-1 px-1.5 py-1">
+                        {TABLE_CELL_PALETTE.map((pal) => (
+                          <button
+                            key={pal.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleApplyColorToCells(targetKeys, pal.id);
+                              setCellContextMenu(null);
+                            }}
+                            className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10"
+                            title={pal.name}
+                          >
+                            <span
+                              className="w-4 h-4 rounded-full border border-white/20 shadow-xs"
+                              style={{ backgroundColor: pal.dotColor }}
+                            />
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleApplyColorToCells(targetKeys, null);
+                            setCellContextMenu(null);
+                          }}
+                          className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10 text-slate-400 hover:text-red-400"
+                          title="Clear highlight color"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div className="border-t border-inherit my-0.5" />
 
@@ -7009,23 +7385,36 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
                 <div className="border-t border-inherit my-0.5" />
 
-                {/* Clear cell */}
+                {/* Clear cell(s) */}
                 <button
                   type="button"
-                  onClick={() =>
-                    handleClearCellContent(
-                      cellContextMenu.cellKey,
-                      cellContextMenu.isHeader,
-                      cellContextMenu.rowIdx,
-                      cellContextMenu.colIdx
-                    )
-                  }
+                  onClick={() => {
+                    if (
+                      selectedTableCells.length > 1 &&
+                      selectedTableCells.includes(cellContextMenu.cellKey)
+                    ) {
+                      handleClearCellsContent(selectedTableCells);
+                      setCellContextMenu(null);
+                    } else {
+                      handleClearCellContent(
+                        cellContextMenu.cellKey,
+                        cellContextMenu.isHeader,
+                        cellContextMenu.rowIdx,
+                        cellContextMenu.colIdx
+                      );
+                    }
+                  }}
                   className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition ${
                     darkMode ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
                   }`}
                 >
                   <Eraser className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Clear Cell Content</span>
+                  <span>
+                    {selectedTableCells.length > 1 &&
+                    selectedTableCells.includes(cellContextMenu.cellKey)
+                      ? `Clear ${selectedTableCells.length} Selected Cells`
+                      : 'Clear Cell Content'}
+                  </span>
                 </button>
 
                 {/* Delete row (if > 1 row) */}
@@ -7194,6 +7583,7 @@ interface PageBubbleItemProps {
   darkMode: boolean;
   accentColor: string;
   onSelect: (pageId: string) => void;
+  tooltipDisabled?: boolean;
 }
 
 const PageBubbleItem = React.memo<PageBubbleItemProps>(({
@@ -7203,53 +7593,25 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
   darkMode,
   accentColor,
   onSelect,
+  tooltipDisabled = false,
 }) => {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const [tooltipPos, setTooltipPos] = useState<{ top: number; left: number } | null>(null);
-
-  const showTooltip = useCallback(() => {
-    const el = buttonRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const clampedTop = Math.max(24, Math.min(window.innerHeight - 24, rect.top + rect.height / 2));
-    setTooltipPos({
-      top: clampedTop,
-      left: rect.right + 12,
-    });
-  }, []);
-
-  const hideTooltip = useCallback(() => {
-    setTooltipPos(null);
-  }, []);
-
-  useEffect(() => {
-    if (!tooltipPos) return;
-    const handleDismiss = () => setTooltipPos(null);
-    window.addEventListener('scroll', handleDismiss, { passive: true, capture: true });
-    window.addEventListener('resize', handleDismiss, { passive: true });
-    return () => {
-      window.removeEventListener('scroll', handleDismiss, true);
-      window.removeEventListener('resize', handleDismiss);
-    };
-  }, [tooltipPos]);
-
   const displayTitle = page.title?.trim() || 'Untitled Page';
   const blockCount = page.blocks?.length || 0;
 
   return (
-    <div className="relative flex items-center justify-center shrink-0">
+    <LiquidGlassTooltip
+      indexLabel={`#${pageNumber}`}
+      title={displayTitle}
+      meta={`${blockCount} ${blockCount === 1 ? 'block' : 'blocks'}`}
+      darkMode={darkMode}
+      accentColor={accentColor}
+      isActive={isSelected}
+      side="right"
+      disabled={tooltipDisabled}
+    >
       <button
-        ref={buttonRef}
         type="button"
-        onClick={() => {
-          hideTooltip();
-          onSelect(page.id);
-        }}
-        onMouseEnter={showTooltip}
-        onMouseLeave={hideTooltip}
-        onFocus={showTooltip}
-        onBlur={hideTooltip}
-        onPointerDown={hideTooltip}
+        onClick={() => onSelect(page.id)}
         className={`w-8 h-8 rounded-full border transition-all duration-200 flex items-center justify-center text-xs font-mono tabular-nums font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
           isSelected
             ? 'scale-110 shadow-lg text-white font-extrabold'
@@ -7271,75 +7633,7 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
       >
         {pageNumber}
       </button>
-
-      {/* Portal-rendered Liquid Glass Hover Name Box (never clipped by collapsed sidebar overflow) */}
-      {tooltipPos &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role="tooltip"
-            className={`fixed z-[200] pointer-events-none select-none onenote-bubble-tooltip-in rounded-xl border px-3 py-2 text-xs whitespace-nowrap ${
-              darkMode
-                ? 'bg-slate-950/90 border-white/15 text-slate-100 shadow-[0_14px_34px_rgba(0,0,0,0.62)]'
-                : 'bg-white/94 border-slate-300/85 text-slate-900 shadow-[0_12px_28px_rgba(15,23,42,0.16)]'
-            }`}
-            style={{
-              top: `${tooltipPos.top}px`,
-              left: `${tooltipPos.left}px`,
-              backdropFilter: 'blur(20px) saturate(165%)',
-              WebkitBackdropFilter: 'blur(20px) saturate(165%)',
-              borderColor: isSelected
-                ? hexToRgba(accentColor, darkMode ? 0.48 : 0.45)
-                : undefined,
-              boxShadow: isSelected
-                ? darkMode
-                  ? `0 14px 34px rgba(0, 0, 0, 0.62), 0 0 18px ${hexToRgba(accentColor, 0.2)}, inset 0 1px 0 rgba(255, 255, 255, 0.1)`
-                  : `0 12px 28px rgba(15, 23, 42, 0.14), 0 0 16px ${hexToRgba(accentColor, 0.16)}, inset 0 1px 0 rgba(255, 255, 255, 0.85)`
-                : darkMode
-                ? '0 14px 34px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
-                : '0 12px 28px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
-            }}
-          >
-            {/* Subtle left pointer arrow */}
-            <span
-              aria-hidden="true"
-              className={`absolute -left-[5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 border-l border-b ${
-                darkMode ? 'bg-slate-950/90 border-white/15' : 'bg-white/94 border-slate-300/85'
-              }`}
-              style={
-                isSelected
-                  ? { borderColor: hexToRgba(accentColor, darkMode ? 0.48 : 0.45) }
-                  : undefined
-              }
-            />
-            <div className="relative flex items-center gap-2">
-              <span
-                className="font-mono tabular-nums text-[11px] font-bold shrink-0"
-                style={{ color: isSelected ? accentColor : darkMode ? '#94a3b8' : '#64748b' }}
-              >
-                #{pageNumber}
-              </span>
-              <span className="max-w-[230px] truncate font-semibold tracking-tight">
-                {displayTitle}
-              </span>
-              <span
-                aria-hidden="true"
-                className={darkMode ? 'text-slate-600' : 'text-slate-300'}
-              >
-                ·
-              </span>
-              <span
-                className={`text-[11px] tabular-nums shrink-0 ${
-                  darkMode ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                {blockCount} {blockCount === 1 ? 'block' : 'blocks'}
-              </span>
-            </div>
-          </div>,
-          document.body
-        )}
-    </div>
+    </LiquidGlassTooltip>
   );
 });
 PageBubbleItem.displayName = 'PageBubbleItem';
@@ -7629,6 +7923,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [customFonts, setCustomFonts] = useState<CustomOneNoteFont[]>(() => loadSavedCustomFonts());
   const [isFontModalOpen, setIsFontModalOpen] = useState(false);
   const [fontModalTarget, setFontModalTarget] = useState<'page' | { blockId: string; currentFontId: string }>('page');
+  const [isMarginMenuOpen, setIsMarginMenuOpen] = useState(false);
+  const [marginMenuAnchor, setMarginMenuAnchor] = useState<{ top: number; left: number } | null>(null);
+  const marginButtonRef = useRef<HTMLButtonElement | null>(null);
+  const marginMenuRef = useRef<HTMLDivElement | null>(null);
   const [isPagesSidebarCollapsed, setIsPagesSidebarCollapsed] = useState<boolean>(
     () => Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isPagesSidebarCollapsed)
   );
@@ -7962,6 +8260,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     scrollTop: number;
     fontFamily?: string;
     fontSizeScale?: number;
+    pageMargin?: OneNotePage['pageMargin'];
   } | null>(null);
   const [canvasGlowFx, setCanvasGlowFx] = useState<{
     key: number;
@@ -7995,19 +8294,20 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       scrollTop,
       fontFamily: resolveOneNoteFontCss(activePage.fontFamily, customFonts),
       fontSizeScale: activePage.fontSizeScale,
+      pageMargin: activePage.pageMargin,
     });
     if (exitingGhostTimerRef.current) clearTimeout(exitingGhostTimerRef.current);
     exitingGhostTimerRef.current = setTimeout(() => {
       exitingGhostTimerRef.current = null;
       setExitingPageGhost((cur) => (cur?.key === key ? null : cur));
-    }, 320);
+    }, 430);
   }, [customFonts]);
 
   const triggerCanvasGlow = useCallback((kind: 'page' | 'section' | 'notebook') => {
     const key = ++fxNonceRef.current;
     setCanvasGlowFx({ key, kind });
     if (canvasGlowTimerRef.current) clearTimeout(canvasGlowTimerRef.current);
-    const maxMs = kind === 'notebook' ? 760 : kind === 'section' ? 720 : 680;
+    const maxMs = kind === 'notebook' ? 960 : kind === 'section' ? 900 : 840;
     canvasGlowTimerRef.current = setTimeout(() => {
       canvasGlowTimerRef.current = null;
       setCanvasGlowFx((cur) => (cur?.key === key ? null : cur));
@@ -8047,7 +8347,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   useEffect(() => {
     if (lastTransition === 'none') return;
     const clearMs =
-      lastTransition === 'notebook' ? 880 : lastTransition === 'section' ? 820 : 760;
+      lastTransition === 'notebook' ? 980 : lastTransition === 'section' ? 920 : 860;
     const timer = setTimeout(() => {
       setLastTransition('none');
     }, clearMs);
@@ -8516,6 +8816,105 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     getAllOneNoteFonts(customFonts).find((f) => f.id === (currentPage?.fontFamily || 'default'))
       ?.label || 'Default Sans';
   const activePageFontCss = resolveOneNoteFontCss(currentPage?.fontFamily, customFonts);
+
+  const PAGE_MARGIN_OPTIONS: Array<{
+    id: NonNullable<OneNotePage['pageMargin']>;
+    label: string;
+    shortLabel: string;
+    desc: string;
+    contentWidth: string;
+    edgePad: string;
+    previewWidthPct: number;
+  }> = [
+    {
+      id: 'full',
+      label: 'Minimal',
+      shortLabel: 'Minimal',
+      desc: 'Edge-to-edge wide canvas',
+      contentWidth: '100%',
+      edgePad: '1.5rem',
+      previewWidthPct: 92,
+    },
+    {
+      id: 'narrow',
+      label: 'Narrow',
+      shortLabel: 'Narrow',
+      desc: 'Generous content area',
+      contentWidth: '82rem',
+      edgePad: '2rem',
+      previewWidthPct: 78,
+    },
+    {
+      id: 'normal',
+      label: 'Normal',
+      shortLabel: 'Normal',
+      desc: 'Balanced default reading width',
+      contentWidth: '68rem',
+      edgePad: '2.5rem',
+      previewWidthPct: 64,
+    },
+    {
+      id: 'wide',
+      label: 'Wide',
+      shortLabel: 'Wide',
+      desc: 'Comfortable centered column',
+      contentWidth: '52rem',
+      edgePad: '3.5rem',
+      previewWidthPct: 50,
+    },
+    {
+      id: 'book',
+      label: 'Book',
+      shortLabel: 'Book',
+      desc: 'Focused editorial margins',
+      contentWidth: '42rem',
+      edgePad: '4.5rem',
+      previewWidthPct: 38,
+    },
+  ];
+
+  const resolvePageMarginVars = (margin?: OneNotePage['pageMargin']): React.CSSProperties => {
+    const preset =
+      PAGE_MARGIN_OPTIONS.find((m) => m.id === (margin || 'normal')) || PAGE_MARGIN_OPTIONS[2];
+    return {
+      '--onenote-content-width': preset.contentWidth,
+      '--onenote-edge-pad': preset.edgePad,
+    } as React.CSSProperties;
+  };
+
+  const activeMarginOption =
+    PAGE_MARGIN_OPTIONS.find((m) => m.id === (currentPage?.pageMargin || 'normal')) ||
+    PAGE_MARGIN_OPTIONS[2];
+
+  const handleSelectPageMargin = (marginId: NonNullable<OneNotePage['pageMargin']>) => {
+    updateCurrentPage(
+      (page) => ({
+        ...page,
+        pageMargin: marginId === 'normal' ? undefined : marginId,
+        updatedAt: 'Just now',
+      }),
+      { historyKind: 'structural' }
+    );
+    setIsMarginMenuOpen(false);
+  };
+
+  useEffect(() => {
+    if (!isMarginMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      const t = ev.target as Node;
+      if (marginMenuRef.current?.contains(t) || marginButtonRef.current?.contains(t)) return;
+      setIsMarginMenuOpen(false);
+    };
+    const handleKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsMarginMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isMarginMenuOpen]);
 
   // Unified buttery-smooth canvas scroller (always resizes Lenis first and never collides with focus scroll jumps)
   const scrollCanvasSmoothlyToElement = useCallback(
@@ -11253,76 +11652,109 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             )}
           </AnimatePresence>
 
-          {/* Interactive Liquid Glass Pages Sidebar Tile (Desktop >= 768px) */}
-          <div
-            className={`hidden md:flex relative shrink-0 liquid-glass rounded-2xl border shadow-xl flex-col overflow-hidden z-20 ml-2.5 sm:ml-3 mb-2.5 sm:mb-3 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width] ${
-              isPagesSidebarCollapsed ? 'w-12 sm:w-14' : 'w-64 sm:w-72'
-            } ${
+          {/* Interactive Liquid Glass Pages Sidebar Tile (Aether-Notebook Smooth Spring Motion + Dual Crossfade) */}
+          <motion.div
+            initial={false}
+            animate={{
+              width: isPagesSidebarCollapsed ? 56 : 272,
+            }}
+            transition={{
+              type: 'spring',
+              stiffness: 460,
+              damping: 34,
+              mass: 0.65,
+            }}
+            className={`hidden md:flex relative shrink-0 liquid-glass rounded-2xl border shadow-xl flex-col overflow-hidden z-20 ml-2.5 sm:ml-3 mb-2.5 sm:mb-3 ${
               darkMode
                 ? 'border-white/15 bg-slate-900/60 shadow-black/50 text-slate-200'
                 : 'border-slate-300/80 bg-white/85 shadow-slate-300/50 text-slate-800'
             }`}
-            style={{
-              contain: 'paint',
-            }}
           >
-            {/* Minimized Compact Interactive Rail with Indexed Page Bubbles (Hardware-Accelerated Zero Reflow) */}
-            <div
-              className={`absolute inset-0 w-12 sm:w-14 flex flex-col items-center justify-between py-3 px-1 select-none transition-opacity duration-200 ${
-                isPagesSidebarCollapsed
-                  ? 'opacity-100 pointer-events-auto'
-                  : 'opacity-0 pointer-events-none'
-              }`}
+            {/* Minimized Compact Interactive Rail with Indexed Page Bubbles (Animated Crossfade) */}
+            <motion.div
+              initial={false}
+              animate={{
+                opacity: isPagesSidebarCollapsed ? 1 : 0,
+                pointerEvents: isPagesSidebarCollapsed ? 'auto' : 'none',
+              }}
+              transition={{ duration: 0.16 }}
+              className="absolute inset-0 w-[56px] flex flex-col items-center justify-between py-3 px-1 select-none"
             >
-                {/* Top Action: Expand Button & Add Page */}
+                {/* Top Action: Expand Button, Add Page & Search */}
                 <div className="flex flex-col items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsPagesSidebarCollapsed(false)}
-                    className="p-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition shadow-sm hover:scale-105 cursor-pointer"
+                  <LiquidGlassTooltip
                     title="Expand Pages Sidebar"
+                    meta={`${currentSection?.pages.length || 0} pgs`}
+                    darkMode={darkMode}
+                    accentColor={currentSection?.color || activePalette.primary}
+                    side="right"
+                    disabled={!isPagesSidebarCollapsed}
                   >
-                    <PanelLeftOpen className="w-4 h-4" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsPagesSidebarCollapsed(false)}
+                      className="p-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition shadow-sm hover:scale-105 cursor-pointer"
+                      aria-label="Expand Pages Sidebar"
+                    >
+                      <PanelLeftOpen className="w-4 h-4" />
+                    </button>
+                  </LiquidGlassTooltip>
 
-                  <button
-                    type="button"
-                    onClick={handleAddPage}
-                    className="p-1.5 rounded-lg border border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5 transition cursor-pointer"
-                    title="Add new page"
+                  <LiquidGlassTooltip
+                    title="New Page"
+                    darkMode={darkMode}
+                    accentColor={currentSection?.color || activePalette.primary}
+                    side="right"
+                    disabled={!isPagesSidebarCollapsed}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleAddPage}
+                      className="p-1.5 rounded-lg border border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5 transition cursor-pointer"
+                      aria-label="Add new page"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </LiquidGlassTooltip>
 
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.07 }}
-                    whileTap={{ scale: 0.93 }}
-                    onClick={handleToggleSearch}
-                    className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                      isSearchOpen
-                        ? darkMode
-                          ? 'text-white shadow-sm'
-                          : 'text-slate-950 shadow-sm'
-                        : darkMode
-                        ? 'border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5'
-                        : 'border-slate-300/70 hover:border-amber-500/50 text-slate-600 hover:text-slate-950 hover:bg-slate-100'
-                    }`}
-                    style={
-                      isSearchOpen
-                        ? {
-                            backgroundColor: `${activePalette.primary}28`,
-                            borderColor: `${activePalette.primary}70`,
-                            color: darkMode ? '#ffffff' : activePalette.primary,
-                            boxShadow: `0 0 12px ${activePalette.primary}38`,
-                          }
-                        : undefined
-                    }
-                    title="Search across sections & pages (Ctrl+F)"
-                    aria-label="Search across sections and pages"
+                  <LiquidGlassTooltip
+                    title="Search Notes"
+                    meta="Ctrl+F"
+                    darkMode={darkMode}
+                    accentColor={activePalette.primary}
+                    isActive={isSearchOpen}
+                    side="right"
+                    disabled={!isPagesSidebarCollapsed}
                   >
-                    <Search className="w-3.5 h-3.5" />
-                  </motion.button>
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.07 }}
+                      whileTap={{ scale: 0.93 }}
+                      onClick={handleToggleSearch}
+                      className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                        isSearchOpen
+                          ? darkMode
+                            ? 'text-white shadow-sm'
+                            : 'text-slate-950 shadow-sm'
+                          : darkMode
+                          ? 'border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5'
+                          : 'border-slate-300/70 hover:border-amber-500/50 text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                      }`}
+                      style={
+                        isSearchOpen
+                          ? {
+                              backgroundColor: `${activePalette.primary}28`,
+                              borderColor: `${activePalette.primary}70`,
+                              color: darkMode ? '#ffffff' : activePalette.primary,
+                              boxShadow: `0 0 12px ${activePalette.primary}38`,
+                            }
+                          : undefined
+                      }
+                      aria-label="Search across sections and pages"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                    </motion.button>
+                  </LiquidGlassTooltip>
                 </div>
 
                 {/* Subtle Divider */}
@@ -11356,6 +11788,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         darkMode={darkMode}
                         accentColor={currentSection?.color || activePalette.primary}
                         onSelect={handleSelectPage}
+                        tooltipDisabled={!isPagesSidebarCollapsed}
                       />
                     </Reorder.Item>
                   ))}
@@ -11365,27 +11798,39 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div className="w-6 h-px bg-white/10 my-2 shrink-0" />
 
                 {/* Bottom Total Pages Bubble / Indicator */}
-                <button
-                  type="button"
-                  onClick={() => setIsPagesSidebarCollapsed(false)}
-                  className={`w-full py-1 text-[9px] font-mono rounded-lg border flex flex-col items-center justify-center transition cursor-pointer select-none shrink-0 ${
-                    darkMode
-                      ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/5'
-                      : 'border-slate-200 text-slate-600 hover:text-slate-950 hover:bg-black/5'
-                  }`}
-                  title="Click to expand full sidebar"
+                <LiquidGlassTooltip
+                  title="Expand Pages List"
+                  meta={`${currentSection?.pages.length || 0} pages`}
+                  darkMode={darkMode}
+                  accentColor={currentSection?.color || activePalette.primary}
+                  side="right"
+                  disabled={!isPagesSidebarCollapsed}
+                  className="relative w-full flex items-center justify-center shrink-0"
                 >
-                  <span className="font-bold">{currentSection?.pages.length || 0} pgs</span>
-                </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPagesSidebarCollapsed(false)}
+                    className={`w-full py-1 text-[9px] font-mono tabular-nums rounded-lg border flex flex-col items-center justify-center transition cursor-pointer select-none shrink-0 ${
+                      darkMode
+                        ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/5'
+                        : 'border-slate-200 text-slate-600 hover:text-slate-950 hover:bg-black/5'
+                    }`}
+                    aria-label="Expand pages sidebar"
+                  >
+                    <span className="font-bold">{currentSection?.pages.length || 0} pgs</span>
+                  </button>
+                </LiquidGlassTooltip>
+            </motion.div>
 
-            {/* Expanded Full Liquid Glass Sidebar Content (Fixed Natural Width - Zero Reflow Churn) */}
-            <div
-              className={`absolute inset-0 w-64 sm:w-72 flex flex-col transition-opacity duration-200 ${
-                isPagesSidebarCollapsed
-                  ? 'opacity-0 pointer-events-none'
-                  : 'opacity-100 pointer-events-auto'
-              }`}
+            {/* Expanded Full Liquid Glass Sidebar Content (Animated Crossfade — fixed 272px width prevents wrap jitter) */}
+            <motion.div
+              initial={false}
+              animate={{
+                opacity: isPagesSidebarCollapsed ? 0 : 1,
+                pointerEvents: isPagesSidebarCollapsed ? 'none' : 'auto',
+              }}
+              transition={{ duration: 0.16 }}
+              className="absolute inset-0 w-[272px] flex flex-col"
             >
                 {/* Tile Header */}
                 <div className="p-3 border-b border-white/10 flex items-center justify-between gap-2 select-none shrink-0 bg-white/[0.02]">
@@ -11514,8 +11959,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
+              </motion.div>
+            </motion.div>
 
           {/* Rich Block Editor Canvas */}
           <div
@@ -11852,13 +12297,132 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
                     : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                 }`}
-                title="Change page font, font size, letter/word spacing, import Google Fonts, or upload custom font files"
+                title="Change page font, font size (up to 200%), letter/word spacing, import Google Fonts, or upload custom font files"
               >
                 <Type className="w-3.5 h-3.5 text-violet-400 shrink-0" />
                 <span className="max-w-[110px] truncate">{activePageFontLabel}</span>
               </button>
+
+              {/* Page Margin Selector (right next to Font Style) */}
+              <button
+                ref={marginButtonRef}
+                type="button"
+                onClick={() => {
+                  if (isMarginMenuOpen) {
+                    setIsMarginMenuOpen(false);
+                    return;
+                  }
+                  const rect = marginButtonRef.current?.getBoundingClientRect();
+                  if (rect) {
+                    const menuW = 228;
+                    const clampedLeft = Math.max(
+                      12,
+                      Math.min(window.innerWidth - menuW - 12, rect.right - menuW)
+                    );
+                    setMarginMenuAnchor({
+                      top: rect.bottom + 8,
+                      left: clampedLeft,
+                    });
+                  }
+                  setIsMarginMenuOpen(true);
+                }}
+                className={`px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border cursor-pointer ${
+                  currentPage?.pageMargin && currentPage.pageMargin !== 'normal'
+                    ? darkMode
+                      ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/45 shadow-xs'
+                      : 'bg-cyan-50 text-cyan-900 border-cyan-300 shadow-xs'
+                    : darkMode
+                    ? 'liquid-glass-tile onenote-section-tile text-slate-300 hover:text-white hover:bg-slate-900/40 border-white/5 hover:border-white/20'
+                    : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
+                }`}
+                title="Adjust page margins"
+              >
+                <MoveHorizontal className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <span>
+                  {currentPage?.pageMargin && currentPage.pageMargin !== 'normal'
+                    ? `Margin: ${activeMarginOption.shortLabel}`
+                    : 'Margins'}
+                </span>
+                <ChevronDown className={`w-3 h-3 opacity-65 transition-transform ${isMarginMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
               </div>
             </div>
+
+            {/* Portaled Page Margin Dropdown */}
+            {isMarginMenuOpen &&
+              marginMenuAnchor &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <div
+                  ref={marginMenuRef}
+                  style={{
+                    top: `${marginMenuAnchor.top}px`,
+                    left: `${marginMenuAnchor.left}px`,
+                    borderColor: `${activePalette.primary}40`,
+                  }}
+                  className={`fixed z-[360] w-[228px] rounded-2xl border p-1.5 shadow-2xl backdrop-blur-2xl select-none ${
+                    darkMode
+                      ? 'bg-slate-950/92 text-slate-100 shadow-black/75'
+                      : 'bg-white/95 text-slate-900 shadow-slate-400/35'
+                  }`}
+                >
+                  <div className="px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-wider opacity-60 flex items-center justify-between">
+                    <span>Page Margins</span>
+                    <span style={{ color: activePalette.primary }}>{activeMarginOption.shortLabel}</span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {PAGE_MARGIN_OPTIONS.map((opt) => {
+                      const isActive = activeMarginOption.id === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectPageMargin(opt.id)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                            isActive
+                              ? darkMode
+                                ? 'bg-white/10 text-white'
+                                : 'bg-slate-100 text-slate-950'
+                              : darkMode
+                              ? 'text-slate-300 hover:bg-white/5 hover:text-white'
+                              : 'text-slate-700 hover:bg-slate-100/80 hover:text-slate-950'
+                          }`}
+                        >
+                          <div
+                            className={`w-7 h-5 rounded border flex items-center justify-center shrink-0 ${
+                              darkMode ? 'border-white/15 bg-slate-900/80' : 'border-slate-300 bg-slate-50'
+                            }`}
+                          >
+                            <div
+                              className="h-3 rounded-[2px] transition-all"
+                              style={{
+                                width: `${opt.previewWidthPct}%`,
+                                backgroundColor: isActive
+                                  ? activePalette.primary
+                                  : darkMode
+                                  ? 'rgba(148,163,184,0.5)'
+                                  : 'rgba(100,116,139,0.45)',
+                              }}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold leading-tight flex items-center justify-between">
+                              <span>{opt.label}</span>
+                              {isActive && (
+                                <Check className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                              )}
+                            </div>
+                            <div className={`text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {opt.desc}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>,
+                document.body
+              )}
 
             {/* Editable Content Stream (Spacious 16:9 widescreen canvas — reacts live to Eclip5e resize) */}
             <div className="relative flex-1 min-h-0 overflow-hidden w-full">
@@ -11893,6 +12457,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   <div
                     style={{
                       transform: `translate3d(0, -${exitingPageGhost.scrollTop}px, 0)`,
+                      ...resolvePageMarginVars(exitingPageGhost.pageMargin),
                       ...(exitingPageGhost.fontFamily
                         ? { fontFamily: exitingPageGhost.fontFamily }
                         : {}),
@@ -11919,7 +12484,22 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     </div>
                     <div className="space-y-2.5 md:space-y-1.5 pt-2">
                       {exitingPageGhost.blocks.map((b) => {
-                        const text = (b.content || '').trim();
+                        const listLines =
+                          b.type === 'bullet' && b.bulletItems?.length
+                            ? b.bulletItems.slice(0, 4).map((it) => `• ${it.text}`).join('\n')
+                            : b.type === 'numbered' && b.numberedItems?.length
+                            ? b.numberedItems.slice(0, 4).map((it, i) => `${i + 1}. ${it.text}`).join('\n')
+                            : b.type === 'todo' && b.todoItems?.length
+                            ? b.todoItems.slice(0, 4).map((it) => `${it.checked ? '☑' : '☐'} ${it.text}`).join('\n')
+                            : b.type === 'table' && (b.tableHeaders?.length || b.tableRows?.length)
+                            ? [
+                                ...(b.tableHeaders?.length ? [b.tableHeaders.filter(Boolean).join(' · ')] : []),
+                                ...(b.tableRows?.slice(0, 3).map((row) => row.filter(Boolean).join(' · ')) || []),
+                              ]
+                                .filter(Boolean)
+                                .join('\n')
+                            : '';
+                        const text = (listLines || b.content || '').trim();
                         if (!text) return null;
                         const sizeCls =
                           b.type === 'h1'
@@ -11990,6 +12570,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 ref={contentInnerRef}
                 onMouseUp={handleCanvasPointerUp}
                 style={{
+                  ...resolvePageMarginVars(currentPage?.pageMargin),
                   ...(highlighterMode === 'draw'
                     ? ({
                         '--onenote-active-hl': hexToRgba(highlighterColor, darkMode ? 0.46 : 0.56),

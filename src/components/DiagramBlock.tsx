@@ -15,6 +15,7 @@ import {
   Minus,
   Maximize2,
   Minimize2,
+  RotateCcw,
 } from 'lucide-react';
 import {
   DiagramData,
@@ -335,6 +336,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const [arrowFromId, setArrowFromId] = useState<string | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isRightPanning, setIsRightPanning] = useState(false);
   const [historyPast, setHistoryPast] = useState<DiagramData[]>([]);
   const [historyFuture, setHistoryFuture] = useState<DiagramData[]>([]);
 
@@ -348,6 +351,14 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   } | null>(null);
 
   const canvasRef = useRef<HTMLDivElement>(null);
+  const panRef = useRef(pan);
+  panRef.current = pan;
+  const rightPanDragRef = useRef<{
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
   const dataRef = useRef<DiagramData>(safeData);
   dataRef.current = safeData;
 
@@ -395,10 +406,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       const canvasH = canvasRef.current?.clientHeight || safeData.height || 360;
       const count = safeData.nodes.length;
 
-      let x = 56 + ((count * 44) % Math.max(180, canvasW - def.defaultW - 96));
-      let y = 52 + ((count * 36) % Math.max(120, canvasH - def.defaultH - 96));
-      x = snap(Math.max(20, Math.min(canvasW - def.defaultW - 20, x)));
-      y = snap(Math.max(20, Math.min(canvasH - def.defaultH - 20, y)));
+      let x = -panRef.current.x + 56 + ((count * 44) % Math.max(180, canvasW - def.defaultW - 96));
+      let y = -panRef.current.y + 52 + ((count * 36) % Math.max(120, canvasH - def.defaultH - 96));
+      x = snap(x);
+      y = snap(y);
 
       const colorCycle = ['accent', 'cyan', 'emerald', 'amber', 'violet', 'rose'];
       const newNode: DiagramNode = {
@@ -457,6 +468,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   // Move node pointer drag
   const handleNodePointerDown = (e: React.PointerEvent, node: DiagramNode) => {
+    // Let right mouse button bubble up to the canvas pan explorer
+    if (e.button === 2) return;
     if (editingNodeId === node.id) return;
     e.stopPropagation();
 
@@ -491,10 +504,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       if (!moved && Math.hypot(dx, dy) < 3) return;
       moved = true;
 
-      const canvasW = canvasRef.current?.clientWidth || 800;
-      const canvasH = canvasRef.current?.clientHeight || dataRef.current.height || 360;
-      const nextX = snap(Math.max(8, Math.min(canvasW - node.w - 8, startX + dx)));
-      const nextY = snap(Math.max(8, Math.min(canvasH - node.h - 8, startY + dy)));
+      const nextX = snap(Math.max(-4000, Math.min(4000, startX + dx)));
+      const nextY = snap(Math.max(-4000, Math.min(4000, startY + dy)));
 
       onChange({
         ...dataRef.current,
@@ -578,8 +589,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     const handleMove = (ev: PointerEvent) => {
       const r = canvasRef.current?.getBoundingClientRect();
       if (!r) return;
-      const px = ev.clientX - r.left;
-      const py = ev.clientY - r.top;
+      const px = ev.clientX - r.left - panRef.current.x;
+      const py = ev.clientY - r.top - panRef.current.y;
 
       // Hit-test target node under cursor (with 10px magnetic padding)
       const target = dataRef.current.nodes.find(
@@ -606,8 +617,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
       const r = canvasRef.current?.getBoundingClientRect();
       if (r) {
-        const px = ev.clientX - r.left;
-        const py = ev.clientY - r.top;
+        const px = ev.clientX - r.left - panRef.current.x;
+        const py = ev.clientY - r.top - panRef.current.y;
         const target = dataRef.current.nodes.find(
           (n) =>
             n.id !== node.id &&
@@ -1039,20 +1050,86 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         </div>
       </div>
 
-      {/* Interactive Dot-Grid Canvas */}
+      {/* Interactive Dot-Grid Canvas (Hold Right Mouse Button & move to explore/pan) */}
       <div
         ref={canvasRef}
         data-lenis-prevent
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
-        onPointerDown={() => {
+        onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          if (e.button === 2) {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            setIsRightPanning(true);
+            rightPanDragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              origPanX: panRef.current.x,
+              origPanY: panRef.current.y,
+            };
+            return;
+          }
           setSelectedNodeId(null);
           setSelectedEdgeId(null);
           setEditingNodeId(null);
           if (arrowMode) setArrowFromId(null);
         }}
+        onPointerMove={(e) => {
+          if (!rightPanDragRef.current && (e.buttons & 2) !== 0) {
+            setIsRightPanning(true);
+            rightPanDragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              origPanX: panRef.current.x,
+              origPanY: panRef.current.y,
+            };
+            return;
+          }
+          if (rightPanDragRef.current) {
+            if ((e.buttons & 2) === 0) {
+              rightPanDragRef.current = null;
+              setIsRightPanning(false);
+              return;
+            }
+            const dx = e.clientX - rightPanDragRef.current.startX;
+            const dy = e.clientY - rightPanDragRef.current.startY;
+            setPan({
+              x: rightPanDragRef.current.origPanX + dx,
+              y: rightPanDragRef.current.origPanY + dy,
+            });
+          }
+        }}
+        onPointerUp={(e) => {
+          if (rightPanDragRef.current) {
+            try {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // ignore
+            }
+            rightPanDragRef.current = null;
+            setIsRightPanning(false);
+          }
+        }}
+        onPointerCancel={() => {
+          rightPanDragRef.current = null;
+          setIsRightPanning(false);
+        }}
+        onPointerLeave={() => {
+          if (rightPanDragRef.current) {
+            rightPanDragRef.current = null;
+            setIsRightPanning(false);
+          }
+        }}
         className={`relative w-full overflow-hidden outline-none touch-none ${
-          arrowMode ? 'cursor-crosshair' : 'cursor-default'
+          isRightPanning ? 'cursor-grabbing' : arrowMode ? 'cursor-crosshair' : 'cursor-default'
         }`}
         style={{
           height: isFullscreen ? 'calc(100vh - 96px)' : `${canvasHeight}px`,
@@ -1064,6 +1141,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               : 'radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px)'
             : undefined,
           backgroundSize: '18px 18px',
+          backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
         {/* Arrow Mode Subtle Inline Guidance */}
@@ -1100,6 +1178,11 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           </div>
         )}
 
+        {/* World Pan Container (Moves SVG edges and Diagram nodes together smoothly) */}
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
+        >
         {/* SVG Layer: Curved Arrows + Live Connector Preview */}
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-10 overflow-visible">
           <defs>
@@ -1301,7 +1384,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                   height: node.h,
                   zIndex: isSelected || isEditing ? 25 : isHovered ? 22 : 20,
                 }}
-                className={`group/node ${arrowMode ? 'cursor-crosshair' : isEditing ? 'cursor-text' : 'cursor-grab active:cursor-grabbing'}`}
+                className={`group/node pointer-events-auto ${arrowMode ? 'cursor-crosshair' : isEditing ? 'cursor-text' : 'cursor-grab active:cursor-grabbing'}`}
               >
                 {/* Vector Shape Backdrop */}
                 <svg
@@ -1456,6 +1539,25 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             );
           })}
         </AnimatePresence>
+        </div>
+
+        {/* Reset Pan View Button when explored away from origin */}
+        {(pan.x !== 0 || pan.y !== 0) && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setPan({ x: 0, y: 0 })}
+            className={`absolute bottom-2.5 left-2.5 z-30 px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 backdrop-blur-xl shadow-md transition cursor-pointer ${
+              darkMode
+                ? 'bg-slate-900/85 border-white/15 text-slate-200 hover:bg-slate-800'
+                : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+            title="Reset diagram view to center"
+          >
+            <RotateCcw className="w-3 h-3" style={{ color: accentColor }} />
+            <span>Reset View</span>
+          </button>
+        )}
 
         {/* Contextual Floating Inspector Bar (for Selected Shape or Selected Arrow) */}
         <AnimatePresence>

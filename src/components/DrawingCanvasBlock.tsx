@@ -333,32 +333,66 @@ function renderStroke(
   }
 
   if (pts.length === 1) {
+    const p = pts[0].p ?? 0.65;
+    const singleRadius = Math.max(0.75, (stroke.size * (0.55 + p * 0.65)) / 2);
     ctx.beginPath();
-    ctx.arc(pts[0].x, pts[0].y, Math.max(0.75, stroke.size / 2), 0, Math.PI * 2);
+    ctx.arc(pts[0].x, pts[0].y, singleRadius, 0, Math.PI * 2);
     ctx.fill();
-  } else if (stroke.pen === 'fountain') {
-    // Variable-width velocity/pressure calligraphic fountain segments
-    for (let i = 1; i < pts.length; i++) {
-      const p0 = pts[i - 1];
-      const p1 = pts[i];
-      const prevMidX = i === 1 ? p0.x : (pts[i - 2].x + p0.x) / 2;
-      const prevMidY = i === 1 ? p0.y : (pts[i - 2].y + p0.y) / 2;
-      const midX = (p0.x + p1.x) / 2;
-      const midY = (p0.y + p1.y) / 2;
-      const pressure = p1.p ?? 0.65;
-      ctx.lineWidth = Math.max(0.8, stroke.size * (0.45 + pressure * 0.95));
+  } else if (stroke.pen === 'fountain' || stroke.pen === 'ballpoint' || stroke.pen === 'pencil') {
+    const hasPressureVariation = pts.some(
+      (pt) => typeof pt.p === 'number' && Math.abs(pt.p - 0.65) > 0.03
+    );
+
+    if (stroke.pen === 'fountain' || hasPressureVariation) {
+      if (stroke.pen === 'pencil') {
+        ctx.shadowColor = stroke.color;
+        ctx.shadowBlur = 0.8;
+      }
+      for (let i = 1; i < pts.length; i++) {
+        const p0 = pts[i - 1];
+        const p1 = pts[i];
+        const prevMidX = i === 1 ? p0.x : (pts[i - 2].x + p0.x) / 2;
+        const prevMidY = i === 1 ? p0.y : (pts[i - 2].y + p0.y) / 2;
+        const midX = (p0.x + p1.x) / 2;
+        const midY = (p0.y + p1.y) / 2;
+        const pressure = Math.max(0.05, Math.min(1.5, ((p0.p ?? 0.65) + (p1.p ?? 0.65)) / 2));
+
+        if (stroke.pen === 'fountain') {
+          ctx.lineWidth = Math.max(0.7, stroke.size * (0.34 + pressure * 1.12));
+        } else if (stroke.pen === 'pencil') {
+          ctx.lineWidth = Math.max(0.75, stroke.size * (0.52 + pressure * 0.78));
+          ctx.globalAlpha = Math.max(0.18, Math.min(1, baseAlpha * (0.48 + pressure * 0.68)));
+        } else {
+          // Ballpoint with subtle realistic stylus nib flex
+          ctx.lineWidth = Math.max(0.8, stroke.size * (0.68 + pressure * 0.56));
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(prevMidX, prevMidY);
+        ctx.quadraticCurveTo(p0.x, p0.y, midX, midY);
+        ctx.stroke();
+      }
+    } else {
+      // Smooth constant-width quadratic-bezier midpoint interpolation
+      ctx.lineWidth = stroke.size;
+      if (stroke.pen === 'pencil') {
+        ctx.shadowColor = stroke.color;
+        ctx.shadowBlur = 0.8;
+      }
       ctx.beginPath();
-      ctx.moveTo(prevMidX, prevMidY);
-      ctx.quadraticCurveTo(p0.x, p0.y, midX, midY);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const midX = (pts[i].x + pts[i + 1].x) / 2;
+        const midY = (pts[i].y + pts[i + 1].y) / 2;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
       ctx.stroke();
     }
   } else {
-    // Smooth quadratic-bezier midpoint interpolation (ballpoint / pencil / highlighter)
+    // Highlighter: smooth quadratic-bezier midpoint interpolation
     ctx.lineWidth = stroke.size;
-    if (stroke.pen === 'pencil') {
-      ctx.shadowColor = stroke.color;
-      ctx.shadowBlur = 0.8;
-    }
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length - 1; i++) {
@@ -532,11 +566,49 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
   const [penSize, setPenSize] = useState<number>(3);
   const [hlSize, setHlSize] = useState<number>(18);
   const [strokeOpacity, setStrokeOpacity] = useState<number>(1);
+  const [pressureEnabled, setPressureEnabled] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('aether_drawing_pressure_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.enabled === 'boolean') return parsed.enabled;
+      }
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+  const [pressureSensitivity, setPressureSensitivity] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('aether_drawing_pressure_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.sensitivity === 'number') {
+          return Math.max(0.2, Math.min(2.0, parsed.sensitivity));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 1.0;
+  });
+  const [isRightPanning, setIsRightPanning] = useState(false);
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [openPopover, setOpenPopover] = useState<'style' | 'shape' | 'paper' | 'eraser' | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'aether_drawing_pressure_v1',
+        JSON.stringify({ enabled: pressureEnabled, sensitivity: pressureSensitivity })
+      );
+    } catch {
+      // ignore
+    }
+  }, [pressureEnabled, pressureSensitivity]);
 
   // Selection state (lasso)
   const [selectedIds, setSelectedIds] = useState<{
@@ -1070,12 +1142,68 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     [selectedIds]
   );
 
+  const computeStylusPressure = useCallback(
+    (
+      rawPressure: number,
+      pointerType: string,
+      penKind: DrawingPenType,
+      prevPressure?: number,
+      distPx = 0,
+      dtMs = 16
+    ): number => {
+      if (!pressureEnabled) return 0.65;
+      // Real hardware stylus pressure (Apple Pencil, Wacom, Surface Pen, S-Pen)
+      if (pointerType === 'pen') {
+        const baseP = rawPressure > 0 ? Math.max(0.02, Math.min(1, rawPressure)) : 0.5;
+        // Sensitivity maps 0.2..2.0 onto curve gain + dynamic range around neutral 0.5
+        const gamma = 1 / Math.max(0.45, Math.min(2.1, pressureSensitivity));
+        const curved = Math.pow(baseP, gamma);
+        const target = Math.max(0.08, Math.min(1.45, curved * (0.72 + pressureSensitivity * 0.34)));
+        return prevPressure !== undefined ? prevPressure * 0.35 + target * 0.65 : target;
+      }
+      // Mouse / trackpad velocity-assisted calligraphy for fountain pen
+      if (penKind === 'fountain') {
+        const speed = distPx / Math.max(4, dtMs);
+        const range = 0.34 * pressureSensitivity;
+        const velPressure = Math.max(0.22, Math.min(1.15, 0.96 - speed * range));
+        return prevPressure !== undefined ? prevPressure * 0.55 + velPressure * 0.45 : velPressure;
+      }
+      return 0.65;
+    },
+    [pressureEnabled, pressureSensitivity]
+  );
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button === 2) return;
     setOpenPopover(null);
     setConfirmClear(false);
 
-    const effectiveTool: ActiveTool = spacePressed || e.button === 1 ? 'pan' : tool;
+    // Right mouse button hold = instant canvas explore/pan mode
+    if (e.button === 2) {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      setIsRightPanning(true);
+      panDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: pan.x,
+        origPanY: pan.y,
+      };
+      return;
+    }
+
+    // Stylus barrel / tail eraser automatically activates erasing
+    const isStylusTailEraser = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
+    const effectiveTool: ActiveTool =
+      isStylusTailEraser
+        ? 'eraser'
+        : spacePressed || e.button === 1
+        ? 'pan'
+        : tool;
 
     // If text editor is open and user clicks outside, commit it first
     if (draftText) {
@@ -1095,7 +1223,19 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       return;
     }
 
-    const pt = toWorldPoint(e.clientX, e.clientY, e.pressure > 0 ? e.pressure : 0.65);
+    const initialPenKind: DrawingPenType =
+      effectiveTool === 'fountain' ||
+      effectiveTool === 'ballpoint' ||
+      effectiveTool === 'pencil' ||
+      effectiveTool === 'highlighter'
+        ? effectiveTool
+        : 'fountain';
+    const initialPressure = computeStylusPressure(
+      e.pressure,
+      e.pointerType,
+      initialPenKind
+    );
+    const pt = toWorldPoint(e.clientX, e.clientY, initialPressure);
 
     if (effectiveTool === 'text') {
       // Check if clicking an existing text annotation to edit
@@ -1183,7 +1323,24 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    // Allow hovering into canvas while already holding right mouse button to seamlessly pan/explore
+    if (!panDragRef.current && (e.buttons & 2) !== 0 && !activeStrokeRef.current && !activeShapeRef.current) {
+      setIsRightPanning(true);
+      panDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: pan.x,
+        origPanY: pan.y,
+      };
+      return;
+    }
+
     if (panDragRef.current) {
+      if (isRightPanning && (e.buttons & 2) === 0) {
+        panDragRef.current = null;
+        setIsRightPanning(false);
+        return;
+      }
       const dx = e.clientX - panDragRef.current.startX;
       const dy = e.clientY - panDragRef.current.startY;
       setPan({ x: panDragRef.current.origPanX + dx, y: panDragRef.current.origPanY + dy });
@@ -1240,24 +1397,37 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     }
 
     if (activeStrokeRef.current) {
-      const now = performance.now();
+      const nativeEv = e.nativeEvent as PointerEvent;
+      const samples =
+        typeof nativeEv.getCoalescedEvents === 'function'
+          ? nativeEv.getCoalescedEvents()
+          : [nativeEv];
+      const eventsToProcess = samples.length > 0 ? samples : [nativeEv];
       const pts = activeStrokeRef.current.points;
-      const last = pts[pts.length - 1];
-      const rawPt = toWorldPoint(e.clientX, e.clientY, e.pressure > 0 ? e.pressure : 0.65);
-      const dist = Math.hypot(rawPt.x - last.x, rawPt.y - last.y);
-      if (dist < 1.2) return;
+      let appended = false;
 
-      // Velocity-assisted fountain pressure when using a mouse (pressure === 0.5 default)
-      let pressure = rawPt.p ?? 0.65;
-      if (e.pointerType === 'mouse' && activeStrokeRef.current.pen === 'fountain') {
-        const dt = Math.max(4, now - lastPointTimeRef.current);
-        const speed = dist / dt; // px/ms
-        const velPressure = Math.max(0.28, Math.min(1.0, 1.0 - speed * 0.32));
-        pressure = (last.p ?? 0.65) * 0.55 + velPressure * 0.45;
+      for (const sample of eventsToProcess) {
+        const now = sample.timeStamp || performance.now();
+        const last = pts[pts.length - 1];
+        const rawPt = toWorldPoint(sample.clientX, sample.clientY, sample.pressure);
+        const dist = Math.hypot(rawPt.x - last.x, rawPt.y - last.y);
+        if (dist < (sample.pointerType === 'pen' ? 0.75 : 1.2)) continue;
+        const dt = Math.max(2, now - lastPointTimeRef.current);
+        const pressure = computeStylusPressure(
+          sample.pressure,
+          sample.pointerType,
+          activeStrokeRef.current.pen,
+          last.p,
+          dist,
+          dt
+        );
+        lastPointTimeRef.current = now;
+        pts.push({ x: rawPt.x, y: rawPt.y, p: pressure });
+        appended = true;
       }
-      lastPointTimeRef.current = now;
-      pts.push({ x: rawPt.x, y: rawPt.y, p: pressure });
-      redraw();
+      if (appended) {
+        redraw();
+      }
     }
   };
 
@@ -1272,6 +1442,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
 
     if (panDragRef.current) {
       panDragRef.current = null;
+      setIsRightPanning(false);
       return;
     }
 
@@ -1431,14 +1602,15 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
   const isPenOrHl =
     tool === 'fountain' || tool === 'ballpoint' || tool === 'pencil' || tool === 'highlighter';
 
-  const cursorClass =
-    spacePressed || tool === 'pan'
-      ? 'cursor-grab active:cursor-grabbing'
-      : tool === 'text'
-      ? 'cursor-text'
-      : tool === 'eraser'
-      ? 'cursor-cell'
-      : 'cursor-crosshair';
+  const cursorClass = isRightPanning
+    ? 'cursor-grabbing'
+    : spacePressed || tool === 'pan'
+    ? 'cursor-grab active:cursor-grabbing'
+    : tool === 'text'
+    ? 'cursor-text'
+    : tool === 'eraser'
+    ? 'cursor-cell'
+    : 'cursor-crosshair';
 
   const toolbarChrome = darkMode
     ? 'bg-slate-900/95 border-white/12 text-slate-200'
@@ -1863,18 +2035,55 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
               </div>
 
               {isPenOrHl && tool !== 'highlighter' && (
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-mono opacity-60">Opacity</span>
-                  <input
-                    type="range"
-                    min={20}
-                    max={100}
-                    value={Math.round(strokeOpacity * 100)}
-                    onChange={(e) => setStrokeOpacity(Number(e.target.value) / 100)}
-                    className="w-20 accent-sky-400"
-                  />
-                  <span className="font-mono text-[11px] w-8">{Math.round(strokeOpacity * 100)}%</span>
-                </div>
+                <>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono opacity-60">Opacity</span>
+                    <input
+                      type="range"
+                      min={20}
+                      max={100}
+                      value={Math.round(strokeOpacity * 100)}
+                      onChange={(e) => setStrokeOpacity(Number(e.target.value) / 100)}
+                      className="w-20 accent-sky-400"
+                    />
+                    <span className="font-mono text-[11px] w-8">{Math.round(strokeOpacity * 100)}%</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPressureEnabled((v) => !v)}
+                      className={`px-2 py-0.5 rounded-md border text-[11px] font-medium transition cursor-pointer ${
+                        pressureEnabled
+                          ? 'border-sky-400 bg-sky-500/20 text-sky-300 font-semibold'
+                          : darkMode
+                          ? 'border-white/10 text-slate-400 hover:bg-white/10'
+                          : 'border-slate-200 text-slate-500 hover:bg-slate-100'
+                      }`}
+                      title="Enable stylus & nib pressure sensitivity"
+                    >
+                      Stylus Pressure: {pressureEnabled ? 'On' : 'Off'}
+                    </button>
+                    {pressureEnabled && (
+                      <>
+                        <span className="text-[11px] font-mono opacity-60">Sensitivity</span>
+                        <input
+                          type="range"
+                          min={20}
+                          max={200}
+                          step={5}
+                          value={Math.round(pressureSensitivity * 100)}
+                          onChange={(e) => setPressureSensitivity(Number(e.target.value) / 100)}
+                          className="w-20 accent-sky-400"
+                          title="Adjust stylus pressure sensitivity curve"
+                        />
+                        <span className="font-mono text-[11px] w-9">
+                          {Math.round(pressureSensitivity * 100)}%
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </>
               )}
             </>
           )}
@@ -1995,6 +2204,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       <div
         ref={stageRef}
         onWheel={handleWheel}
+        onContextMenu={(e) => e.preventDefault()}
         className={`relative w-full overflow-hidden touch-none select-none ${
           fullscreen ? 'flex-1 min-h-0' : ''
         }`}
@@ -2006,6 +2216,13 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
+          onPointerLeave={() => {
+            if (isRightPanning) {
+              panDragRef.current = null;
+              setIsRightPanning(false);
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
           className={`block w-full h-full touch-none ${cursorClass}`}
         />
 

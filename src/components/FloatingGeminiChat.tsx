@@ -40,7 +40,12 @@ import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import { callGeminiChat } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
-import { extractFirstName } from '../utils/personalization';
+import {
+  extractFirstName,
+  getGeminiPersonalization,
+  getAgentDisplayNames,
+  PERSONALIZATION_EVENT,
+} from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 import {
   getWorkspaceViewMemory,
@@ -64,6 +69,7 @@ import {
   getActiveOneNoteContext,
   sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
+  resolveOneNoteVisualDirectives,
   appendToActiveOneNotePage,
   focusOneNotePage,
   ParsedOneNoteSpec,
@@ -188,6 +194,7 @@ function buildWorkspaceConversationContext(
 
 interface EclipseMessageItemProps {
   message: Message;
+  eclipseName: string;
   darkMode: boolean;
   isWideLayout: boolean;
   activePalette: ColorPalette;
@@ -207,6 +214,7 @@ interface EclipseMessageItemProps {
 
 const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
   message: m,
+  eclipseName,
   darkMode,
   isWideLayout,
   activePalette,
@@ -263,7 +271,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
           >
             <div className="flex items-center gap-1 font-bold uppercase tracking-wider text-[9px] opacity-80 mb-0.5">
               <Reply className="w-2.5 h-2.5" />
-              <span>Replying to {m.replyTo.role === 'assistant' ? 'Eclipse' : 'You'}</span>
+              <span>Replying to {m.replyTo.role === 'assistant' ? eclipseName : 'You'}</span>
             </div>
             <p className="line-clamp-2 opacity-90">{m.replyTo.excerpt}</p>
           </div>
@@ -554,6 +562,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   onOpenSettings,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [eclipseName, setEclipseName] = useState<string>(
+    () => getAgentDisplayNames(getGeminiPersonalization()).eclipseName
+  );
+  useEffect(() => {
+    const syncAgentName = () => {
+      setEclipseName(getAgentDisplayNames(getGeminiPersonalization()).eclipseName);
+    };
+    window.addEventListener(PERSONALIZATION_EVENT, syncAgentName);
+    return () => window.removeEventListener(PERSONALIZATION_EVENT, syncAgentName);
+  }, []);
   const [isTucked, setIsTucked] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -711,11 +729,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const workspaceConversationsRef = useRef<GeminiConversation[] | undefined>(workspaceConversations);
   workspaceConversationsRef.current = workspaceConversations;
 
-  // Legacy default size (384x520) everywhere, including Aether-Note;
-  // Aether-Note split-shift effects ONLY activate when the user enlarges or maximizes Eclipse!
+  // Legacy default size (384x520) everywhere; Aether-Note canvas ALWAYS glides into the remaining
+  // open space whenever Eclipse is open, while full-height docking engages when enlarged/maximized.
   const isWidthResized = panelSize !== null && panelSize.width > DEFAULT_PANEL_WIDTH + 4;
   const isEnlarged = isVerticallyMaximized || isWidthResized;
-  const isDockedInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible && isEnlarged;
+  const isOpenInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible;
+  const isDockedInOneNote = isOpenInOneNote && isEnlarged;
 
   const toggleTucked = (next: boolean) => {
     if (next) {
@@ -811,7 +830,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const rightEdgeOffset = isOneNoteVisible ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP;
-    let maxWidth = Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - PANEL_EDGE_GAP);
+    // Maximum area Eclipse can ever cover is strictly half of the window (50vw)
+    const halfWindowCap = Math.max(DEFAULT_PANEL_WIDTH, Math.floor(vw * 0.5) - rightEdgeOffset);
+    let maxWidth = Math.min(halfWindowCap, Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - PANEL_EDGE_GAP));
     let maxHeight = Math.max(DEFAULT_PANEL_HEIGHT, vh - rightEdgeOffset - 84);
 
     if (isOneNoteVisible) {
@@ -832,14 +853,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           560
         );
         const minLeftEdge = Math.max(16, Math.round(canvasRect.left + reservedNotesWidth));
-        maxWidth = Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - minLeftEdge);
+        maxWidth = Math.min(
+          halfWindowCap,
+          Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - minLeftEdge)
+        );
       } else {
-        maxWidth = Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - MIN_NOTES_VISIBLE_WIDTH);
+        maxWidth = Math.min(
+          halfWindowCap,
+          Math.max(DEFAULT_PANEL_WIDTH, vw - rightEdgeOffset - MIN_NOTES_VISIBLE_WIDTH)
+        );
       }
     }
 
     return {
-      minWidth: DEFAULT_PANEL_WIDTH,
+      minWidth: Math.min(DEFAULT_PANEL_WIDTH, maxWidth),
       maxWidth,
       minHeight: DEFAULT_PANEL_HEIGHT,
       maxHeight,
@@ -868,7 +895,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => window.removeEventListener('resize', handleViewportResize);
   }, [getResizeBounds]);
 
-  const activeWidth = panelSize ? panelSize.width : DEFAULT_PANEL_WIDTH;
+  const halfViewportMaxWidth =
+    typeof window !== 'undefined' && isDesktop
+      ? Math.max(DEFAULT_PANEL_WIDTH, Math.floor(window.innerWidth * 0.5) - (isOneNoteVisible ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP))
+      : 960;
+  const activeWidth = Math.min(
+    halfViewportMaxWidth,
+    panelSize ? panelSize.width : DEFAULT_PANEL_WIDTH
+  );
   const maximizedHeight = useMemo(() => {
     void viewportTick;
     const bounds = getResizeBounds();
@@ -878,12 +912,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isResized = isWidthResized;
   const isWideLayout = isDesktop && activeWidth >= 460;
 
-  // Sync live CSS variable & docked attribute so Aether-Note smoothly shifts left and shares the viewport dynamically
+  // Sync live CSS variable & docked attribute whenever Eclipse is open in Aether-Note so the canvas
+  // smoothly glides and re-centers itself in the remaining open space on the left.
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    if (isDockedInOneNote) {
-      const insetPx = Math.round(activeWidth + DOCKED_EDGE_GAP + 14);
+    if (isOpenInOneNote) {
+      const edgeGap = isDockedInOneNote ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP;
+      const insetPx = Math.round(activeWidth + edgeGap + 14);
       root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
       root.setAttribute('data-eclip5e-docked', 'true');
     } else {
@@ -895,7 +931,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       root.removeAttribute('data-eclip5e-docked');
       root.removeAttribute('data-eclip5e-resizing');
     };
-  }, [isDockedInOneNote, activeWidth]);
+  }, [isOpenInOneNote, isDockedInOneNote, activeWidth]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -947,16 +983,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (isOneNoteVisible) {
         const enlargedNow =
           latestW > DEFAULT_PANEL_WIDTH + 4 || latestH > DEFAULT_PANEL_HEIGHT + 4;
-        if (enlargedNow) {
-          document.documentElement.setAttribute('data-eclip5e-docked', 'true');
-          document.documentElement.style.setProperty(
-            '--aether-eclip5e-inset',
-            `${Math.round(latestW + DOCKED_EDGE_GAP + 14)}px`
-          );
-        } else {
-          document.documentElement.removeAttribute('data-eclip5e-docked');
-          document.documentElement.style.setProperty('--aether-eclip5e-inset', '0px');
-        }
+        const edgeGap = enlargedNow ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP;
+        document.documentElement.setAttribute('data-eclip5e-docked', 'true');
+        document.documentElement.style.setProperty(
+          '--aether-eclip5e-inset',
+          `${Math.round(latestW + edgeGap + 14)}px`
+        );
       }
     };
 
@@ -1342,12 +1374,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
 
   const handleApprovePendingNotes = useCallback(
-    (msgId: string, specs: ParsedOneNoteSpec[]) => {
+    async (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
+      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs);
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         readLatestNotebooks(),
-        specs,
-        { workspaceId }
+        resolvedSpecs,
+        { workspaceId, scope: oneNoteScope }
       );
       if (savedPages.length === 0) return;
       onUpdateOneNoteNotebooks(updatedNotebooks);
@@ -1364,7 +1397,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         )
       );
     },
-    [onUpdateOneNoteNotebooks, workspaceId, setMessages]
+    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, setMessages, readLatestNotebooks]
   );
 
   const handleDismissPendingNotes = useCallback(
@@ -1550,7 +1583,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       const replyContextPrefix = replyMeta
         ? `[User is specifically replying to this earlier ${
-            replyMeta.role === 'assistant' ? 'Eclipse' : 'user'
+            replyMeta.role === 'assistant' ? eclipseName : 'user'
           } message:\n"""\n${replyMeta.fullContent || replyMeta.excerpt}\n"""]\n\n`
         : '';
 
@@ -1565,7 +1598,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       const continuityHeader =
         originWsKey !== '__general__'
-          ? `[Eclipse Continuity]: Remember and build seamlessly on all previous messages in this workspace's conversation history${
+          ? `[${eclipseName} Continuity]: Remember and build seamlessly on all previous messages in this workspace's conversation history${
               workspaceConvContext ? ' and the recent workspace activity below' : ''
             }.${workspaceConvContext ? `\n\n${workspaceConvContext}` : ''}\n\n`
           : '';
@@ -1609,7 +1642,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
         history: recentHistory,
         agentContext: {
-          agentName: 'Eclipse',
+          agentName: eclipseName,
           surface: 'eclipse',
           workspaceName,
           activeModel: selectedModel,
@@ -1620,17 +1653,22 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       if (ac.signal.aborted) return;
 
-      // 1. Extract Aether-Note directives:
-      // - Auto-save immediately when explicitly requested by user
-      // - Otherwise hold in pendingOneNoteSpecs and ask user permission!
+      // 1. Extract Aether-Note directives BEFORE chat media processing so visual tags inside notes stay intact
       let workingReply = result.reply || '';
       let savedOneNotePages: SavedOneNotePageRef[] | undefined;
       let pendingOneNoteSpecs: ParsedOneNoteSpec[] | undefined;
 
-      if (hasNoteWriter && onUpdateOneNoteNotebooks && latestWorkspaceIdRef.current === originWorkspaceId) {
-        const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
-          extractOneNoteDirectives(workingReply);
+      const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
+        extractOneNoteDirectives(workingReply);
 
+      // 2. Process chat-level image/PDF media directives
+      const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, currentAttachments, {
+        enableWebSearch,
+      });
+      if (ac.signal.aborted) return;
+      workingReply = mediaResult.cleanedText;
+
+      if (hasNoteWriter && onUpdateOneNoteNotebooks && latestWorkspaceIdRef.current === originWorkspaceId) {
         let extractedSpecs: ParsedOneNoteSpec[] = directiveSpecs.map((spec) => ({
           ...spec,
           includeSourceBanner: false,
@@ -1642,17 +1680,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           // Safety-net fallback if user explicitly asked to save/add/append/create notes and AI omitted tags
           if (
             extractedSpecs.length === 0 &&
-            !replyWithoutNoteTags.trim().startsWith('⚠️')
+            !workingReply.trim().startsWith('⚠️')
           ) {
-            const sanitizedFallback = sanitizeNoteMarkdown(replyWithoutNoteTags);
-            if (sanitizedFallback.length > 40) {
-              const target = inferTargetFromUserPrompt(userText, latestNotebooks, activeCtx);
+            const sanitizedFallback = sanitizeNoteMarkdown(workingReply);
+            if (sanitizedFallback.length > 24 || mediaResult.attachments.some((a) => a.isImage)) {
+              const target = inferTargetFromUserPrompt(userText, latestNotebooks, activeCtx, {
+                scope: oneNoteScope,
+              });
               extractedSpecs = [
                 {
                   title:
                     target.pageTitle ||
                     inferNoteTitleFromMarkdownOrPrompt(sanitizedFallback, userText),
+                  notebookName: target.notebookName,
                   sectionName: target.sectionName,
+                  targetNotebookId: target.targetNotebookId,
                   targetSectionId: target.targetSectionId,
                   targetPageId: target.targetPageId,
                   markdown: sanitizedFallback,
@@ -1664,13 +1706,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           }
 
           if (extractedSpecs.length > 0) {
+            const resolvedSpecs = await resolveOneNoteVisualDirectives(extractedSpecs, {
+              referenceAttachments: currentAttachments,
+              generatedAttachments: mediaResult.attachments,
+              userPrompt: userText,
+            });
+            if (ac.signal.aborted) return;
+
             const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
               latestNotebooks,
-              extractedSpecs,
+              resolvedSpecs,
               {
                 workspaceId: originWorkspaceId,
                 activeContext: activeCtx,
                 userPrompt: userText,
+                scope: oneNoteScope,
               }
             );
             if (savedPages.length > 0) {
@@ -1679,7 +1729,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               savedOneNotePages = savedPages;
             }
 
-            workingReply = replyWithoutNoteTags.trim();
+            workingReply = workingReply.trim();
             if (!workingReply && savedPages.length > 0) {
               const first = savedPages[0];
               const verb = first.action === 'appended' ? 'appended to' : 'saved';
@@ -1691,22 +1741,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           }
         } else if (extractedSpecs.length > 0) {
           pendingOneNoteSpecs = extractedSpecs;
-          workingReply = replyWithoutNoteTags.trim() || extractedSpecs[0].markdown;
+          workingReply = workingReply.trim() || extractedSpecs[0].markdown;
         }
-      } else {
-        workingReply = extractOneNoteDirectives(workingReply).cleanedText;
       }
-
-      // 2. Process image/PDF media directives
-      const mediaResult = await processAiMediaDirectives(workingReply, currentAttachments, {
-        enableWebSearch,
-      });
-      if (ac.signal.aborted) return;
 
       const botMsg: Message = {
         id: `b-${Date.now()}`,
         role: 'assistant',
-        text: mediaResult.cleanedText,
+        text: workingReply,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
         savedOneNotePages,
@@ -1739,7 +1781,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const widget = (
     <aside
-      aria-label="Floating Eclipse Assistant"
+      aria-label={`Floating ${eclipseName} Assistant`}
       className={`fixed ${
         isTucked && !isOpen
           ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
@@ -1775,8 +1817,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             className={`pointer-events-auto liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-all duration-200 flex items-center gap-1 cursor-pointer group ${
               darkMode ? 'text-slate-200 hover:text-white' : 'text-slate-700 hover:text-slate-950'
             }`}
-            title={wasOpenBeforeTuck ? 'Reopen Eclipse Assistant' : 'Show Eclipse Assistant'}
-            aria-label={wasOpenBeforeTuck ? 'Reopen Eclipse Assistant' : 'Show Eclipse Assistant'}
+            title={wasOpenBeforeTuck ? `Reopen ${eclipseName} Assistant` : `Show ${eclipseName} Assistant`}
+            aria-label={wasOpenBeforeTuck ? `Reopen ${eclipseName} Assistant` : `Show ${eclipseName} Assistant`}
           >
             <ChevronLeft
               className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5"
@@ -1812,8 +1854,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               type="button"
               onClick={() => setIsOpen(true)}
               className="relative z-10 flex items-center gap-2.5 w-11 h-11 justify-center md:w-auto md:h-auto md:pl-3.5 md:pr-2.5 md:py-3 md:justify-start cursor-pointer hover:brightness-110 active:scale-[0.98] transition"
-              title="Open Eclipse"
-              aria-label="Open Eclipse Assistant"
+              title={`Open ${eclipseName}`}
+              aria-label={`Open ${eclipseName} Assistant`}
             >
               <div
                 className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-950 font-bold shadow-md relative shrink-0"
@@ -1832,7 +1874,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
               <div className="text-left pr-1 hidden md:block">
                 <p className="text-xs font-bold transition flex items-center gap-1.5" style={{ color: activePalette.primary }}>
-                  <span>Eclipse</span>
+                  <span>{eclipseName}</span>
                 </p>
                 <p className={`text-[10px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                   {!hasGeminiApiKey ? 'AI Disabled · No Key' : enableThinking ? 'High Thinking' : selectedModel}
@@ -1852,8 +1894,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
                   : 'border-slate-300/70 text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
               }`}
-              title="Hide Eclipse Assistant"
-              aria-label="Hide Eclipse Assistant"
+              title={`Hide ${eclipseName} Assistant`}
+              aria-label={`Hide ${eclipseName} Assistant`}
             >
               <ChevronRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/hide:translate-x-0.5" />
             </button>
@@ -1948,7 +1990,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 >
                   <Paperclip className="w-7 h-7" style={{ color: activePalette.primary }} />
                   <p className="text-xs font-bold">Drop images, PDF, DOCX, PPTX or files</p>
-                  <p className="text-[10px] text-slate-300">Eclipse will analyze and respond to your files</p>
+                  <p className="text-[10px] text-slate-300">{eclipseName} will analyze and respond to your files</p>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1985,14 +2027,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         darkMode ? 'text-slate-100' : 'text-slate-900'
                       }`}
                     >
-                      Eclipse
+                      {eclipseName}
                     </h4>
                     {workspaceName && (
                       <span
                         className={`text-[10.5px] font-medium truncate ${
                           darkMode ? 'text-slate-400' : 'text-slate-500'
                         }`}
-                        title={`Eclipse history scoped to ${workspaceName}`}
+                        title={`${eclipseName} history scoped to ${workspaceName}`}
                       >
                         · {workspaceName}
                       </span>
@@ -2019,8 +2061,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           ? 'bg-white/[0.06] hover:bg-white/15 border-white/12 text-slate-200'
                           : 'bg-white/80 hover:bg-slate-200/80 border-slate-300/80 text-slate-700'
                       }`}
-                      title="Reset Eclipse to default size"
-                      aria-label="Reset Eclipse size"
+                      title={`Reset ${eclipseName} to default size`}
+                      aria-label={`Reset ${eclipseName} size`}
                     >
                       <RotateCcw className="w-3 h-3" style={{ color: activePalette.primary }} />
                       <span>Reset</span>
@@ -2052,13 +2094,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       }
                       title={
                         isVerticallyMaximized
-                          ? 'Restore Eclipse height'
-                          : 'Maximize Eclipse vertically'
+                          ? `Restore ${eclipseName} height`
+                          : `Maximize ${eclipseName} vertically`
                       }
                       aria-label={
                         isVerticallyMaximized
-                          ? 'Restore Eclipse height'
-                          : 'Maximize Eclipse vertically'
+                          ? `Restore ${eclipseName} height`
+                          : `Maximize ${eclipseName} vertically`
                       }
                       aria-pressed={isVerticallyMaximized}
                     >
@@ -2102,8 +2144,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         ? 'hover:bg-white/10 hover:text-white text-slate-300'
                         : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
                     }`}
-                    title="Hide Eclipse to edge"
-                    aria-label="Hide Eclipse to edge"
+                    title={`Hide ${eclipseName} to edge`}
+                    aria-label={`Hide ${eclipseName} to edge`}
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </motion.button>
@@ -2128,7 +2170,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         : 'hover:bg-red-100 hover:text-red-600 text-slate-600'
                     }`}
                     title="Minimize"
-                    aria-label="Minimize Eclipse"
+                    aria-label={`Minimize ${eclipseName}`}
                   >
                     <X className="w-3.5 h-3.5" />
                   </motion.button>
@@ -2244,6 +2286,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       <EclipseMessageItem
                         key={`${activeWsKey}:${m.id}`}
                         message={m}
+                        eclipseName={eclipseName}
                         darkMode={darkMode}
                         isWideLayout={isWideLayout}
                         activePalette={activePalette}
@@ -2271,7 +2314,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
                   >
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                    <span>{enableWebSearch ? 'Eclipse is searching & thinking...' : 'Eclipse is thinking...'}</span>
+                    <span>{enableWebSearch ? `${eclipseName} is searching & thinking...` : `${eclipseName} is thinking...`}</span>
                   </motion.div>
                 )}
                 <div ref={messagesEndRef} />
@@ -2324,7 +2367,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         style={{ color: activePalette.primary }}
                       >
                         <Reply className="w-2.5 h-2.5" />
-                        <span>Replying to {replyingTo.role === 'assistant' ? 'Eclipse' : 'Your message'}</span>
+                        <span>Replying to {replyingTo.role === 'assistant' ? eclipseName : 'Your message'}</span>
                       </div>
                       <p className="truncate opacity-80 text-[10px] mt-0.5">
                         {replyingTo.text.replace(/\s+/g, ' ').trim()}
@@ -2400,7 +2443,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   }`}
                 >
                   <span className="leading-snug">
-                    Eclipse AI is disabled because no Gemini API key is configured.
+                    {eclipseName} AI is disabled because no Gemini API key is configured.
                   </span>
                   {onOpenSettings && (
                     <button
@@ -2451,7 +2494,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         : undefined
                     }
                     title="Attach Image, PDF, DOCX, PPTX or Document"
-                    aria-label="Attach files to Eclipse"
+                    aria-label={`Attach files to ${eclipseName}`}
                   >
                     <Plus className={`w-3.5 h-3.5 transition-transform duration-200 ${showAttachMenu ? 'rotate-45' : ''}`} />
                   </motion.button>
@@ -2470,7 +2513,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         }`}
                       >
                         <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
-                          Attach to Eclipse
+                          Attach to {eclipseName}
                         </div>
                         <button
                           type="button"
@@ -2546,12 +2589,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   onPaste={handleInputPaste}
                   placeholder={
                     !hasGeminiApiKey
-                      ? 'Add a Gemini API key in Settings to enable Eclipse...'
+                      ? `Add a Gemini API key in Settings to enable ${eclipseName}...`
                       : replyingTo
                       ? 'Ask a follow-up about the selected message...'
                       : attachments.length > 0
                       ? 'Ask about attached files or press Enter...'
-                      : "Ask Eclipse or attach images / PDF / DOCX..."
+                      : `Ask ${eclipseName} or attach images / PDF / DOCX...`
                   }
                   className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 transition disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode

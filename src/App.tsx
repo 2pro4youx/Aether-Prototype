@@ -2925,9 +2925,14 @@ export default function App() {
       glowMultiplier,
       geminiApiKey: syncedGeminiKey,
       customUserName: geminiPersonalization.customName,
+      geminiName: geminiPersonalization.geminiName,
+      eclipseName: geminiPersonalization.eclipseName,
+      sharePersonalizationSettings: geminiPersonalization.sharePersonalizationSettings,
       geminiMemoryLevel: geminiPersonalization.memoryLevel,
       geminiLearnedMemories: geminiPersonalization.memories,
       geminiCustomInstructions: geminiPersonalization.customInstructions,
+      eclipseMemoryLevel: geminiPersonalization.eclipseMemoryLevel,
+      eclipseCustomInstructions: geminiPersonalization.eclipseCustomInstructions,
     } as PreferencesStatePayload,
     floatingChat: {
       messages: floatingChatMessages,
@@ -2966,9 +2971,14 @@ export default function App() {
       glowMultiplier,
       geminiApiKey: syncedGeminiKey,
       customUserName: geminiPersonalization.customName,
+      geminiName: geminiPersonalization.geminiName,
+      eclipseName: geminiPersonalization.eclipseName,
+      sharePersonalizationSettings: geminiPersonalization.sharePersonalizationSettings,
       geminiMemoryLevel: geminiPersonalization.memoryLevel,
       geminiLearnedMemories: geminiPersonalization.memories,
       geminiCustomInstructions: geminiPersonalization.customInstructions,
+      eclipseMemoryLevel: geminiPersonalization.eclipseMemoryLevel,
+      eclipseCustomInstructions: geminiPersonalization.eclipseCustomInstructions,
     },
     floatingChat: {
       messages: floatingChatMessages,
@@ -3154,17 +3164,29 @@ export default function App() {
 
     const hasIncomingPersonalization =
       typeof p.customUserName === 'string' ||
+      typeof p.geminiName === 'string' ||
+      typeof p.eclipseName === 'string' ||
+      typeof p.sharePersonalizationSettings === 'boolean' ||
       typeof p.geminiMemoryLevel === 'number' ||
       Array.isArray(p.geminiLearnedMemories) ||
-      typeof p.geminiCustomInstructions === 'string';
+      typeof p.geminiCustomInstructions === 'string' ||
+      typeof p.eclipseMemoryLevel === 'number' ||
+      typeof p.eclipseCustomInstructions === 'string';
     const personalizationChanged =
       hasIncomingPersonalization &&
       ((typeof p.customUserName === 'string' && p.customUserName !== cur.customUserName) ||
+        (typeof p.geminiName === 'string' && p.geminiName !== cur.geminiName) ||
+        (typeof p.eclipseName === 'string' && p.eclipseName !== cur.eclipseName) ||
+        (typeof p.sharePersonalizationSettings === 'boolean' &&
+          p.sharePersonalizationSettings !== cur.sharePersonalizationSettings) ||
         (typeof p.geminiMemoryLevel === 'number' && p.geminiMemoryLevel !== cur.geminiMemoryLevel) ||
         (Array.isArray(p.geminiLearnedMemories) &&
           stableStringify(p.geminiLearnedMemories) !== stableStringify(cur.geminiLearnedMemories)) ||
         (typeof p.geminiCustomInstructions === 'string' &&
-          p.geminiCustomInstructions !== cur.geminiCustomInstructions));
+          p.geminiCustomInstructions !== cur.geminiCustomInstructions) ||
+        (typeof p.eclipseMemoryLevel === 'number' && p.eclipseMemoryLevel !== cur.eclipseMemoryLevel) ||
+        (typeof p.eclipseCustomInstructions === 'string' &&
+          p.eclipseCustomInstructions !== cur.eclipseCustomInstructions));
 
     let willUpdateState = false;
     if (!hasRecentLocalThemeEdit) {
@@ -3223,12 +3245,24 @@ export default function App() {
         const merged = setGeminiPersonalization(
           {
             customName: typeof p.customUserName === 'string' ? p.customUserName : prev.customName,
+            geminiName: typeof p.geminiName === 'string' ? p.geminiName : prev.geminiName,
+            eclipseName: typeof p.eclipseName === 'string' ? p.eclipseName : prev.eclipseName,
+            sharePersonalizationSettings:
+              typeof p.sharePersonalizationSettings === 'boolean'
+                ? p.sharePersonalizationSettings
+                : prev.sharePersonalizationSettings,
             memoryLevel: typeof p.geminiMemoryLevel === 'number' ? p.geminiMemoryLevel : prev.memoryLevel,
             memories: Array.isArray(p.geminiLearnedMemories) ? p.geminiLearnedMemories : prev.memories,
             customInstructions:
               typeof p.geminiCustomInstructions === 'string'
                 ? p.geminiCustomInstructions
                 : prev.customInstructions,
+            eclipseMemoryLevel:
+              typeof p.eclipseMemoryLevel === 'number' ? p.eclipseMemoryLevel : prev.eclipseMemoryLevel,
+            eclipseCustomInstructions:
+              typeof p.eclipseCustomInstructions === 'string'
+                ? p.eclipseCustomInstructions
+                : prev.eclipseCustomInstructions,
           },
           { silent: true }
         );
@@ -6849,9 +6883,14 @@ export default function App() {
           ...(p.personalization
             ? {
                 customUserName: p.personalization.customName,
+                geminiName: p.personalization.geminiName,
+                eclipseName: p.personalization.eclipseName,
+                sharePersonalizationSettings: p.personalization.sharePersonalizationSettings,
                 geminiMemoryLevel: p.personalization.memoryLevel,
                 geminiLearnedMemories: p.personalization.memories,
                 geminiCustomInstructions: p.personalization.customInstructions,
+                eclipseMemoryLevel: p.personalization.eclipseMemoryLevel,
+                eclipseCustomInstructions: p.personalization.eclipseCustomInstructions,
               }
             : {}),
         };
@@ -7474,7 +7513,8 @@ export default function App() {
           darkMode={darkMode}
           activePalette={activePalette}
           isWorkspaceSelectorOpen={isWorkspaceSelectorOpen}
-          isStageHidden={isOneNoteOpen || isGeminiWorkspaceOpen || isMetaverseEdit || activeTab === 'notebooklm'}
+          isCreateStudioOpen={isCreateModalOpen}
+          isStageHidden={isOneNoteOpen || isGeminiWorkspaceOpen || isMetaverseEdit || activeTab === 'notebooklm' || isCreateModalOpen}
           autoHideOnTopEdge={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
           isStudioMode={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
           workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}

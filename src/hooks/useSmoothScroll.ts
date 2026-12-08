@@ -159,44 +159,59 @@ export function useSmoothScroll(enabled: boolean = true) {
     let smoothCardTarget = 0;
     let smoothCardCurrent = 0;
     let smoothCardRaf: number | null = null;
+    let smoothCardLastTs = 0;
 
     const stopCardSmoothScroll = () => {
       if (smoothCardRaf !== null) {
         cancelAnimationFrame(smoothCardRaf);
         smoothCardRaf = null;
       }
+      smoothCardLastTs = 0;
       smoothCardEl = null;
     };
 
-    const tickCardSmoothScroll = () => {
+    const tickCardSmoothScroll = (ts: number) => {
       if (!smoothCardEl || !smoothCardEl.isConnected) {
         smoothCardRaf = null;
+        smoothCardLastTs = 0;
         smoothCardEl = null;
         return;
       }
+      const dt = smoothCardLastTs ? Math.min(40, Math.max(4, ts - smoothCardLastTs)) : 16.67;
+      smoothCardLastTs = ts;
+
       const maxScroll = Math.max(0, smoothCardEl.scrollHeight - smoothCardEl.clientHeight);
       smoothCardTarget = Math.max(0, Math.min(maxScroll, smoothCardTarget));
       const diff = smoothCardTarget - smoothCardCurrent;
-      if (Math.abs(diff) <= 0.45) {
+      if (Math.abs(diff) <= 0.35) {
         smoothCardCurrent = smoothCardTarget;
         smoothCardEl.scrollTop = smoothCardCurrent;
         smoothCardRaf = null;
+        smoothCardLastTs = 0;
         return;
       }
-      smoothCardCurrent += diff * 0.24;
+      // Frame-rate independent exponential smoothing (equivalent to 0.22 at 60fps)
+      const alpha = 1 - Math.pow(1 - 0.22, dt / 16.67);
+      smoothCardCurrent += diff * alpha;
       smoothCardEl.scrollTop = smoothCardCurrent;
       smoothCardRaf = requestAnimationFrame(tickCardSmoothScroll);
     };
 
     const driveCardSmoothScroll = (el: HTMLElement, deltaY: number) => {
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      if (smoothCardEl !== el || Math.abs(el.scrollTop - smoothCardCurrent) > 14) {
+      if (smoothCardEl !== el) {
+        stopCardSmoothScroll();
         smoothCardEl = el;
+        smoothCardCurrent = el.scrollTop;
+        smoothCardTarget = el.scrollTop;
+      } else if (smoothCardRaf === null) {
+        // Only resync from DOM scrollTop when idle (never mid-flight, avoiding subpixel snap-back)
         smoothCardCurrent = el.scrollTop;
         smoothCardTarget = el.scrollTop;
       }
       smoothCardTarget = Math.max(0, Math.min(maxScroll, smoothCardTarget + deltaY));
       if (smoothCardRaf === null) {
+        smoothCardLastTs = 0;
         smoothCardRaf = requestAnimationFrame(tickCardSmoothScroll);
       }
     };
@@ -252,8 +267,25 @@ export function useSmoothScroll(enabled: boolean = true) {
         const now = performance.now();
         const cardScrollEl = targetEl.closest('[data-dashboard-scroll="true"]') as HTMLElement | null;
 
+        const scrollPageSmoothly = (dy: number) => {
+          stopCardSmoothScroll();
+          intentMode = 'page';
+          lockedCardEl = null;
+          lastPageScrollAt = now;
+          lastDashboardPageScrollAtGlobal = now;
+          if (wheelEv.cancelable) wheelEv.preventDefault();
+          wakeActiveLenis?.();
+          const maxPageScroll = Math.max(0, lenis.limit || 0);
+          const nextTarget = Math.max(0, Math.min(maxPageScroll, lenis.targetScroll + dy));
+          lenis.scrollTo(nextTarget, {
+            programmatic: false,
+            lerp: lenis.options.lerp,
+          });
+        };
+
         // 1) Scrolling over Dashboard background, card headers, padding, or non-scrollable regions -> Page scroll
         if (!cardScrollEl) {
+          stopCardSmoothScroll();
           intentMode = 'page';
           lockedCardEl = null;
           lastPageScrollAt = now;
@@ -266,6 +298,7 @@ export function useSmoothScroll(enabled: boolean = true) {
 
         // 2) Card list fits completely without scrolling -> pass straight through to Dashboard page
         if (!hasOverflow) {
+          stopCardSmoothScroll();
           intentMode = 'page';
           lockedCardEl = null;
           lastPageScrollAt = now;
@@ -280,21 +313,14 @@ export function useSmoothScroll(enabled: boolean = true) {
           Math.abs(lenis.velocity || 0) > 0.35;
 
         if (isPageMomentumActive) {
-          intentMode = 'page';
-          lockedCardEl = null;
-          lastPageScrollAt = now;
-          lastDashboardPageScrollAtGlobal = now;
-          if (wheelEv.cancelable) wheelEv.preventDefault();
-          wakeActiveLenis?.();
-          lenis.scrollTo(lenis.targetScroll + deltaY, {
-            programmatic: false,
-            lerp: lenis.options.lerp,
-          });
+          scrollPageSmoothly(deltaY);
           return false;
         }
 
         const currentTop =
-          smoothCardEl === cardScrollEl ? smoothCardTarget : cardScrollEl.scrollTop;
+          smoothCardEl === cardScrollEl && smoothCardRaf !== null
+            ? smoothCardTarget
+            : cardScrollEl.scrollTop;
         const canScrollUp = currentTop > 0.5;
         const canScrollDown = currentTop < maxScroll - 0.5;
         const canScrollInDir = (deltaY > 0 && canScrollDown) || (deltaY < 0 && canScrollUp);
@@ -328,16 +354,7 @@ export function useSmoothScroll(enabled: boolean = true) {
           return false;
         }
 
-        intentMode = 'page';
-        lockedCardEl = null;
-        lastPageScrollAt = now;
-        lastDashboardPageScrollAtGlobal = now;
-        if (wheelEv.cancelable) wheelEv.preventDefault();
-        wakeActiveLenis?.();
-        lenis.scrollTo(lenis.targetScroll + deltaY, {
-          programmatic: false,
-          lerp: lenis.options.lerp,
-        });
+        scrollPageSmoothly(deltaY);
         return false;
       },
       prevent: (node: HTMLElement) => {

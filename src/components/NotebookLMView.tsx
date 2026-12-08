@@ -61,6 +61,7 @@ import {
   OneNoteReadScope,
 } from '../utils/onenoteContext';
 import { OneNoteScopeBar } from './OneNoteScopeBar';
+import { LiquidGlassTooltip } from './LiquidGlassTooltip';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -74,6 +75,7 @@ import {
   getActiveOneNoteContext,
   sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
+  resolveOneNoteVisualDirectives,
   appendToActiveOneNotePage,
   focusOneNotePage,
 } from '../utils/onenoteNoteWriter';
@@ -1368,12 +1370,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   );
 
   const handleApprovePendingNotes = useCallback(
-    (msgId: string, specs: ParsedOneNoteSpec[]) => {
+    async (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
+      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs);
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         oneNoteNotebooksRef.current,
-        specs,
-        { workspaceId }
+        resolvedSpecs,
+        { workspaceId, scope: oneNoteScope }
       );
       if (savedPages.length === 0) return;
       onUpdateOneNoteNotebooks(updatedNotebooks);
@@ -1392,7 +1395,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         return updated;
       });
     },
-    [onUpdateOneNoteNotebooks, workspaceId, onUpdateChatMessages]
+    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, onUpdateChatMessages]
   );
 
   const handleDismissPendingNotes = useCallback(
@@ -1666,29 +1669,27 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         (result.reply && result.reply.trim()) ||
         (result.error ? `⚠️ **Gemini Error**: ${result.error}` : '⚠️ No response was returned from the model. Please try again.');
 
+      // Extract [[SAVE_ONENOTE:...]] / [[APPEND_ONENOTE:...]] BEFORE chat media processing so visual tags inside notes stay intact
+      const parsedNotes = extractOneNoteDirectives(safeRawReply);
+
       let mediaResult: { cleanedText: string; attachments: ChatAttachment[] } = {
-        cleanedText: safeRawReply,
+        cleanedText: parsedNotes.cleanedText,
         attachments: [],
       };
       try {
-        mediaResult = await processAiMediaDirectives(safeRawReply, combinedAttachments, {
+        mediaResult = await processAiMediaDirectives(parsedNotes.cleanedText, combinedAttachments, {
           enableWebSearch,
         });
       } catch {
-        mediaResult = { cleanedText: safeRawReply, attachments: [] };
+        mediaResult = { cleanedText: parsedNotes.cleanedText, attachments: [] };
       }
       if (ac.signal.aborted) return;
 
-      // Extract [[SAVE_ONENOTE: Title | Section]]...[[/SAVE_ONENOTE]] directives:
-      // - Auto-save immediately ONLY when user explicitly prompted to make/save notes
-      // - Otherwise hold as pendingOneNoteSpecs and ask user permission before adding to Aether-Note!
       let displayReply = mediaResult.cleanedText;
       let savedOneNotePages: SavedOneNotePageRef[] = [];
       let pendingOneNoteSpecs: ParsedOneNoteSpec[] = [];
 
       if (onUpdateOneNoteNotebooks) {
-        const parsedNotes = extractOneNoteDirectives(displayReply);
-        displayReply = parsedNotes.cleanedText;
         let extractedSpecs: ParsedOneNoteSpec[] = parsedNotes.notes;
 
         const sourceLabels = [
@@ -1710,11 +1711,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             !displayReply.trim().startsWith('⚠️')
           ) {
             const sanitizedFallback = sanitizeNoteMarkdown(displayReply);
-            if (sanitizedFallback.length > 40) {
+            if (sanitizedFallback.length > 24 || mediaResult.attachments.some((a) => a.isImage)) {
               const target = inferTargetFromUserPrompt(
                 textToSend || queryWithContext,
                 latestNotebooks,
-                activeCtx
+                activeCtx,
+                { scope: oneNoteScope }
               );
               const inferredTitle =
                 target.pageTitle ||
@@ -1726,7 +1728,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               extractedSpecs = [
                 {
                   title: inferredTitle,
+                  notebookName: target.notebookName,
                   sectionName: target.sectionName,
+                  targetNotebookId: target.targetNotebookId,
                   targetSectionId: target.targetSectionId,
                   targetPageId: target.targetPageId,
                   mode: target.mode,
@@ -1745,13 +1749,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           }
 
           if (extractedSpecs.length > 0) {
+            const resolvedSpecs = await resolveOneNoteVisualDirectives(extractedSpecs, {
+              referenceAttachments: combinedAttachments,
+              generatedAttachments: mediaResult.attachments,
+              userPrompt: textToSend || queryWithContext,
+            });
+            if (ac.signal.aborted) return;
+
             const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
               latestNotebooks,
-              extractedSpecs,
+              resolvedSpecs,
               {
                 workspaceId,
                 activeContext: activeCtx,
                 userPrompt: textToSend || queryWithContext,
+                scope: oneNoteScope,
               }
             );
             if (savedPages.length > 0) {
@@ -1779,8 +1791,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             displayReply = pendingOneNoteSpecs[0].markdown;
           }
         }
-      } else {
-        displayReply = extractOneNoteDirectives(displayReply).cleanedText;
       }
 
       const assistantMessage: ChatMessage = {
@@ -2140,22 +2150,30 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             transition={{ duration: 0.16 }}
             onClick={() => setIsSourcesMinimized(false)}
             className="hidden md:flex absolute inset-0 w-14 p-3 flex-col items-center justify-between select-none cursor-pointer group"
-            title="Click to expand Sources Deck"
           >
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsSourcesMinimized(false);
-              }}
-              className={`p-2 rounded-xl border transition group-hover:scale-110 ${
-                darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200 shadow-sm'
-              }`}
-              style={{ color: activePalette.primary }}
+            <LiquidGlassTooltip
               title="Expand Sources Deck"
-              aria-label="Expand Sources Deck"
+              meta={`${selectedSources.length}/${sources.length} active`}
+              darkMode={darkMode}
+              accentColor={activePalette.primary}
+              side="right"
+              disabled={!isSourcesMinimized || isMobileViewport}
             >
-              <PanelLeftOpen className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsSourcesMinimized(false);
+                }}
+                className={`p-2 rounded-xl border transition group-hover:scale-110 cursor-pointer ${
+                  darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+                style={{ color: activePalette.primary }}
+                aria-label="Expand Sources Deck"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            </LiquidGlassTooltip>
 
             <div className="flex items-center gap-2 [writing-mode:vertical-rl] rotate-180 py-4 select-none">
               <span
@@ -2167,18 +2185,28 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </span>
             </div>
 
-            <div className="flex flex-col items-center gap-1">
-              <span
-                className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border shadow-sm"
-                style={{
-                  backgroundColor: `${activePalette.primary}20`,
-                  borderColor: `${activePalette.primary}50`,
-                  color: darkMode ? '#ffffff' : activePalette.primary,
-                }}
-              >
-                {selectedSources.length}/{sources.length}
-              </span>
-            </div>
+            <LiquidGlassTooltip
+              title="Active Grounding Sources"
+              meta={`${selectedSources.length} of ${sources.length}`}
+              darkMode={darkMode}
+              accentColor={activePalette.primary}
+              isActive={selectedSources.length > 0}
+              side="right"
+              disabled={!isSourcesMinimized || isMobileViewport}
+            >
+              <div className="flex flex-col items-center gap-1">
+                <span
+                  className="text-[10px] font-mono tabular-nums font-bold px-2 py-0.5 rounded-full border shadow-sm"
+                  style={{
+                    backgroundColor: `${activePalette.primary}20`,
+                    borderColor: `${activePalette.primary}50`,
+                    color: darkMode ? '#ffffff' : activePalette.primary,
+                  }}
+                >
+                  {selectedSources.length}/{sources.length}
+                </span>
+              </div>
+            </LiquidGlassTooltip>
           </motion.div>
 
           {/* Expanded Full Sources Deck (Animated Crossfade) */}
@@ -3175,22 +3203,30 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             transition={{ duration: 0.16 }}
             onClick={() => setIsStudioMinimized(false)}
             className="hidden md:flex absolute inset-0 w-14 p-3 flex-col items-center justify-between select-none cursor-pointer group"
-            title="Click to expand Studio Generators Deck"
           >
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsStudioMinimized(false);
-              }}
-              className={`p-2 rounded-xl border transition group-hover:scale-110 ${
-                darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200 shadow-sm'
-              }`}
-              style={{ color: activePalette.primary }}
+            <LiquidGlassTooltip
               title="Expand Studio Deck"
-              aria-label="Expand Studio Deck"
+              meta="Generators"
+              darkMode={darkMode}
+              accentColor={activePalette.primary}
+              side="left"
+              disabled={!isStudioMinimized || isMobileViewport}
             >
-              <PanelRightOpen className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsStudioMinimized(false);
+                }}
+                className={`p-2 rounded-xl border transition group-hover:scale-110 cursor-pointer ${
+                  darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+                style={{ color: activePalette.primary }}
+                aria-label="Expand Studio Deck"
+              >
+                <PanelRightOpen className="w-4 h-4" />
+              </button>
+            </LiquidGlassTooltip>
 
             <div className="flex items-center gap-2 [writing-mode:vertical-rl] py-4 select-none">
               <span
@@ -3202,14 +3238,24 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </span>
             </div>
 
-            <div
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-950 font-bold shadow"
-              style={{
-                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-              }}
+            <LiquidGlassTooltip
+              title="Studio Generators"
+              meta="1-click synthesis"
+              darkMode={darkMode}
+              accentColor={activePalette.primary}
+              isActive
+              side="left"
+              disabled={!isStudioMinimized || isMobileViewport}
             >
-              <Sparkles className="w-3.5 h-3.5 fill-slate-950" />
-            </div>
+              <div
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-950 font-bold shadow"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                }}
+              >
+                <Sparkles className="w-3.5 h-3.5 fill-slate-950" />
+              </div>
+            </LiquidGlassTooltip>
           </motion.div>
 
           {/* Expanded Studio Generators Deck (Animated Crossfade) */}

@@ -1,6 +1,7 @@
-import { NoteBlock, OneNoteNotebook, OneNotePage } from '../types';
+import { ChatAttachment, NoteBlock, OneNoteNotebook, OneNotePage } from '../types';
 import { parseMarkdownToNoteBlocks, stripRichTextMarkup } from './onenoteRichText';
-import { getWorkspaceViewMemory, patchOneNoteViewMemory } from './workspaceViewMemory';
+import { getWorkspaceViewMemory, OneNoteReadScope, patchOneNoteViewMemory } from './workspaceViewMemory';
+import { generateGeminiImage } from './geminiClient';
 
 export interface SavedOneNotePageRef {
   notebookId: string;
@@ -36,19 +37,32 @@ export const ONENOTE_FOCUS_PAGE_EVENT = 'aether-onenote-focus-page';
 
 export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generation & Targeted Page Editing Capability]:
 You are directly connected to the user's Aether-Note Canvas (Notebooks > Sections > Pages).
-The user explicitly asked you to write, save, add, append, insert, or update content in their Aether-Note notes.
+The user explicitly asked you to write, save, add, append, insert, draw, or update content in their Aether-Note notes.
 - STRICT LIVE DIRECTORY RULE: ONLY the notebooks, sections, and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. Match exact page/section/notebook titles from that directory. NEVER invent or reference deleted pages/sections from earlier chat turns.
-- TARGET ANY PAGE ACCURATELY: Whether the user says "add this to this page" (target the [CURRENTLY OPEN PAGE]) or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
-- NOTEBOOKLM-GRADE DEPTH & ACCURACY: Write thorough, cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) focused strictly on what the user requested.
-- ZERO CONVERSATIONAL FILLER INSIDE TAGS (CRITICAL): Inside the [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] block, write PURE study note Markdown ONLY. NEVER include greetings ("I have appended..."), confirmations, or follow-up questions inside the note tag. Put your brief 1-sentence chat confirmation OUTSIDE the closing tag.
+- TARGET ANY PAGE ACCURATELY: Whether the user says "add this to this page" / "add to notes" (when scope is Current Page, ALWAYS target the [CURRENTLY OPEN PAGE]) or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
+- NOTEBOOKLM-GRADE DEPTH & RICH VISUAL BLOCKS: Inside [[APPEND_ONENOTE:...]] or [[SAVE_ONENOTE:...]], write cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) AND you can directly insert native Aether-Note visual blocks whenever the user asks for an image, illustration, diagram, flowchart, mind map, sketch, or drawing:
+  1. **Native Image Block (AI-generated or attached)**: Put this exact directive on its own line inside the note tag:
+     [[NOTE_IMAGE: detailed visual prompt describing the exact educational illustration, chart, photo, or diagram to generate | Optional short caption | Optional aspect ratio like 16:9 or 1:1]]
+     (If the user attached an image and asked to add it to notes, use [[NOTE_IMAGE: ATTACHED_IMAGE | Optional caption]] or standard Markdown ![Caption](https://...).)
+  2. **Native Interactive Diagram Block** (editable flowcharts, system architectures, concept maps, state machines): Use a fenced \`\`\`aether-diagram block with valid JSON:
+     \`\`\`aether-diagram
+     {"title":"Diagram Title","nodes":[{"id":"n1","label":"Step 1","shape":"rounded","color":"#38bdf8"},{"id":"n2","label":"Decision?","shape":"diamond","color":"#fbbf24"},{"id":"n3","label":"Outcome","shape":"pill","color":"#34d399"}],"edges":[{"from":"n1","to":"n2","label":"next"},{"from":"n2","to":"n3","label":"yes"}]}
+     \`\`\`
+     Supported shapes: "rect", "rounded", "diamond", "ellipse", "pill". Coordinates are auto-laid out cleanly if omitted.
+  3. **Native Interactive Drawing / Sketch Block** (editable vector shapes, axes, arrows, geometry, freehand strokes, and labels on the drawing canvas): Use a fenced \`\`\`aether-drawing block with valid JSON:
+     \`\`\`aether-drawing
+     {"title":"Sketch Title","template":"dots","height":380,"shapes":[{"kind":"rect","x1":240,"y1":140,"x2":380,"y2":220,"color":"#38bdf8","size":2.5},{"kind":"arrow","x1":310,"y1":140,"x2":310,"y2":60,"color":"#34d399","size":2.5}],"texts":[{"x":325,"y":85,"text":"Label","color":"#34d399","fontSize":15}],"strokes":[]}
+     \`\`\`
+     Supported shape kinds: "line", "arrow", "rect", "ellipse", "triangle". Templates: "blank", "dots", "grid", "ruled", "cornell". Optional strokes: [{"pen":"fountain","color":"#38bdf8","size":3,"points":[{"x":100,"y":100},{"x":180,"y":120}]}].
+- ZERO CONVERSATIONAL FILLER INSIDE TAGS (CRITICAL): Inside the [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] block, write PURE study note Markdown / visual blocks ONLY. NEVER include greetings ("I have appended..."), confirmations, or follow-up questions inside the note tag. Put your brief 1-sentence chat confirmation OUTSIDE the closing tag.
 - ALWAYS CLOSE YOUR TAGS: Every opening tag MUST be closed with its exact matching closing tag.
-- To APPEND new blocks onto an EXISTING Aether-Note page (use this whenever the user asks to add/append/save/put/insert/update content on an existing page, an existing section's notes, or their current page):
+- To APPEND new blocks onto an EXISTING Aether-Note page (use this whenever the user asks to add/append/save/put/insert/draw/update content on an existing page, an existing section's notes, or their current page):
   [[APPEND_ONENOTE: Exact Existing Page Title | Exact Existing Section Name | Exact Existing Notebook Name]]
-  ...pure structured Markdown blocks to append (NO greetings or follow-up questions)...
+  ...pure structured Markdown and/or visual blocks to append (NO greetings or follow-up questions)...
   [[/APPEND_ONENOTE]]
 - To CREATE a NEW Aether-Note page (use this when the user asks to create/make a new page or when no matching page exists in the target section):
   [[SAVE_ONENOTE: Concise New Page Title | Exact Existing or New Section Name | Exact Existing Notebook Name]]
-  ...pure structured Markdown for the new page (NO greetings or follow-up questions)...
+  ...pure structured Markdown and/or visual blocks for the new page (NO greetings or follow-up questions)...
   [[/SAVE_ONENOTE]]`;
 
 export const ONENOTE_PROPOSAL_PROTOCOL = `[Aether-Note Live Awareness & Read-Only Mode for This Turn]:
@@ -101,7 +115,7 @@ export function sanitizeNoteMarkdown(rawMarkdown: string): string {
       continue;
     }
     const isStructuredBlock =
-      /^#{1,6}\s|^[-*+]\s|^\d+[.)]\s|^>\s|^\|.+\||^```|^\$\$|^---+$|^\*\*\*+$/.test(first);
+      /^#{1,6}\s|^[-*+]\s|^\d+[.)]\s|^>\s|^\|.+\||^```|^\$\$|^---+$|^\*\*\*+$|^!\[|^\[\[\s*(?:NOTE_IMAGE|SEND_IMAGE)\s*:/i.test(first);
     if (
       !isStructuredBlock &&
       first.length <= 360 &&
@@ -123,7 +137,7 @@ export function sanitizeNoteMarkdown(rawMarkdown: string): string {
       continue;
     }
     const isStructuredBlock =
-      /^#{1,6}\s|^[-*+]\s|^\d+[.)]\s|^>\s|^\|.+\||^```|^\$\$|^---+$|^\*\*\*+$/.test(last);
+      /^#{1,6}\s|^[-*+]\s|^\d+[.)]\s|^>\s|^\|.+\||^```|^\$\$|^---+$|^\*\*\*+$|^!\[|^\[\[\s*(?:NOTE_IMAGE|SEND_IMAGE)\s*:/i.test(last);
     if (
       !isStructuredBlock &&
       last.length <= 360 &&
@@ -251,10 +265,139 @@ export function extractOneNoteDirectives(rawReply: string): {
 
   const cleanedText = working
     .replace(STRAY_ONENOTE_TAG_RE, '')
+    .replace(/`?\[\[\s*NOTE_IMAGE\s*:[^\]]*\]\]`?/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   return { cleanedText, notes };
+}
+
+const NOTE_IMAGE_TAG_RE = /`?\[\[\s*(?:NOTE_IMAGE|SEND_IMAGE)\s*:\s*([^\]]+?)\s*\]\]`?/gi;
+const VALID_NOTE_ASPECT_RATIOS = new Set(['1:1', '3:4', '4:3', '9:16', '16:9']);
+
+/**
+ * Resolves any `[[NOTE_IMAGE: prompt | caption | aspectRatio]]` (or `[[SEND_IMAGE:...]]`) directives
+ * inside extracted Aether-Note specs into real Markdown image blocks (`![Caption](data:image/...)`)
+ * using Gemini image generation or attached/already-generated images.
+ */
+export async function resolveOneNoteVisualDirectives(
+  specs: ParsedOneNoteSpec[],
+  options?: {
+    referenceAttachments?: ChatAttachment[];
+    generatedAttachments?: ChatAttachment[];
+    userPrompt?: string;
+  }
+): Promise<ParsedOneNoteSpec[]> {
+  if (!specs || specs.length === 0) return specs;
+
+  const refImages = (options?.referenceAttachments || []).filter(
+    (a) => a.isImage && Boolean(a.dataUrl)
+  );
+  const genImages = (options?.generatedAttachments || []).filter(
+    (a) => a.isImage && Boolean(a.dataUrl)
+  );
+  const promptWantsImage = Boolean(
+    options?.userPrompt &&
+      /\b(image|picture|photo|illustration|artwork|visual|poster|infographic|graphic)\b/i.test(
+        options.userPrompt
+      )
+  );
+
+  const resolvedSpecs: ParsedOneNoteSpec[] = [];
+
+  for (const spec of specs) {
+    let md = spec.markdown || '';
+    const matches = Array.from(md.matchAll(NOTE_IMAGE_TAG_RE));
+
+    if (matches.length > 0) {
+      let cursor = 0;
+      let rebuilt = '';
+      for (const m of matches.slice(0, 4)) {
+        const full = m[0];
+        const idx = m.index ?? 0;
+        rebuilt += md.slice(cursor, idx);
+        cursor = idx + full.length;
+
+        const parts = (m[1] || '')
+          .split('|')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const rawPrompt = parts[0] || '';
+        const maybeSecond = parts[1] || '';
+        const maybeThird = parts[2] || '';
+
+        let caption = '';
+        let aspectRatio: '1:1' | '3:4' | '4:3' | '9:16' | '16:9' = '16:9';
+
+        if (maybeThird && VALID_NOTE_ASPECT_RATIOS.has(maybeThird)) {
+          caption = maybeSecond;
+          aspectRatio = maybeThird as '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
+        } else if (maybeSecond && VALID_NOTE_ASPECT_RATIOS.has(maybeSecond)) {
+          aspectRatio = maybeSecond as '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
+        } else {
+          caption = maybeSecond;
+        }
+
+        const safeCaption = (caption || rawPrompt.slice(0, 72) || 'Generated Visual')
+          .replace(/[\[\]()]/g, '')
+          .trim();
+
+        // Allow directly embedding user's attached image or an image generated in the same turn
+        if (/^(?:ATTACHED_IMAGE|USER_IMAGE|UPLOADED_IMAGE)$/i.test(rawPrompt)) {
+          const fallbackImg = refImages[0] || genImages[0];
+          if (fallbackImg?.dataUrl) {
+            rebuilt += `\n![${safeCaption}](${fallbackImg.dataUrl})\n`;
+            continue;
+          }
+        }
+
+        if (!rawPrompt) continue;
+
+        try {
+          const gen = await generateGeminiImage({
+            prompt: rawPrompt,
+            aspectRatio,
+            referenceImages: refImages.map((img) => ({
+              dataUrl: img.dataUrl!,
+              mimeType: img.type,
+              name: img.name,
+            })),
+          });
+          if (gen.dataUrl) {
+            rebuilt += `\n![${safeCaption}](${gen.dataUrl})\n`;
+          }
+        } catch {
+          // If image generation fails, gracefully skip the directive without leaking raw tag
+        }
+      }
+      rebuilt += md.slice(cursor);
+      md = rebuilt.replace(NOTE_IMAGE_TAG_RE, '').trim();
+    }
+
+    // If the user explicitly asked to add an image to notes AND we already have a generated or attached image
+    // that isn't embedded in the note yet, seamlessly append it as an image block.
+    const alreadyHasImage = /!\[[^\]]*\]\((?:data:image\/|https?:\/\/|\/assets\/)/i.test(md);
+    if (!alreadyHasImage && promptWantsImage) {
+      const candidateImages = genImages.length > 0 ? genImages : refImages;
+      if (candidateImages.length > 0) {
+        const imageLines = candidateImages
+          .slice(0, 3)
+          .map((img) => {
+            const cap = img.name.replace(/\.[^.]+$/, '').replace(/[\[\]()]/g, '').trim() || 'Visual';
+            return `![${cap}](${img.dataUrl})`;
+          })
+          .join('\n\n');
+        md = md ? `${md}\n\n${imageLines}` : imageLines;
+      }
+    }
+
+    resolvedSpecs.push({
+      ...spec,
+      markdown: md,
+    });
+  }
+
+  return resolvedSpecs;
 }
 
 /**
@@ -429,7 +572,7 @@ export function detectExplicitMakeNotesIntent(
   if (!q) return false;
 
   const hasWriteVerb =
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|place|paste|drop)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|place|paste|drop|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
       q
     );
 
@@ -438,7 +581,7 @@ export function detectExplicitMakeNotesIntent(
     /^(?:what|where|when|why|how|can you explain|explain|check|read|find|search|look up|tell me|show me|quote|summarize)\b[^.!?\n]{0,100}\b(?:in|from|of)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
       q
     ) &&
-    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|place|paste)\b[^.!?\n]{0,120}\b(?:to|into|onto|in|on)\b/i.test(
+    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[^.!?\n]{0,120}\b(?:to|into|onto|in|on)\b/i.test(
       q
     )
   ) {
@@ -447,9 +590,18 @@ export function detectExplicitMakeNotesIntent(
 
   if (!hasWriteVerb) return false;
 
+  // 0. Short bare commands like "add to notes", "add this to notes", "save to notes", "put in notes"
+  if (
+    /^(?:please\s+)?(?:can\s+you\s+)?(?:add|append|save|put|insert|push|copy|send|move|place|paste|attach|embed|write|drop)(?:\s+(?:this|it|that|them|above|the\s+above))?\s+(?:to|into|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:notes?|note\s*page|aether[\s-]?note|onenote|page)\b/i.test(
+      q
+    )
+  ) {
+    return true;
+  }
+
   // 1. Direct write verbs targeting notes / Aether-Note / OneNote / page / section
   if (
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|place|paste)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
       q
     )
   ) {
@@ -466,9 +618,9 @@ export function detectExplicitMakeNotesIntent(
   }
 
   // 3. Destination commands with optional section/page name in between:
-  //    e.g., "add this to this page", "put it on my Kinematics page", "save this to module 1 notes", "update this page"
+  //    e.g., "add this to this page", "put it on my Kinematics page", "save this to module 1 notes", "draw a diagram in notes"
   if (
-    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log|update|place|paste)\b[\s\S]{0,160}\b(?:(?:into|to|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:[a-z0-9_\-]+\s+){0,6}(?:notes?|page|section|notebook|aether[\s-]?note|onenote)|(?:this|current|active)\s+(?:note\s+)?(?:page|section|notebook))\b/i.test(
+    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log|update|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:(?:into|to|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:[a-z0-9_\-]+\s+){0,6}(?:notes?|page|section|notebook|aether[\s-]?note|onenote)|(?:this|current|active)\s+(?:note\s+)?(?:page|section|notebook))\b/i.test(
       q
     )
   ) {
@@ -517,7 +669,8 @@ export function detectExplicitMakeNotesIntent(
 export function inferTargetFromUserPrompt(
   userPrompt: string,
   notebooks: OneNoteNotebook[],
-  activeContext?: ActiveOneNoteContext
+  activeContext?: ActiveOneNoteContext,
+  options?: { scope?: OneNoteReadScope }
 ): {
   mode: 'create' | 'append';
   notebookName?: string;
@@ -534,7 +687,7 @@ export function inferTargetFromUserPrompt(
     /\b(?:create|make|start|open)\s+(?:a\s+)?new\s+(?:note\s+)?page\b/i.test(q);
   const wantsAppendVerb =
     !explicitCreateNewPage &&
-    /\b(append|add|save|put|insert|update|place|attach|include|write|paste|drop)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
+    /\b(append|add|save|put|insert|update|place|attach|include|write|paste|drop|draw|sketch|diagram|illustrate|embed)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
       q
     );
 
@@ -713,6 +866,24 @@ export function inferTargetFromUserPrompt(
       targetNotebookId: bestNbMatch.nb.id,
       targetSectionId: chosenSec?.id,
     };
+  }
+
+  // When scope is limited to the Current Page and user did not ask to create a new page,
+  // generic commands like "add to notes" / "save to notes" MUST append directly to the current active page.
+  if (options?.scope === 'current_page' && !explicitCreateNewPage) {
+    const active = resolveActivePage();
+    if (active) {
+      return {
+        mode: 'append',
+        notebookName: active.nb.title,
+        sectionName: active.sec.title,
+        pageTitle: active.pg.title,
+        targetNotebookId: active.nb.id,
+        targetSectionId: active.sec.id,
+        targetPageId: active.pg.id,
+        explicitPageMatched: true,
+      };
+    }
   }
 
   // If user said "append/add/save this to my notes" without naming a specific page/section,
@@ -933,6 +1104,7 @@ export function createOneNotePagesFromSpecs(
     workspaceId?: string;
     activeContext?: ActiveOneNoteContext;
     userPrompt?: string;
+    scope?: OneNoteReadScope;
   }
 ): {
   updatedNotebooks: OneNoteNotebook[];
@@ -944,7 +1116,9 @@ export function createOneNotePagesFromSpecs(
 
   const activeContext = options?.activeContext || getActiveOneNoteContext(options?.workspaceId);
   const promptHint = options?.userPrompt
-    ? inferTargetFromUserPrompt(options.userPrompt, notebooks, activeContext)
+    ? inferTargetFromUserPrompt(options.userPrompt, notebooks, activeContext, {
+        scope: options.scope,
+      })
     : undefined;
 
   // Deep-clone notebook/section/page arrays so state updates stay pure and immutable

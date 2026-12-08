@@ -119,9 +119,14 @@ export interface PreferencesStatePayload {
   canvasQuality?: string;
   geminiApiKey?: string;
   customUserName?: string;
+  geminiName?: string;
+  eclipseName?: string;
+  sharePersonalizationSettings?: boolean;
   geminiMemoryLevel?: number;
   geminiLearnedMemories?: LearnedMemoryItem[];
   geminiCustomInstructions?: string;
+  eclipseMemoryLevel?: number;
+  eclipseCustomInstructions?: string;
   syncMeta?: CloudSyncMeta;
 }
 

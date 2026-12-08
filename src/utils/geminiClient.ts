@@ -3,6 +3,7 @@ import {
   appendPersonalizationToSystemInstruction,
   buildActiveGeminiPersonalizationPayload,
   extractDeterministicLocalSignals,
+  getAgentDisplayNames,
   getGeminiPersonalization,
   MemoryCategory,
   mergeLearnedMemories,
@@ -1144,14 +1145,15 @@ async function scheduleGeminiMemoryLearning(params: {
       const level = current.memoryLevel;
       const sensitivity =
         level <= 35
-          ? 'CONSERVATIVE: Extract only explicit personal preferences/facts stated directly by the user.'
+          ? 'CONSERVATIVE: Extract only explicit enduring personal traits or communication/learning preferences stated directly by the user.'
           : level <= 70
-          ? 'BALANCED: Extract clear study topics, goals, or style preferences.'
-          : 'DEEP: Extract enduring study interests, goals, weak spots, and learning preferences.';
+          ? 'BALANCED: Extract clear enduring characteristics—learning style, thinking style, or communication preferences. NEVER extract what the user is doing, studying, asking, or working on.'
+          : 'DEEP: Infer enduring cognitive traits, reasoning style, tone preferences, and aptitudes. NEVER extract tasks, homework, projects, exams, or chat topics.';
       const existingList = current.memories.slice(0, 25).map((m) => `- ${m.text}`).join('\n') || 'None yet';
       const prompt =
-        `${sensitivity}\nExisting memories (do not repeat):\n${existingList}\n\n` +
-        `Return ONLY valid JSON {"memories":[{"text":"...","category":"study|preference|goal|background|context"}]} with 0 to 2 concise memories from:\n${cleanUser.slice(0, 1500)}`;
+        `CHARACTERISTICS ONLY — NEVER USER DOINGS: Only extract enduring traits/preferences about WHO the user is or HOW they learn/communicate. Strictly return {"memories":[]} for tasks, study topics, assignments, exams, or one-off requests.\n` +
+        `${sensitivity}\nExisting characteristics (do not repeat):\n${existingList}\n\n` +
+        `Return ONLY valid JSON {"memories":[{"text":"...","category":"trait|style|preference|background"}]} with 0 to 2 concise characteristics from:\n${cleanUser.slice(0, 1500)}`;
 
       const restRes = await callDirectGoogleRest({
         apiKey,
@@ -1222,21 +1224,23 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
   }));
 
   const requestedModel = mapClientRestModel(model);
-  const rawPersonalization = buildActiveGeminiPersonalizationPayload();
-  // When isolateConversation is enabled (e.g. Gemini Workspace), strictly prevent cross-chat
-  // learned memories from leaking prior conversation topics into brand-new or separate chats.
-  const personalization = isolateConversation
-    ? {
-        ...rawPersonalization,
-        memoryLevel: 0,
-        memories: [],
-      }
-    : rawPersonalization;
-  const shouldLearnMemory = !skipMemoryLearning && !isolateConversation;
+  const surface = agentContext?.surface || 'gemini-workspace';
+  const { geminiName, eclipseName } = getAgentDisplayNames(getGeminiPersonalization());
+  const resolvedAgentName =
+    surface === 'eclipse'
+      ? eclipseName
+      : surface === 'gemini-workspace'
+      ? geminiName
+      : agentContext?.agentName || 'Aether-Notebook';
+
+  const personalization = buildActiveGeminiPersonalizationPayload(undefined, surface);
+  // Learned memories strictly contain enduring user characteristics (never prior chat topics/doings),
+  // so conversation isolation stays intact while still adapting to the user's traits & learning style.
+  const shouldLearnMemory = !skipMemoryLearning;
   const effectiveTimeContext = clientTimeContext || buildClientTimeContext();
   const effectiveAgentContext: AgentContextInfo = {
-    agentName: agentContext?.agentName || 'Gemini',
-    surface: agentContext?.surface || 'gemini-workspace',
+    agentName: resolvedAgentName,
+    surface,
     workspaceName: agentContext?.workspaceName,
     activeModel: requestedModel,
     hasSources: formattedSources.length > 0 || Boolean(agentContext?.hasSources),

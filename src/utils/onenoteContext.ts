@@ -697,6 +697,10 @@ export function buildOneNoteScopeContextHeader(bundle: OneNoteGroundingBundle): 
         }\n`
       : '') +
     `- FULL-NOTE READING GUARANTEE: The COMPLETE text, headings, tables, formulas, code, diagrams, callouts, and lists of every loaded page above are provided verbatim in [Active Knowledge Sources for Grounding]. Read across ALL loaded pages thoroughly—never claim you can only see the active page or go blank when asked about another page in scope. Always cite the exact Notebook / Section / Page title when referencing notes.${
+      bundle.scope === 'current_page'
+        ? `\n- PAGE-LIMITED WRITE DEFAULT: Because the active note scope is set to "Current Page", whenever the user asks to "add to notes", "save to notes", "append to notes", or add an image/diagram/drawing to notes without explicitly asking for a new page or naming a different page, ALWAYS append directly onto the currently open page "${bundle.activePageTitle}" in Section "${bundle.activeSectionTitle}" (Notebook "${bundle.activeNotebookTitle}") using [[APPEND_ONENOTE: ${bundle.activePageTitle} | ${bundle.activeSectionTitle} | ${bundle.activeNotebookTitle}]].`
+        : ''
+    }${
       bundle.scope !== 'all_notebooks'
         ? ` If the user asks about a page outside "${bundle.scopeLabel}", check the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below to acknowledge that the page exists and kindly let them know they can switch the Aether-Note scope selector to "All Notebooks" (or "Current Notebook" / "Current Section") to read its full body.`
         : ''

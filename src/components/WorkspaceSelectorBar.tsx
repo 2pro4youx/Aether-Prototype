@@ -144,10 +144,10 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   : 'bg-white/45 text-slate-900 shadow-slate-300/60'
               }`}
               style={{
-                borderColor: `${activePalette.primary}50`,
+                borderColor: `${activePalette.primary}38`,
                 boxShadow: darkMode
-                  ? `0 24px 64px -12px rgba(0,0,0,0.85), 0 0 32px -4px ${activePalette.primary}30, inset 0 1px 1px rgba(255, 255, 255, 0.2)`
-                  : `0 24px 64px -12px rgba(0,0,0,0.15), 0 0 24px -4px ${activePalette.primary}25`,
+                  ? `0 22px 58px -12px rgba(0,0,0,0.82), 0 0 18px -6px ${activePalette.primary}1c, inset 0 1px 1px rgba(255, 255, 255, 0.12)`
+                  : `0 22px 58px -12px rgba(0,0,0,0.13), 0 0 14px -6px ${activePalette.primary}16`,
               }}
             >
         {/* Liquid Glass Chromatic Layer matching Workspace Card */}

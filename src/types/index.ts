@@ -297,7 +297,7 @@ export interface NoteBlock {
   bulleted?: boolean; // Optional bullet marker on headings (h1, h2, h3)
   textColor?: string;
   fontFamily?: string;
-  fontSizeScale?: number; // e.g. 0.8 .. 1.5 (1 = 100%)
+  fontSizeScale?: number; // e.g. 0.8 .. 2.0 (1 = 100%)
   letterSpacingEm?: number; // e.g. -0.06 .. 0.25 em
   wordSpacingEm?: number; // e.g. -0.15 .. 0.6 em
   imageUrl?: string;
@@ -323,9 +323,10 @@ export interface OneNotePage {
   title: string;
   updatedAt: string;
   fontFamily?: string;
-  fontSizeScale?: number; // e.g. 0.8 .. 1.5 (1 = 100%)
+  fontSizeScale?: number; // e.g. 0.8 .. 2.0 (1 = 100%)
   letterSpacingEm?: number; // e.g. -0.06 .. 0.25 em
   wordSpacingEm?: number; // e.g. -0.15 .. 0.6 em
+  pageMargin?: 'full' | 'narrow' | 'normal' | 'wide' | 'book';
   blocks: NoteBlock[];
 }
 

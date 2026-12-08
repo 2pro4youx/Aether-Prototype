@@ -13,7 +13,7 @@ import {
 } from '../utils/onenoteFonts';
 
 export interface OneNoteTypographySettings {
-  fontSizeScale: number; // 0.8 .. 1.5
+  fontSizeScale: number; // 0.8 .. 2.0
   letterSpacingEm: number; // -0.06 .. 0.25
   wordSpacingEm: number; // -0.15 .. 0.6
 }
@@ -555,7 +555,7 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
 
             {/* Three Synchronized Sliders */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Font Size */}
+              {/* Font Size (up to 200%) */}
               <label className="block space-y-1">
                 <div className="flex items-center justify-between text-[10.5px] font-semibold">
                   <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>Font Size</span>
@@ -566,15 +566,44 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
                 <input
                   type="range"
                   min={0.8}
-                  max={1.5}
+                  max={2.0}
                   step={0.02}
-                  value={fontSizeScale}
+                  value={Math.min(2.0, Math.max(0.8, fontSizeScale))}
                   onChange={(e) =>
                     onChangeTypography({ fontSizeScale: parseFloat(e.target.value) })
                   }
                   className="w-full h-1.5 rounded-lg cursor-pointer accent-amber-400"
                   style={{ accentColor: activePalette.primary }}
                 />
+                <div className="flex items-center justify-between gap-1 pt-0.5">
+                  {[0.85, 1.0, 1.25, 1.5, 1.75, 2.0].map((preset) => {
+                    const isActivePreset = Math.abs(fontSizeScale - preset) < 0.015;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onChangeTypography({ fontSizeScale: preset });
+                        }}
+                        className={`px-1 py-0.5 rounded text-[9.5px] font-mono transition cursor-pointer ${
+                          isActivePreset
+                            ? 'text-slate-950 font-bold'
+                            : darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                        }`}
+                        style={
+                          isActivePreset
+                            ? { backgroundColor: activePalette.primary }
+                            : undefined
+                        }
+                      >
+                        {Math.round(preset * 100)}%
+                      </button>
+                    );
+                  })}
+                </div>
               </label>
 
               {/* Character Spacing */}

@@ -284,9 +284,6 @@ export function parseAndValidateBackupFile(rawText: string):
   if (!rawText || typeof rawText !== 'string') {
     return { ok: false, error: 'Selected file is empty.' };
   }
-  if (rawText.length > 50 * 1024 * 1024) {
-    return { ok: false, error: 'Backup file exceeds the 50 MB import safety limit.' };
-  }
 
   let parsed: unknown;
   try {
@@ -478,7 +475,7 @@ export function parseAndValidateBackupFile(rawText: string):
       workspaceSeconds: sanitizeNumberMap(rawAnalytics.workspaceSeconds),
       workspaceInteractions: sanitizeNumberMap(rawAnalytics.workspaceInteractions),
       auditLogs: Array.isArray(rawAnalytics.auditLogs)
-        ? (rawAnalytics.auditLogs as AuditLog[]).slice(0, 500)
+        ? (rawAnalytics.auditLogs as AuditLog[])
         : [],
       ...(timelineGraphView ? { timelineGraphView } : {}),
       ...(breakdownMode ? { breakdownMode } : {}),

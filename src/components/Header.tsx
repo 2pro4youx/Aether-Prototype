@@ -17,6 +17,11 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActiveTab, ColorPalette } from '../types';
+import {
+  getGeminiPersonalization,
+  getAgentDisplayNames,
+  PERSONALIZATION_EVENT,
+} from '../utils/personalization';
 
 export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
 
@@ -29,6 +34,7 @@ interface HeaderProps {
   darkMode: boolean;
   activePalette: ColorPalette;
   isWorkspaceSelectorOpen?: boolean;
+  isCreateStudioOpen?: boolean;
   isAuthenticated?: boolean;
   autoHideOnTopEdge?: boolean;
   isStageHidden?: boolean;
@@ -48,6 +54,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   darkMode,
   activePalette,
   isWorkspaceSelectorOpen = false,
+  isCreateStudioOpen = false,
   isAuthenticated = true,
   autoHideOnTopEdge = false,
   isStageHidden = false,
@@ -66,6 +73,17 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const [isDraggingExit, setIsDraggingExit] = useState(false);
   const [isDragExitReady, setIsDragExitReady] = useState(false);
   const [isMobileNotesDockRevealed, setIsMobileNotesDockRevealed] = useState(false);
+  const [geminiAgentName, setGeminiAgentName] = useState<string>(
+    () => getAgentDisplayNames(getGeminiPersonalization()).geminiName
+  );
+
+  useEffect(() => {
+    const syncNames = () => {
+      setGeminiAgentName(getAgentDisplayNames(getGeminiPersonalization()).geminiName);
+    };
+    window.addEventListener(PERSONALIZATION_EVENT, syncNames);
+    return () => window.removeEventListener(PERSONALIZATION_EVENT, syncNames);
+  }, []);
   const navHoveredRef = useRef(false);
   const draggingExitRef = useRef(false);
   const suppressNextClickRef = useRef(false);
@@ -234,12 +252,12 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, [autoHideOnTopEdge]);
 
   useEffect(() => {
-    if (isWorkspaceSelectorOpen) {
+    if (isWorkspaceSelectorOpen || isCreateStudioOpen) {
       setIsEdgeRevealed(false);
       setIsNavHovered(false);
       navHoveredRef.current = false;
     }
-  }, [isWorkspaceSelectorOpen]);
+  }, [isWorkspaceSelectorOpen, isCreateStudioOpen]);
 
   const getTabStyle = (tab: ActiveTab) => {
     if (activeTab === tab) {
@@ -267,6 +285,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
   const isHeaderHidden =
     isWorkspaceSelectorOpen ||
+    isCreateStudioOpen ||
     (autoHideOnTopEdge && !isEdgeRevealed && !isNavHovered && !isDraggingExit);
 
   // Clear stale spotlight coordinates when hidden and suppress phantom mid-flight hover glow while popping out
@@ -402,6 +421,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       {/* Portaled directly to document.body so parent transforms (.hyprland-slide) never break position: fixed */}
       {typeof document !== 'undefined' &&
         !isWorkspaceSelectorOpen &&
+        !isCreateStudioOpen &&
         !isStageHidden &&
         createPortal(
           <>
@@ -687,7 +707,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       {typeof document !== 'undefined' &&
         createPortal(
           <>
-            {autoHideOnTopEdge && !isWorkspaceSelectorOpen && (
+            {autoHideOnTopEdge && !isWorkspaceSelectorOpen && !isCreateStudioOpen && (
               <div
                 onPointerEnter={() => setIsEdgeRevealed(true)}
                 className="hidden md:flex fixed top-0 inset-x-0 h-5 z-[355] justify-center items-start pt-1.5 pointer-events-auto"
@@ -909,7 +929,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             />
                           )}
                           <Bot className="w-3.5 h-3.5 relative z-10" />
-                          <span className="relative z-10">Gemini Workspace</span>
+                          <span className="relative z-10">{geminiAgentName} Workspace</span>
                         </button>
                       )}
 

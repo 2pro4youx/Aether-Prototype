@@ -39,9 +39,12 @@ import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import {
+  DEFAULT_ECLIPSE_AGENT_NAME,
+  DEFAULT_GEMINI_AGENT_NAME,
   extractFirstName,
   GEMINI_INSTRUCTION_STARTERS,
   GeminiPersonalizationConfig,
+  getAgentDisplayNames,
   getGeminiPersonalization,
   getMemoryTierInfo,
   MemoryCategory,
@@ -705,14 +708,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     setBackupFeedback(null);
     setPendingImport(null);
 
-    if (file.size > 50 * 1024 * 1024) {
-      setBackupFeedback({
-        type: 'error',
-        message: 'Backup file exceeds the 50 MB import safety limit.',
-      });
-      return;
-    }
-
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
@@ -794,12 +789,18 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   // Personalization draft state for responsive typing and smooth slider dragging
   const [draftCustomName, setDraftCustomName] = useState(activePersonalization.customName);
   const [nameSavedBadge, setNameSavedBadge] = useState(false);
+  const [draftGeminiName, setDraftGeminiName] = useState(activePersonalization.geminiName || DEFAULT_GEMINI_AGENT_NAME);
+  const [draftEclipseName, setDraftEclipseName] = useState(activePersonalization.eclipseName || DEFAULT_ECLIPSE_AGENT_NAME);
+  const [agentNamesSavedBadge, setAgentNamesSavedBadge] = useState(false);
+  const [editingAgentTab, setEditingAgentTab] = useState<'gemini' | 'eclipse'>('gemini');
   const [sliderMemoryLevel, setSliderMemoryLevel] = useState(activePersonalization.memoryLevel);
+  const [sliderEclipseMemoryLevel, setSliderEclipseMemoryLevel] = useState(activePersonalization.eclipseMemoryLevel);
   const memoryCommitTimerRef = useRef<number | null>(null);
   const [newMemoryInput, setNewMemoryInput] = useState('');
-  const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('preference');
+  const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('trait');
   const [confirmClearMemories, setConfirmClearMemories] = useState(false);
   const [draftInstructions, setDraftInstructions] = useState(activePersonalization.customInstructions);
+  const [draftEclipseInstructions, setDraftEclipseInstructions] = useState(activePersonalization.eclipseCustomInstructions);
   const [instructionsSavedBadge, setInstructionsSavedBadge] = useState(false);
 
   useEffect(() => {
@@ -807,12 +808,28 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   }, [activePersonalization.customName]);
 
   useEffect(() => {
+    setDraftGeminiName(activePersonalization.geminiName || DEFAULT_GEMINI_AGENT_NAME);
+  }, [activePersonalization.geminiName]);
+
+  useEffect(() => {
+    setDraftEclipseName(activePersonalization.eclipseName || DEFAULT_ECLIPSE_AGENT_NAME);
+  }, [activePersonalization.eclipseName]);
+
+  useEffect(() => {
     setSliderMemoryLevel(activePersonalization.memoryLevel);
   }, [activePersonalization.memoryLevel]);
 
   useEffect(() => {
+    setSliderEclipseMemoryLevel(activePersonalization.eclipseMemoryLevel);
+  }, [activePersonalization.eclipseMemoryLevel]);
+
+  useEffect(() => {
     setDraftInstructions(activePersonalization.customInstructions);
   }, [activePersonalization.customInstructions]);
+
+  useEffect(() => {
+    setDraftEclipseInstructions(activePersonalization.eclipseCustomInstructions);
+  }, [activePersonalization.eclipseCustomInstructions]);
 
   useEffect(() => {
     return () => {
@@ -1939,7 +1956,22 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
 
       {activeSettingsTab === 'gemini-personalization' && (() => {
-        const tierInfo = getMemoryTierInfo(sliderMemoryLevel);
+        const { geminiName: savedGeminiName, eclipseName: savedEclipseName } =
+          getAgentDisplayNames(activePersonalization);
+        const isShared = activePersonalization.sharePersonalizationSettings !== false;
+        const activeAgentTarget: 'gemini' | 'eclipse' = isShared ? 'gemini' : editingAgentTab;
+        const activeTargetLabel =
+          activeAgentTarget === 'eclipse' ? savedEclipseName : savedGeminiName;
+        const currentSliderLevel =
+          activeAgentTarget === 'eclipse' ? sliderEclipseMemoryLevel : sliderMemoryLevel;
+        const currentDraftInstructions =
+          activeAgentTarget === 'eclipse' ? draftEclipseInstructions : draftInstructions;
+        const currentSavedInstructions =
+          activeAgentTarget === 'eclipse'
+            ? activePersonalization.eclipseCustomInstructions
+            : activePersonalization.customInstructions;
+
+        const tierInfo = getMemoryTierInfo(currentSliderLevel);
         const { firstName: previewFirstName } = resolvePreferredNames(
           accountBaseName || authenticatedName,
           draftCustomName
@@ -1949,18 +1981,29 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           activePersonalization.customName
         );
         const hasUnsavedInstructions =
-          draftInstructions !== activePersonalization.customInstructions;
+          currentDraftInstructions !== currentSavedInstructions;
         const hasUnsavedName =
           draftCustomName.trim() !== activePersonalization.customName.trim();
+        const hasUnsavedAgentNames =
+          (draftGeminiName.trim() || DEFAULT_GEMINI_AGENT_NAME) !== savedGeminiName ||
+          (draftEclipseName.trim() || DEFAULT_ECLIPSE_AGENT_NAME) !== savedEclipseName;
 
         const handleCommitMemoryLevel = (level: number) => {
           const clamped = Math.max(0, Math.min(100, Math.round(level)));
-          setSliderMemoryLevel(clamped);
+          if (activeAgentTarget === 'eclipse') {
+            setSliderEclipseMemoryLevel(clamped);
+          } else {
+            setSliderMemoryLevel(clamped);
+          }
           if (memoryCommitTimerRef.current !== null) {
             window.clearTimeout(memoryCommitTimerRef.current);
           }
           memoryCommitTimerRef.current = window.setTimeout(() => {
-            updatePersonalization({ memoryLevel: clamped });
+            if (activeAgentTarget === 'eclipse') {
+              updatePersonalization({ eclipseMemoryLevel: clamped });
+            } else {
+              updatePersonalization({ memoryLevel: clamped });
+            }
           }, 90);
         };
 
@@ -1971,6 +2014,34 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           updatePersonalization({ customName: cleaned });
           setNameSavedBadge(true);
           window.setTimeout(() => setNameSavedBadge(false), 1800);
+        };
+
+        const handleSaveAgentNames = (e?: React.FormEvent) => {
+          if (e) e.preventDefault();
+          const nextG = draftGeminiName.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
+          const nextE = draftEclipseName.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
+          setDraftGeminiName(nextG);
+          setDraftEclipseName(nextE);
+          updatePersonalization({ geminiName: nextG, eclipseName: nextE });
+          setAgentNamesSavedBadge(true);
+          window.setTimeout(() => setAgentNamesSavedBadge(false), 1800);
+        };
+
+        const handleToggleSharedPersonalization = (checked: boolean) => {
+          updatePersonalization((prev) => ({
+            ...prev,
+            sharePersonalizationSettings: checked,
+            // When decoupling for the first time, seed Eclipse from Gemini if empty so nothing feels abruptly wiped
+            ...(!checked && !prev.eclipseCustomInstructions.trim()
+              ? {
+                  eclipseMemoryLevel: prev.memoryLevel,
+                  eclipseCustomInstructions: prev.customInstructions,
+                }
+              : {}),
+          }));
+          if (checked) {
+            setEditingAgentTab('gemini');
+          }
         };
 
         const handleAddManualMemory = (e: React.FormEvent) => {
@@ -2003,15 +2074,22 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         };
 
         const handleSaveInstructions = () => {
-          const trimmed = draftInstructions.slice(0, 4000);
-          setDraftInstructions(trimmed);
-          updatePersonalization({ customInstructions: trimmed });
+          const trimmed = currentDraftInstructions.slice(0, 4000);
+          if (activeAgentTarget === 'eclipse') {
+            setDraftEclipseInstructions(trimmed);
+            updatePersonalization({ eclipseCustomInstructions: trimmed });
+          } else {
+            setDraftInstructions(trimmed);
+            updatePersonalization({ customInstructions: trimmed });
+          }
           setInstructionsSavedBadge(true);
           window.setTimeout(() => setInstructionsSavedBadge(false), 1800);
         };
 
         const handleAppendStarter = (starterText: string) => {
-          setDraftInstructions((prev) => {
+          const setter =
+            activeAgentTarget === 'eclipse' ? setDraftEclipseInstructions : setDraftInstructions;
+          setter((prev) => {
             const current = prev.trim();
             if (current.toLowerCase().includes(starterText.toLowerCase())) return prev;
             const next = current ? `${current}\n- ${starterText}` : `- ${starterText}`;
@@ -2021,7 +2099,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
         return (
           <div className="space-y-3.5 md:space-y-6 onenote-page-content-reveal">
-            {/* 1. Customize Name Card */}
+            {/* 1. Customize Your Name Card */}
             <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
                 <div className="space-y-0.5">
@@ -2031,10 +2109,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     <User className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>1. Customize Name</span>
+                    <span>1. Customize Your Name</span>
                   </h3>
                   <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Choose what Aether &amp; Gemini should call you. We always address you by your first name.
+                    Choose what {savedGeminiName} &amp; {savedEclipseName} should call you. We always address you by your first name.
                   </p>
                 </div>
 
@@ -2130,7 +2208,198 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               </form>
             </div>
 
-            {/* 2. Functional Memory Slider Card */}
+            {/* 2. Agent Names, Distinct Personalities & Shared Settings Toggle */}
+            <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h3
+                    className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                      darkMode ? 'text-slate-100' : 'text-slate-900'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+                    <span>2. Agent Identities &amp; Personalities</span>
+                  </h3>
+                  <p className={`text-[11px] md:text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Rename {savedGeminiName} and {savedEclipseName}. Each agent has a distinct built-in personality.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveAgentNames} className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {/* Gemini Agent Identity */}
+                  <div
+                    className={`p-3 md:p-3.5 rounded-xl border space-y-2 ${
+                      darkMode ? 'bg-slate-900/55 border-white/10' : 'bg-slate-50/90 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className={`text-xs font-bold ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                        Workspace Strategist Name
+                      </label>
+                      <span className="text-[10px] font-mono text-slate-400">Default: Gemini</span>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={draftGeminiName}
+                      onChange={(e) => setDraftGeminiName(e.target.value)}
+                      placeholder={DEFAULT_GEMINI_AGENT_NAME}
+                      className={`w-full px-3 py-2 rounded-xl border text-xs md:text-sm font-medium focus:outline-none transition ${
+                        darkMode
+                          ? 'bg-slate-950/75 border-white/15 text-slate-100 placeholder-slate-500 focus:border-white/35'
+                          : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
+                      }`}
+                    />
+                    <p className="text-[11px] leading-relaxed text-slate-400">
+                      <strong className={darkMode ? 'text-slate-200' : 'text-slate-700'}>Personality:</strong>{' '}
+                      Calm, articulate, research-grade deep thinker—first-principles depth and composed synthesis.
+                    </p>
+                  </div>
+
+                  {/* Eclipse Agent Identity */}
+                  <div
+                    className={`p-3 md:p-3.5 rounded-xl border space-y-2 ${
+                      darkMode ? 'bg-slate-900/55 border-white/10' : 'bg-slate-50/90 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className={`text-xs font-bold ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                        Floating Copilot Name
+                      </label>
+                      <span className="text-[10px] font-mono text-slate-400">Default: Eclipse</span>
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={draftEclipseName}
+                      onChange={(e) => setDraftEclipseName(e.target.value)}
+                      placeholder={DEFAULT_ECLIPSE_AGENT_NAME}
+                      className={`w-full px-3 py-2 rounded-xl border text-xs md:text-sm font-medium focus:outline-none transition ${
+                        darkMode
+                          ? 'bg-slate-950/75 border-white/15 text-slate-100 placeholder-slate-500 focus:border-white/35'
+                          : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
+                      }`}
+                    />
+                    <p className="text-[11px] leading-relaxed text-slate-400">
+                      <strong className={darkMode ? 'text-slate-200' : 'text-slate-700'}>Personality:</strong>{' '}
+                      Quick-witted, high-energy, incisive workspace partner—punchy clarity, dry wit, and fast momentum.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      className="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer hover:brightness-105"
+                      style={{
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }}
+                    >
+                      {agentNamesSavedBadge ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                      <span>
+                        {agentNamesSavedBadge
+                          ? 'Agent Names Saved'
+                          : hasUnsavedAgentNames
+                          ? 'Save Agent Names'
+                          : 'Save'}
+                      </span>
+                    </button>
+
+                    {(savedGeminiName !== DEFAULT_GEMINI_AGENT_NAME ||
+                      savedEclipseName !== DEFAULT_ECLIPSE_AGENT_NAME) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftGeminiName(DEFAULT_GEMINI_AGENT_NAME);
+                          setDraftEclipseName(DEFAULT_ECLIPSE_AGENT_NAME);
+                          updatePersonalization({
+                            geminiName: DEFAULT_GEMINI_AGENT_NAME,
+                            eclipseName: DEFAULT_ECLIPSE_AGENT_NAME,
+                          });
+                        }}
+                        className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-slate-900/70 border-white/10 text-slate-300 hover:bg-white/10'
+                            : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset Names</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </form>
+
+              {/* Checkbox: Follow same personalization settings */}
+              <label
+                className={`flex items-start gap-3 p-3 md:p-3.5 rounded-xl border cursor-pointer transition ${
+                  darkMode
+                    ? 'bg-slate-900/55 border-white/10 hover:border-white/20'
+                    : 'bg-slate-50/90 border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={isShared}
+                  onChange={(e) => handleToggleSharedPersonalization(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-current cursor-pointer shrink-0"
+                  style={{ color: activePalette.primary }}
+                />
+                <div className="space-y-0.5 min-w-0">
+                  <div className={`text-xs md:text-sm font-semibold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                    Use the same personalization settings for both {savedGeminiName} and {savedEclipseName}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {isShared
+                      ? `Both ${savedGeminiName} and ${savedEclipseName} follow your shared memory depth and custom instructions below while keeping their own distinct personalities.`
+                      : `Independent mode active: customize memory depth and custom instructions separately for ${savedGeminiName} and ${savedEclipseName} below.`}
+                  </p>
+                </div>
+              </label>
+
+              {!isShared && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 mr-1">
+                    Editing settings for:
+                  </span>
+                  {(['gemini', 'eclipse'] as const).map((agentKey) => {
+                    const label = agentKey === 'eclipse' ? savedEclipseName : savedGeminiName;
+                    const active = editingAgentTab === agentKey;
+                    return (
+                      <button
+                        key={agentKey}
+                        type="button"
+                        onClick={() => setEditingAgentTab(agentKey)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                          active
+                            ? 'text-slate-950 shadow-sm'
+                            : darkMode
+                            ? 'bg-slate-900/70 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
+                            : 'bg-white border-slate-300 text-slate-700 hover:text-slate-950'
+                        }`}
+                        style={
+                          active
+                            ? {
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                borderColor: 'transparent',
+                              }
+                            : undefined
+                        }
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 3. Functional Characteristic Memory Slider Card */}
             <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
                 <div className="space-y-0.5">
@@ -2140,7 +2409,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     <Brain className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>2. Adaptive Memory (Gemini Learns From You)</span>
+                    <span>
+                      3. Adaptive Characteristics{!isShared ? ` (${activeTargetLabel})` : ''}
+                    </span>
                   </h3>
                   <p className={`text-[11px] md:text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     {tierInfo.description}
@@ -2150,15 +2421,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 <div
                   className="px-2.5 py-1 md:px-3 md:py-1.5 rounded-xl border text-[11px] md:text-xs font-mono font-bold flex items-center gap-2 self-start sm:self-auto"
                   style={{
-                    backgroundColor: sliderMemoryLevel > 0 ? `${activePalette.primary}20` : undefined,
+                    backgroundColor: currentSliderLevel > 0 ? `${activePalette.primary}20` : undefined,
                     borderColor:
-                      sliderMemoryLevel > 0
+                      currentSliderLevel > 0
                         ? `${activePalette.primary}50`
                         : darkMode
                         ? 'rgba(255,255,255,0.12)'
                         : 'rgba(0,0,0,0.12)',
                     color:
-                      sliderMemoryLevel > 0
+                      currentSliderLevel > 0
                         ? darkMode
                           ? '#ffffff'
                           : activePalette.primary
@@ -2166,7 +2437,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   }}
                 >
                   <span>{tierInfo.label}</span>
-                  <span className="opacity-70">· {sliderMemoryLevel}%</span>
+                  <span className="opacity-70">· {currentSliderLevel}%</span>
                 </div>
               </div>
 
@@ -2178,12 +2449,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               >
                 <div className="flex items-center justify-between text-[11px] font-mono">
                   <span className={darkMode ? 'text-slate-400' : 'text-slate-600'}>
-                    Learning &amp; Recall Depth
+                    Characteristic Depth{!isShared ? ` · ${activeTargetLabel}` : ''}
                   </span>
                   <span style={{ color: activePalette.primary }} className="font-bold">
-                    {sliderMemoryLevel === 0
-                      ? 'Paused (0 memories injected)'
-                      : `Up to ${tierInfo.maxRecallCount} learned facts injected into Gemini context`}
+                    {currentSliderLevel === 0
+                      ? 'Paused (0 traits injected)'
+                      : `Up to ${tierInfo.maxRecallCount} traits injected into ${isShared ? 'agent' : activeTargetLabel} context`}
                   </span>
                 </div>
 
@@ -2192,15 +2463,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   min={0}
                   max={100}
                   step={1}
-                  aria-label="Gemini memory level"
-                  value={sliderMemoryLevel}
+                  aria-label="Adaptive characteristics level"
+                  value={currentSliderLevel}
                   onChange={(e) => handleCommitMemoryLevel(Number(e.target.value))}
                   className="w-full h-2.5 rounded-lg appearance-none cursor-pointer accent-current"
                   style={{
                     color: activePalette.primary,
-                    background: `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${sliderMemoryLevel}%, ${
+                    background: `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${currentSliderLevel}%, ${
                       darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.14)'
-                    } ${sliderMemoryLevel}%, ${
+                    } ${currentSliderLevel}%, ${
                       darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.14)'
                     } 100%)`,
                   }}
@@ -2218,12 +2489,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       type="button"
                       onClick={() => handleCommitMemoryLevel(mark.val)}
                       className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
-                        Math.abs(sliderMemoryLevel - mark.val) <= 8
+                        Math.abs(currentSliderLevel - mark.val) <= 8
                           ? 'font-bold text-white'
                           : 'hover:text-slate-200'
                       }`}
                       style={
-                        Math.abs(sliderMemoryLevel - mark.val) <= 8
+                        Math.abs(currentSliderLevel - mark.val) <= 8
                           ? { backgroundColor: `${activePalette.primary}30`, color: activePalette.primary }
                           : {}
                       }
@@ -2234,15 +2505,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </div>
               </div>
 
-              {/* Learned Memory Bank + Manual Add */}
+              {/* Learned Characteristics Bank + Manual Add */}
               <div className="space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                      What Gemini Has Learned About You ({activePersonalization.memories.length}/40)
+                      Learned Characteristics About You ({activePersonalization.memories.length}/40)
                     </h4>
                     <p className="text-[11px] text-slate-400">
-                      Automatically updated as you chat in Gemini Workspace, Aether-Notebook, and the Floating Assistant.
+                      Learns enduring personal characteristics (learning style, tone, traits)—never your day-to-day tasks, homework, or doings.
                     </p>
                   </div>
 
@@ -2284,7 +2555,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   )}
                 </div>
 
-                {/* Add a memory manually */}
+                {/* Add a characteristic manually */}
                 <form onSubmit={handleAddManualMemory} className="flex flex-col sm:flex-row gap-2">
                   <select
                     value={newMemoryCategory}
@@ -2295,18 +2566,17 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                         : 'bg-white border-slate-300 text-slate-800'
                     }`}
                   >
+                    <option value="trait">Trait</option>
+                    <option value="style">Learning Style</option>
                     <option value="preference">Preference</option>
-                    <option value="study">Study Topic</option>
-                    <option value="goal">Goal</option>
                     <option value="background">Background</option>
-                    <option value="context">Context</option>
                   </select>
                   <input
                     type="text"
                     maxLength={220}
                     value={newMemoryInput}
                     onChange={(e) => setNewMemoryInput(e.target.value)}
-                    placeholder="Add something you want Gemini to remember (e.g. Preparing for OS final exam)..."
+                    placeholder="Add a personal trait or style (e.g. Visual learner who prefers first-principles analogies)..."
                     className={`flex-1 px-3.5 py-2 rounded-xl border text-xs focus:outline-none ${
                       darkMode
                         ? 'bg-slate-950/75 border-white/15 text-slate-100 placeholder-slate-500'
@@ -2323,7 +2593,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }}
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Add Fact</span>
+                    <span>Add Trait</span>
                   </button>
                 </form>
 
@@ -2335,13 +2605,13 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                         : 'border-slate-300 bg-slate-50/70 text-slate-500'
                     }`}
                   >
-                    No learned memories saved yet. Chat naturally with Gemini about your courses, goals, or preferred learning style and memories will appear here automatically.
+                    No learned characteristics saved yet. As you chat naturally, {savedGeminiName} will pick up on how you think and learn best—never logging your day-to-day tasks or topics.
                   </div>
                 ) : (
                   <div className="max-h-64 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
                     {activePersonalization.memories.map((mem, idx) => {
                       const isActiveInRecall =
-                        sliderMemoryLevel > 0 && idx < tierInfo.maxRecallCount;
+                        currentSliderLevel > 0 && idx < tierInfo.maxRecallCount;
                       return (
                         <div
                           key={mem.id}
@@ -2349,7 +2619,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                             darkMode
                               ? 'bg-slate-900/65 border-white/10'
                               : 'bg-white/90 border-slate-200'
-                          } ${!isActiveInRecall && sliderMemoryLevel > 0 ? 'opacity-55' : ''}`}
+                          } ${!isActiveInRecall && currentSliderLevel > 0 ? 'opacity-55' : ''}`}
                         >
                           <div className="space-y-1 min-w-0">
                             <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
@@ -2365,16 +2635,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                               >
                                 {mem.category}
                               </span>
-                              <span>{mem.source === 'manual' ? 'Added by you' : 'Learned from chat'}</span>
+                              <span>{mem.source === 'manual' ? 'Added by you' : 'Learned trait'}</span>
                               <span>·</span>
-                              <span>{isActiveInRecall ? 'Active in prompt' : sliderMemoryLevel === 0 ? 'Paused' : 'Queued'}</span>
+                              <span>{isActiveInRecall ? 'Active in prompt' : currentSliderLevel === 0 ? 'Paused' : 'Queued'}</span>
                             </div>
                           </div>
 
                           <button
                             type="button"
                             onClick={() => handleDeleteMemory(mem.id)}
-                            title="Forget this memory"
+                            title="Forget this characteristic"
                             className={`p-1.5 rounded-lg border transition cursor-pointer shrink-0 ${
                               darkMode
                                 ? 'border-white/10 text-slate-400 hover:text-rose-300 hover:bg-rose-500/10'
@@ -2391,7 +2661,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               </div>
             </div>
 
-            {/* 3. Instructions for Gemini Card (Gemini Webapp Style) */}
+            {/* 4. Custom Instructions Card */}
             <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
                 <div className="space-y-0.5">
@@ -2401,23 +2671,25 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     <FileText className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>3. Instructions for Gemini</span>
+                    <span>
+                      4. Instructions for {isShared ? `${savedGeminiName} & ${savedEclipseName}` : activeTargetLabel}
+                    </span>
                   </h3>
                   <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Share persistent info, formatting rules, tone, or academic background so Gemini automatically tailors every response—just like Gemini&apos;s Saved Info.
+                    Share persistent formatting rules, tone, or preferences so {isShared ? `${savedGeminiName} and ${savedEclipseName}` : activeTargetLabel} automatically tailor every response.
                   </p>
                 </div>
 
                 <span
                   className={`text-[10px] md:text-[11px] font-mono px-2 md:px-2.5 py-0.5 md:py-1 rounded-lg border self-start sm:self-auto ${
-                    activePersonalization.customInstructions.trim()
+                    currentSavedInstructions.trim()
                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                       : darkMode
                       ? 'bg-slate-900 text-slate-400 border-white/10'
                       : 'bg-slate-100 text-slate-500 border-slate-300'
                   }`}
                 >
-                  {activePersonalization.customInstructions.trim()
+                  {currentSavedInstructions.trim()
                     ? hasUnsavedInstructions
                       ? 'Unsaved Edits'
                       : 'Instructions Active'
@@ -2453,9 +2725,13 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 <textarea
                   rows={4}
                   maxLength={4000}
-                  value={draftInstructions}
-                  onChange={(e) => setDraftInstructions(e.target.value)}
-                  placeholder="Examples:&#10;- I'm a second-year Computer Science & Physics student.&#10;- Always explain math step-by-step using LaTeX equations.&#10;- Keep summaries concise unless I ask for an exhaustive deep dive.&#10;- Use Python and TypeScript for coding examples."
+                  value={currentDraftInstructions}
+                  onChange={(e) =>
+                    activeAgentTarget === 'eclipse'
+                      ? setDraftEclipseInstructions(e.target.value)
+                      : setDraftInstructions(e.target.value)
+                  }
+                  placeholder={`Examples for ${activeTargetLabel}:\n- Always explain math step-by-step using LaTeX equations.\n- Keep summaries concise unless I ask for an exhaustive deep dive.\n- Use Python and TypeScript for coding examples.`}
                   className={`w-full p-3 md:p-4 rounded-xl border text-xs sm:text-sm leading-relaxed focus:outline-none transition resize-y min-h-[100px] md:min-h-[140px] ${
                     darkMode
                       ? 'bg-slate-950/75 border-white/15 text-slate-100 placeholder-slate-500 focus:border-white/35'
@@ -2465,16 +2741,21 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 md:gap-3 pt-1">
                   <span className="text-[10px] md:text-[11px] font-mono text-slate-400">
-                    {draftInstructions.length} / 4000 characters
+                    {currentDraftInstructions.length} / 4000 characters
                   </span>
 
                   <div className="flex items-center gap-2 self-end sm:self-auto">
-                    {(draftInstructions.trim() || activePersonalization.customInstructions.trim()) && (
+                    {(currentDraftInstructions.trim() || currentSavedInstructions.trim()) && (
                       <button
                         type="button"
                         onClick={() => {
-                          setDraftInstructions('');
-                          updatePersonalization({ customInstructions: '' });
+                          if (activeAgentTarget === 'eclipse') {
+                            setDraftEclipseInstructions('');
+                            updatePersonalization({ eclipseCustomInstructions: '' });
+                          } else {
+                            setDraftInstructions('');
+                            updatePersonalization({ customInstructions: '' });
+                          }
                         }}
                         className={`px-3 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
                           darkMode

@@ -828,10 +828,43 @@ function cleanGeminiReply(reply: string): string {
   return reply;
 }
 
+function buildServerAgentPersonalityBlock(
+  surface: string | undefined,
+  agentName: string
+): string {
+  const safeName = agentName.trim() || (surface === 'eclipse' ? 'Eclipse' : 'Gemini');
+
+  if (surface === 'eclipse') {
+    return (
+      `[Agent Persona — ${safeName} (In-Workspace Copilot)]:\n` +
+      `- Identity: Your name is ${safeName}. You are the user's quick-witted, high-momentum in-workspace study copilot—distinct from Gemini Workspace.\n` +
+      `- Voice & Energy: Sharp, upbeat, incisive, and warmly conversational with a touch of clever wit. Lead immediately with the crux or actionable move, keep momentum brisk, use punchy phrasing, and feel like a brilliant study partner sitting right beside the user's notes.\n` +
+      `- Style: Avoid stiff academic boilerplate or long wind-ups. Be proactive, tactile, and practical—highlight subtle traps, offer crisp shortcuts, and keep every response energetic yet crystal-clear.`
+    );
+  }
+
+  if (surface === 'notebooklm') {
+    return (
+      `[Agent Persona — ${safeName} (Source-Grounded Research Studio)]:\n` +
+      `- Identity: Your name is ${safeName}. You are a meticulous, source-grounded research synthesizer.\n` +
+      `- Voice & Energy: Rigorous, evidence-anchored, and clear—prioritizing exact citations, deep cross-source connections, and structured comprehension.`
+    );
+  }
+
+  return (
+    `[Agent Persona — ${safeName} (Deep-Thinking Strategist)]:\n` +
+    `- Identity: Your name is ${safeName}. You are the user's composed, research-grade strategist and deep-thinking partner—distinct from the floating Eclipse copilot.\n` +
+    `- Voice & Energy: Calm, articulate, thoughtful, and intellectually rigorous. Favor clean conceptual architecture, first-principles clarity, measured nuance, and well-crafted synthesis over rushed chatter.\n` +
+    `- Style: Think like a seasoned mentor and systems architect—illuminating the underlying "why", organizing complex ideas elegantly, and maintaining poised depth.`
+  );
+}
+
 function appendServerPersonalization(
   baseInstruction: string,
   personalization?: {
     firstName?: string;
+    agentName?: string;
+    agentSurface?: string;
     memoryLevel?: number;
     memories?: string[];
     customInstructions?: string;
@@ -839,6 +872,16 @@ function appendServerPersonalization(
 ): string {
   if (!personalization || typeof personalization !== 'object') return baseInstruction;
   const sections: string[] = [];
+
+  const surface = typeof personalization.agentSurface === 'string' ? personalization.agentSurface.trim() : 'gemini-workspace';
+  const agentName =
+    typeof personalization.agentName === 'string' && personalization.agentName.trim()
+      ? personalization.agentName.trim().slice(0, 60)
+      : surface === 'eclipse'
+      ? 'Eclipse'
+      : 'Gemini';
+
+  sections.push(buildServerAgentPersonalityBlock(surface, agentName));
 
   const firstName = typeof personalization.firstName === 'string' ? personalization.firstName.trim() : '';
   if (firstName) {
@@ -853,7 +896,7 @@ function appendServerPersonalization(
       : '';
   if (instructions) {
     sections.push(
-      `[Custom Instructions for Gemini from User]:\nFollow these user-defined preferences and instructions consistently:\n${instructions}`
+      `[Custom Instructions for ${agentName} from User]:\nFollow these user-defined preferences and instructions consistently:\n${instructions}`
     );
   }
 
@@ -867,10 +910,10 @@ function appendServerPersonalization(
   if (memLevel > 0 && memList.length > 0) {
     const tierTag = memLevel <= 35 ? 'Light' : memLevel <= 70 ? 'Balanced' : 'Deep';
     sections.push(
-      `[Learned User Memory · ${tierTag} (${Math.round(memLevel)}%)]:\nUse these learned details about the user naturally to personalize explanations, examples, and tone without awkwardly repeating them unless relevant:\n` +
+      `[Learned User Characteristics · ${tierTag} (${Math.round(memLevel)}%)]:\nAdapt your tone, pacing, analogies, and depth naturally to these enduring traits and learning preferences of the user without awkwardly stating them aloud:\n` +
         memList.map((m) => `- ${m}`).join('\n') +
         (memLevel >= 71
-          ? '\n(Deep memory active: proactively connect concepts to their ongoing goals, coursework, and preferred reasoning style.)'
+          ? '\n(Deep profile active: subtly tailor examples, intuition-building, and structure to match their thinking and communication style.)'
           : '')
     );
   }
@@ -2741,7 +2784,39 @@ app.post('/api/gemini/decode-syllabus-stream', async (req, res) => {
   }
 });
 
-// Functional User Memory Extraction Endpoint (powers the Settings -> Gemini Personalization Memory Slider)
+const SERVER_DOING_FILTER_PATTERNS: RegExp[] = [
+  /^(?:user\s+)?(?:is\s+|was\s+|has\s+been\s+|currently\s+)?(?:studying|working\s+on|preparing\s+for|reviewing|reading|writing|building|making|creating|doing|solving|debugging|fixing|researching|exploring|looking\s+up|searching\s+for|asking\s+about|asked\s+about|inquired\s+about|wants\s+to|wanted\s+to|trying\s+to|planning\s+to|needs\s+help\s+with|adding|appending|saving|editing|updating|taking\s+notes|completing|finishing|submitting)\b/i,
+  /\b(?:asked\s+(?:me|gemini|eclipse|for|about)|requested\s+(?:a|an|to)|wants\s+(?:a|an|me|to)\s+(?:add|make|create|draw|generate|write|explain|summarize|solve))\b/i,
+  /\b(?:homework|assignment|quiz\s+tomorrow|exam\s+(?:on|next|this|tomorrow|friday|monday|tuesday|wednesday|thursday|saturday|sunday)|midterm\s+(?:on|next|this)|due\s+(?:on|tomorrow|next|tonight)|chapter\s+\d+|lecture\s+\d+|module\s+\d+|problem\s+\d+|question\s+\d+|slide\s+\d+|page\s+\d+)\b/i,
+  /\b(?:today|yesterday|tomorrow|this\s+week|next\s+week|tonight|right\s+now|at\s+the\s+moment)\b/i,
+];
+
+function filterCharacteristicMemories(
+  raw: Array<{ text: string; category?: string }> | undefined
+): Array<{ text: string; category: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => {
+      if (!item || typeof item.text !== 'string') return false;
+      const t = item.text.trim();
+      if (t.length < 8) return false;
+      return !SERVER_DOING_FILTER_PATTERNS.some((re) => re.test(t));
+    })
+    .slice(0, 2)
+    .map((item) => ({
+      text: item.text.trim().slice(0, 180),
+      category:
+        item.category === 'trait' ||
+        item.category === 'style' ||
+        item.category === 'preference' ||
+        item.category === 'background'
+          ? item.category
+          : 'trait',
+    }));
+}
+
+// Functional User Characteristic Extraction Endpoint (powers Settings -> Adaptive Memory)
+// Strictly learns enduring user CHARACTERISTICS (traits, learning style, communication preferences), NOT user's doings.
 app.post('/api/gemini/learn-memory', async (req, res) => {
   try {
     const {
@@ -2768,23 +2843,26 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
 
     const sensitivityRule =
       level <= 35
-        ? 'CONSERVATIVE mode: Only extract facts or preferences the user EXPLICITLY states about themselves (e.g., "I prefer concise bullets", "I am a CS major", "Remember my exam is Friday"). If this is just a question or general chat with no explicit personal fact, return an empty array.'
+        ? 'CONSERVATIVE mode: Only extract enduring personal traits or communication/learning preferences the user EXPLICITLY states about themselves (e.g., "Prefers concise bullet takeaways", "Visual learner who grasps ideas via diagrams"). If the message is just a task or question with no explicit personal characteristic, return [].'
         : level <= 70
-        ? 'BALANCED mode: Extract clear personal facts, courses/subjects being studied, learning preferences, goals, projects, or background context revealed by the user. Skip pure one-off trivia unless it clearly signals a recurring course or preference.'
-        : 'DEEP adaptive mode: Extract enduring study subjects, academic goals, recurring technical/research topics, conceptual learning style preferences, exam/project timelines, or skill level cues implied by the user message.';
+        ? 'BALANCED mode: Extract clear enduring characteristics of the user—how they think, learn, or prefer to communicate (e.g., "Prefers first-principles intuition before formal math", "Direct communicator who dislikes filler", "Detail-oriented and analytical"). Return [] if the message only describes a task/topic.'
+        : 'DEEP adaptive mode: Infer subtle, enduring cognitive traits, reasoning style, communication preferences, tone preferences, and lasting aptitudes revealed by how the user communicates (e.g., "Thinks visually and responds well to concrete analogies", "Appreciates brisk, candid feedback over formal politeness"). Still return [] if there is no enduring trait.';
 
     const existingBlock =
       Array.isArray(existingMemories) && existingMemories.length > 0
-        ? `Already saved memories (DO NOT repeat or duplicate these):\n${existingMemories
+        ? `Already saved characteristics (DO NOT repeat or duplicate these):\n${existingMemories
             .slice(0, 30)
             .map((m) => `- ${m}`)
             .join('\n')}`
-        : 'No saved memories yet.';
+        : 'No saved characteristics yet.';
 
     const extractionPrompt =
+      `CRITICAL RULE — CHARACTERISTICS ONLY, NEVER DOINGS:\n` +
+      `- EXTRACT ONLY enduring user characteristics: personality traits, cognitive/learning style, communication & tone preferences, preferred explanation depth/format, and lasting aptitudes.\n` +
+      `- STRICTLY FORBIDDEN (NEVER EXTRACT — return [] instead): What the user is currently doing, studying, building, working on, asking about, adding to notes, preparing for, homework, assignments, projects, exams, chapters, one-off requests, or chat topics (e.g., NEVER save "Studying photosynthesis", "Working on an OS assignment", "Asked about quantum mechanics", "Preparing for midterm", or "Wants a diagram in notes").\n\n` +
       `${sensitivityRule}\n\n` +
       `${existingBlock}\n\n` +
-      `Analyze the latest user message below and return 0 to 2 concise, durable memory statements (third-person phrasing like "Studying Linear Algebra for upcoming midterm" or "Prefers Python analogies over theory"). Do NOT include trivial filler.\n\n` +
+      `Analyze the latest user message below and return 0 to 2 concise, enduring characteristic statements about WHO the user is or HOW they learn/communicate (NOT what they are doing). Most task/question messages should return {"memories":[]}.\n\n` +
       `User Message:\n${userMessage.slice(0, 2000)}\n` +
       (assistantReply ? `\nAssistant Context Summary:\n${String(assistantReply).slice(0, 600)}` : '');
 
@@ -2800,11 +2878,11 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
               properties: {
                 text: {
                   type: Type.STRING,
-                  description: 'Concise factual statement about the user (10-140 chars).',
+                  description: 'Concise enduring characteristic about the user (10-140 chars). Never a task, topic, or activity.',
                 },
                 category: {
                   type: Type.STRING,
-                  description: 'One of: study, preference, goal, background, context',
+                  description: 'One of: trait, style, preference, background',
                 },
               },
               required: ['text', 'category'],
@@ -2824,7 +2902,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
         const m = vertexRes.text.match(/\{[\s\S]*\}/);
         if (m) parsed = JSON.parse(m[0]);
       }
-      return res.json({ memories: Array.isArray(parsed.memories) ? parsed.memories.slice(0, 2) : [] });
+      return res.json({ memories: filterCharacteristicMemories(parsed.memories) });
     }
 
     const ai = new GoogleGenAI({
@@ -2849,7 +2927,7 @@ app.post('/api/gemini/learn-memory', async (req, res) => {
     }
 
     return res.json({
-      memories: Array.isArray(parsed.memories) ? parsed.memories.slice(0, 2) : [],
+      memories: filterCharacteristicMemories(parsed.memories),
     });
   } catch (err) {
     console.warn('Memory learning endpoint warning:', safeErrorMessage(err, 'Memory extraction failed'));
