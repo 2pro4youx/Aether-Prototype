@@ -51,7 +51,16 @@ import {
   resolvePreferredNames,
   setGeminiPersonalization,
 } from '../utils/personalization';
+import { motion } from 'motion/react';
 import { getQuotaUpgradeUrl, isQuotaExceededError } from '../utils/firebaseSync';
+import {
+  DEFAULT_BLUR_TRANSITION_SPEED,
+  formatBlurSpeedLabel,
+  getBlurTransitionTimings,
+  MAX_BLUR_TRANSITION_SPEED,
+  MIN_BLUR_TRANSITION_SPEED,
+  useBlurTransitionSpeed,
+} from '../utils/blurTransitionSpeed';
 import {
   AetherBackupFileV1,
   BackupSummary,
@@ -619,6 +628,243 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
     </div>
   );
 });
+
+interface BlurTransitionSpeedCardProps {
+  activePalette: ColorPalette;
+  darkMode: boolean;
+}
+
+const BLUR_SPEED_PRESETS = [
+  { label: 'Cinematic', value: 0.55 },
+  { label: 'Balanced', value: DEFAULT_BLUR_TRANSITION_SPEED },
+  { label: 'Brisk', value: 1.5 },
+  { label: 'Snappy', value: 2.2 },
+];
+
+const BlurTransitionSpeedCard: React.FC<BlurTransitionSpeedCardProps> = React.memo(
+  ({ activePalette, darkMode }) => {
+    const [blurSpeed, setBlurSpeed] = useBlurTransitionSpeed();
+    const timings = useMemo(() => getBlurTransitionTimings(blurSpeed), [blurSpeed]);
+    const [previewPhase, setPreviewPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
+    const [previewSlide, setPreviewSlide] = useState(0);
+    const previewTimersRef = useRef<{
+      out?: ReturnType<typeof setTimeout>;
+      in?: ReturnType<typeof setTimeout>;
+      raf1?: number;
+      raf2?: number;
+    }>({});
+
+    const clearPreviewTimers = useCallback(() => {
+      const t = previewTimersRef.current;
+      if (t.out) clearTimeout(t.out);
+      if (t.in) clearTimeout(t.in);
+      if (t.raf1 !== undefined) cancelAnimationFrame(t.raf1);
+      if (t.raf2 !== undefined) cancelAnimationFrame(t.raf2);
+      previewTimersRef.current = {};
+    }, []);
+
+    useEffect(() => clearPreviewTimers, [clearPreviewTimers]);
+
+    const triggerPreview = useCallback(
+      (overrideSpeed?: number) => {
+        clearPreviewTimers();
+        const t = getBlurTransitionTimings(overrideSpeed ?? blurSpeed);
+        setPreviewPhase('out');
+        previewTimersRef.current.out = setTimeout(() => {
+          setPreviewPhase('hold');
+          setPreviewSlide((s) => (s + 1) % 3);
+          previewTimersRef.current.raf1 = requestAnimationFrame(() => {
+            previewTimersRef.current.raf2 = requestAnimationFrame(() => {
+              setPreviewPhase('in');
+              previewTimersRef.current.in = setTimeout(() => {
+                setPreviewPhase('idle');
+              }, t.inCleanupMs);
+            });
+          });
+        }, t.outDelayMs);
+      },
+      [blurSpeed, clearPreviewTimers]
+    );
+
+    const previewLabels = [
+      'Aether-Note · Section & Page Switch',
+      'Eclipse · Hide & Reappear Motion',
+      'Library & Gemini · Folder & Thread Blur',
+    ];
+
+    const speedPercent =
+      ((blurSpeed - MIN_BLUR_TRANSITION_SPEED) /
+        (MAX_BLUR_TRANSITION_SPEED - MIN_BLUR_TRANSITION_SPEED)) *
+      100;
+
+    return (
+      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5 min-w-0">
+            <h3
+              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <Sliders
+                className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0"
+                style={{ color: activePalette.primary }}
+              />
+              <span className="truncate">Blur Transition Speed</span>
+            </h3>
+            <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              Controls the smooth blur-out &amp; blur-in cadence across Aether-Note pages, Eclipse hide/reveal, Library folders, and Gemini conversations.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+            <span
+              className="text-[11px] font-mono font-bold px-3 py-1 rounded-full border shadow-sm flex items-center gap-1.5"
+              style={{
+                backgroundColor: `${activePalette.primary}18`,
+                borderColor: `${activePalette.primary}48`,
+                color: darkMode ? '#ffffff' : activePalette.primary,
+              }}
+            >
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: activePalette.primary }}
+              />
+              <span>
+                {blurSpeed.toFixed(2).replace(/0$/, '')}x · {formatBlurSpeedLabel(blurSpeed)}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {/* Smooth Slider Track */}
+        <div
+          className={`p-3 md:p-4 rounded-xl border flex flex-col gap-3 transition-colors ${
+            darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-slate-50/80 border-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className={darkMode ? 'text-slate-400' : 'text-slate-600'}>
+              Slower / Cinematic
+            </span>
+            <span className={`font-mono text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              out {Math.round(timings.outSec * 1000)}ms · in {Math.round(timings.inSec * 1000)}ms
+            </span>
+            <span className={darkMode ? 'text-slate-400' : 'text-slate-600'}>
+              Faster / Snappy
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min={MIN_BLUR_TRANSITION_SPEED}
+            max={MAX_BLUR_TRANSITION_SPEED}
+            step={0.05}
+            value={blurSpeed}
+            onChange={(e) => {
+              const next = parseFloat(e.target.value);
+              setBlurSpeed(next);
+            }}
+            onPointerUp={() => triggerPreview()}
+            onKeyUp={() => triggerPreview()}
+            aria-label="Blur transition animation speed"
+            className="smooth-adapter-slider w-full h-6 md:h-7 rounded-lg appearance-none cursor-pointer focus:outline-none select-none touch-none"
+            style={
+              {
+                '--slider-track-bg': `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${speedPercent}%, ${
+                  darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'
+                } ${speedPercent}%)`,
+                '--slider-thumb-color': activePalette.primary,
+                '--slider-thumb-glow': `${activePalette.primary}75`,
+              } as React.CSSProperties
+            }
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {BLUR_SPEED_PRESETS.map((preset) => {
+                const isActive = Math.abs(blurSpeed - preset.value) < 0.04;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setBlurSpeed(preset.value);
+                      triggerPreview(preset.value);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                      isActive
+                        ? 'text-slate-950 shadow-sm'
+                        : darkMode
+                        ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                    style={
+                      isActive
+                        ? {
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            borderColor: activePalette.primary,
+                          }
+                        : undefined
+                    }
+                  >
+                    {preset.value.toFixed(1)}x {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Blur Preview Strip */}
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`px-3 py-1.5 rounded-xl border text-xs font-medium min-w-[210px] text-center overflow-hidden ${
+                  darkMode
+                    ? 'bg-slate-950/70 border-white/10 text-slate-200'
+                    : 'bg-white border-slate-200 text-slate-800'
+                }`}
+              >
+                <motion.span
+                  className="inline-block"
+                  initial={false}
+                  animate={
+                    previewPhase === 'out'
+                      ? { opacity: 0, filter: 'blur(14px)', y: -5, scale: 0.985 }
+                      : previewPhase === 'hold'
+                      ? { opacity: 0, filter: 'blur(14px)', y: 6, scale: 0.985 }
+                      : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+                  }
+                  transition={
+                    previewPhase === 'hold'
+                      ? { duration: 0 }
+                      : previewPhase === 'out'
+                      ? { duration: timings.outSec, ease: [0.32, 0, 0.24, 1] }
+                      : previewPhase === 'in'
+                      ? { duration: timings.inSec, ease: [0.22, 1, 0.36, 1] }
+                      : { duration: 0 }
+                  }
+                >
+                  {previewLabels[previewSlide]}
+                </motion.span>
+              </div>
+              <button
+                type="button"
+                onClick={() => triggerPreview()}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition shrink-0 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                style={{
+                  borderColor: `${activePalette.primary}45`,
+                  backgroundColor: `${activePalette.primary}15`,
+                  color: darkMode ? '#ffffff' : activePalette.primary,
+                }}
+              >
+                Preview Blur
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
 
 export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   darkMode,
@@ -1719,6 +1965,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           </button>
         </div>
       </div>
+
+      {/* Blur Transition Speed Controller (Aether-Note, Eclipse, Library, Gemini Workspace) */}
+      <BlurTransitionSpeedCard activePalette={activePalette} darkMode={darkMode} />
       </div>
       )}
 

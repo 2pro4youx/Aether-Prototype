@@ -81,6 +81,10 @@ import {
   OneNoteReadScope,
 } from '../utils/onenoteContext';
 import {
+  getBlurTransitionTimings,
+  useBlurTransitionSpeed,
+} from '../utils/blurTransitionSpeed';
+import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
   extractOneNoteDirectives,
@@ -475,7 +479,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     return () => window.removeEventListener('pointerdown', handleClickOutside);
   }, [isModelDropdownOpen]);
 
-  // High-performance 120 FPS GPU translate3d cursor tracking for the main chat stage (zero per-frame layout reads)
+  // High-performance zero-recalc GPU spotlight orb (updates leaf element transform directly — never mutates parent CSS vars)
+  const stageGlowRef = useRef<HTMLDivElement | null>(null);
   const stageRafRef = useRef<number | null>(null);
   const stageRectCacheRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null; lastX: number; lastY: number }>({
     el: null,
@@ -484,7 +489,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     lastY: -9999,
   });
 
-  const handleStagePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+  const handleStagePointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const el = e.currentTarget;
     const clientX = e.clientX;
     const clientY = e.clientY;
@@ -492,32 +497,37 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     if (!stageRafRef.current) {
       stageRafRef.current = requestAnimationFrame(() => {
         stageRafRef.current = null;
+        const orb = stageGlowRef.current;
+        if (!orb) return;
         if (stageRectCacheRef.current.el !== el || !stageRectCacheRef.current.rect) {
           stageRectCacheRef.current = { el, rect: el.getBoundingClientRect(), lastX: -9999, lastY: -9999 };
         }
         const rect = stageRectCacheRef.current.rect!;
         const x = Math.round(clientX - rect.left);
         const y = Math.round(clientY - rect.top);
-        if (Math.abs(x - stageRectCacheRef.current.lastX) >= 2 || Math.abs(y - stageRectCacheRef.current.lastY) >= 2) {
+        if (Math.abs(x - stageRectCacheRef.current.lastX) >= 3 || Math.abs(y - stageRectCacheRef.current.lastY) >= 3) {
           stageRectCacheRef.current.lastX = x;
           stageRectCacheRef.current.lastY = y;
-          el.style.setProperty('--pointer-x', `${x}px`);
-          el.style.setProperty('--pointer-y', `${y}px`);
+          orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+          if (orb.style.opacity !== '1') {
+            orb.style.opacity = '1';
+          }
         }
       });
     }
-  };
+  }, []);
 
-  const handleStagePointerLeave = (e: React.PointerEvent<HTMLElement>) => {
+  const handleStagePointerLeave = useCallback(() => {
     if (stageRafRef.current) {
       cancelAnimationFrame(stageRafRef.current);
       stageRafRef.current = null;
     }
     stageRectCacheRef.current = { el: null, rect: null, lastX: -9999, lastY: -9999 };
-    const el = e.currentTarget;
-    el.style.setProperty('--pointer-x', '-9999px');
-    el.style.setProperty('--pointer-y', '-9999px');
-  };
+    const orb = stageGlowRef.current;
+    if (orb) {
+      orb.style.opacity = '0';
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -713,21 +723,85 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     };
   }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, smoothScroll, isSidebarCollapsed, currentConversation?.id, currentConversation?.messages.length]);
 
-  // Conversation transition sweep counter
-  const [convChangeCount, setConvChangeCount] = useState(0);
-  const prevConvIdRef = useRef(selectedConvId);
-  const isConvInitialMount = useRef(true);
+  // Smooth blur-out -> hold -> blur-in conversation switch state machine (identical cadence to Aether-Note)
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+  const blurTimingsRef = useRef(blurTimings);
+  blurTimingsRef.current = blurTimings;
+
+  const [convBlurPhase, setConvBlurPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
+  const convBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
+  convBlurPhaseRef.current = convBlurPhase;
+  const [pendingConvId, setPendingConvId] = useState<string | null>(null);
+  const convBlurTimersRef = useRef<{
+    outTimer: number | null;
+    inTimer: number | null;
+    raf1: number | null;
+    raf2: number | null;
+  }>({ outTimer: null, inTimer: null, raf1: null, raf2: null });
+
+  const clearConvBlurTimers = useCallback(() => {
+    const timers = convBlurTimersRef.current;
+    if (timers.outTimer !== null) {
+      window.clearTimeout(timers.outTimer);
+      timers.outTimer = null;
+    }
+    if (timers.inTimer !== null) {
+      window.clearTimeout(timers.inTimer);
+      timers.inTimer = null;
+    }
+    if (timers.raf1 !== null) {
+      window.cancelAnimationFrame(timers.raf1);
+      timers.raf1 = null;
+    }
+    if (timers.raf2 !== null) {
+      window.cancelAnimationFrame(timers.raf2);
+      timers.raf2 = null;
+    }
+  }, []);
 
   useEffect(() => {
-    if (prevConvIdRef.current !== selectedConvId) {
-      prevConvIdRef.current = selectedConvId;
-      if (isConvInitialMount.current) {
-        isConvInitialMount.current = false;
-        return;
+    return () => clearConvBlurTimers();
+  }, [clearConvBlurTimers]);
+
+  const scheduleConvBlurCommit = useCallback(
+    (targetConvId: string | null, commit: () => void) => {
+      clearConvBlurTimers();
+      if (targetConvId) setPendingConvId(targetConvId);
+      const timings = blurTimingsRef.current;
+      const alreadyHidden =
+        convBlurPhaseRef.current === 'out' || convBlurPhaseRef.current === 'hold';
+      if (!alreadyHidden) {
+        setConvBlurPhase('out');
       }
-      setConvChangeCount((c) => c + 1);
-    }
-  }, [selectedConvId]);
+      convBlurTimersRef.current.outTimer = window.setTimeout(
+        () => {
+          convBlurTimersRef.current.outTimer = null;
+          setConvBlurPhase('hold');
+          commit();
+          setPendingConvId(null);
+          convBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
+            convBlurTimersRef.current.raf1 = null;
+            convBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
+              convBlurTimersRef.current.raf2 = null;
+              setConvBlurPhase('in');
+              convBlurTimersRef.current.inTimer = window.setTimeout(() => {
+                convBlurTimersRef.current.inTimer = null;
+                setConvBlurPhase('idle');
+              }, blurTimingsRef.current.inCleanupMs);
+            });
+          });
+        },
+        alreadyHidden ? timings.alreadyHiddenDelayMs : timings.outDelayMs
+      );
+    },
+    [clearConvBlurTimers]
+  );
+
+  const displayedSelectedConvId = pendingConvId ?? selectedConvId;
 
   // Smooth auto-scroll: glide to bottom while waiting, then align top of answered prompt when response completes
   useEffect(() => {
@@ -787,20 +861,22 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     onUpdateConversations(sorted);
   };
 
-  // Switch active conversation cleanly without leaking reply quotes, attachments, or in-flight requests
+  // Switch active conversation with smooth Aether-Note blur-out -> hold -> blur-in without snapping
   const handleSelectConversation = useCallback((convId: string) => {
-    if (convId === activeConvIdRef.current) return;
+    if (convId === activeConvIdRef.current && convBlurPhaseRef.current === 'idle') return;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
       setIsLoading(false);
     }
-    setReplyingTo(null);
-    setAttachments([]);
-    setSelectedConvId(convId);
-  }, []);
+    scheduleConvBlurCommit(convId, () => {
+      setReplyingTo(null);
+      setAttachments([]);
+      setSelectedConvId(convId);
+    });
+  }, [scheduleConvBlurCommit]);
 
-  // Create brand-new, strictly isolated conversation with a completely clean slate
+  // Create brand-new, strictly isolated conversation with smooth blur-out -> hold -> blur-in
   const handleCreateNewChat = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -818,18 +894,20 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     };
     const latestList = conversationsRef.current;
     onUpdateConversations([newConv, ...latestList]);
-    setSelectedConvId(newId);
-    setSearchQuery('');
-    setReplyingTo(null);
-    setAttachments([]);
-    setInputMessage('');
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
+    scheduleConvBlurCommit(newId, () => {
+      setSelectedConvId(newId);
+      setSearchQuery('');
+      setReplyingTo(null);
+      setAttachments([]);
+      setInputMessage('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
+    });
     setTimeout(() => {
       textareaRef.current?.focus();
-    }, 150);
-  }, [onUpdateConversations, selectedModel]);
+    }, blurTimingsRef.current.outDelayMs + 90);
+  }, [onUpdateConversations, selectedModel, scheduleConvBlurCommit]);
 
   // Request permanent delete
   const handleRequestDelete = (e: React.MouseEvent, conv: GeminiConversation) => {
@@ -1280,7 +1358,316 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     setTimeout(() => setCopiedMsgId(null), 2000);
   };
 
+  const handleCopyRef = useRef(handleCopy);
+  handleCopyRef.current = handleCopy;
+  const handleDeleteMessageRef = useRef(handleDeleteMessage);
+  handleDeleteMessageRef.current = handleDeleteMessage;
+  const onOpenOneNoteNotesRef = useRef(onOpenOneNoteNotes);
+  onOpenOneNoteNotesRef.current = onOpenOneNoteNotes;
+
   const activeModelObj = SUPPORTED_MODELS.find((m) => m.id === selectedModel) || SUPPORTED_MODELS[0];
+
+  // Memoize rendered thread so typing in inputMessage never re-renders all Markdown/KaTeX messages
+  const currentMessages = currentConversation?.messages;
+  const renderedThreadMessages = useMemo(() => {
+    if (!currentMessages || currentMessages.length === 0) return null;
+    return (
+      <AnimatePresence initial={false}>
+        {currentMessages.map((msg) => {
+          const isUser = msg.role === 'user';
+          return (
+            <motion.div
+              key={msg.id}
+              data-msg-id={msg.id}
+              data-msg-role={msg.role}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className={`flex w-full perf-virtual-msg ${isUser ? 'justify-end' : 'justify-start'}`}
+            >
+              {/* Message card with natural ergonomic width matching prompt length */}
+              <div
+                className={`rounded-2xl transition-all duration-200 relative group/msg border min-w-0 overflow-hidden ${
+                  isUser
+                    ? 'max-w-[90%] sm:max-w-xl md:max-w-2xl w-fit ml-auto min-w-[110px] p-3 sm:p-4 text-[13.5px] sm:text-sm rounded-tr-md shadow-md'
+                    : 'max-w-[94%] sm:max-w-2xl md:max-w-3xl w-fit mr-auto min-w-[140px] p-3.5 sm:p-5 text-[13.5px] sm:text-sm rounded-tl-md shadow-md'
+                }`}
+                style={
+                  isUser
+                    ? {
+                        background: darkMode
+                          ? activePalette.id === 'black-night'
+                            ? 'rgba(24, 24, 28, 0.95)'
+                            : 'rgba(45, 33, 20, 0.85)'
+                          : 'rgba(254, 243, 199, 0.95)',
+                        borderColor: `${activePalette.primary}85`,
+                        boxShadow: `0 4px 18px -2px ${activePalette.primary}30`,
+                        color: darkMode ? '#f8fafc' : '#451a03',
+                      }
+                    : {
+                        background: darkMode
+                          ? activePalette.id === 'black-night'
+                            ? 'rgba(12, 14, 20, 0.88)'
+                            : 'rgba(15, 23, 42, 0.75)'
+                          : 'rgba(255, 255, 255, 0.95)',
+                        borderColor: darkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(226, 232, 240, 0.9)',
+                        boxShadow: darkMode
+                          ? '0 8px 32px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06)'
+                          : '0 8px 24px -4px rgba(0, 0, 0, 0.08)',
+                        color: darkMode ? '#f1f5f9' : '#0f172a',
+                      }
+                }
+              >
+                {/* Quoted Reply Context Chip */}
+                {msg.replyTo && (
+                  <div
+                    className={`mb-2.5 px-3 py-1.5 rounded-xl border-l-2 text-[11px] leading-snug ${
+                      isUser
+                        ? darkMode
+                          ? 'bg-black/25 border-amber-400/80 text-slate-200'
+                          : 'bg-amber-950/10 border-amber-700/70 text-amber-950'
+                        : darkMode
+                        ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
+                        : 'bg-slate-100 border-amber-500 text-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider opacity-80 mb-0.5">
+                      <Reply className="w-2.5 h-2.5" />
+                      <span>Replying to {msg.replyTo.role === 'assistant' ? geminiName : 'You'}</span>
+                    </div>
+                    <p className="line-clamp-2 opacity-90">{msg.replyTo.excerpt}</p>
+                  </div>
+                )}
+
+                {/* Attachments preview if present in message (User uploads + AI-generated Images & PDFs) */}
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <div className="flex flex-col gap-2 mb-2.5">
+                    {!isUser && msg.attachments.some((a) => a.isImage && a.dataUrl) && (
+                      <div className="flex flex-wrap gap-2.5">
+                        {msg.attachments
+                          .filter((a) => a.isImage && a.dataUrl)
+                          .map((att) => (
+                            <div
+                              key={att.id}
+                              className={`group/img relative rounded-xl overflow-hidden border max-w-full sm:max-w-[360px] ${
+                                darkMode ? 'border-white/15 bg-black/30' : 'border-slate-200 bg-slate-50'
+                              }`}
+                            >
+                              <img
+                                src={att.dataUrl}
+                                alt={att.name}
+                                onClick={() => setViewingAttachment(att)}
+                                className="w-full max-h-72 object-contain cursor-pointer transition group-hover/img:opacity-95"
+                              />
+                              <div
+                                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10px] border-t ${
+                                  darkMode
+                                    ? 'bg-slate-950/85 border-white/10 text-slate-300'
+                                    : 'bg-white/95 border-slate-200 text-slate-700'
+                                }`}
+                              >
+                                <span className="truncate font-medium">{att.name}</span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setViewingAttachment(att)}
+                                    className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
+                                    title="Inspect image"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                  </button>
+                                  {sanitizeSafeDownloadUrl(att.dataUrl) && (
+                                    <a
+                                      href={sanitizeSafeDownloadUrl(att.dataUrl)}
+                                      download={att.name}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 font-semibold transition"
+                                      title="Download image"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>Save</span>
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+
+                    {/* PDF, file & user-upload chips */}
+                    <div className="flex flex-wrap gap-2">
+                      {msg.attachments
+                        .filter((att) => !(!isUser && att.isImage && att.dataUrl))
+                        .map((att) => {
+                          const isPdf =
+                            att.type === 'application/pdf' || att.name.toLowerCase().endsWith('.pdf');
+                          return (
+                            <div
+                              key={att.id}
+                              onClick={() => setViewingAttachment(att)}
+                              className={`flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border cursor-pointer hover:scale-[1.01] transition ${
+                                isUser
+                                  ? 'bg-white/15 border-white/25 text-white'
+                                  : darkMode
+                                  ? 'bg-white/8 border-white/15 text-slate-100 hover:border-white/30'
+                                  : 'bg-slate-100 border-slate-300 text-slate-900 hover:border-slate-400'
+                              }`}
+                              title="Click to preview file"
+                            >
+                              {att.isImage && att.dataUrl ? (
+                                <img
+                                  src={att.dataUrl}
+                                  alt={att.name}
+                                  className="w-10 h-10 rounded-lg object-cover border border-white/30"
+                                />
+                              ) : (
+                                <div
+                                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                    isPdf ? 'bg-rose-500/20' : 'bg-white/10'
+                                  }`}
+                                >
+                                  {isPdf ? (
+                                    <FileText className="w-4 h-4 text-rose-400" />
+                                  ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
+                                    <FileCode className="w-4 h-4 text-cyan-300" />
+                                  ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
+                                    <FileSpreadsheet className="w-4 h-4 text-emerald-300" />
+                                  ) : (
+                                    <File className="w-4 h-4 text-amber-300" />
+                                  )}
+                                </div>
+                              )}
+                              <div className="text-left overflow-hidden max-w-[180px]">
+                                <p className="text-[11px] font-semibold truncate leading-tight">
+                                  {att.name}
+                                </p>
+                                <p className="text-[9px] opacity-80 font-mono">
+                                  {att.sizeFormatted} · {isPdf ? 'PDF' : 'Preview'}
+                                </p>
+                              </div>
+                              {sanitizeSafeDownloadUrl(att.dataUrl) && (
+                                <a
+                                  href={sanitizeSafeDownloadUrl(att.dataUrl)}
+                                  download={att.name}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className={`ml-1 p-1.5 rounded-lg transition shrink-0 ${
+                                    isUser
+                                      ? 'bg-white/15 hover:bg-white/30 text-white'
+                                      : darkMode
+                                      ? 'bg-white/10 hover:bg-white/20 text-slate-200'
+                                      : 'bg-white hover:bg-slate-200 text-slate-700'
+                                  }`}
+                                  title={`Download ${att.name}`}
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Rich Markdown & KaTeX Math Renderer */}
+                <MarkdownRenderer
+                  content={msg.content}
+                  darkMode={darkMode}
+                  isUser={isUser}
+                />
+
+                {/* Saved / Appended Aether-Note Page Confirmation Chips */}
+                {msg.savedOneNotePages && msg.savedOneNotePages.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {msg.savedOneNotePages.map((pg) => (
+                      <button
+                        key={`${pg.pageId}-${pg.blockCount}`}
+                        type="button"
+                        onClick={() => {
+                          focusOneNotePage(workspaceId, pg);
+                          onOpenOneNoteNotesRef.current?.();
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/20'
+                            : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                        }`}
+                        title={`Open "${pg.pageTitle}" in Aether-Note (${pg.notebookName} / ${pg.sectionName})`}
+                      >
+                        <NotebookPen className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[220px]">
+                          {pg.action === 'appended' ? 'Added to' : 'Created'} {pg.pageTitle}
+                        </span>
+                        <span className="opacity-70 font-mono text-[10px]">
+                          ({pg.blockCount}b)
+                        </span>
+                        <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Integrated compact meta footer row */}
+                <div
+                  className={`flex items-center justify-between gap-3 text-[10px] font-mono mt-2.5 pt-2 border-t ${
+                    isUser
+                      ? 'border-amber-500/25 text-amber-200/80'
+                      : darkMode
+                      ? 'border-white/10 text-slate-400'
+                      : 'border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <span>{msg.timestamp}</span>
+                  <div className="flex items-center gap-2 opacity-80 md:opacity-0 md:group-hover/msg:opacity-100 transition">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyingTo(msg);
+                        setTimeout(() => textareaRef.current?.focus(), 30);
+                      }}
+                      className="flex items-center gap-1 hover:text-white transition cursor-pointer"
+                      title="Reply to this message"
+                    >
+                      <Reply className="w-3 h-3" />
+                      <span>Reply</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyRef.current(msg.id, msg.content)}
+                      className="flex items-center gap-1 hover:text-white transition cursor-pointer"
+                      title="Copy message text"
+                    >
+                      {copiedMsgId === msg.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span className="text-emerald-400">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMessageRef.current(msg.id)}
+                      className="p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400 transition cursor-pointer"
+                      title="Delete message"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+    );
+  }, [currentMessages, darkMode, activePalette.id, activePalette.primary, geminiName, workspaceId, copiedMsgId]);
 
   return (
     <div
@@ -1396,7 +1783,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
               <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar pr-0.5">
                 {filteredConversations.map((conv) => {
-                  const isSelected = selectedConvId === conv.id;
+                  const isSelected = displayedSelectedConvId === conv.id;
                   return (
                     <div
                       key={conv.id}
@@ -1577,7 +1964,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   className="flex flex-col items-center gap-2 w-full"
                 >
                   {conversations.map((conv, index) => {
-                    const isSelected = selectedConvId === conv.id;
+                    const isSelected = displayedSelectedConvId === conv.id;
                     const msgCount = conv.messages?.length || 0;
                     return (
                       <Reorder.Item
@@ -1789,7 +2176,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     className="space-y-1.5"
                   >
                     {filteredConversations.map((conv) => {
-                      const isSelected = selectedConvId === conv.id;
+                      const isSelected = displayedSelectedConvId === conv.id;
                       const isEditing = editingTitleId === conv.id;
 
                       return (
@@ -1970,20 +2357,14 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             onPointerLeave={handleStagePointerLeave}
             className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 gemini-stage-glow"
           >
-            {/* Conversation Switch Blur Sweep — Covering the entire right stage including the bottom chat input dock */}
-            {convChangeCount > 0 && (
-              <div
-                key={`stage-blur-${convChangeCount}`}
-                className="absolute inset-0 z-40 pointer-events-none onenote-page-blur-sweep"
-                aria-hidden="true"
-              />
-            )}
+            {/* Zero-recalc leaf GPU spotlight orb */}
+            <div ref={stageGlowRef} className="gemini-stage-glow-orb" aria-hidden="true" />
             {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
             <header
-              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 backdrop-blur-xl relative z-50 ${
+              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 relative z-50 ${
                 darkMode
-                  ? 'border-white/10 bg-slate-950/85 text-slate-100'
-                  : 'border-slate-200/90 bg-white/92 text-slate-900 shadow-xs'
+                  ? 'border-white/10 bg-slate-950/94 text-slate-100'
+                  : 'border-slate-200/90 bg-white/95 text-slate-900 shadow-xs'
               }`}
             >
               <button
@@ -2046,8 +2427,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
             {/* ================= DESKTOP TOP WORKSPACE BAR (>= 768px ONLY) ================= */}
             <header
-              className={`hidden md:flex px-6 py-2.5 border-b items-center justify-between gap-3 shrink-0 backdrop-blur-xl relative z-50 ${
-                darkMode ? 'border-white/10 bg-slate-950/40' : 'border-slate-200/80 bg-white/60'
+              className={`hidden md:flex px-6 py-2.5 border-b items-center justify-between gap-3 shrink-0 relative z-50 ${
+                darkMode ? 'border-white/10 bg-slate-950/88' : 'border-slate-200/80 bg-white/92'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -2119,20 +2500,48 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
             </header>
 
-            {/* Chat Thread Messages Area — Full-height backdrop scroll with smooth bottom dissolve behind floating dock */}
-            <div
-              className="relative flex-1 min-h-0 overflow-hidden flex flex-col gemini-chat-backdrop-mask"
-              style={{ '--gemini-dock-h': `${promptDockHeight}px` } as React.CSSProperties}
+            {/* Chat Thread Messages Area — Smooth Aether-Note blur-out -> hold -> blur-in stage */}
+            <motion.div
+              data-gemini-conv-stage="true"
+              initial={false}
+              animate={
+                convBlurPhase === 'out'
+                  ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+                  : convBlurPhase === 'hold'
+                  ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+                  : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+              }
+              transition={
+                convBlurPhase === 'hold'
+                  ? { duration: 0 }
+                  : convBlurPhase === 'out'
+                  ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
+                  : { duration: blurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
+              }
+              className="relative flex-1 min-h-0 overflow-hidden flex flex-col"
+              style={{
+                '--gemini-dock-h': `${promptDockHeight}px`,
+                willChange: convBlurPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
+              } as React.CSSProperties}
             >
+              {/* Lightweight top dissolve edge (replaces expensive full-layer mask-image compositing) */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-5 z-20"
+                style={{
+                  background: darkMode
+                    ? 'linear-gradient(to bottom, rgba(2, 6, 23, 0.55) 0%, transparent 100%)'
+                    : 'linear-gradient(to bottom, rgba(248, 250, 252, 0.65) 0%, transparent 100%)',
+                }}
+              />
               <div
                 ref={chatScrollContainerRef}
                 className="flex-1 overflow-y-auto px-2.5 pt-3 sm:px-6 sm:pt-6 custom-scrollbar gemini-chat-canvas relative z-10"
               >
                 <div
                   ref={chatContentRef}
-                  key={currentConversation?.id || 'empty-stage'}
                   style={{ paddingBottom: `${promptDockHeight + 24}px` }}
-                  className="space-y-2.5 sm:space-y-4 onenote-page-content-reveal"
+                  className="space-y-2.5 sm:space-y-4"
                 >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
                 /* Empty Chat Welcome Hero */
@@ -2215,303 +2624,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                   </div>
                 </div>
               ) : (
-                /* Thread of Messages with Smooth Deletion Animation & Natural Readable Sizing */
-                <AnimatePresence initial={false}>
-                  {currentConversation?.messages.map((msg) => {
-                    const isUser = msg.role === 'user';
-
-                    return (
-                      <motion.div
-                        key={msg.id}
-                        data-msg-id={msg.id}
-                        data-msg-role={msg.role}
-                        initial={{ opacity: 0, y: 12, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, scale: 0.88, height: 0, overflow: 'hidden', marginBottom: 0 }}
-                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                        className={`flex w-full perf-virtual-msg ${isUser ? 'justify-end' : 'justify-start'}`}
-                      >
-                        {/* Message card with natural ergonomic width matching prompt length */}
-                        <div
-                          className={`rounded-2xl transition-all duration-200 relative group/msg border min-w-0 overflow-hidden ${
-                            isUser
-                              ? 'max-w-[90%] sm:max-w-xl md:max-w-2xl w-fit ml-auto min-w-[110px] p-3 sm:p-4 text-[13.5px] sm:text-sm rounded-tr-md shadow-md'
-                              : 'max-w-[94%] sm:max-w-2xl md:max-w-3xl w-fit mr-auto min-w-[140px] p-3.5 sm:p-5 text-[13.5px] sm:text-sm rounded-tl-md shadow-md'
-                          }`}
-                          style={
-                            isUser
-                              ? {
-                                  background: darkMode
-                                    ? activePalette.id === 'black-night'
-                                      ? 'rgba(24, 24, 28, 0.95)'
-                                      : 'rgba(45, 33, 20, 0.85)'
-                                    : 'rgba(254, 243, 199, 0.95)',
-                                  borderColor: `${activePalette.primary}85`,
-                                  boxShadow: `0 4px 18px -2px ${activePalette.primary}30`,
-                                  color: darkMode ? '#f8fafc' : '#451a03',
-                                }
-                              : {
-                                  background: darkMode
-                                    ? activePalette.id === 'black-night'
-                                      ? 'rgba(12, 14, 20, 0.88)'
-                                      : 'rgba(15, 23, 42, 0.75)'
-                                    : 'rgba(255, 255, 255, 0.95)',
-                                  borderColor: darkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(226, 232, 240, 0.9)',
-                                  boxShadow: darkMode
-                                    ? '0 8px 32px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06)'
-                                    : '0 8px 24px -4px rgba(0, 0, 0, 0.08)',
-                                  color: darkMode ? '#f1f5f9' : '#0f172a',
-                                }
-                          }
-                        >
-                          {/* Quoted Reply Context Chip */}
-                          {msg.replyTo && (
-                            <div
-                              className={`mb-2.5 px-3 py-1.5 rounded-xl border-l-2 text-[11px] leading-snug ${
-                                isUser
-                                  ? darkMode
-                                    ? 'bg-black/25 border-amber-400/80 text-slate-200'
-                                    : 'bg-amber-950/10 border-amber-700/70 text-amber-950'
-                                  : darkMode
-                                  ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
-                                  : 'bg-slate-100 border-amber-500 text-slate-700'
-                              }`}
-                            >
-                              <div className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wider opacity-80 mb-0.5">
-                                <Reply className="w-2.5 h-2.5" />
-                                <span>Replying to {msg.replyTo.role === 'assistant' ? geminiName : 'You'}</span>
-                              </div>
-                              <p className="line-clamp-2 opacity-90">{msg.replyTo.excerpt}</p>
-                            </div>
-                          )}
-
-                          {/* Attachments preview if present in message (User uploads + AI-generated Images & PDFs) */}
-                          {msg.attachments && msg.attachments.length > 0 && (
-                            <div className="flex flex-col gap-2 mb-2.5">
-                              {/* Full inline preview cards for AI-generated images */}
-                              {!isUser && msg.attachments.some((a) => a.isImage && a.dataUrl) && (
-                                <div className="flex flex-wrap gap-2.5">
-                                  {msg.attachments
-                                    .filter((a) => a.isImage && a.dataUrl)
-                                    .map((att) => (
-                                      <div
-                                        key={att.id}
-                                        className={`group/img relative rounded-xl overflow-hidden border max-w-full sm:max-w-[360px] ${
-                                          darkMode ? 'border-white/15 bg-black/30' : 'border-slate-200 bg-slate-50'
-                                        }`}
-                                      >
-                                        <img
-                                          src={att.dataUrl}
-                                          alt={att.name}
-                                          onClick={() => setViewingAttachment(att)}
-                                          className="w-full max-h-72 object-contain cursor-pointer transition group-hover/img:opacity-95"
-                                        />
-                                        <div
-                                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10px] border-t ${
-                                            darkMode
-                                              ? 'bg-slate-950/85 border-white/10 text-slate-300'
-                                              : 'bg-white/95 border-slate-200 text-slate-700'
-                                          }`}
-                                        >
-                                          <span className="truncate font-medium">{att.name}</span>
-                                          <div className="flex items-center gap-1.5 shrink-0">
-                                            <button
-                                              type="button"
-                                              onClick={() => setViewingAttachment(att)}
-                                              className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
-                                              title="Inspect image"
-                                            >
-                                              <Eye className="w-3 h-3" />
-                                            </button>
-                                            {sanitizeSafeDownloadUrl(att.dataUrl) && (
-                                              <a
-                                                href={sanitizeSafeDownloadUrl(att.dataUrl)}
-                                                download={att.name}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 font-semibold transition"
-                                                title="Download image"
-                                              >
-                                                <Download className="w-3 h-3" />
-                                                <span>Save</span>
-                                              </a>
-                                            )}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    ))}
-                                </div>
-                              )}
-
-                              {/* PDF, file & user-upload chips */}
-                              <div className="flex flex-wrap gap-2">
-                                {msg.attachments
-                                  .filter((att) => !(!isUser && att.isImage && att.dataUrl))
-                                  .map((att) => {
-                                    const isPdf =
-                                      att.type === 'application/pdf' || att.name.toLowerCase().endsWith('.pdf');
-                                    return (
-                                      <div
-                                        key={att.id}
-                                        onClick={() => setViewingAttachment(att)}
-                                        className={`flex items-center gap-2 p-1.5 pr-2.5 rounded-xl border backdrop-blur-md cursor-pointer hover:scale-[1.01] transition ${
-                                          isUser
-                                            ? 'bg-white/15 border-white/25 text-white'
-                                            : darkMode
-                                            ? 'bg-white/8 border-white/15 text-slate-100 hover:border-white/30'
-                                            : 'bg-slate-100 border-slate-300 text-slate-900 hover:border-slate-400'
-                                        }`}
-                                        title="Click to preview file"
-                                      >
-                                        {att.isImage && att.dataUrl ? (
-                                          <img
-                                            src={att.dataUrl}
-                                            alt={att.name}
-                                            className="w-10 h-10 rounded-lg object-cover border border-white/30"
-                                          />
-                                        ) : (
-                                          <div
-                                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                                              isPdf ? 'bg-rose-500/20' : 'bg-white/10'
-                                            }`}
-                                          >
-                                            {isPdf ? (
-                                              <FileText className="w-4 h-4 text-rose-400" />
-                                            ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
-                                              <FileCode className="w-4 h-4 text-cyan-300" />
-                                            ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
-                                              <FileSpreadsheet className="w-4 h-4 text-emerald-300" />
-                                            ) : (
-                                              <File className="w-4 h-4 text-amber-300" />
-                                            )}
-                                          </div>
-                                        )}
-                                        <div className="text-left overflow-hidden max-w-[180px]">
-                                          <p className="text-[11px] font-semibold truncate leading-tight">
-                                            {att.name}
-                                          </p>
-                                          <p className="text-[9px] opacity-80 font-mono">
-                                            {att.sizeFormatted} · {isPdf ? 'PDF' : 'Preview'}
-                                          </p>
-                                        </div>
-                                        {sanitizeSafeDownloadUrl(att.dataUrl) && (
-                                          <a
-                                            href={sanitizeSafeDownloadUrl(att.dataUrl)}
-                                            download={att.name}
-                                            onClick={(e) => e.stopPropagation()}
-                                            className={`ml-1 p-1.5 rounded-lg transition shrink-0 ${
-                                              isUser
-                                                ? 'bg-white/15 hover:bg-white/30 text-white'
-                                                : darkMode
-                                                ? 'bg-white/10 hover:bg-white/20 text-slate-200'
-                                                : 'bg-white hover:bg-slate-200 text-slate-700'
-                                            }`}
-                                            title={`Download ${att.name}`}
-                                          >
-                                            <Download className="w-3.5 h-3.5" />
-                                          </a>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Rich Markdown & KaTeX Math Renderer */}
-                          <MarkdownRenderer
-                            content={msg.content}
-                            darkMode={darkMode}
-                            isUser={isUser}
-                          />
-
-                          {/* Saved / Appended Aether-Note Page Confirmation Chips */}
-                          {msg.savedOneNotePages && msg.savedOneNotePages.length > 0 && (
-                            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                              {msg.savedOneNotePages.map((pg) => (
-                                <button
-                                  key={`${pg.pageId}-${pg.blockCount}`}
-                                  type="button"
-                                  onClick={() => {
-                                    focusOneNotePage(workspaceId, pg);
-                                    onOpenOneNoteNotes?.();
-                                  }}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
-                                    darkMode
-                                      ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/20'
-                                      : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                                  }`}
-                                  title={`Open "${pg.pageTitle}" in Aether-Note (${pg.notebookName} / ${pg.sectionName})`}
-                                >
-                                  <NotebookPen className="w-3 h-3 shrink-0" />
-                                  <span className="truncate max-w-[220px]">
-                                    {pg.action === 'appended' ? 'Added to' : 'Created'} {pg.pageTitle}
-                                  </span>
-                                  <span className="opacity-70 font-mono text-[10px]">
-                                    ({pg.blockCount}b)
-                                  </span>
-                                  <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Integrated compact meta footer row */}
-                          <div
-                            className={`flex items-center justify-between gap-3 text-[10px] font-mono mt-2.5 pt-2 border-t ${
-                              isUser
-                                ? 'border-amber-500/25 text-amber-200/80'
-                                : darkMode
-                                ? 'border-white/10 text-slate-400'
-                                : 'border-slate-200 text-slate-500'
-                            }`}
-                          >
-                            <span>{msg.timestamp}</span>
-                            <div className="flex items-center gap-2 opacity-80 md:opacity-0 md:group-hover/msg:opacity-100 transition">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReplyingTo(msg);
-                                  setTimeout(() => textareaRef.current?.focus(), 30);
-                                }}
-                                className="flex items-center gap-1 hover:text-white transition cursor-pointer"
-                                title="Reply to this message"
-                              >
-                                <Reply className="w-3 h-3" />
-                                <span>Reply</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleCopy(msg.id, msg.content)}
-                                className="flex items-center gap-1 hover:text-white transition cursor-pointer"
-                                title="Copy message text"
-                              >
-                                {copiedMsgId === msg.id ? (
-                                  <>
-                                    <Check className="w-3 h-3 text-emerald-400" />
-                                    <span className="text-emerald-400">Copied</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3 h-3" />
-                                    <span>Copy</span>
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteMessage(msg.id)}
-                                className="p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400 transition cursor-pointer"
-                                title="Delete message"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
+                renderedThreadMessages
               )}
 
               {/* Thinking / Streaming Indicator */}
@@ -2546,7 +2659,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
               <div ref={messagesEndRef} />
                 </div>
               </div>
-            </div>
+            </motion.div>
 
             {/* Bottom Floating Prompt Dock Overlay — Messages smoothly glide & fade beneath */}
             <div
@@ -2586,12 +2699,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     handleFiles(e.dataTransfer.files);
                   }
                 }}
-                className={`pointer-events-auto max-w-3xl mx-auto rounded-2xl border px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 gemini-prompt-dock ${
+                className={`pointer-events-auto max-w-3xl mx-auto rounded-2xl border px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 transform-gpu gemini-prompt-dock ${
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
-                    ? 'bg-slate-950/78 md:bg-slate-950/68 backdrop-blur-2xl'
-                    : 'bg-white/88 md:bg-white/80 backdrop-blur-2xl shadow-slate-300/50'
+                    ? 'bg-slate-950/90 md:bg-slate-950/84 backdrop-blur-sm'
+                    : 'bg-white/94 md:bg-white/90 backdrop-blur-sm shadow-slate-300/50'
                 }`}
                 style={{
                   borderColor: isDraggingOver
@@ -2644,7 +2757,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     {attachments.map((att) => (
                       <div
                         key={att.id}
-                        className={`flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-lg border text-[11px] font-medium backdrop-blur-md transition ${
+                        className={`flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-lg border text-[11px] font-medium transition ${
                           darkMode
                             ? 'bg-white/10 border-white/15 text-slate-200'
                             : 'bg-slate-100 border-slate-300 text-slate-800'

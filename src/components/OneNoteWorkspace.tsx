@@ -120,6 +120,7 @@ import {
   OneNoteSearchScope,
 } from './OneNoteSearchPanel';
 import { LiquidGlassTooltip } from './LiquidGlassTooltip';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 
 interface ActiveTextSelection {
   blockId: string;
@@ -1058,6 +1059,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [isSwapping, setIsSwapping] = useState(false);
   const [draggedRowIdx, setDraggedRowIdx] = useState<number | null>(null);
   const [dragOverRowIdx, setDragOverRowIdx] = useState<number | null>(null);
+  const [hoveredTableColEdge, setHoveredTableColEdge] = useState<number | null>(null);
+  const [hoveredTableRowEdge, setHoveredTableRowEdge] = useState<'header' | number | null>(null);
   const [draggedColIdx, setDraggedColIdx] = useState<number | null>(null);
   const [dragOverColIdx, setDragOverColIdx] = useState<number | null>(null);
   const tableElementRef = useRef<HTMLTableElement>(null);
@@ -7042,6 +7045,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   <table
                     ref={tableElementRef}
                     className="table-fixed w-full border-separate border-spacing-0 text-left text-xs sm:text-sm"
+                    onPointerLeave={() => {
+                      setHoveredTableColEdge(null);
+                      setHoveredTableRowEdge(null);
+                    }}
                     onContextMenu={(e) => {
                       const cell = (e.target as HTMLElement | null)?.closest('th, td');
                       if (!cell) {
@@ -7232,43 +7239,78 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                 )}
                               </div>
 
-                              {/* Invisible interior column-edge resize hit-zone (subtle 1px hairline only on hover/drag) */}
-                              {!isLastColCell && (
-                                <div
-                                  onPointerDown={(e) => startTableColResize(e, colIdx)}
-                                  onDoubleClick={(e) => {
-                                    e.stopPropagation();
-                                    resetTableColWidth(colIdx);
-                                  }}
-                                  className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
-                                  title="Drag to resize column (double-click to reset)"
-                                >
+                              {/* Proximity column-edge resize hit-zone: illuminates entire column border with luminous accent glow */}
+                              {!isLastColCell && (() => {
+                                const isColGlowing = isResizingThisCol || hoveredTableColEdge === colIdx;
+                                return (
                                   <div
-                                    className={`w-[1px] h-full transition-opacity ${
-                                      isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-50'
-                                    }`}
-                                    style={{ backgroundColor: effectiveThemeColor }}
-                                  />
-                                </div>
-                              )}
+                                    onPointerEnter={() => setHoveredTableColEdge(colIdx)}
+                                    onPointerLeave={() =>
+                                      setHoveredTableColEdge((prev) => (prev === colIdx ? null : prev))
+                                    }
+                                    onPointerDown={(e) => startTableColResize(e, colIdx)}
+                                    onDoubleClick={(e) => {
+                                      e.stopPropagation();
+                                      resetTableColWidth(colIdx);
+                                    }}
+                                    className="group/colres absolute top-0 -right-[6px] bottom-0 w-[12px] cursor-col-resize z-30 select-none flex items-center justify-center"
+                                    title="Drag to resize column (double-click to reset)"
+                                  >
+                                    <div
+                                      className={`h-full rounded-full transition-all duration-150 ${
+                                        isColGlowing ? 'w-[2.5px] opacity-100' : 'w-[1px] opacity-0'
+                                      }`}
+                                      style={{
+                                        backgroundColor: effectiveThemeColor,
+                                        boxShadow: isColGlowing
+                                          ? `0 0 10px ${effectiveThemeColor}, 0 0 3px ${effectiveThemeColor}`
+                                          : 'none',
+                                      }}
+                                    />
+                                    {isColGlowing && (
+                                      <span
+                                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-[5px] h-4 rounded-full opacity-95"
+                                        style={{
+                                          backgroundColor: effectiveThemeColor,
+                                          boxShadow: `0 0 12px ${effectiveThemeColor}, inset 0 0 0 1px rgba(255,255,255,0.6)`,
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
-                              {/* Invisible header-bottom row resize hit-zone */}
-                              <div
-                                onPointerDown={startTableHeaderResize}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  onUpdateBlock(block.id, { tableHeaderHeight: undefined });
-                                }}
-                                className="group/rowres absolute left-0 right-0 -bottom-[3px] h-[6px] cursor-row-resize z-10 select-none flex items-center"
-                                title="Drag to resize header height (double-click to reset)"
-                              >
-                                <div
-                                  className={`h-[1px] w-full transition-opacity ${
-                                    isResizingHeader ? 'opacity-65' : 'opacity-0 group-hover/rowres:opacity-45'
-                                  }`}
-                                  style={{ backgroundColor: effectiveThemeColor }}
-                                />
-                              </div>
+                              {/* Proximity header-bottom row resize hit-zone: illuminates entire header divider */}
+                              {(() => {
+                                const isHeaderRowGlowing = isResizingHeader || hoveredTableRowEdge === 'header';
+                                return (
+                                  <div
+                                    onPointerEnter={() => setHoveredTableRowEdge('header')}
+                                    onPointerLeave={() =>
+                                      setHoveredTableRowEdge((prev) => (prev === 'header' ? null : prev))
+                                    }
+                                    onPointerDown={startTableHeaderResize}
+                                    onDoubleClick={(e) => {
+                                      e.stopPropagation();
+                                      onUpdateBlock(block.id, { tableHeaderHeight: undefined });
+                                    }}
+                                    className="group/rowres absolute left-0 right-0 -bottom-[6px] h-[12px] cursor-row-resize z-20 select-none flex items-center justify-center"
+                                    title="Drag to resize header height (double-click to reset)"
+                                  >
+                                    <div
+                                      className={`w-full rounded-full transition-all duration-150 ${
+                                        isHeaderRowGlowing ? 'h-[2.5px] opacity-100' : 'h-[1px] opacity-0'
+                                      }`}
+                                      style={{
+                                        backgroundColor: effectiveThemeColor,
+                                        boxShadow: isHeaderRowGlowing
+                                          ? `0 0 10px ${effectiveThemeColor}, 0 0 3px ${effectiveThemeColor}`
+                                          : 'none',
+                                      }}
+                                    />
+                                  </div>
+                                );
+                              })()}
                             </th>
                           );
                         })}
@@ -7516,43 +7558,69 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                                   />
                                   )}
 
-                                  {/* Invisible interior column-edge resize hit-zone on body cells */}
-                                  {!isLastColCell && (
-                                    <div
-                                      onPointerDown={(e) => startTableColResize(e, colIdx)}
-                                      onDoubleClick={(e) => {
-                                        e.stopPropagation();
-                                        resetTableColWidth(colIdx);
-                                      }}
-                                      className="group/colres absolute top-0 -right-[3px] bottom-0 w-[6px] cursor-col-resize z-20 select-none flex justify-center"
-                                      title="Drag to resize column (double-click to reset)"
-                                    >
+                                  {/* Proximity column-edge resize hit-zone on body cells: glows entire column border */}
+                                  {!isLastColCell && (() => {
+                                    const isColGlowing = isResizingThisCol || hoveredTableColEdge === colIdx;
+                                    return (
                                       <div
-                                        className={`w-[1px] h-full transition-opacity ${
-                                          isResizingThisCol ? 'opacity-75' : 'opacity-0 group-hover/colres:opacity-45'
-                                        }`}
-                                        style={{ backgroundColor: effectiveThemeColor }}
-                                      />
-                                    </div>
-                                  )}
+                                        onPointerEnter={() => setHoveredTableColEdge(colIdx)}
+                                        onPointerLeave={() =>
+                                          setHoveredTableColEdge((prev) => (prev === colIdx ? null : prev))
+                                        }
+                                        onPointerDown={(e) => startTableColResize(e, colIdx)}
+                                        onDoubleClick={(e) => {
+                                          e.stopPropagation();
+                                          resetTableColWidth(colIdx);
+                                        }}
+                                        className="group/colres absolute top-0 -right-[6px] bottom-0 w-[12px] cursor-col-resize z-30 select-none flex items-center justify-center"
+                                        title="Drag to resize column (double-click to reset)"
+                                      >
+                                        <div
+                                          className={`h-full rounded-full transition-all duration-150 ${
+                                            isColGlowing ? 'w-[2.5px] opacity-100' : 'w-[1px] opacity-0'
+                                          }`}
+                                          style={{
+                                            backgroundColor: effectiveThemeColor,
+                                            boxShadow: isColGlowing
+                                              ? `0 0 10px ${effectiveThemeColor}, 0 0 3px ${effectiveThemeColor}`
+                                              : 'none',
+                                          }}
+                                        />
+                                      </div>
+                                    );
+                                  })()}
 
-                                  {/* Invisible row-bottom resize hit-zone */}
-                                  <div
-                                    onPointerDown={(e) => startTableRowResize(e, rowIdx)}
-                                    onDoubleClick={(e) => {
-                                      e.stopPropagation();
-                                      resetTableRowHeight(rowIdx);
-                                    }}
-                                    className="group/rowres absolute left-0 right-0 -bottom-[3px] h-[6px] cursor-row-resize z-10 select-none flex items-center"
-                                    title="Drag to resize row height (double-click to reset)"
-                                  >
-                                    <div
-                                      className={`h-[1px] w-full transition-opacity ${
-                                        isResizingThisRow ? 'opacity-65' : 'opacity-0 group-hover/rowres:opacity-40'
-                                      }`}
-                                      style={{ backgroundColor: effectiveThemeColor }}
-                                    />
-                                  </div>
+                                  {/* Proximity row-bottom resize hit-zone: glows entire row border */}
+                                  {(() => {
+                                    const isRowGlowing = isResizingThisRow || hoveredTableRowEdge === rowIdx;
+                                    return (
+                                      <div
+                                        onPointerEnter={() => setHoveredTableRowEdge(rowIdx)}
+                                        onPointerLeave={() =>
+                                          setHoveredTableRowEdge((prev) => (prev === rowIdx ? null : prev))
+                                        }
+                                        onPointerDown={(e) => startTableRowResize(e, rowIdx)}
+                                        onDoubleClick={(e) => {
+                                          e.stopPropagation();
+                                          resetTableRowHeight(rowIdx);
+                                        }}
+                                        className="group/rowres absolute left-0 right-0 -bottom-[6px] h-[12px] cursor-row-resize z-20 select-none flex items-center justify-center"
+                                        title="Drag to resize row height (double-click to reset)"
+                                      >
+                                        <div
+                                          className={`w-full rounded-full transition-all duration-150 ${
+                                            isRowGlowing ? 'h-[2.5px] opacity-100' : 'h-[1px] opacity-0'
+                                          }`}
+                                          style={{
+                                            backgroundColor: effectiveThemeColor,
+                                            boxShadow: isRowGlowing
+                                              ? `0 0 10px ${effectiveThemeColor}, 0 0 3px ${effectiveThemeColor}`
+                                              : 'none',
+                                          }}
+                                        />
+                                      </div>
+                                    );
+                                  })()}
                                 </td>
                               );
                             })}
@@ -8591,6 +8659,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   }, [isOpen]);
 
   // Transition state for smooth, flash-free notes container blur-out -> hold -> blur-in on page, section & notebook switches
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(() => getBlurTransitionTimings(blurTransitionSpeed), [blurTransitionSpeed]);
+  const blurTimingsRef = useRef(blurTimings);
+  blurTimingsRef.current = blurTimings;
+
   const [lastTransition, setLastTransition] = useState<'none' | 'section' | 'page' | 'notebook'>('none');
   const [canvasPhase, setCanvasPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
   const canvasPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
@@ -8631,9 +8704,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const scheduleBlurOutCommit = useCallback(
     (kind: 'page' | 'section' | 'notebook', commit: () => void) => {
       clearCanvasTransitionTimers();
+      const t = blurTimingsRef.current;
 
       const alreadyHidden = canvasPhaseRef.current === 'out' || canvasPhaseRef.current === 'hold';
-      const delayMs = alreadyHidden ? 90 : 280;
+      const delayMs = alreadyHidden ? t.alreadyHiddenDelayMs : t.outDelayMs;
       setCanvasPhase('out');
 
       pendingSwitchTimerRef.current = setTimeout(() => {
@@ -8649,7 +8723,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           revealRaf2Ref.current = requestAnimationFrame(() => {
             revealRaf2Ref.current = null;
             setCanvasPhase('in');
-            const revealMs = kind === 'notebook' ? 640 : kind === 'section' ? 590 : 540;
+            const latestT = blurTimingsRef.current;
+            const revealMs =
+              kind === 'notebook'
+                ? latestT.inNotebookCleanupMs
+                : kind === 'section'
+                ? latestT.inSectionCleanupMs
+                : latestT.inCleanupMs;
             revealIdleTimerRef.current = setTimeout(() => {
               revealIdleTimerRef.current = null;
               setCanvasPhase('idle');
@@ -13483,15 +13563,15 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   canvasPhase === 'hold'
                     ? { duration: 0 }
                     : canvasPhase === 'out'
-                    ? { duration: 0.27, ease: [0.32, 0, 0.24, 1] }
+                    ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
                     : canvasPhase === 'in'
                     ? {
                         duration:
                           lastTransition === 'notebook'
-                            ? 0.6
+                            ? blurTimings.inNotebookSec
                             : lastTransition === 'section'
-                            ? 0.56
-                            : 0.5,
+                            ? blurTimings.inSectionSec
+                            : blurTimings.inSec,
                         ease: [0.22, 1, 0.36, 1],
                       }
                     : { duration: 0 }

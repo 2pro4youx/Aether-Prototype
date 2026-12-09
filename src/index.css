@@ -2645,77 +2645,57 @@ html:not(.lenis) {
   }
 }
 
-/* Gemini Workspace Floating Window Bubble — Refined Liquid Frost Texture & Balanced Glow */
+/* Gemini Workspace Floating Window Bubble — GPU-Optimized Specular Frost Surface (zero full-viewport backdrop-filter lag) */
 .gemini-workspace-bubble {
   position: relative;
   isolation: isolate;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.92) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.96) !important;
-  background-color: rgba(255, 255, 255, 0.72) !important;
+  contain: layout style paint;
+  --tile-glow-opacity: 0 !important;
+  --tile-border-glow-opacity: 0 !important;
+  background-color: rgba(255, 255, 255, 0.88) !important;
   background-image:
-    radial-gradient(ellipse 75% 45% at 22% 0%, rgba(255, 255, 255, 0.58) 0%, transparent 65%),
-    radial-gradient(ellipse 65% 50% at 88% 100%, color-mix(in srgb, var(--palette-primary, #f59e0b) 8%, transparent) 0%, transparent 68%),
-    linear-gradient(150deg, rgba(255, 255, 255, 0.62) 0%, rgba(248, 250, 252, 0.54) 55%, rgba(241, 245, 249, 0.64) 100%) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.42) !important;
-  backdrop-filter: blur(22px) saturate(1.42) !important;
+    radial-gradient(ellipse 75% 45% at 22% 0%, rgba(255, 255, 255, 0.72) 0%, transparent 65%),
+    radial-gradient(ellipse 65% 50% at 88% 100%, color-mix(in srgb, var(--palette-primary, #f59e0b) 9%, transparent) 0%, transparent 68%),
+    linear-gradient(150deg, rgba(255, 255, 255, 0.84) 0%, rgba(248, 250, 252, 0.82) 55%, rgba(241, 245, 249, 0.88) 100%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.78),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.36),
     0 22px 54px -16px rgba(15, 23, 42, 0.16),
     0 4px 16px -4px rgba(15, 23, 42, 0.06) !important;
   transform: translateZ(0);
 }
 
-.gemini-workspace-bubble::before {
-  transform: translateZ(0);
-  pointer-events: none;
-}
-
+/* Disable full-viewport mousemove radial mask repaints on the workspace outer shell */
+.gemini-workspace-bubble::before,
 .gemini-workspace-bubble::after {
-  inset: 0 !important;
-  transform: translateZ(0);
-  pointer-events: none;
-}
-
-.gemini-workspace-bubble:hover::before,
-.gemini-workspace-bubble:hover::after {
-  will-change: opacity;
+  display: none !important;
 }
 
 .dark .gemini-workspace-bubble {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.88) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.92) !important;
-  background-color: rgba(9, 14, 26, 0.72) !important;
+  background-color: rgba(9, 14, 26, 0.90) !important;
   background-image:
-    radial-gradient(ellipse 70% 42% at 18% 0%, rgba(255, 255, 255, 0.09) 0%, transparent 62%),
-    radial-gradient(ellipse 65% 52% at 86% 100%, color-mix(in srgb, var(--palette-primary, #f59e0b) 10%, transparent) 0%, transparent 66%),
-    linear-gradient(155deg, rgba(22, 31, 52, 0.56) 0%, rgba(11, 17, 32, 0.68) 52%, rgba(7, 11, 22, 0.80) 100%) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.48) !important;
-  backdrop-filter: blur(22px) saturate(1.48) !important;
+    radial-gradient(ellipse 70% 42% at 18% 0%, rgba(255, 255, 255, 0.085) 0%, transparent 62%),
+    radial-gradient(ellipse 65% 52% at 86% 100%, color-mix(in srgb, var(--palette-primary, #f59e0b) 11%, transparent) 0%, transparent 66%),
+    linear-gradient(155deg, rgba(20, 29, 49, 0.86) 0%, rgba(11, 17, 32, 0.90) 52%, rgba(7, 11, 22, 0.94) 100%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
     0 24px 62px -14px rgba(0, 0, 0, 0.72),
     0 6px 20px -4px rgba(0, 0, 0, 0.45) !important;
 }
 
-.gemini-workspace-bubble:hover {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.82),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.36),
-    0 24px 58px -16px rgba(15, 23, 42, 0.18),
-    0 0 28px -8px color-mix(in srgb, var(--palette-primary, #f59e0b) 18%, transparent) !important;
+/* Prevent nested backdrop-filter passes on every button/starter tile inside Gemini Workspace */
+.gemini-workspace-bubble .liquid-glass-tile {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  contain: layout style;
 }
 
-.dark .gemini-workspace-bubble:hover {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 26px 64px -14px rgba(0, 0, 0, 0.74),
-    0 0 32px -6px color-mix(in srgb, var(--palette-primary, #f59e0b) 20%, transparent) !important;
-}
-
-/* Specular frost sheen overlay inside already-frosted .gemini-workspace-bubble (0 extra backdrop-filter cost) */
+/* Specular frost sheen overlay inside .gemini-workspace-bubble (0 backdrop-filter cost) */
 .gemini-workspace-bubble .liquidglass {
   position: absolute;
   inset: 0;
@@ -2723,9 +2703,9 @@ html:not(.lenis) {
   border: none;
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.14) 0%,
     rgba(255, 255, 255, 0.02) 45%,
-    rgba(255, 255, 255, 0.08) 100%
+    rgba(255, 255, 255, 0.07) 100%
   );
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.32),
@@ -2739,13 +2719,13 @@ html:not(.lenis) {
 .dark .gemini-workspace-bubble .liquidglass {
   background: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.07) 0%,
+    rgba(255, 255, 255, 0.065) 0%,
     rgba(15, 23, 42, 0.02) 46%,
     rgba(255, 255, 255, 0.03) 100%
   );
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.16),
-    inset 0 -1px 2px rgba(0, 0, 0, 0.30);
+    inset 0 1px 1px rgba(255, 255, 255, 0.15),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.28);
 }
 
 /* Aether-Notebook Balanced Hover Glow: restores crisp, luminous pointer spotlight + specular border beam without stacked glare */
@@ -2853,44 +2833,40 @@ html:not(.lenis) {
   backdrop-filter: none;
 }
 
-/* Gemini Workspace Chat Stage Glow — Sleek zero-repaint GPU spotlight halo */
+/* Gemini Workspace Chat Stage Glow — Dedicated zero-recalc GPU spotlight orb (no inherited CSS vars on parent) */
 .gemini-stage-glow {
   position: relative;
   overflow: hidden;
   isolation: isolate;
 }
 
-.gemini-stage-glow::before {
-  content: '';
+.gemini-stage-glow-orb {
   position: absolute;
-  top: -260px;
-  left: -260px;
+  top: 0;
+  left: 0;
   width: 520px;
   height: 520px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;
-  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
+  transform: translate3d(-9999px, -9999px, 0);
   background: radial-gradient(
     circle at center,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 11%, transparent) 0%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 10%, transparent) 0%,
     color-mix(in srgb, var(--palette-accent, #ec4899) 4%, transparent) 42%,
     transparent 70%
   );
   opacity: 0;
-  transition: opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.gemini-stage-glow:hover::before {
-  opacity: 1;
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
+  contain: strict;
 }
 
-.dark .gemini-stage-glow::before {
+.dark .gemini-stage-glow-orb {
   background: radial-gradient(
     circle at center,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, transparent) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 6%, transparent) 44%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 15%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 5%, transparent) 44%,
     transparent 70%
   );
 }

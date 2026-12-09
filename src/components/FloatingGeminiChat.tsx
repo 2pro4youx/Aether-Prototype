@@ -83,6 +83,7 @@ import {
   ONENOTE_SELECTION_CHANGE_EVENT,
   OneNoteReadScope,
 } from '../utils/onenoteContext';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 
 const DEFAULT_PANEL_WIDTH = 384; // matches md:w-96 — strict minimum width
 const DEFAULT_PANEL_HEIGHT = 520; // matches md:h-[520px] — strict minimum height
@@ -1824,9 +1825,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+
   const widget = (
-    <aside
+    <motion.aside
       aria-label={`Floating ${eclipseName} Assistant`}
+      aria-hidden={hidden}
+      initial={false}
+      animate={
+        hidden
+          ? { opacity: 0, filter: 'blur(16px)', y: 18, scale: 0.96 }
+          : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+      }
+      transition={
+        hidden
+          ? { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] }
+          : { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] }
+      }
+      style={{
+        pointerEvents: 'none',
+        willChange: hidden ? 'opacity, filter, transform' : 'auto',
+      }}
       className={`fixed ${
         isTucked && !isOpen
           ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
@@ -1837,8 +1860,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }`
       } z-[60] ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end pointer-events-none transition-[transform,opacity,right,bottom] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        hidden ? '-translate-y-24 md:translate-y-28 opacity-0 pointer-events-none select-none invisible' : 'opacity-100'
+      } flex-col items-end transition-[right,bottom] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        hidden ? 'select-none' : ''
       }`}
     >
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
@@ -1850,16 +1873,28 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           <motion.button
             key="gemini-tucked-tab"
             type="button"
-            initial={{ x: 24, opacity: 0, scale: 0.92 }}
-            animate={{ x: 0, opacity: 1, scale: 1 }}
-            exit={{ x: 24, opacity: 0, scale: 0.92 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 30 }}
+            initial={{ x: 18, opacity: 0, scale: 0.94, filter: 'blur(12px)' }}
+            animate={{
+              x: 0,
+              opacity: 1,
+              scale: 1,
+              filter: 'blur(0px)',
+              transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+            }}
+            exit={{
+              x: 18,
+              opacity: 0,
+              scale: 0.94,
+              filter: 'blur(12px)',
+              transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+            }}
             onClick={() => toggleTucked(false)}
             style={{
               borderColor: `${activePalette.primary}55`,
               boxShadow: `0 6px 24px ${activePalette.primary}22`,
+              pointerEvents: hidden ? 'none' : 'auto',
             }}
-            className={`pointer-events-auto liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-all duration-200 flex items-center gap-1 cursor-pointer group ${
+            className={`liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-all duration-200 flex items-center gap-1 cursor-pointer group ${
               darkMode ? 'text-slate-200 hover:text-white' : 'text-slate-700 hover:text-slate-950'
             }`}
             title={wasOpenBeforeTuck ? `Reopen ${eclipseName} Assistant` : `Show ${eclipseName} Assistant`}
@@ -1878,16 +1913,28 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           /* Floating Trigger Pill with integrated Hide Arrow (when closed & visible) */
           <motion.div
             key="gemini-trigger-btn"
-            initial={{ scale: 0.88, opacity: 0, x: 18 }}
-            animate={{ scale: 1, opacity: 1, x: 0 }}
-            exit={{ scale: 0.88, opacity: 0, x: 20 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            initial={{ scale: 0.94, opacity: 0, x: 14, filter: 'blur(14px)' }}
+            animate={{
+              scale: 1,
+              opacity: 1,
+              x: 0,
+              filter: 'blur(0px)',
+              transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+            }}
+            exit={{
+              scale: 0.94,
+              opacity: 0,
+              x: 16,
+              filter: 'blur(14px)',
+              transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+            }}
             style={{
               borderColor: `${activePalette.primary}60`,
               boxShadow: `0 8px 32px ${activePalette.primary}25`,
+              pointerEvents: hidden ? 'none' : 'auto',
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`pointer-events-auto acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl transition-all duration-300 flex items-stretch ${
+            className={`acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl transition-all duration-300 flex items-stretch ${
               darkMode ? 'text-slate-100' : 'text-slate-900'
             }`}
           >
@@ -1946,7 +1993,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </button>
           </motion.div>
         ) : (
-          /* Floating / Split-Docked Chat Window (silky spring vertical maximize + dynamic Aether-Note right dock) */
+          /* Floating / Split-Docked Chat Window (smooth blur-out & blur-in + spring maximize/dock) */
           <motion.div
             ref={panelRef}
             key="gemini-chat-window"
@@ -1954,43 +2001,61 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               isDesktop
                 ? {
                     opacity: 0,
-                    scale: 0.94,
-                    y: 12,
+                    filter: 'blur(16px)',
+                    scale: 0.96,
+                    y: 10,
                     width: activeWidth,
                     height: activeHeight,
                   }
-                : { scale: 0.92, opacity: 0, y: 14 }
+                : { scale: 0.95, opacity: 0, filter: 'blur(16px)', y: 12 }
             }
             animate={
               isDesktop
                 ? {
                     opacity: 1,
+                    filter: 'blur(0px)',
                     scale: 1,
                     x: 0,
                     y: 0,
                     width: activeWidth,
                     height: activeHeight,
+                    transition: {
+                      duration: blurTimings.eclipseInSec,
+                      ease: [0.22, 1, 0.36, 1],
+                      width: isResizing
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
+                      height: isResizing
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
+                    },
                   }
-                : { scale: 1, opacity: 1, x: 0, y: 0 }
+                : {
+                    scale: 1,
+                    opacity: 1,
+                    filter: 'blur(0px)',
+                    x: 0,
+                    y: 0,
+                    transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+                  }
             }
             exit={
               isDockedInOneNote
-                ? { x: 32, opacity: 0, scale: 0.97 }
-                : { scale: 0.92, opacity: 0, y: 12 }
+                ? {
+                    x: 24,
+                    opacity: 0,
+                    filter: 'blur(16px)',
+                    scale: 0.97,
+                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                  }
+                : {
+                    scale: 0.95,
+                    opacity: 0,
+                    filter: 'blur(16px)',
+                    y: 10,
+                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                  }
             }
-            transition={{
-              type: 'spring',
-              stiffness: 360,
-              damping: 32,
-              mass: 0.78,
-              opacity: { duration: 0.18 },
-              width: isResizing
-                ? { duration: 0 }
-                : { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
-              height: isResizing
-                ? { duration: 0 }
-                : { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
-            }}
             onDragOver={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -2017,6 +2082,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
+              pointerEvents: hidden ? 'none' : 'auto',
               borderColor: isDragOver || isResizing ? activePalette.primary : `${activePalette.primary}50`,
             }}
           >
@@ -2222,90 +2288,88 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </div>
               </div>
 
-              {/* Row 2: Toggleable AI Controls Strip (clean spacing, compact Notes dropdown matching Gemini Workspace) */}
+              {/* Row 2: Single-row AI Controls Strip (Model, Length, Web & Notes aligned on one row) */}
               <div
-                className={`flex items-center justify-between gap-1.5 flex-wrap text-[10px] ${
+                className={`flex items-center gap-1 flex-nowrap min-w-0 text-[10px] ${
                   darkMode ? 'text-slate-300' : 'text-slate-600'
                 }`}
               >
-                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <ModelSelectorDropdown
-                    selectedModel={selectedModel}
-                    onSelectModel={(id) => onChangeModel?.(id)}
+                <ModelSelectorDropdown
+                  selectedModel={selectedModel}
+                  onSelectModel={(id) => onChangeModel?.(id)}
+                  activePalette={activePalette}
+                  darkMode={darkMode}
+                  compact={true}
+                  align="left"
+                  triggerClassName={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer min-w-0 flex-1 max-w-[142px] ${
+                    darkMode
+                      ? 'bg-white/[0.06] border-white/14 hover:bg-white/12'
+                      : 'bg-white/85 border-slate-300/90 hover:bg-slate-100'
+                  }`}
+                  title="Switch Gemini model on the go"
+                />
+                <ResponseLengthDropdown
+                  value={responseLength}
+                  onChange={setResponseLength}
+                  activePalette={activePalette}
+                  darkMode={darkMode}
+                  compact={true}
+                  align="left"
+                  direction="down"
+                />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEnableWebSearch((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 ${
+                    enableWebSearch
+                      ? ''
+                      : darkMode
+                      ? 'bg-white/[0.04] border-white/12 text-slate-400 hover:text-slate-200 hover:bg-white/10'
+                      : 'bg-white/75 border-slate-300/80 text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                  }`}
+                  style={
+                    enableWebSearch
+                      ? {
+                          backgroundColor: `${activePalette.primary}20`,
+                          borderColor: `${activePalette.primary}55`,
+                          color: activePalette.primary,
+                        }
+                      : undefined
+                  }
+                  title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
+                  aria-pressed={enableWebSearch}
+                >
+                  <Globe className="w-2.5 h-2.5 shrink-0" />
+                  <span>Web</span>
+                </button>
+                {eclipseOneNoteBundle && eclipseOneNoteBundle.allPagesCount > 0 && (
+                  <OneNoteScopeDropdown
+                    enabled={includeOneNoteNotes}
+                    onToggleEnabled={() => setIncludeOneNoteNotes((prev) => !prev)}
+                    scope={oneNoteScope}
+                    onChangeScope={setOneNoteScope}
+                    bundle={eclipseOneNoteBundle}
                     activePalette={activePalette}
                     darkMode={darkMode}
-                    compact={true}
-                    align="left"
-                    triggerClassName={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 max-w-[155px] ${
-                      darkMode
-                        ? 'bg-white/[0.06] border-white/14 hover:bg-white/12'
-                        : 'bg-white/85 border-slate-300/90 hover:bg-slate-100'
-                    }`}
-                    title="Switch Gemini model on the go"
-                  />
-                  <ResponseLengthDropdown
-                    value={responseLength}
-                    onChange={setResponseLength}
-                    activePalette={activePalette}
-                    darkMode={darkMode}
-                    compact={true}
-                    align="left"
+                    align="right"
                     direction="down"
+                    compact={true}
                   />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEnableWebSearch((prev) => !prev);
-                    }}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 ${
-                      enableWebSearch
-                        ? ''
-                        : darkMode
-                        ? 'bg-white/[0.04] border-white/12 text-slate-400 hover:text-slate-200 hover:bg-white/10'
-                        : 'bg-white/75 border-slate-300/80 text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                )}
+                {enableThinking && (
+                  <span
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9px] font-mono font-bold shrink-0 ${
+                      darkMode
+                        ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                        : 'bg-rose-50 border-rose-200 text-rose-600'
                     }`}
-                    style={
-                      enableWebSearch
-                        ? {
-                            backgroundColor: `${activePalette.primary}20`,
-                            borderColor: `${activePalette.primary}55`,
-                            color: activePalette.primary,
-                          }
-                        : undefined
-                    }
-                    title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
-                    aria-pressed={enableWebSearch}
                   >
-                    <Globe className="w-2.5 h-2.5 shrink-0" />
-                    <span>Web</span>
-                  </button>
-                  {eclipseOneNoteBundle && eclipseOneNoteBundle.allPagesCount > 0 && (
-                    <OneNoteScopeDropdown
-                      enabled={includeOneNoteNotes}
-                      onToggleEnabled={() => setIncludeOneNoteNotes((prev) => !prev)}
-                      scope={oneNoteScope}
-                      onChangeScope={setOneNoteScope}
-                      bundle={eclipseOneNoteBundle}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      align="right"
-                      direction="down"
-                      compact={true}
-                    />
-                  )}
-                  {enableThinking && (
-                    <span
-                      className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9.5px] font-mono font-bold shrink-0 ${
-                        darkMode
-                          ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
-                          : 'bg-rose-50 border-rose-200 text-rose-600'
-                      }`}
-                    >
-                      High
-                    </span>
-                  )}
-                </div>
+                    High
+                  </span>
+                )}
               </div>
             </div>
 
@@ -2830,7 +2894,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           </div>
         </div>
       )}
-    </aside>
+    </motion.aside>
   );
 
   if (typeof document === 'undefined') return widget;

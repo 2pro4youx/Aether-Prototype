@@ -30,6 +30,7 @@ import {
   GripVertical,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import { LibraryItem, Workspace, ColorPalette } from '../types';
 import {
   AetherBackupFileV1,
@@ -185,7 +186,79 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const sortTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
   const [sortMenuPos, setSortMenuPos] = useState<{ top: number; left: number; width: number } | null>(null);
-  const [folderTransitionCount, setFolderTransitionCount] = useState(0);
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+  const blurTimingsRef = useRef(blurTimings);
+  blurTimingsRef.current = blurTimings;
+
+  const [folderBlurPhase, setFolderBlurPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
+  const folderBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
+  folderBlurPhaseRef.current = folderBlurPhase;
+  const folderBlurTimersRef = useRef<{
+    outTimer: number | null;
+    inTimer: number | null;
+    raf1: number | null;
+    raf2: number | null;
+  }>({ outTimer: null, inTimer: null, raf1: null, raf2: null });
+
+  const clearFolderBlurTimers = useCallback(() => {
+    const timers = folderBlurTimersRef.current;
+    if (timers.outTimer !== null) {
+      window.clearTimeout(timers.outTimer);
+      timers.outTimer = null;
+    }
+    if (timers.inTimer !== null) {
+      window.clearTimeout(timers.inTimer);
+      timers.inTimer = null;
+    }
+    if (timers.raf1 !== null) {
+      window.cancelAnimationFrame(timers.raf1);
+      timers.raf1 = null;
+    }
+    if (timers.raf2 !== null) {
+      window.cancelAnimationFrame(timers.raf2);
+      timers.raf2 = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearFolderBlurTimers();
+  }, [clearFolderBlurTimers]);
+
+  const scheduleFolderBlurCommit = useCallback(
+    (commit: () => void) => {
+      clearFolderBlurTimers();
+      const timings = blurTimingsRef.current;
+      const alreadyHidden =
+        folderBlurPhaseRef.current === 'out' || folderBlurPhaseRef.current === 'hold';
+      if (!alreadyHidden) {
+        setFolderBlurPhase('out');
+      }
+      folderBlurTimersRef.current.outTimer = window.setTimeout(
+        () => {
+          folderBlurTimersRef.current.outTimer = null;
+          setFolderBlurPhase('hold');
+          commit();
+          folderBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
+            folderBlurTimersRef.current.raf1 = null;
+            folderBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
+              folderBlurTimersRef.current.raf2 = null;
+              setFolderBlurPhase('in');
+              folderBlurTimersRef.current.inTimer = window.setTimeout(() => {
+                folderBlurTimersRef.current.inTimer = null;
+                setFolderBlurPhase('idle');
+              }, blurTimingsRef.current.inCleanupMs);
+            });
+          });
+        },
+        alreadyHidden ? timings.alreadyHiddenDelayMs : timings.outDelayMs
+      );
+    },
+    [clearFolderBlurTimers]
+  );
 
   // Position and dismiss the custom liquid-glass Sort dropdown cleanly
   useEffect(() => {
@@ -321,11 +394,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       normalizedCustomFolders.includes(target)
         ? target
         : 'all';
-    setFolderTransitionCount((c) => c + 1);
-    setActiveFolder(resolved);
-    setActiveType('all');
-    setSearchFilter('');
-  }, [folderSignal, normalizedCustomFolders]);
+    scheduleFolderBlurCommit(() => {
+      setActiveFolder(resolved);
+      setActiveType('all');
+      setSearchFilter('');
+    });
+  }, [folderSignal, normalizedCustomFolders, scheduleFolderBlurCommit]);
 
   // Combine standard library items and workspace items with accurate synced starred state
   const allDisplayItems: LibraryItem[] = useMemo(() => {
@@ -547,7 +621,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               : ''
           } into your Library.`
         );
-        setFolderTransitionCount((c) => c + 1);
         window.setTimeout(() => {
           setShowImportModal(false);
           resetImportModalState();
@@ -566,17 +639,37 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     return parsedImport.backup.data.workspaces.filter((w) => existingIds.has(w.id)).length;
   }, [parsedImport, workspaces]);
 
-  // Trigger smooth blur animation when switching folders or sorting
-  const handleSelectFolder = (folderName: string) => {
-    if (folderName === activeFolder) return;
-    setFolderTransitionCount((c) => c + 1);
-    setActiveFolder(folderName);
-  };
+  // Trigger smooth blur-out -> hold -> blur-in animation when switching folders or sorting
+  const handleSelectFolder = useCallback(
+    (folderName: string, resetType = false) => {
+      if (folderName === activeFolder && !resetType) return;
+      scheduleFolderBlurCommit(() => {
+        if (resetType) setActiveType('all');
+        setActiveFolder(folderName);
+      });
+    },
+    [activeFolder, scheduleFolderBlurCommit]
+  );
 
-  const handleSortChange = (mode: FolderSortMode) => {
-    setFolderTransitionCount((c) => c + 1);
-    setFolderSortMode(mode);
-  };
+  const handleSortChange = useCallback(
+    (mode: FolderSortMode) => {
+      if (mode === folderSortMode) return;
+      scheduleFolderBlurCommit(() => {
+        setFolderSortMode(mode);
+      });
+    },
+    [folderSortMode, scheduleFolderBlurCommit]
+  );
+
+  const handleSelectTypeFilter = useCallback(
+    (typeId: string) => {
+      if (typeId === activeType) return;
+      scheduleFolderBlurCommit(() => {
+        setActiveType(typeId);
+      });
+    },
+    [activeType, scheduleFolderBlurCommit]
+  );
 
   const sortFolderList = (list: string[]): string[] => {
     const copy = [...list];
@@ -952,13 +1045,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   };
 
   const handleNavigateBack = () => {
-    setActiveType('all');
     if (activeFolder === 'all' || isReservedFolder(activeFolder)) {
-      handleSelectFolder('all');
+      handleSelectFolder('all', true);
       return;
     }
     const parent = getParentFolderPath(activeFolder);
-    handleSelectFolder(parent || 'all');
+    handleSelectFolder(parent || 'all', true);
   };
 
   // Breadcrumb segments for nested branch folders
@@ -1296,10 +1388,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             <div className="flex items-center gap-1 text-sm font-bold flex-wrap min-w-0">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveType('all');
-                  handleSelectFolder('all');
-                }}
+                onClick={() => handleSelectFolder('all', true)}
                 className={`text-xs font-semibold px-1.5 py-0.5 rounded-md transition cursor-pointer ${
                   darkMode ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
                 }`}
@@ -1315,8 +1404,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       type="button"
                       onClick={() => {
                         if (!isLast) {
-                          setActiveType('all');
-                          handleSelectFolder(crumb.path);
+                          handleSelectFolder(crumb.path, true);
                         }
                       }}
                       className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-md transition ${
@@ -1546,10 +1634,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               <button
                 key={t}
                 type="button"
-                onClick={() => {
-                  setFolderTransitionCount((c) => c + 1);
-                  setActiveType(t);
-                }}
+                onClick={() => handleSelectTypeFilter(t)}
                 style={
                   activeType === t
                     ? {
@@ -1580,19 +1665,34 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         </div>
       )}
 
-      {/* MAIN CONTENT AREA WITH SMOOTH BLUR TRANSITION SWEEP */}
+      {/* MAIN CONTENT AREA WITH RELIABLE BLUR-OUT -> HOLD -> BLUR-IN TRANSITION */}
       <div className="relative min-h-[300px]">
-        {folderTransitionCount > 0 && (
-          <div
-            key={`lib-blur-${folderTransitionCount}`}
-            className="absolute inset-0 z-20 pointer-events-none onenote-page-blur-sweep"
-            aria-hidden="true"
-          />
-        )}
-
-        <div
-          key={`content-${activeFolder}-${activeType}-${folderTransitionCount}`}
-          className="onenote-page-content-reveal space-y-6"
+        <motion.div
+          data-library-folder-stage="true"
+          initial={false}
+          animate={
+            folderBlurPhase === 'out'
+              ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+              : folderBlurPhase === 'hold'
+              ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+              : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+          }
+          transition={
+            folderBlurPhase === 'hold'
+              ? { duration: 0 }
+              : folderBlurPhase === 'out'
+              ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
+              : folderBlurPhase === 'in'
+              ? { duration: blurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
+              : { duration: 0 }
+          }
+          style={{
+            transformOrigin: 'center top',
+            willChange: folderBlurPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
+            pointerEvents:
+              folderBlurPhase === 'out' || folderBlurPhase === 'hold' ? 'none' : 'auto',
+          }}
+          className="space-y-6"
         >
           {/* ================= IF ACTIVE FOLDER IS 'ALL', RENDER ROOT FOLDER CARDS ================= */}
           {activeFolder === 'all' ? (
@@ -1929,7 +2029,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               </div>
             </>
           )}
-        </div>
+        </motion.div>
       </div>
 
       {/* Create Folder / Branch Folder Modal */}

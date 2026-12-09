@@ -118,9 +118,9 @@ export const ModelSelectorDropdown: React.FC<ModelSelectorDropdownProps> = ({
           style={{ color: activePalette.primary }}
           title={title}
         >
-          <span className="truncate max-w-[140px]">{activeModelObj.name}</span>
+          <span className="truncate min-w-0 flex-1 text-left">{activeModelObj.name}</span>
           <ChevronDown
-            className={`w-2.5 h-2.5 opacity-70 transition-transform duration-150 ${
+            className={`w-2.5 h-2.5 shrink-0 opacity-70 transition-transform duration-150 ${
               isOpen ? 'rotate-180' : 'rotate-0'
             }`}
           />
