@@ -14,6 +14,7 @@ import {
   BookOpen,
   FileText,
   AppWindow,
+  Bell,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActiveTab, ColorPalette } from '../types';
@@ -22,6 +23,10 @@ import {
   getAgentDisplayNames,
   PERSONALIZATION_EVENT,
 } from '../utils/personalization';
+import {
+  NotificationCenterPopover,
+  AppNotificationItem,
+} from './NotificationCenterPopover';
 
 export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
 
@@ -43,6 +48,21 @@ interface HeaderProps {
   workspaceMode?: 'full' | 'onenote-only';
   activeStudioSurface?: StudioSurface;
   onSelectStudioSurface?: (surface: StudioSurface) => void;
+  notifications?: AppNotificationItem[];
+}
+
+const NOTIF_READ_STORAGE_KEY = 'aether_header_notifications_read_v1';
+const NOTIF_DISMISSED_STORAGE_KEY = 'aether_header_notifications_dismissed_v1';
+
+function readStoredIdSet(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return new Set<string>();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v) => typeof v === 'string')) : new Set<string>();
+  } catch {
+    return new Set<string>();
+  }
 }
 
 export const Header: React.FC<HeaderProps> = React.memo(({
@@ -63,6 +83,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   workspaceMode = 'full',
   activeStudioSurface = 'notebooklm',
   onSelectStudioSurface,
+  notifications = [],
 }) => {
   const isInitialMount = useRef(true);
   const [spinCount, setSpinCount] = useState(0);
@@ -92,6 +113,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const workspaceContentRef = useRef<HTMLDivElement | null>(null);
   const mainCoreRef = useRef<HTMLDivElement | null>(null);
   const studiosSegmentRef = useRef<HTMLDivElement | null>(null);
+  const notificationSegmentRef = useRef<HTMLDivElement | null>(null);
+  const notificationBellRef = useRef<HTMLButtonElement | null>(null);
+  const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() =>
+    readStoredIdSet(NOTIF_READ_STORAGE_KEY)
+  );
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<Set<string>>(() =>
+    readStoredIdSet(NOTIF_DISMISSED_STORAGE_KEY)
+  );
   const [measuredNavWidth, setMeasuredNavWidth] = useState<number | null>(null);
   const lastNavPointerRef = useRef<{ x: number; y: number } | null>(null);
   const dragContainerRef = useRef<HTMLDivElement | null>(null);
@@ -323,11 +353,93 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, [isHeaderHidden]);
 
   const isWorkspaceHeader = isStudioMode && !showLegacyBar;
+  // Strictly visible ONLY on the main header bar when no workspace/studio bar is active
+  const showNotificationBell = !isStudioMode && activeTab !== 'lander';
   const headerVariantKey = isWorkspaceHeader
     ? 'workspace'
     : isStudioMode
     ? 'main-studio'
+    : showNotificationBell
+    ? 'main-notif'
     : 'main';
+
+  useEffect(() => {
+    if (!showNotificationBell || isHeaderHidden) {
+      setIsNotificationOpen(false);
+    }
+  }, [showNotificationBell, isHeaderHidden]);
+
+  const unreadNotificationCount = React.useMemo(
+    () =>
+      notifications.filter(
+        (item) => !dismissedNotifIds.has(item.id) && !readNotifIds.has(item.id)
+      ).length,
+    [notifications, dismissedNotifIds, readNotifIds]
+  );
+
+  const handleMarkNotificationRead = useCallback((id: string) => {
+    setReadNotifIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      try {
+        localStorage.setItem(NOTIF_READ_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-250)));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    setReadNotifIds((prev) => {
+      const next = new Set(prev);
+      notifications.forEach((n) => next.add(n.id));
+      try {
+        localStorage.setItem(NOTIF_READ_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-250)));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, [notifications]);
+
+  const handleDismissNotification = useCallback((id: string) => {
+    setDismissedNotifIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      try {
+        localStorage.setItem(
+          NOTIF_DISMISSED_STORAGE_KEY,
+          JSON.stringify(Array.from(next).slice(-250))
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleClearAllNotifications = useCallback(() => {
+    setDismissedNotifIds((prev) => {
+      const next = new Set(prev);
+      notifications.forEach((n) => next.add(n.id));
+      try {
+        localStorage.setItem(
+          NOTIF_DISMISSED_STORAGE_KEY,
+          JSON.stringify(Array.from(next).slice(-250))
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, [notifications]);
+
+  const handleCloseNotifications = useCallback(() => {
+    setIsNotificationOpen(false);
+  }, []);
 
   const measureActiveBarWidth = useCallback(() => {
     // Account for nav horizontal padding (px-5 = 20px * 2 = 40px) + 2px border safety
@@ -348,19 +460,23 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     const coreW = coreEl.offsetWidth;
     if (coreW <= 0) return;
 
+    const gapPx = typeof window !== 'undefined' && window.innerWidth >= 640 ? 12 : 8;
     if (isStudioMode) {
       const studiosEl = studiosSegmentRef.current;
-      // gap-3 = 12px on sm+ (gap-2 = 8px on smaller viewports)
-      const gapPx = typeof window !== 'undefined' && window.innerWidth >= 640 ? 12 : 8;
       const studiosW = studiosEl ? studiosEl.offsetWidth : 0;
       const target = coreW + (studiosW > 0 ? studiosW + gapPx : 0) + PILL_CHROME_PX;
       setMeasuredNavWidth((prev) => (prev === target ? prev : target));
+    } else if (showNotificationBell) {
+      const notifEl = notificationSegmentRef.current;
+      const notifW = notifEl ? notifEl.offsetWidth : 0;
+      const target = coreW + (notifW > 0 ? notifW + gapPx : 0) + PILL_CHROME_PX;
+      setMeasuredNavWidth((prev) => (prev === target ? prev : target));
     } else {
-      // Variant 1 (Standard Main Bar): strictly measure core items so exiting '| Studios' NEVER leaves extra padding
+      // Variant 1 (Standard Main Bar): strictly measure core items so exiting trailing segments NEVER leaves extra padding
       const target = coreW + PILL_CHROME_PX;
       setMeasuredNavWidth((prev) => (prev === target ? prev : target));
     }
-  }, [isWorkspaceHeader, isStudioMode]);
+  }, [isWorkspaceHeader, isStudioMode, showNotificationBell]);
 
   const syncNavSpotlight = useCallback(() => {
     const nav = navRef.current;
@@ -400,6 +516,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     const wsEl = workspaceContentRef.current;
     const coreEl = mainCoreRef.current;
     const studiosEl = studiosSegmentRef.current;
+    const notifEl = notificationSegmentRef.current;
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       measureActiveBarWidth();
@@ -409,6 +526,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     if (wsEl) ro.observe(wsEl);
     if (coreEl) ro.observe(coreEl);
     if (studiosEl) ro.observe(studiosEl);
+    if (notifEl) ro.observe(notifEl);
     return () => ro.disconnect();
   }, [headerVariantKey, measureActiveBarWidth, syncNavSpotlight]);
 
@@ -710,7 +828,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             {autoHideOnTopEdge && !isWorkspaceSelectorOpen && !isCreateStudioOpen && (
               <div
                 onPointerEnter={() => setIsEdgeRevealed(true)}
-                className="hidden md:flex fixed top-0 inset-x-0 h-5 z-[355] justify-center items-start pt-1.5 pointer-events-auto"
+                className={`hidden md:flex fixed top-0 inset-x-0 h-5 z-[355] justify-center items-start pt-1.5 ${
+                  isHeaderHidden ? 'pointer-events-auto' : 'pointer-events-none'
+                }`}
                 aria-hidden="true"
               >
                 {isHeaderHidden && (
@@ -1228,9 +1348,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       </button>
                       </div>
 
-                      {/* Quick return to compact Studio Bar when inside a workspace (Variant 1 <-> Variant 2 smooth morph) */}
+                      {/* Trailing right segment: Notification bell ONLY when no workspace/studio bar is active, or Studios return when inside a workspace */}
                       <AnimatePresence mode="popLayout" initial={false}>
-                        {isStudioMode && (
+                        {isStudioMode ? (
                           <motion.div
                             key="studios-return-segment"
                             ref={studiosSegmentRef}
@@ -1264,7 +1384,63 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               <span>Studios</span>
                             </button>
                           </motion.div>
-                        )}
+                        ) : showNotificationBell ? (
+                          <motion.div
+                            key="header-notification-segment"
+                            ref={notificationSegmentRef}
+                            initial={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
+                            animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
+                            exit={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
+                            transition={{
+                              duration: 0.2,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="flex items-center gap-2 sm:gap-3 shrink-0"
+                          >
+                            <div
+                              className={`w-px h-3.5 shrink-0 rounded-full ${
+                                darkMode ? 'bg-white/20' : 'bg-slate-900/15'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <button
+                              ref={notificationBellRef}
+                              type="button"
+                              onClick={() => setIsNotificationOpen((prev) => !prev)}
+                              style={
+                                isNotificationOpen
+                                  ? {
+                                      backgroundColor: `${activePalette.primary}25`,
+                                      borderColor: `${activePalette.primary}60`,
+                                      color: darkMode ? '#ffffff' : activePalette.primary,
+                                      boxShadow: `0 2px 10px ${activePalette.primary}20`,
+                                    }
+                                  : undefined
+                              }
+                              className={`relative flex items-center justify-center w-8 h-8 rounded-full transition-colors shrink-0 border border-transparent cursor-pointer active:scale-95 ${
+                                isNotificationOpen
+                                  ? ''
+                                  : darkMode
+                                  ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                              }`}
+                              title="Notifications"
+                              aria-label="Notifications"
+                              aria-expanded={isNotificationOpen}
+                            >
+                              <Bell className="w-3.5 h-3.5 relative z-10" />
+                              {unreadNotificationCount > 0 && (
+                                <span
+                                  className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full pointer-events-none"
+                                  style={{
+                                    backgroundColor: activePalette.primary,
+                                    boxShadow: `0 0 8px ${activePalette.primary}`,
+                                  }}
+                                />
+                              )}
+                            </button>
+                          </motion.div>
+                        ) : null}
                       </AnimatePresence>
                     </motion.div>
                   )}
@@ -1299,6 +1475,23 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               </AnimatePresence>
               </div>
             </motion.header>
+
+            {showNotificationBell && (
+              <NotificationCenterPopover
+                isOpen={isNotificationOpen}
+                onClose={handleCloseNotifications}
+                anchorRef={notificationBellRef}
+                notifications={notifications}
+                readIds={readNotifIds}
+                dismissedIds={dismissedNotifIds}
+                onMarkRead={handleMarkNotificationRead}
+                onMarkAllRead={handleMarkAllNotificationsRead}
+                onDismiss={handleDismissNotification}
+                onClearAll={handleClearAllNotifications}
+                activePalette={activePalette}
+                darkMode={darkMode}
+              />
+            )}
           </>,
           document.body
         )}

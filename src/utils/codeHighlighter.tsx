@@ -816,7 +816,7 @@ export interface CodeEditorProps {
 }
 
 const CODE_FONT_FAMILY =
-  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+  '\'JetBrains Mono\', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
@@ -983,13 +983,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const sharedCodeStyle: React.CSSProperties = {
     gridArea: '1 / 1',
     fontFamily: CODE_FONT_FAMILY,
-    fontSize: '12.5px',
+    fontSize: '13px',
     lineHeight: '21px',
+    fontWeight: 400,
     letterSpacing: '0px',
+    wordSpacing: '0px',
+    fontKerning: 'none',
     fontVariantLigatures: 'none',
+    fontFeatureSettings: '"liga" 0, "calt" 0',
     tabSize,
     MozTabSize: tabSize,
     padding: '12px 14px',
+    margin: 0,
+    border: 0,
+    boxSizing: 'border-box',
   };
 
   return (
@@ -1213,7 +1220,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
       {/* Unified Scroll Container: Sticky Line Number Gutter + Pixel-Locked CSS Grid Overlay */}
       <div
-        className={`relative flex items-stretch overflow-auto ${
+        className={`aether-code-editor-surface relative flex items-stretch overflow-auto ${
           isCompanion ? 'flex-1 min-h-0' : ''
         }`}
         style={{ minHeight: `${minHeight}px` }}
@@ -1225,21 +1232,23 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       >
         {/* Left Gutter: Sticky Non-selectable Line Numbers */}
         <div
-          className={`sticky left-0 z-20 select-none py-3 px-2.5 text-right font-mono shrink-0 border-r ${
+          className={`aether-code-editor-gutter sticky left-0 z-20 select-none text-right font-mono shrink-0 border-r ${
             darkMode
               ? 'bg-[#10121a] text-slate-500/70 border-white/5'
               : 'bg-slate-50 text-slate-400 border-slate-200'
           }`}
           style={{
-            minWidth: lineCount > 99 ? '46px' : '36px',
+            minWidth: lineCount > 99 ? '46px' : '38px',
+            padding: '12px 10px',
             fontFamily: CODE_FONT_FAMILY,
-            fontSize: '12.5px',
+            fontSize: '13px',
             lineHeight: '21px',
+            boxSizing: 'border-box',
           }}
           aria-hidden="true"
         >
           {lineNumbers.map((num) => (
-            <div key={num} className="h-[21px] leading-[21px]">
+            <div key={num} style={{ height: '21px', lineHeight: '21px' }}>
               {num}
             </div>
           ))}
@@ -1252,19 +1261,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         >
           {/* Layer 1: Background Syntax-Highlighted Code (drives exact content width & height) */}
           <pre
-            className="m-0 font-mono whitespace-pre pointer-events-none select-none z-0 min-w-full w-max box-border"
+            className="aether-code-editor-layer m-0 font-mono whitespace-pre pointer-events-none select-none z-0 min-w-full w-max box-border"
             style={sharedCodeStyle}
             aria-hidden="true"
           >
-            <code>{highlightedTokens}</code>
-            {(safeValue === '' || safeValue.endsWith('\n')) && ' '}
+            <code className="aether-code-editor-code">
+              {highlightedTokens}
+              {(safeValue === '' || safeValue.endsWith('\n')) && ' '}
+            </code>
           </pre>
 
           {/* Layer 2: Foreground Transparent Textarea (exact 1:1 overlay, zero internal scroll desync) */}
           <textarea
             ref={textareaRef}
             value={safeValue}
-            rows={lineCount}
+            rows={1}
             wrap="off"
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
@@ -1281,7 +1292,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
-            className={`m-0 w-full h-full min-w-full font-mono whitespace-pre overflow-hidden bg-transparent text-transparent focus:outline-none resize-none z-10 box-border ${
+            className={`aether-code-editor-layer m-0 w-full h-full min-w-full min-h-full font-mono whitespace-pre overflow-hidden bg-transparent text-transparent focus:outline-none resize-none z-10 box-border appearance-none ${
               darkMode
                 ? 'caret-cyan-400 selection:bg-cyan-500/35 selection:text-transparent placeholder:text-slate-500/40'
                 : 'caret-blue-600 selection:bg-blue-500/25 selection:text-transparent placeholder:text-slate-400'

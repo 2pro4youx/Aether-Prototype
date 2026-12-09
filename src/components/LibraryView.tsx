@@ -308,11 +308,29 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   // Smooth 2D pointer-driven drag-to-rearrange state (folders, branch folders & workspace/asset cards)
   const [activeDrag, setActiveDrag] = useState<ActiveLibraryDrag | null>(null);
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
+  // Delay Framer Motion layout projection until after mount/window blur-in settles,
+  // and keep drag layout active briefly after drop so cards glide smoothly without ever jumping on tab switch
+  const [isLayoutProjectionReady, setIsLayoutProjectionReady] = useState(false);
+  const [isPostDragSettling, setIsPostDragSettling] = useState(false);
+  const postDragSettleTimerRef = useRef<number | null>(null);
   const activeDragRef = useRef<ActiveLibraryDrag | null>(null);
   const dragOrderRef = useRef<string[] | null>(null);
   const floatingDragCardRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef(false);
   const justDraggedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const readyTimer = window.setTimeout(() => {
+      setIsLayoutProjectionReady(true);
+    }, Math.max(420, blurTimingsRef.current.inCleanupMs + 120));
+    return () => {
+      window.clearTimeout(readyTimer);
+      if (postDragSettleTimerRef.current !== null) {
+        window.clearTimeout(postDragSettleTimerRef.current);
+        postDragSettleTimerRef.current = null;
+      }
+    };
+  }, []);
   const lastSwapTimeRef = useRef(0);
   const pendingDragRef = useRef<{
     scope: LibraryDragScope;
@@ -837,6 +855,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         dragOrderRef.current = null;
         setActiveDrag(null);
         setDragOrder(null);
+        setIsPostDragSettling(true);
+        if (postDragSettleTimerRef.current !== null) {
+          window.clearTimeout(postDragSettleTimerRef.current);
+        }
+        postDragSettleTimerRef.current = window.setTimeout(() => {
+          setIsPostDragSettling(false);
+          postDragSettleTimerRef.current = null;
+        }, 380);
 
         if (justDraggedTimerRef.current) window.clearTimeout(justDraggedTimerRef.current);
         justDraggedTimerRef.current = window.setTimeout(() => {
@@ -1103,9 +1129,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       folderItems.length
     } item${folderItems.length !== 1 ? 's' : ''}`;
 
+    const enableFolderLayout =
+      (activeDrag?.scope === dragScope || isPostDragSettling) && folderBlurPhase === 'idle';
+
     return (
       <motion.div
-        layout="position"
+        layout={enableFolderLayout ? 'position' : false}
         transition={CARD_LAYOUT_SPRING}
         key={folderName}
         data-lib-drag-scope={canDragFolder ? dragScope : undefined}
@@ -1675,7 +1704,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
               : folderBlurPhase === 'hold'
               ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
-              : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+              : folderBlurPhase === 'in'
+              ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+              : { opacity: 1, filter: 'none', y: 0, scale: 1 }
           }
           transition={
             folderBlurPhase === 'hold'
@@ -1801,7 +1832,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 </div>
 
                 {/* Items in Active Folder (drag-to-rearrange with live 2D spring layout glides) */}
-                <AnimatePresence mode="popLayout">
+                <AnimatePresence mode="popLayout" initial={false}>
                   {displayedItems.map((item) => {
                     const isWorkspace = item.type === 'workspace';
                     const wsData = isWorkspace && workspaces.find((w) => w.id === item.workspaceId || w.name === item.title);
@@ -1812,10 +1843,13 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       isWorkspace && wsData
                         ? `${wsData.sources?.length || 0} src · ${wsData.notebooks?.length || 0} nb · ${wsData.conversations?.length || 0} chats`
                         : item.description || item.type;
+                    const enableItemLayout =
+                      (isLayoutProjectionReady || activeDrag?.scope === 'item' || isPostDragSettling) &&
+                      folderBlurPhase === 'idle';
 
                     return (
                       <motion.div
-                        layout="position"
+                        layout={enableItemLayout ? 'position' : false}
                         transition={CARD_LAYOUT_SPRING}
                         initial={{ opacity: 0, scale: 0.96 }}
                         animate={{ opacity: isBeingDragged ? 0.3 : 1, scale: isBeingDragged ? 0.985 : 1 }}

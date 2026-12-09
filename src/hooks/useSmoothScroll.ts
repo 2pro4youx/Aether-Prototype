@@ -40,6 +40,7 @@ export function attachOnDemandLenisRaf(
 ): { wake: () => void; cleanup: () => void } {
   let rafId: number | null = null;
   let lastWakeTime = 0;
+  let lastTickTime = 0;
   let destroyed = false;
 
   const tick = (time: number) => {
@@ -48,7 +49,9 @@ export function attachOnDemandLenisRaf(
       return;
     }
 
-    lenis.raf(time);
+    const safeTime = Math.max(time, lastTickTime);
+    lastTickTime = safeTime;
+    lenis.raf(safeTime);
 
     const stillMoving =
       Boolean(lenis.isScrolling) ||
@@ -62,25 +65,35 @@ export function attachOnDemandLenisRaf(
     }
   };
 
-  const wake = () => {
+  const wakeInternal = (skipPrime: boolean) => {
     if (destroyed) return;
     lastWakeTime = performance.now();
     if (rafId === null) {
-      // Prime internal timestamp when waking from idle so the first active wheel frame has a normal ~16ms delta
-      lenis.raf(performance.now());
+      if (!skipPrime) {
+        // Prime internal timestamp when waking from idle so the first active wheel frame has a normal ~16ms delta
+        const primeNow = performance.now();
+        lastTickTime = primeNow;
+        lenis.raf(primeNow);
+      }
       rafId = requestAnimationFrame(tick);
     }
   };
 
-  // Wrap lenis.scrollTo so programmatic scrolls always prime the idle clock and wake the RAF loop immediately
+  const wake = () => {
+    wakeInternal(false);
+  };
+
+  // Wrap lenis.scrollTo so programmatic scrolls always prime the idle clock once and wake the RAF loop cleanly
   const originalScrollTo = lenis.scrollTo.bind(lenis);
   (lenis as any).scrollTo = (...args: Parameters<Lenis['scrollTo']>) => {
-    if (rafId === null && !destroyed) {
-      // Prime Lenis internal timestamp so the first animated frame after sleeping has a normal ~16ms deltaTime
-      lenis.raf(performance.now());
+    const needsPrime = rafId === null && !destroyed;
+    if (needsPrime) {
+      const primeNow = performance.now();
+      lastTickTime = primeNow;
+      lenis.raf(primeNow);
     }
     const res = originalScrollTo(...args);
-    wake();
+    wakeInternal(needsPrime);
     return res;
   };
 

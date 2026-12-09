@@ -8546,6 +8546,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const sectionTabsRef = useRef<HTMLDivElement>(null);
   const contentLenisRef = useRef<Lenis | null>(null);
   const pagesLenisRef = useRef<Lenis | null>(null);
+  const canvasGlideCleanupRef = useRef<(() => void) | null>(null);
   const notebookDropdownRef = useRef<HTMLDivElement>(null);
   const [isNotebookDropdownOpen, setIsNotebookDropdownOpen] = useState(false);
   const [copiedNotification, setCopiedNotification] = useState(false);
@@ -8714,11 +8715,15 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const draftReorderBlocksRef = useRef<NoteBlock[] | null>(null);
   const isBlockDraggingRef = useRef(false);
 
-  // Clear any transient drag draft if the user switches pages
+  // Clear any transient drag draft or active canvas scroll glide if the user switches pages
   useEffect(() => {
     draftReorderBlocksRef.current = null;
     isBlockDraggingRef.current = false;
     setDraftReorderBlocks(null);
+    canvasGlideCleanupRef.current?.();
+    return () => {
+      canvasGlideCleanupRef.current?.();
+    };
   }, [selectedPageId]);
 
   // Preserves exact canvas scrollTop across in-place block edits/formatting/reorders so the
@@ -9612,61 +9617,160 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isMarginMenuOpen]);
 
-  // Unified buttery-smooth canvas scroller (always resizes Lenis first and never collides with focus scroll jumps)
+  // Unified buttery-smooth 120fps canvas scroll glide (immune to CSS scroll-behavior:auto and Lenis resize aborts)
   const scrollCanvasSmoothlyToElement = useCallback(
     (
       targetEl: HTMLElement,
       mode: 'insert-bottom' | 'insert-inline' | 'search-jump'
     ) => {
       const wrapper = contentScrollRef.current;
-      if (!wrapper) return;
-      const lenis = contentLenisRef.current;
-      if (lenis) {
-        lenis.resize();
-      }
-      const wrapperRect = wrapper.getBoundingClientRect();
-      const elRect = targetEl.getBoundingClientRect();
-      const currentTop = lenis ? lenis.scroll : wrapper.scrollTop;
-      const maxScroll = lenis
-        ? Math.max(0, lenis.limit)
-        : Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
-      const elTopInContent = elRect.top - wrapperRect.top + currentTop;
-      const elBottomInContent = elTopInContent + elRect.height;
+      if (!wrapper || !targetEl.isConnected) return;
 
-      let desiredTop: number | null = null;
-      if (mode === 'search-jump') {
-        desiredTop = Math.max(0, Math.min(maxScroll, elTopInContent - wrapperRect.height * 0.3));
-      } else if (mode === 'insert-bottom') {
-        const comfortablyVisible =
-          elRect.top >= wrapperRect.top + 48 && elRect.bottom <= wrapperRect.bottom - 56;
-        if (!comfortablyVisible) {
-          desiredTop = Math.max(
-            0,
-            Math.min(maxScroll, elBottomInContent - wrapperRect.height + 116)
-          );
+      // Cancel any previous glide before starting a fresh one
+      canvasGlideCleanupRef.current?.();
+
+      const computeDesiredTop = (baseScrollTop: number): number | null => {
+        if (!wrapper.isConnected || !targetEl.isConnected) return null;
+        const wrapperRect = wrapper.getBoundingClientRect();
+        const elRect = targetEl.getBoundingClientRect();
+        const maxScroll = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+        if (maxScroll <= 0) return null;
+
+        const elTopInContent = elRect.top - wrapperRect.top + baseScrollTop;
+        const elBottomInContent = elTopInContent + elRect.height;
+
+        if (mode === 'search-jump') {
+          return Math.max(0, Math.min(maxScroll, elTopInContent - wrapperRect.height * 0.3));
         }
-      } else {
+
+        if (mode === 'insert-bottom') {
+          const comfortablyVisible =
+            elRect.top >= wrapperRect.top + 52 && elRect.bottom <= wrapperRect.bottom - 104;
+          if (comfortablyVisible) return null;
+          // Bring the newly added block cleanly into view with generous bottom breathing room,
+          // while ensuring tall blocks (code, diagram, drawing, table) keep their top edge visible.
+          const bottomAlignedTop = elBottomInContent - wrapperRect.height + 128;
+          const topSafeLimit = Math.max(0, elTopInContent - 56);
+          const preferredTop =
+            elRect.height > wrapperRect.height - 180
+              ? topSafeLimit
+              : Math.min(bottomAlignedTop, topSafeLimit);
+          return Math.max(0, Math.min(maxScroll, Math.max(bottomAlignedTop, 0), preferredTop));
+        }
+
         const comfortablyVisible =
-          elRect.top >= wrapperRect.top + 72 && elRect.bottom <= wrapperRect.bottom - 72;
-        if (!comfortablyVisible) {
-          desiredTop = Math.max(
-            0,
-            Math.min(maxScroll, elTopInContent - Math.min(140, wrapperRect.height * 0.25))
-          );
+          elRect.top >= wrapperRect.top + 72 && elRect.bottom <= wrapperRect.bottom - 96;
+        if (comfortablyVisible) return null;
+        return Math.max(
+          0,
+          Math.min(maxScroll, elTopInContent - Math.min(150, wrapperRect.height * 0.26))
+        );
+      };
+
+      const startTop = wrapper.scrollTop;
+      let targetTop = computeDesiredTop(startTop);
+      if (targetTop === null || Math.abs(targetTop - startTop) < 3) return;
+
+      // Freeze any residual Lenis inertia at the exact starting scrollTop before gliding
+      const initialLenis = contentLenisRef.current;
+      if (initialLenis) {
+        initialLenis.dimensions.resize();
+        if (initialLenis.isScrolling === 'smooth') {
+          initialLenis.scrollTo(startTop, { immediate: true, force: true });
         }
       }
 
-      if (desiredTop === null || Math.abs(desiredTop - currentTop) < 4) return;
+      const distance = Math.abs(targetTop - startTop);
+      const durationMs =
+        mode === 'search-jump'
+          ? Math.min(640, Math.max(380, 340 + distance * 0.25))
+          : Math.min(580, Math.max(360, 320 + distance * 0.28));
 
-      if (lenis) {
-        lenis.scrollTo(desiredTop, {
-          duration: mode === 'search-jump' ? 0.52 : 0.48,
-          easing: (t: number) => 1 - Math.pow(1 - t, 3),
-          lock: false,
-        });
-      } else {
-        wrapper.scrollTo({ top: desiredTop, behavior: 'smooth' });
-      }
+      let rafId: number | null = null;
+      let active = true;
+      const startTime = performance.now();
+
+      const stopGlide = (syncFinal = false) => {
+        if (!active) return;
+        active = false;
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        wrapper.removeEventListener('wheel', onUserInterrupt);
+        wrapper.removeEventListener('touchstart', onUserInterrupt);
+        wrapper.removeEventListener('pointerdown', onUserInterrupt);
+        if (canvasGlideCleanupRef.current === cleanup) {
+          canvasGlideCleanupRef.current = null;
+        }
+        if (syncFinal && wrapper.isConnected) {
+          const finalTop = wrapper.scrollTop;
+          const lenis = contentLenisRef.current;
+          if (lenis) {
+            lenis.dimensions.resize();
+            lenis.animatedScroll = finalTop;
+            lenis.targetScroll = finalTop;
+          }
+          setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, finalTop);
+        }
+      };
+
+      const onUserInterrupt = () => {
+        stopGlide(false);
+      };
+
+      const cleanup = () => {
+        stopGlide(false);
+      };
+
+      canvasGlideCleanupRef.current = cleanup;
+      wrapper.addEventListener('wheel', onUserInterrupt, { passive: true, once: true });
+      wrapper.addEventListener('touchstart', onUserInterrupt, { passive: true, once: true });
+      wrapper.addEventListener('pointerdown', onUserInterrupt, { passive: true, once: true });
+
+      const step = (now: number) => {
+        if (!active || !wrapper.isConnected) {
+          stopGlide(false);
+          return;
+        }
+
+        const elapsed = Math.max(0, now - startTime);
+        const progress = Math.min(1, elapsed / durationMs);
+
+        // During the initial layout settle window, track any slight height expansion of the new block
+        if (elapsed < 180 && targetEl.isConnected) {
+          const updatedTarget = computeDesiredTop(wrapper.scrollTop);
+          if (updatedTarget !== null && Math.abs(updatedTarget - targetTop!) > 4) {
+            targetTop = updatedTarget;
+          }
+        }
+
+        // Silky quartic ease-out curve for liquid deceleration
+        const eased = 1 - Math.pow(1 - progress, 4);
+        const maxScrollNow = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+        const clampedTarget = Math.min(targetTop!, maxScrollNow);
+        const nextTop =
+          progress >= 1
+            ? clampedTarget
+            : startTop + (clampedTarget - startTop) * eased;
+
+        wrapper.scrollTop = nextTop;
+
+        const lenis = contentLenisRef.current;
+        if (lenis) {
+          lenis.dimensions.resize();
+          lenis.animatedScroll = nextTop;
+          lenis.targetScroll = nextTop;
+        }
+
+        if (progress < 1) {
+          rafId = requestAnimationFrame(step);
+        } else {
+          stopGlide(true);
+        }
+      };
+
+      rafId = requestAnimationFrame(step);
     },
     []
   );
@@ -9793,15 +9897,26 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleInsertBlocksAfter = React.useCallback(
     (afterBlockId: string, newBlocksToInsert: NoteBlock[], replaceTarget = false) => {
       if (!newBlocksToInsert || newBlocksToInsert.length === 0) return;
+      let resolvedIsBottom = false;
+      const focusTargetId = newBlocksToInsert[newBlocksToInsert.length - 1].id;
+      setNewlyAddedBlockId(focusTargetId);
+      if (newlyAddedBlockTimerRef.current) clearTimeout(newlyAddedBlockTimerRef.current);
+      newlyAddedBlockTimerRef.current = setTimeout(() => {
+        setNewlyAddedBlockId((prev) => (prev === focusTargetId ? null : prev));
+      }, 420);
+
       updateCurrentPage((page) => {
         const nextBlocks = [...page.blocks];
         const idx = nextBlocks.findIndex((b) => b.id === afterBlockId);
         if (idx === -1) {
           nextBlocks.push(...newBlocksToInsert);
+          resolvedIsBottom = true;
         } else if (replaceTarget) {
           nextBlocks.splice(idx, 1, ...newBlocksToInsert);
+          resolvedIsBottom = idx + newBlocksToInsert.length >= nextBlocks.length;
         } else {
           nextBlocks.splice(idx + 1, 0, ...newBlocksToInsert);
+          resolvedIsBottom = idx + 1 + newBlocksToInsert.length >= nextBlocks.length;
         }
         return {
           ...page,
@@ -9809,27 +9924,53 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           updatedAt: 'Just now',
         };
       }, { historyKind: 'structural' });
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const el = document.querySelector(`[data-block-id="${focusTargetId}"]`) as HTMLElement | null;
+          if (el) {
+            scrollCanvasSmoothlyToElement(el, resolvedIsBottom ? 'insert-bottom' : 'insert-inline');
+          }
+        });
+      });
     },
-    [updateCurrentPage]
+    [updateCurrentPage, scrollCanvasSmoothlyToElement]
   );
 
   // Atomically detach a split companion into a native standalone child block directly beneath its parent (1 undo step)
   const handleDetachCompanionBlock = React.useCallback(
     (parentBlockId: string, parentPatch: Partial<NoteBlock>, childBlock: NoteBlock) => {
+      let resolvedIsBottom = false;
+      setNewlyAddedBlockId(childBlock.id);
+      if (newlyAddedBlockTimerRef.current) clearTimeout(newlyAddedBlockTimerRef.current);
+      newlyAddedBlockTimerRef.current = setTimeout(() => {
+        setNewlyAddedBlockId((prev) => (prev === childBlock.id ? null : prev));
+      }, 420);
+
       updateCurrentPage((page) => {
         const idx = page.blocks.findIndex((b) => b.id === parentBlockId);
         if (idx === -1) return page;
         const nextBlocks = [...page.blocks];
         nextBlocks[idx] = { ...nextBlocks[idx], ...parentPatch };
         nextBlocks.splice(idx + 1, 0, childBlock);
+        resolvedIsBottom = idx + 1 === nextBlocks.length - 1;
         return {
           ...page,
           blocks: nextBlocks,
           updatedAt: 'Just now',
         };
       }, { historyKind: 'structural' });
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const el = document.querySelector(`[data-block-id="${childBlock.id}"]`) as HTMLElement | null;
+          if (el) {
+            scrollCanvasSmoothlyToElement(el, resolvedIsBottom ? 'insert-bottom' : 'insert-inline');
+          }
+        });
+      });
     },
-    [updateCurrentPage]
+    [updateCurrentPage, scrollCanvasSmoothlyToElement]
   );
 
   // Update specific fields on a block with fast shallow map (avoids deep JSON cloning)
@@ -11712,7 +11853,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         if (resizeRaf !== null) return;
         resizeRaf = requestAnimationFrame(() => {
           resizeRaf = null;
-          lenis.resize();
+          // Preserve active smooth scroll animations by only updating dimension limits while gliding
+          if (canvasGlideCleanupRef.current || lenis.isScrolling === 'smooth') {
+            lenis.dimensions.resize();
+          } else {
+            lenis.resize();
+          }
         });
       };
       let ro: ResizeObserver | null = null;
@@ -11803,10 +11949,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     return restoreOneNoteScrollPositions(false);
   }, [isOpen, workspaceId, selectedPageId, selectedSectionId, restoreOneNoteScrollPositions, scrollAndHighlightSearchTarget]);
 
-  // Keep Lenis scroll limits synchronized with dynamic block content growth
+  // Keep Lenis scroll limits synchronized with dynamic block content growth without cancelling smooth glides
   useEffect(() => {
-    if (contentLenisRef.current) {
-      contentLenisRef.current.resize();
+    const lenis = contentLenisRef.current;
+    if (!lenis) return;
+    if (canvasGlideCleanupRef.current || lenis.isScrolling === 'smooth') {
+      lenis.dimensions.resize();
+    } else {
+      lenis.resize();
     }
   }, [currentPage?.blocks.length]);
 

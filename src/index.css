@@ -68,6 +68,8 @@
 
 html {
   overflow-x: clip;
+  scrollbar-gutter: stable;
+  background-color: var(--palette-bg);
 }
 
 body {
@@ -3245,9 +3247,51 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
 }
 
 .onenote-editor-canvas .onenote-md-code,
-.onenote-editor-canvas code {
+.onenote-editor-canvas :not(pre) > code {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
   font-variant-ligatures: none;
+}
+
+/* Pixel-locked Interactive CodeEditor surface (prevents OneNote font scaling or inline code rules from desyncing the textarea caret & line numbers) */
+.aether-code-editor-surface,
+.aether-code-editor-surface .aether-code-editor-gutter,
+.aether-code-editor-surface .aether-code-editor-layer,
+.aether-code-editor-surface .aether-code-editor-code,
+.aether-code-editor-surface .aether-code-editor-code span {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  font-size: 13px !important;
+  line-height: 21px !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  letter-spacing: 0px !important;
+  word-spacing: 0px !important;
+  font-kerning: none !important;
+  font-variant-ligatures: none !important;
+  font-feature-settings: "liga" 0, "calt" 0 !important;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.aether-code-editor-surface .aether-code-editor-layer {
+  margin: 0 !important;
+  padding: 12px 14px !important;
+  border: 0 !important;
+  outline: 0 !important;
+  box-sizing: border-box !important;
+  white-space: pre !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  text-indent: 0 !important;
+  vertical-align: top !important;
+}
+
+.aether-code-editor-surface .aether-code-editor-code {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  white-space: inherit !important;
 }
 
 .onenote-editor-canvas .onenote-md-sup,

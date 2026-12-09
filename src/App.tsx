@@ -99,6 +99,7 @@ import {
 
 import { PolygonCanvas } from './components/PolygonCanvas';
 import { Header } from './components/Header';
+import type { AppNotificationItem } from './components/NotificationCenterPopover';
 import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
 import { Dashboard, DEFAULT_DASHBOARD_CARDS, normalizeDashboardCards } from './components/Dashboard';
 import { NotebookLMView } from './components/NotebookLMView';
@@ -107,13 +108,15 @@ import { GeminiWorkspace } from './components/GeminiWorkspace';
 import { LibraryView } from './components/LibraryView';
 import { CreateModal, CreationItemType } from './components/CreateModal';
 import { AnalyticsView } from './components/AnalyticsView';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, SettingsTabId } from './components/SettingsView';
 import { FloatingGeminiChat } from './components/FloatingGeminiChat';
 import { AuthOnboardingModal } from './components/AuthOnboardingModal';
 import { SmoothCursor } from './components/SmoothCursor';
+import { NightcoreMouseController } from './components/NightcoreMouseController';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
 import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
+import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
 import {
   DEFAULT_GEMINI_PERSONALIZATION,
   GeminiPersonalizationConfig,
@@ -7836,6 +7839,9 @@ export default function App() {
       setTransitionNonce((c) => c + 1);
       scheduleWindowBlurCommit(
         () => {
+          if (tab === 'library') {
+            setLibraryFolderSignal(null);
+          }
           setActiveTab(tab);
           if (tab !== 'onenote') setIsOneNoteOpen(false);
           if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
@@ -7905,6 +7911,164 @@ export default function App() {
     (name?: string, desc?: string) => handleCreateNewWorkspace('Assorted Workspaces', name, desc),
     [handleCreateNewWorkspace]
   );
+  const handleReorderFoldersStable = useCallback((newFolders: string[]) => {
+    setFolders(newFolders);
+  }, []);
+  const handleCreateWorkspaceInFolderStable = useCallback(
+    (folder: string) => handleCreateNewWorkspace(folder),
+    [handleCreateNewWorkspace]
+  );
+
+  // Nightcore Mouse (Beta) global configuration & deep-link jump signal for SettingsView
+  const [nightcoreMouseConfig, updateNightcoreMouseConfig] = useNightcoreMouseConfig();
+  const [settingsTabSignal, setSettingsTabSignal] = useState<{
+    tab: SettingsTabId;
+    nonce: number;
+  } | null>(null);
+
+  const handleTryNightcoreMouse = useCallback(() => {
+    updateNightcoreMouseConfig((prev) => ({ ...prev, enabled: true }));
+    setSettingsTabSignal({ tab: 'nightcore-mouse', nonce: Date.now() });
+    logAudit(
+      'Nightcore Mouse (Beta)',
+      `Activated hands-free dwell click (${formatNightcoreSeconds(nightcoreMouseConfig.dwellMs)}s)`,
+      'system'
+    );
+    handleSelectHeaderTab('settings');
+  }, [updateNightcoreMouseConfig, logAudit, nightcoreMouseConfig.dwellMs, handleSelectHeaderTab]);
+
+  // Live notifications derived strictly from real user tasks, exams, calendar events, planners, expired sources & activity
+  const headerNotifications = useMemo<AppNotificationItem[]>(() => {
+    const items: AppNotificationItem[] = [];
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    // 0. Featured Beta Announcement: Nightcore Mouse
+    items.push({
+      id: 'feature:nightcore-mouse-beta-v1',
+      kind: 'feature',
+      featured: true,
+      badge: 'BETA',
+      title: 'Nightcore Mouse',
+      subtitle:
+        'Hands-free dwell auto-click is here in Beta: hover over any button, workspace block, or control to left-click automatically with smart failsafes.',
+      timeLabel: nightcoreMouseConfig.enabled ? 'Active' : 'Beta',
+      ctaLabel: nightcoreMouseConfig.enabled ? 'Configure' : 'Try Now',
+      onCtaClick: handleTryNightcoreMouse,
+      onAction: () => {
+        setSettingsTabSignal({ tab: 'nightcore-mouse', nonce: Date.now() });
+        handleSelectHeaderTab('settings');
+      },
+    });
+
+    // 1. Expired notebook sources alerts
+    expiredSourcesNotice.forEach((notice) => {
+      items.push({
+        id: `expired-src:${notice.workspaceId}:${notice.sourceId}`,
+        kind: 'source',
+        title: `Source archived in ${notice.workspaceName}`,
+        subtitle: `"${notice.sourceTitle}" was archived after ${notice.inactiveDays} days of inactivity.`,
+        timeLabel: `${notice.inactiveDays}d idle`,
+        urgent: true,
+        onAction: () => handleSelectWorkspace(notice.workspaceId),
+      });
+    });
+
+    // 2. Incomplete tasks (overdue, due within 3 days, or high priority)
+    tasks
+      .filter((t) => !t.completed)
+      .slice(0, 12)
+      .forEach((task) => {
+        const dueTime = task.dueAt ? Date.parse(task.dueAt) : task.dueDate ? Date.parse(task.dueDate) : NaN;
+        const hasValidDue = Number.isFinite(dueTime);
+        const isOverdue = hasValidDue && dueTime < now.getTime();
+        const daysAway = hasValidDue ? Math.ceil((dueTime - todayStart) / dayMs) : null;
+        if (!isOverdue && (daysAway === null || daysAway > 7) && task.priority !== 'high') return;
+        items.push({
+          id: `task:${task.id}:${task.dueAt || task.dueDate || task.priority}`,
+          kind: 'task',
+          title: task.title,
+          subtitle: `${task.category || 'Task'} · ${
+            isOverdue
+              ? 'Overdue'
+              : daysAway === 0
+              ? 'Due today'
+              : daysAway === 1
+              ? 'Due tomorrow'
+              : task.priority === 'high'
+              ? 'High priority'
+              : `Due in ${daysAway}d`
+          }`,
+          timeLabel: isOverdue ? 'Overdue' : daysAway === 0 ? 'Today' : daysAway === 1 ? '1d' : task.priority === 'high' ? 'High' : `${daysAway}d`,
+          urgent: isOverdue || task.priority === 'high',
+          onAction: () => handleSelectHeaderTab('dashboard'),
+        });
+      });
+
+    // 3. Upcoming exams within 14 days
+    examSchedules.forEach((exam) => {
+      const parsed = Date.parse(exam.date);
+      if (!Number.isFinite(parsed)) return;
+      const diffDays = Math.ceil((parsed - todayStart) / dayMs);
+      if (diffDays < 0 || diffDays > 14) return;
+      items.push({
+        id: `exam:${exam.id}:${exam.date}`,
+        kind: 'exam',
+        title: `${exam.course ? `${exam.course}: ` : ''}${exam.title}`,
+        subtitle: `${exam.time || 'Scheduled'}${exam.venue ? ` · ${exam.venue}` : ''}`,
+        timeLabel: diffDays === 0 ? 'Today' : diffDays === 1 ? 'Tomorrow' : `In ${diffDays}d`,
+        urgent: diffDays <= 2,
+        onAction: () => handleSelectHeaderTab('dashboard'),
+      });
+    });
+
+    // 4. Calendar events today or within 7 days
+    localCalendarEvents.forEach((ev) => {
+      const parsed = Date.parse(`${ev.date}T00:00:00`);
+      if (!Number.isFinite(parsed)) return;
+      const diffDays = Math.round((parsed - todayStart) / dayMs);
+      if (diffDays < 0 || diffDays > 7) return;
+      items.push({
+        id: `cal:${ev.id}:${ev.date}`,
+        kind: 'calendar',
+        title: ev.title,
+        subtitle: ev.allDay
+          ? `All day${ev.location ? ` · ${ev.location}` : ''}`
+          : `${ev.startTime || 'Scheduled'}${ev.endTime ? `–${ev.endTime}` : ''}${ev.location ? ` · ${ev.location}` : ''}`,
+        timeLabel: diffDays === 0 ? 'Today' : diffDays === 1 ? 'Tomorrow' : `In ${diffDays}d`,
+        urgent: diffDays === 0,
+        onAction: () => handleSelectHeaderTab('dashboard'),
+      });
+    });
+
+    // 5. In-progress study planners
+    planners
+      .filter((p) => p.progress < 100)
+      .slice(0, 4)
+      .forEach((p) => {
+        items.push({
+          id: `planner:${p.id}:${p.progress}`,
+          kind: 'planner',
+          title: p.title,
+          subtitle: `${p.subject || 'Study'} · ${p.milestone || `${p.progress}% complete`}`,
+          timeLabel: `${p.progress}%`,
+          onAction: () => handleSelectHeaderTab('dashboard'),
+        });
+      });
+
+    return items;
+  }, [
+    expiredSourcesNotice,
+    tasks,
+    examSchedules,
+    localCalendarEvents,
+    planners,
+    handleSelectWorkspace,
+    handleSelectHeaderTab,
+    nightcoreMouseConfig.enabled,
+    handleTryNightcoreMouse,
+  ]);
 
   return (
     <div
@@ -7928,6 +8092,13 @@ export default function App() {
         cursorStyle={cursorStyle}
         activePalette={activePalette}
         cursorColorAdapter={cursorColorAdapter}
+        darkMode={darkMode}
+      />
+
+      {/* Nightcore Mouse (Beta): Dwell auto-click controller with global workspace failsafes */}
+      <NightcoreMouseController
+        config={nightcoreMouseConfig}
+        activePalette={activePalette}
         darkMode={darkMode}
       />
 
@@ -8053,6 +8224,7 @@ export default function App() {
               : 'notebooklm')
           }
           onSelectStudioSurface={handleSelectStudioSurface}
+          notifications={headerNotifications}
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
@@ -8197,14 +8369,14 @@ export default function App() {
                   onAddFolder={handleAddFolder}
                   onRenameFolder={handleRenameFolder}
                   onDeleteFolder={handleDeleteFolder}
-                  onReorderFolders={(newFolders) => setFolders(newFolders)}
+                  onReorderFolders={handleReorderFoldersStable}
                   onReorderItems={handleReorderLibraryCards}
                   onToggleStar={handleToggleStar}
                   onSelectWorkspace={handleSelectWorkspace}
                   onAssignWorkspaceToFolder={handleAssignWorkspaceToFolder}
                   onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
                   onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
-                  onCreateWorkspaceInFolder={(folder) => handleCreateNewWorkspace(folder)}
+                  onCreateWorkspaceInFolder={handleCreateWorkspaceInFolderStable}
                   onExportWorkspace={handleExportWorkspace}
                   onExportFolder={handleExportFolder}
                   onImportLibraryPackage={handleImportLibraryPackage}
@@ -8270,6 +8442,9 @@ export default function App() {
                   onConnectGoogleAccount={handleConnectGoogleFromSettings}
                   isSigningOut={isSigningOut}
                   workspaceCount={workspaces.length}
+                  nightcoreMouseConfig={nightcoreMouseConfig}
+                  onUpdateNightcoreMouseConfig={updateNightcoreMouseConfig}
+                  settingsTabSignal={settingsTabSignal}
                   folderCount={folders.length}
                   taskCount={tasks.length}
                   onExportData={handleExportData}

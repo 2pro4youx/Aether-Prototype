@@ -31,6 +31,7 @@ import {
   Upload,
   HardDrive,
   ShieldCheck,
+  MousePointerClick,
 } from 'lucide-react';
 import { PALETTES } from '../data/mockData';
 import { ColorPaletteId, ColorPalette, CustomPaletteConfig, CursorStyleId } from '../types';
@@ -68,6 +69,10 @@ import {
   formatBackupSize,
   parseAndValidateBackupFile,
 } from '../utils/dataBackup';
+import { NightcoreMouseConfig } from '../utils/nightcoreMouse';
+import { NightcoreMouseSettingsPanel } from './NightcoreMouseSettingsPanel';
+
+export type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization' | 'nightcore-mouse';
 
 interface SettingsViewProps {
   darkMode: boolean;
@@ -113,6 +118,13 @@ interface SettingsViewProps {
     backup: AetherBackupFileV1,
     mode: 'merge' | 'replace'
   ) => Promise<{ ok: boolean; syncedToCloud: boolean; error?: string }>;
+  nightcoreMouseConfig?: NightcoreMouseConfig;
+  onUpdateNightcoreMouseConfig?: (
+    updater:
+      | Partial<NightcoreMouseConfig>
+      | ((prev: NightcoreMouseConfig) => NightcoreMouseConfig)
+  ) => void;
+  settingsTabSignal?: { tab: SettingsTabId; nonce: number } | null;
 }
 
 interface PrecisionCursorSectionProps {
@@ -904,9 +916,18 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   taskCount = 0,
   onExportData,
   onImportData,
+  nightcoreMouseConfig,
+  onUpdateNightcoreMouseConfig,
+  settingsTabSignal = null,
 }) => {
-  type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization';
-  const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>('general');
+  const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>(
+    settingsTabSignal?.tab ?? 'general'
+  );
+  useEffect(() => {
+    if (settingsTabSignal?.tab) {
+      setActiveSettingsTab(settingsTabSignal.tab);
+    }
+  }, [settingsTabSignal?.tab, settingsTabSignal?.nonce]);
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [googleConnectError, setGoogleConnectError] = useState<string | null>(null);
   const [confirmGuestSignOut, setConfirmGuestSignOut] = useState(false);
@@ -1179,7 +1200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         <div
           role="tablist"
           aria-label="Settings sections"
-          className={`grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 md:p-1.5 rounded-xl md:rounded-2xl border liquid-glass w-full sm:w-auto self-start lg:self-auto ${
+          className={`grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 md:p-1.5 rounded-xl md:rounded-2xl border liquid-glass w-full sm:w-auto self-start lg:self-auto ${
             darkMode ? 'bg-slate-900/75 border-white/10' : 'bg-white/85 border-slate-300/80'
           }`}
         >
@@ -1188,6 +1209,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               { id: 'general' as SettingsTabId, label: 'Studio & Theme', shortLabel: 'Theme', icon: Sliders },
               { id: 'gemini-model' as SettingsTabId, label: 'Gemini Model & API', shortLabel: 'Model & API', icon: Cpu },
               { id: 'gemini-personalization' as SettingsTabId, label: 'Gemini Personalization', shortLabel: 'Personalize', icon: Sparkles },
+              { id: 'nightcore-mouse' as SettingsTabId, label: 'Nightcore Mouse', shortLabel: 'Nightcore', icon: MousePointerClick },
             ]
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1229,6 +1251,28 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     {activePersonalization.memories.length}
+                  </span>
+                )}
+                {tab.id === 'nightcore-mouse' && (
+                  <span className="ml-0.5 inline-flex items-center gap-1 shrink-0">
+                    {nightcoreMouseConfig?.enabled && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isActive ? 'bg-slate-950' : 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
+                        }`}
+                      />
+                    )}
+                    <span
+                      className={`text-[9px] font-mono font-extrabold uppercase tracking-wider px-1 md:px-1.5 py-0.5 rounded-md leading-none ${
+                        isActive
+                          ? 'bg-slate-950/20 text-slate-950'
+                          : darkMode
+                          ? 'bg-white/10 text-slate-200'
+                          : 'bg-slate-200/90 text-slate-700'
+                      }`}
+                    >
+                      BETA
+                    </span>
                   </span>
                 )}
               </button>
@@ -3035,8 +3079,20 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         );
       })()}
 
+      {activeSettingsTab === 'nightcore-mouse' &&
+        nightcoreMouseConfig &&
+        onUpdateNightcoreMouseConfig && (
+          <NightcoreMouseSettingsPanel
+            config={nightcoreMouseConfig}
+            onUpdateConfig={onUpdateNightcoreMouseConfig}
+            activePalette={activePalette}
+            darkMode={darkMode}
+          />
+        )}
+
       {/* Account Session & Reset Controls (Visible cleanly across Settings) */}
-      {activeSettingsTab !== 'gemini-personalization' && (
+      {activeSettingsTab !== 'gemini-personalization' &&
+        activeSettingsTab !== 'nightcore-mouse' && (
       <>
       {/* Authenticated Account & Session Management */}
       <div className="p-3.5 md:p-5 rounded-2xl liquid-glass flex flex-col gap-3 md:gap-4">
