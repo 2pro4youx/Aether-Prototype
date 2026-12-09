@@ -201,14 +201,19 @@ body {
 }
 
 /* Elements that must not tilt in 3D */
-.liquid-glass.no-lift,
-.liquid-glass-tile.no-lift,
-.liquid-glass.no-tilt,
-.liquid-glass-tile.no-tilt,
+.liquid-glass.no-lift:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+.liquid-glass-tile.no-lift:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+.liquid-glass.no-tilt:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+.liquid-glass-tile.no-tilt:not(.floating-gemini-tile):not(.eclipse-motion-surface),
 nav.liquid-glass,
 .onenote-editor-canvas,
 .onenote-editor-canvas .liquid-glass {
   transform: none !important;
+  transform-style: flat !important;
+}
+
+.floating-gemini-tile.no-lift,
+.eclipse-motion-surface.no-lift {
   transform-style: flat !important;
 }
 
@@ -2615,18 +2620,10 @@ html:not(.lenis) {
   pointer-events: none;
 }
 
-/* When Eclipse floats/docks over the live Aether-Note canvas, swap expensive per-frame cross-layer GPU backdrop readbacks for a crisp layered frosted glass surface (preserves edge glow, specular rim, and spotlight at 60fps) */
-.floating-gemini-tile[data-over-onenote="true"] {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 247, 253, 0.92) 100%) !important;
-  contain: layout style paint;
-}
-
-.dark .floating-gemini-tile[data-over-onenote="true"] {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: linear-gradient(155deg, rgba(13, 20, 36, 0.94) 0%, rgba(8, 13, 25, 0.96) 100%) !important;
+/* Keep Eclipse's authentic translucent acrylic glass texture crisp and unified across all views (including over Aether-Note) */
+.floating-gemini-tile.acrylic-glass-panel,
+.floating-gemini-tile.acrylic-glass-panel-minimized {
+  contain: layout style;
 }
 
 /* Ensure all text and interactable content inside liquid-glass and floating-gemini-tile always sits crisp above glass/spotlight layers without overriding Tailwind z-* utilities */

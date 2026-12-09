@@ -38,6 +38,7 @@ import { CURSOR_OPTIONS, CursorOption, getCursorGradient, generateCursorSvg, nor
 import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
+import { ModeToggleButton } from './ModeToggleButton';
 import {
   DEFAULT_ECLIPSE_AGENT_NAME,
   DEFAULT_GEMINI_AGENT_NAME,
@@ -2009,27 +2010,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             />
 
             {/* High Thinking Mode Toggle */}
-            <button
+            <ModeToggleButton
+              mode="thinking"
+              enabled={enableThinking}
               onClick={() => onToggleThinking(!enableThinking)}
-              style={
-                enableThinking
-                  ? {
-                      background: `linear-gradient(135deg, ${activePalette.accent}, ${activePalette.primary})`,
-                      color: '#0f172a',
-                    }
-                  : {}
-              }
-              className={`px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-xl border text-[11px] md:text-xs font-bold flex items-center gap-1.5 md:gap-2 transition ${
-                enableThinking
-                  ? 'shadow-md border-transparent'
-                  : darkMode
-                  ? 'bg-slate-900 text-slate-400 border-white/10 hover:text-white'
-                  : 'bg-slate-100 text-slate-600 border-slate-300 hover:text-slate-900'
-              }`}
-            >
-              <Brain className="w-3.5 h-3.5 md:w-4 md:h-4" />
-              <span>High Thinking: {enableThinking ? 'ON' : 'OFF'}</span>
-            </button>
+              darkMode={darkMode}
+              label={`High Thinking: ${enableThinking ? 'ON' : 'OFF'}`}
+              size="md"
+              title={enableThinking ? 'High Thinking ON — click to disable' : 'High Thinking OFF — click to enable'}
+            />
           </div>
         </div>
 

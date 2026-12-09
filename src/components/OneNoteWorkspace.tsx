@@ -65,6 +65,8 @@ import {
   ClipboardPaste,
   ListChecks,
   Scissors,
+  FileText,
+  Folder,
 } from 'lucide-react';
 import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
@@ -1049,9 +1051,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const parallelMenuRef = useRef<HTMLDivElement>(null);
+  const parallelTriggerElRef = useRef<HTMLButtonElement | null>(null);
   const [isEnteringUrl, setIsEnteringUrl] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [isParallelMenuOpen, setIsParallelMenuOpen] = useState(false);
+  const [parallelMenuPos, setParallelMenuPos] = useState<{
+    top: number;
+    left: number;
+    originX: 'left' | 'right';
+    originY: 'top' | 'bottom';
+  } | null>(null);
   const [liveWidth, setLiveWidth] = useState<number | null>(null);
   const [liveHeight, setLiveHeight] = useState<number | null>(null);
   const [isResizing, setIsResizing] = useState(false);
@@ -2120,19 +2129,113 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     : (liveWidth ?? block.width ?? 100);
   const effectiveHeight = liveHeight ?? block.height ?? 340;
 
-  // Close parallel dropdown on outside click
+  const computeParallelMenuPos = useCallback(
+    (triggerEl: HTMLElement) => {
+      const rect = triggerEl.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const menuW = 264;
+      const estimatedH = isParallel ? 396 : 326;
+      const pad = 12;
+
+      if (vw >= 768) {
+        let left = rect.right + 10;
+        let originX: 'left' | 'right' = 'left';
+        if (left + menuW > vw - pad) {
+          left = Math.max(pad, rect.left - menuW - 10);
+          originX = 'right';
+        }
+        let top = rect.top - 6;
+        let originY: 'top' | 'bottom' = 'top';
+        if (top + estimatedH > vh - pad) {
+          top = Math.max(pad, vh - estimatedH - pad);
+          originY = 'bottom';
+        }
+        return { top, left, originX, originY };
+      }
+
+      const left = Math.max(pad, Math.min(vw - menuW - pad, rect.right - menuW));
+      const spaceBelow = vh - rect.bottom - pad;
+      const openAbove = spaceBelow < estimatedH && rect.top > spaceBelow;
+      const top = openAbove
+        ? Math.max(pad, rect.top - estimatedH - 8)
+        : Math.min(vh - estimatedH - pad, rect.bottom + 8);
+      return {
+        top: Math.max(pad, top),
+        left,
+        originX: 'right' as const,
+        originY: openAbove ? ('bottom' as const) : ('top' as const),
+      };
+    },
+    [isParallel]
+  );
+
+  const handleToggleParallelMenu = useCallback(
+    (triggerEl: HTMLButtonElement) => {
+      if (isParallelMenuOpen) {
+        setIsParallelMenuOpen(false);
+        return;
+      }
+      parallelTriggerElRef.current = triggerEl;
+      setParallelMenuPos(computeParallelMenuPos(triggerEl));
+      setIsParallelMenuOpen(true);
+    },
+    [isParallelMenuOpen, computeParallelMenuPos]
+  );
+
+  // Keep portal split menu glued to trigger and close on outside click or Escape
   useEffect(() => {
     if (!isParallelMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.('[data-split-menu-trigger="true"]')) return;
-      if (parallelMenuRef.current && !parallelMenuRef.current.contains(target as Node)) {
+      if (
+        parallelTriggerElRef.current &&
+        target &&
+        parallelTriggerElRef.current.contains(target)
+      ) {
+        return;
+      }
+      if (parallelMenuRef.current && target && parallelMenuRef.current.contains(target)) {
+        return;
+      }
+      setIsParallelMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
         setIsParallelMenuOpen(false);
       }
     };
+    let rafId: number | null = null;
+    const syncPosition = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        const trigger = parallelTriggerElRef.current;
+        if (!trigger || !trigger.isConnected) {
+          setIsParallelMenuOpen(false);
+          return;
+        }
+        const rect = trigger.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > window.innerHeight) {
+          setIsParallelMenuOpen(false);
+          return;
+        }
+        setParallelMenuPos(computeParallelMenuPos(trigger));
+      });
+    };
     window.addEventListener('pointerdown', handlePointerDown);
-    return () => window.removeEventListener('pointerdown', handlePointerDown);
-  }, [isParallelMenuOpen]);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('resize', syncPosition, { passive: true });
+    window.addEventListener('scroll', syncPosition, { passive: true, capture: true });
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('resize', syncPosition);
+      window.removeEventListener('scroll', syncPosition, true);
+    };
+  }, [isParallelMenuOpen, computeParallelMenuPos]);
 
   // Handle image upload from local disk as Base64 data URL
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4898,15 +5001,28 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           <button
             type="button"
             data-split-menu-trigger="true"
-            onClick={() => setIsParallelMenuOpen((prev) => !prev)}
-            className={`w-6 h-6 rounded-md flex items-center justify-center transition active:scale-90 ${
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggleParallelMenu(e.currentTarget);
+            }}
+            className={`w-6 h-6 rounded-md flex items-center justify-center transition active:scale-90 cursor-pointer ${
               isParallel || isParallelMenuOpen
-                ? 'bg-cyan-500/20 text-cyan-400'
+                ? ''
                 : darkMode
-                ? 'text-slate-400 active:bg-cyan-500/20 active:text-cyan-300'
-                : 'text-slate-500 active:bg-cyan-100 active:text-cyan-700'
+                ? 'text-slate-400 active:bg-white/10 active:text-white'
+                : 'text-slate-500 active:bg-slate-200 active:text-slate-900'
             }`}
+            style={
+              isParallel || isParallelMenuOpen
+                ? {
+                    backgroundColor: `${effectiveThemeColor}24`,
+                    color: effectiveThemeColor,
+                    boxShadow: `inset 0 0 0 1px ${effectiveThemeColor}55`,
+                  }
+                : undefined
+            }
             aria-label="Split block side-by-side"
+            aria-expanded={isParallelMenuOpen}
             title={isParallel ? 'Configure opposite split block' : 'Split — add a block on the opposite side'}
           >
             <Columns className="w-3.5 h-3.5" />
@@ -4989,13 +5105,28 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           <button
             type="button"
             data-split-menu-trigger="true"
-            onClick={() => setIsParallelMenuOpen((prev) => !prev)}
-            className={`p-0.5 rounded transition outline-none focus:outline-none ${
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggleParallelMenu(e.currentTarget);
+            }}
+            className={`p-0.5 rounded-md transition outline-none focus:outline-none cursor-pointer ${
               isParallel || isParallelMenuOpen
-                ? 'text-cyan-400 bg-cyan-500/15 hover:bg-cyan-500/25'
-                : 'hover:text-cyan-400 hover:bg-white/5'
+                ? ''
+                : darkMode
+                ? 'hover:text-white hover:bg-white/8'
+                : 'hover:text-slate-900 hover:bg-slate-200/70'
             }`}
+            style={
+              isParallel || isParallelMenuOpen
+                ? {
+                    color: effectiveThemeColor,
+                    backgroundColor: `${effectiveThemeColor}22`,
+                    boxShadow: `inset 0 0 0 1px ${effectiveThemeColor}50`,
+                  }
+                : undefined
+            }
             aria-label="Split block side-by-side"
+            aria-expanded={isParallelMenuOpen}
             title={isParallel ? 'Configure opposite split block' : 'Split — add a block on the opposite side'}
           >
             <Columns className="w-3.5 h-3.5" />
@@ -5087,94 +5218,205 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
       </div>
 
-      {/* Unified Split Companion Block Picker Popover (works for EVERY block on desktop & mobile) */}
-      {isParallelMenuOpen && (
-        <div
-          ref={parallelMenuRef}
-          className={`absolute right-1 md:right-auto md:left-16 top-7 md:top-0 w-64 rounded-xl p-1.5 border shadow-2xl z-50 backdrop-blur-md ${
-            darkMode
-              ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-black/80'
-              : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
-          }`}
-        >
-          <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-slate-400 font-bold border-b border-white/5 mb-1 flex items-center justify-between">
-            <span>Add Opposite Block</span>
-            <span className="text-cyan-400 text-[9px]">Split</span>
-          </div>
-
-          <div className="space-y-0.5 max-h-80 overflow-y-auto no-scrollbar">
-            {PARALLEL_OPTIONS.map((opt) => {
-              const isSelected = isParallel && (block.sideBlockType || 'code') === opt.type;
-              const Icon = opt.Icon;
+      {/* Portal-Backed Liquid Glass Split Companion Block Picker (immune to block stacking/clipping) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isParallelMenuOpen && parallelMenuPos && (() => {
+              const splitBlur = getBlurTransitionTimings();
               return (
-                <button
-                  key={opt.type}
-                  type="button"
-                  onClick={() => handleSelectParallelOption(opt.type)}
-                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition text-left ${
-                    isSelected
-                      ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
-                      : darkMode
-                      ? 'hover:bg-white/5 text-slate-300'
-                      : 'hover:bg-slate-100 text-slate-700'
+                <motion.div
+                  ref={parallelMenuRef}
+                  data-lenis-prevent
+                  initial={{
+                    opacity: 0,
+                    filter: 'blur(12px)',
+                    scale: 0.94,
+                    y: parallelMenuPos.originY === 'bottom' ? 8 : -8,
+                  }}
+                  animate={{ opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 }}
+                  exit={{
+                    opacity: 0,
+                    filter: 'blur(10px)',
+                    scale: 0.95,
+                    y: parallelMenuPos.originY === 'bottom' ? 6 : -6,
+                  }}
+                  transition={{
+                    duration: Math.max(0.14, splitBlur.eclipseInSec * 0.68),
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  style={{
+                    position: 'fixed',
+                    top: parallelMenuPos.top,
+                    left: parallelMenuPos.left,
+                    width: 264,
+                    transformOrigin: `${parallelMenuPos.originY} ${parallelMenuPos.originX}`,
+                    zIndex: 240,
+                    borderColor: `${effectiveThemeColor}45`,
+                    boxShadow: darkMode
+                      ? `0 24px 56px -14px rgba(0, 0, 0, 0.85), 0 0 28px -8px ${effectiveThemeColor}38, inset 0 1px 0 rgba(255, 255, 255, 0.14)`
+                      : `0 22px 48px -14px rgba(15, 23, 42, 0.24), 0 0 24px -8px ${effectiveThemeColor}28, inset 0 1px 0 rgba(255, 255, 255, 0.9)`,
+                  }}
+                  className={`rounded-2xl p-2 border backdrop-blur-2xl overflow-hidden select-none ${
+                    darkMode
+                      ? 'bg-[#0b101d]/88 text-slate-100'
+                      : 'bg-white/90 text-slate-900'
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <Icon className={`w-3.5 h-3.5 ${opt.colorClass}`} />
-                    <span>{opt.label}</span>
-                  </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-400" />}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Split Quick Actions (Swap & Unsplit) */}
-          {isParallel && (
-            <div className="mt-1 pt-1 border-t border-white/10 space-y-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  handleSwapSides();
-                  setIsParallelMenuOpen(false);
-                }}
-                className={`w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] transition text-left ${
-                  darkMode ? 'hover:bg-white/5 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-                }`}
-              >
-                <div className="flex items-center gap-1.5">
-                  <ArrowLeftRight
-                    className={`w-3 h-3 text-cyan-400 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                      isSwapping ? 'rotate-180' : 'rotate-0'
-                    }`}
+                  {/* Subtle Liquid Glass Ambient Sheen */}
+                  <div
+                    className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full blur-2xl opacity-25"
+                    style={{ background: effectiveThemeColor }}
                   />
-                  <span>
-                    Swap Sides (
-                    {block.sideMode === 'left'
-                      ? block.type === 'image'
-                        ? 'Image Left'
-                        : 'Primary Left'
-                      : block.type === 'image'
-                      ? 'Image Right'
-                      : 'Primary Right'}
-                    )
-                  </span>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onUpdateBlock(block.id, { sideMode: 'none', width: 100 });
-                  setIsParallelMenuOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-2.5 py-1 rounded-lg text-[11px] text-red-400 hover:bg-red-500/10 transition text-left"
-              >
-                <span>✕ Unsplit (Remove Opposite Block)</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+
+                  <div
+                    className={`relative px-2.5 pt-1 pb-2 mb-1.5 border-b flex items-center justify-between ${
+                      darkMode ? 'border-white/10' : 'border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Columns className="w-3 h-3 shrink-0" style={{ color: effectiveThemeColor }} />
+                      <span
+                        className={`text-[10px] font-mono uppercase tracking-[0.12em] font-bold ${
+                          darkMode ? 'text-slate-300' : 'text-slate-600'
+                        }`}
+                      >
+                        Opposite Block
+                      </span>
+                    </div>
+                    <span
+                      className="px-1.5 py-0.5 rounded-md text-[9px] font-mono uppercase tracking-wider font-bold border"
+                      style={{
+                        backgroundColor: `${effectiveThemeColor}1e`,
+                        borderColor: `${effectiveThemeColor}48`,
+                        color: effectiveThemeColor,
+                      }}
+                    >
+                      Split
+                    </span>
+                  </div>
+
+                  <div className="relative space-y-0.5 max-h-72 overflow-y-auto custom-scrollbar pr-0.5">
+                    {PARALLEL_OPTIONS.map((opt) => {
+                      const isSelected = isParallel && (block.sideBlockType || 'code') === opt.type;
+                      const Icon = opt.Icon;
+                      return (
+                        <motion.button
+                          key={opt.type}
+                          type="button"
+                          whileHover={{ x: 2 }}
+                          whileTap={{ scale: 0.98 }}
+                          onClick={() => handleSelectParallelOption(opt.type)}
+                          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition-colors text-left cursor-pointer border ${
+                            isSelected
+                              ? 'font-semibold'
+                              : darkMode
+                              ? 'border-transparent hover:bg-white/[0.07] text-slate-200'
+                              : 'border-transparent hover:bg-slate-900/[0.05] text-slate-700'
+                          }`}
+                          style={
+                            isSelected
+                              ? {
+                                  backgroundColor: `${effectiveThemeColor}20`,
+                                  borderColor: `${effectiveThemeColor}55`,
+                                  color: darkMode ? '#ffffff' : '#0f172a',
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border ${
+                                darkMode
+                                  ? 'bg-white/[0.05] border-white/10'
+                                  : 'bg-slate-100/90 border-slate-200/80'
+                              }`}
+                              style={
+                                isSelected
+                                  ? {
+                                      backgroundColor: `${effectiveThemeColor}28`,
+                                      borderColor: `${effectiveThemeColor}60`,
+                                      color: effectiveThemeColor,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <Icon className={`w-3.5 h-3.5 ${isSelected ? '' : opt.colorClass}`} />
+                            </span>
+                            <span className="truncate">{opt.label}</span>
+                          </div>
+                          {isSelected && (
+                            <Check className="w-3.5 h-3.5 shrink-0 stroke-[2.6]" style={{ color: effectiveThemeColor }} />
+                          )}
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Split Quick Actions (Swap & Unsplit) */}
+                  {isParallel && (
+                    <div
+                      className={`relative mt-2 pt-1.5 border-t space-y-0.5 ${
+                        darkMode ? 'border-white/10' : 'border-slate-200/80'
+                      }`}
+                    >
+                      <motion.button
+                        whileHover={{ x: 2 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={() => {
+                          handleSwapSides();
+                          setIsParallelMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-colors text-left cursor-pointer ${
+                          darkMode ? 'hover:bg-white/[0.07] text-slate-200' : 'hover:bg-slate-900/[0.05] text-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <ArrowLeftRight
+                            className={`w-3.5 h-3.5 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                              isSwapping ? 'rotate-180' : 'rotate-0'
+                            }`}
+                            style={{ color: effectiveThemeColor }}
+                          />
+                          <span>
+                            Swap Sides (
+                            {block.sideMode === 'left'
+                              ? block.type === 'image'
+                                ? 'Image Left'
+                                : 'Primary Left'
+                              : block.type === 'image'
+                              ? 'Image Right'
+                              : 'Primary Right'}
+                            )
+                          </span>
+                        </div>
+                      </motion.button>
+                      <motion.button
+                        whileHover={{ x: 2 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={() => {
+                          onUpdateBlock(block.id, { sideMode: 'none', width: 100 });
+                          setIsParallelMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-colors text-left cursor-pointer ${
+                          darkMode
+                            ? 'text-rose-300 hover:bg-rose-500/15'
+                            : 'text-rose-600 hover:bg-rose-500/10'
+                        }`}
+                      >
+                        <X className="w-3.5 h-3.5 shrink-0" />
+                        <span>Unsplit (Remove Opposite Block)</span>
+                      </motion.button>
+                    </div>
+                  )}
+                </motion.div>
+              );
+            })()}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* Block Type Renders */}
       <div className="flex-1 min-w-0 w-full">
@@ -10956,136 +11198,209 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleConfirmDeleteSection = () => {
     if (!sectionToDelete || !currentNotebook) return;
-    const remaining = currentNotebook.sections.filter((s) => s.id !== sectionToDelete.id);
-    let finalSections = remaining;
-    let newSecId = selectedSectionId;
-    let newPageId = selectedPageId;
+    const targetSection = sectionToDelete;
+    const targetNotebookId = currentNotebook.id;
+    const isDeletingActive =
+      selectedSectionId === targetSection.id || currentNotebook.sections.length <= 1;
 
-    if (finalSections.length === 0) {
-      const fallbackSecId = `sec-${Date.now()}`;
-      const fallbackPageId = `p-${Date.now()}`;
-      finalSections = [
-        {
-          id: fallbackSecId,
-          title: '01. Notes',
-          color: activePalette.primary || '#f59e0b',
-          pages: [
-            {
-              id: fallbackPageId,
-              title: 'Untitled Page',
-              updatedAt: 'Just now',
-              blocks: [
-                { id: `b-${Date.now()}`, type: 'h1', content: 'Notes' },
-                { id: `b-${Date.now() + 1}`, type: 'paragraph', content: '' },
-              ],
-            },
-          ],
-        },
-      ];
-      newSecId = fallbackSecId;
-      newPageId = fallbackPageId;
-    } else if (selectedSectionId === sectionToDelete.id) {
-      newSecId = finalSections[0].id;
-      newPageId = finalSections[0].pages[0]?.id || '';
-    }
-
-    commitNotebooksImmediate(
-      notebooks.map((nb) =>
-        nb.id === currentNotebook.id ? { ...nb, sections: finalSections } : nb
-      )
-    );
-    setSelectedSectionId(newSecId);
-    setSelectedPageId(newPageId);
     setSectionToDelete(null);
+
+    const commitDelete = () => {
+      const latestNotebooks = notebooksRef.current;
+      const latestNb = latestNotebooks.find((nb) => nb.id === targetNotebookId);
+      if (!latestNb) return;
+
+      const remaining = latestNb.sections.filter((s) => s.id !== targetSection.id);
+      let finalSections = remaining;
+      let newSecId = activeIdsRef.current.sectionId;
+      let newPageId = activeIdsRef.current.pageId;
+
+      if (finalSections.length === 0) {
+        const now = Date.now();
+        const fallbackSecId = `sec-${now}`;
+        const fallbackPageId = `p-${now}`;
+        finalSections = [
+          {
+            id: fallbackSecId,
+            title: '01. Notes',
+            color: activePalette.primary || '#f59e0b',
+            pages: [
+              {
+                id: fallbackPageId,
+                title: 'Untitled Page',
+                updatedAt: 'Just now',
+                blocks: [
+                  { id: `b-${now}`, type: 'h1', content: 'Notes' },
+                  { id: `b-${now + 1}`, type: 'paragraph', content: '' },
+                ],
+              },
+            ],
+          },
+        ];
+        newSecId = fallbackSecId;
+        newPageId = fallbackPageId;
+      } else if (activeIdsRef.current.sectionId === targetSection.id) {
+        newSecId = finalSections[0].id;
+        newPageId = finalSections[0].pages[0]?.id || '';
+      }
+
+      commitNotebooksImmediate(
+        latestNotebooks.map((nb) =>
+          nb.id === targetNotebookId ? { ...nb, sections: finalSections } : nb
+        )
+      );
+      if (isDeletingActive) {
+        triggerPagesSidebarBlur('section');
+        setLastTransition('section');
+      }
+      setSelectedSectionId(newSecId);
+      setSelectedPageId(newPageId);
+    };
+
+    if (isDeletingActive) {
+      scheduleBlurOutCommit('section', commitDelete);
+    } else {
+      commitDelete();
+    }
   };
 
   const handleConfirmDeletePage = () => {
     if (!pageToDelete || !currentNotebook || !currentSection) return;
-    const remaining = currentSection.pages.filter((p) => p.id !== pageToDelete.id);
-    let finalPages = remaining;
-    let newPageId = selectedPageId;
+    const targetPage = pageToDelete;
+    const targetNotebookId = currentNotebook.id;
+    const targetSectionId = currentSection.id;
+    const isDeletingActive =
+      selectedPageId === targetPage.id || currentSection.pages.length <= 1;
 
-    if (finalPages.length === 0) {
-      const fallbackPageId = `p-${Date.now()}`;
-      finalPages = [
-        {
-          id: fallbackPageId,
-          title: 'Untitled Page',
-          updatedAt: 'Just now',
-          blocks: [
-            { id: `b-${Date.now()}`, type: 'h1', content: 'Untitled Page' },
-            { id: `b-${Date.now() + 1}`, type: 'paragraph', content: '' },
-          ],
-        },
-      ];
-      newPageId = fallbackPageId;
-    } else if (selectedPageId === pageToDelete.id) {
-      newPageId = finalPages[0].id;
-    }
-
-    commitNotebooksImmediate(
-      notebooks.map((nb) => {
-        if (nb.id !== currentNotebook.id) return nb;
-        return {
-          ...nb,
-          sections: nb.sections.map((sec) => {
-            if (sec.id !== currentSection.id) return sec;
-            return { ...sec, pages: finalPages };
-          }),
-        };
-      })
-    );
-    setSelectedPageId(newPageId);
     setPageToDelete(null);
+
+    const commitDelete = () => {
+      const latestNotebooks = notebooksRef.current;
+      const latestNb = latestNotebooks.find((nb) => nb.id === targetNotebookId);
+      const latestSec = latestNb?.sections.find((sec) => sec.id === targetSectionId);
+      if (!latestNb || !latestSec) return;
+
+      const remaining = latestSec.pages.filter((p) => p.id !== targetPage.id);
+      let finalPages = remaining;
+      let newPageId = activeIdsRef.current.pageId;
+
+      if (finalPages.length === 0) {
+        const now = Date.now();
+        const fallbackPageId = `p-${now}`;
+        finalPages = [
+          {
+            id: fallbackPageId,
+            title: 'Untitled Page',
+            updatedAt: 'Just now',
+            blocks: [
+              { id: `b-${now}`, type: 'h1', content: 'Untitled Page' },
+              { id: `b-${now + 1}`, type: 'paragraph', content: '' },
+            ],
+          },
+        ];
+        newPageId = fallbackPageId;
+      } else if (activeIdsRef.current.pageId === targetPage.id) {
+        newPageId = finalPages[0].id;
+      }
+
+      commitNotebooksImmediate(
+        latestNotebooks.map((nb) => {
+          if (nb.id !== targetNotebookId) return nb;
+          return {
+            ...nb,
+            sections: nb.sections.map((sec) => {
+              if (sec.id !== targetSectionId) return sec;
+              return { ...sec, pages: finalPages };
+            }),
+          };
+        })
+      );
+      if (isDeletingActive) {
+        sectionLastPageMapRef.current[targetSectionId] = newPageId;
+        setOneNoteSectionLastPage(activeWorkspaceIdRef.current, targetSectionId, newPageId);
+        setLastTransition('page');
+      }
+      setSelectedPageId(newPageId);
+    };
+
+    if (isDeletingActive) {
+      scheduleBlurOutCommit('page', commitDelete);
+    } else {
+      commitDelete();
+    }
   };
 
   const handleConfirmDeleteNotebook = () => {
     if (!notebookToDelete) return;
-    const remaining = notebooks.filter((nb) => nb.id !== notebookToDelete.id);
-    let finalNotebooks = remaining;
-    let newNotebookId = selectedNotebookId;
+    const targetNotebook = notebookToDelete;
+    const isDeletingActive =
+      selectedNotebookId === targetNotebook.id || notebooks.length <= 1;
 
-    if (finalNotebooks.length === 0) {
-      const fallbackNbId = `nb-${Date.now()}`;
-      const fallbackSecId = `sec-${Date.now()}`;
-      const fallbackPageId = `page-${Date.now()}`;
-      finalNotebooks = [
-        {
-          id: fallbackNbId,
-          title: 'Notebook 1',
-          description: 'Primary Notebook',
-          sections: [
-            {
-              id: fallbackSecId,
-              title: '01. New Section',
-              color: 'from-amber-400 to-amber-600',
-              pages: [
-                {
-                  id: fallbackPageId,
-                  title: 'Untitled Page',
-                  updatedAt: 'Just now',
-                  blocks: [
-                    { id: `b-${Date.now()}`, type: 'h1', content: 'Untitled Page' },
-                    { id: `b-${Date.now() + 1}`, type: 'paragraph', content: '' },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ];
-      newNotebookId = fallbackNbId;
-      setSelectedSectionId(fallbackSecId);
-      setSelectedPageId(fallbackPageId);
-    } else if (selectedNotebookId === notebookToDelete.id) {
-      newNotebookId = finalNotebooks[0].id;
-      setSelectedSectionId(finalNotebooks[0].sections[0]?.id || '');
-      setSelectedPageId(finalNotebooks[0].sections[0]?.pages[0]?.id || '');
-    }
-
-    commitNotebooksImmediate(finalNotebooks);
-    setSelectedNotebookId(newNotebookId);
     setNotebookToDelete(null);
+
+    const commitDelete = () => {
+      const latestNotebooks = notebooksRef.current;
+      const remaining = latestNotebooks.filter((nb) => nb.id !== targetNotebook.id);
+      let finalNotebooks = remaining;
+      let newNotebookId = activeIdsRef.current.notebookId;
+      let newSectionId = activeIdsRef.current.sectionId;
+      let newPageId = activeIdsRef.current.pageId;
+
+      if (finalNotebooks.length === 0) {
+        const now = Date.now();
+        const fallbackNbId = `nb-${now}`;
+        const fallbackSecId = `sec-${now}`;
+        const fallbackPageId = `page-${now}`;
+        finalNotebooks = [
+          {
+            id: fallbackNbId,
+            title: 'Notebook 1',
+            description: 'Primary Notebook',
+            sections: [
+              {
+                id: fallbackSecId,
+                title: '01. New Section',
+                color: 'from-amber-400 to-amber-600',
+                pages: [
+                  {
+                    id: fallbackPageId,
+                    title: 'Untitled Page',
+                    updatedAt: 'Just now',
+                    blocks: [
+                      { id: `b-${now}`, type: 'h1', content: 'Untitled Page' },
+                      { id: `b-${now + 1}`, type: 'paragraph', content: '' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ];
+        newNotebookId = fallbackNbId;
+        newSectionId = fallbackSecId;
+        newPageId = fallbackPageId;
+      } else if (activeIdsRef.current.notebookId === targetNotebook.id) {
+        newNotebookId = finalNotebooks[0].id;
+        newSectionId = finalNotebooks[0].sections[0]?.id || '';
+        newPageId = finalNotebooks[0].sections[0]?.pages[0]?.id || '';
+      }
+
+      commitNotebooksImmediate(finalNotebooks);
+      if (isDeletingActive) {
+        triggerSectionsBarBlur();
+        triggerPagesSidebarBlur('notebook');
+        setLastTransition('notebook');
+      }
+      setSelectedNotebookId(newNotebookId);
+      setSelectedSectionId(newSectionId);
+      setSelectedPageId(newPageId);
+    };
+
+    if (isDeletingActive) {
+      scheduleBlurOutCommit('notebook', commitDelete);
+    } else {
+      commitDelete();
+    }
   };
 
   const handleReorderSections = (newSections: OneNoteSection[]) => {
@@ -11203,6 +11518,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
 
       if (e.key === 'Escape') {
+        if (sectionToDelete || pageToDelete || notebookToDelete) {
+          e.preventDefault();
+          setSectionToDelete(null);
+          setPageToDelete(null);
+          setNotebookToDelete(null);
+          return;
+        }
         if (isSearchOpen) {
           e.preventDefault();
           setIsSearchOpen(false);
@@ -11228,7 +11550,17 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCloseBack, isNotebookDropdownOpen, standalone, highlighterMode, isSearchOpen]);
+  }, [
+    isOpen,
+    onCloseBack,
+    isNotebookDropdownOpen,
+    standalone,
+    highlighterMode,
+    isSearchOpen,
+    sectionToDelete,
+    pageToDelete,
+    notebookToDelete,
+  ]);
 
   // Helper to apply saved scroll positions synchronously before paint (zero page-switch scroll jump)
   const restoreOneNoteScrollPositions = useCallback((includePagesSidebar = true) => {
@@ -11827,152 +12159,234 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   </button>
                 </div>
 
-              {/* Floating Dropdown Popover (Positioned absolutely right below trigger with top layering) */}
-              {isNotebookDropdownOpen && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className={`absolute top-full left-0 mt-2 w-[calc(100vw-2rem)] max-w-[320px] md:w-auto md:min-w-[280px] md:max-w-sm rounded-2xl border p-2 shadow-2xl z-[300] select-none ${
-                    darkMode
-                      ? 'border-white/15 bg-slate-950/95 shadow-black/80 text-slate-200'
-                      : 'border-slate-200 bg-white/95 shadow-slate-900/25 text-slate-800'
-                  }`}
-                  style={{
-                    backdropFilter: 'blur(24px)',
-                    WebkitBackdropFilter: 'blur(24px)',
-                  }}
-                >
-                  <div className="px-2.5 py-1.5 border-b border-white/10 mb-1 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                    <span className="uppercase tracking-wider font-semibold">Notebooks</span>
-                    <span>{notebooks.length} total</span>
-                  </div>
-
-                  <Reorder.Group
-                    axis="y"
-                    values={notebooks}
-                    onReorder={onUpdateNotebooks}
-                    layoutScroll
-                    className="space-y-1 max-h-64 overflow-y-auto no-scrollbar"
+              {/* Floating Liquid Glass Notebook Dropdown Popover with Smooth Blur-In & Blur-Out */}
+              <AnimatePresence>
+                {isNotebookDropdownOpen && (
+                  <motion.div
+                    data-lenis-prevent
+                    onClick={(e) => e.stopPropagation()}
+                    initial={{ opacity: 0, filter: 'blur(12px)', scale: 0.94, y: -8 }}
+                    animate={{ opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 }}
+                    exit={{ opacity: 0, filter: 'blur(10px)', scale: 0.95, y: -6 }}
+                    transition={{
+                      duration: Math.max(0.14, blurTimings.eclipseInSec * 0.68),
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    className={`absolute top-full left-0 mt-2 w-[calc(100vw-2rem)] max-w-[320px] md:w-auto md:min-w-[292px] md:max-w-sm rounded-2xl border p-2 z-[300] select-none backdrop-blur-2xl overflow-hidden ${
+                      darkMode
+                        ? 'bg-[#0b101d]/88 text-slate-100'
+                        : 'bg-white/90 text-slate-900'
+                    }`}
+                    style={{
+                      transformOrigin: 'top left',
+                      borderColor: `${activePalette.primary}45`,
+                      boxShadow: darkMode
+                        ? `0 24px 56px -14px rgba(0, 0, 0, 0.85), 0 0 28px -8px ${activePalette.primary}36, inset 0 1px 0 rgba(255, 255, 255, 0.16)`
+                        : `0 22px 48px -14px rgba(15, 23, 42, 0.22), 0 0 24px -8px ${activePalette.primary}26, inset 0 1px 0 rgba(255, 255, 255, 0.95)`,
+                    }}
                   >
-                    {notebooks.map((nb) => {
-                      const isSelected = nb.id === selectedNotebookId;
-                      const isEditing = editingNotebookId === nb.id;
+                    {/* Liquid Glass Specular Rim & Ambient Sheen */}
+                    <div
+                      className="pointer-events-none absolute inset-x-5 top-0 h-px opacity-80"
+                      style={{
+                        background: `linear-gradient(90deg, transparent, rgba(255,255,255,0.45), ${activePalette.primary}66, transparent)`,
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute -top-10 -right-10 w-28 h-28 rounded-full blur-2xl opacity-25"
+                      style={{ background: activePalette.primary }}
+                    />
 
-                      return (
-                        <Reorder.Item
-                          key={nb.id}
-                          value={nb}
-                          dragElastic={0.1}
-                          dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
-                          whileDrag={{
-                            scale: 1.02,
-                            zIndex: 60,
-                            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
-                          }}
-                          className={`w-full px-2.5 py-2 rounded-xl transition-colors duration-150 flex items-center justify-between gap-2.5 text-xs select-none border border-transparent group/nbitem cursor-grab active:cursor-grabbing ${
-                            isSelected
-                              ? darkMode
-                                ? 'bg-white/10 text-white font-bold'
-                                : 'bg-slate-100 text-slate-950 font-bold'
-                              : darkMode
-                              ? 'text-slate-300 hover:bg-white/5 hover:text-white'
-                              : 'text-slate-700 hover:bg-slate-50 hover:text-slate-950'
-                          }`}
-                          style={
-                            isSelected
-                              ? {
-                                  backgroundColor: `${activePalette.primary}20`,
-                                  color: darkMode ? '#ffffff' : activePalette.primary,
-                                }
-                              : undefined
-                          }
-                        >
-                          {isEditing ? (
-                            <input
-                              autoFocus
-                              type="text"
-                              value={editingNotebookTitle}
-                              onChange={(e) => setEditingNotebookTitle(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveRenameNotebook(nb.id);
-                                if (e.key === 'Escape') setEditingNotebookId(null);
-                              }}
-                              onBlur={() => handleSaveRenameNotebook(nb.id)}
-                              onClick={(e) => e.stopPropagation()}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              className="w-full px-2 py-1 text-xs font-semibold rounded bg-white/10 border border-amber-400 focus:outline-none"
-                            />
-                          ) : (
-                            <div
-                              onClick={() => handleSelectNotebook(nb)}
-                              className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
-                            >
-                              <Book
-                                className="w-3.5 h-3.5 shrink-0"
-                                style={{ color: isSelected ? activePalette.primary : undefined }}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate font-semibold">{nb.title}</p>
-                                <span className="text-[10px] opacity-60 font-mono block">
-                                  {nb.sections.length} sections
-                                </span>
-                              </div>
-                            </div>
-                          )}
-
-                          <div
-                            className="flex items-center gap-1 shrink-0"
-                            onClick={(e) => e.stopPropagation()}
-                            onPointerDown={(e) => e.stopPropagation()}
-                          >
-                            {!isEditing && (
-                              <button
-                                type="button"
-                                onClick={() => handleStartRenameNotebook(nb.id, nb.title)}
-                                className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white opacity-80 md:opacity-0 md:group-hover/nbitem:opacity-100 transition cursor-pointer"
-                                title="Rename notebook"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
-                            )}
-                            {!isEditing && (
-                              <button
-                                type="button"
-                                onClick={() => setNotebookToDelete(nb)}
-                                className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 opacity-80 md:opacity-0 md:group-hover/nbitem:opacity-100 transition cursor-pointer"
-                                title={`Delete notebook "${nb.title}"`}
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            )}
-                            {isSelected && (
-                              <Check
-                                className="w-3.5 h-3.5 shrink-0 stroke-[2.5]"
-                                style={{ color: activePalette.primary }}
-                              />
-                            )}
-                          </div>
-                        </Reorder.Item>
-                      );
-                    })}
-                  </Reorder.Group>
-
-                  {/* Create New Notebook Action */}
-                  <div className={`p-2 border-t ${darkMode ? 'border-white/10' : 'border-slate-200'}`}>
-                    <button
-                      type="button"
-                      onClick={handleAddNotebook}
-                      className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer ${
-                        darkMode
-                          ? 'bg-white/10 hover:bg-white/20 text-white'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-900'
+                    <div
+                      className={`relative px-2.5 pt-1 pb-2 border-b mb-1.5 flex items-center justify-between text-[10px] font-mono ${
+                        darkMode ? 'border-white/10 text-slate-300' : 'border-slate-200/80 text-slate-600'
                       }`}
                     >
-                      <Plus className="w-3.5 h-3.5" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
-                      <span>Create Notebook</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+                      <span className="flex items-center gap-1.5 uppercase tracking-[0.12em] font-bold">
+                        <Book className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+                        <span>Notebooks</span>
+                      </span>
+                      <span
+                        className="px-1.5 py-0.5 rounded-md text-[8.5px] font-bold border"
+                        style={{
+                          backgroundColor: `${activePalette.primary}1c`,
+                          borderColor: `${activePalette.primary}45`,
+                          color: activePalette.primary,
+                        }}
+                      >
+                        {notebooks.length} total
+                      </span>
+                    </div>
+
+                    <Reorder.Group
+                      axis="y"
+                      values={notebooks}
+                      onReorder={onUpdateNotebooks}
+                      layoutScroll
+                      className="relative space-y-1 max-h-64 overflow-y-auto custom-scrollbar pr-0.5"
+                    >
+                      {notebooks.map((nb) => {
+                        const isSelected = nb.id === selectedNotebookId;
+                        const isEditing = editingNotebookId === nb.id;
+
+                        return (
+                          <Reorder.Item
+                            key={nb.id}
+                            value={nb}
+                            dragElastic={0.1}
+                            dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                            whileDrag={{
+                              scale: 1.02,
+                              zIndex: 60,
+                              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+                            }}
+                            className={`w-full px-2.5 py-2 rounded-xl transition-colors duration-150 flex items-center justify-between gap-2.5 text-xs select-none border group/nbitem cursor-grab active:cursor-grabbing ${
+                              isSelected
+                                ? darkMode
+                                  ? 'text-white font-bold'
+                                  : 'text-slate-950 font-bold'
+                                : darkMode
+                                ? 'border-transparent text-slate-300 hover:bg-white/[0.07] hover:text-white'
+                                : 'border-transparent text-slate-700 hover:bg-slate-900/[0.05] hover:text-slate-950'
+                            }`}
+                            style={
+                              isSelected
+                                ? {
+                                    backgroundColor: `${activePalette.primary}20`,
+                                    borderColor: `${activePalette.primary}55`,
+                                    color: darkMode ? '#ffffff' : '#0f172a',
+                                    boxShadow: darkMode
+                                      ? `inset 0 1px 0 rgba(255,255,255,0.12), 0 0 14px -4px ${activePalette.primary}34`
+                                      : `inset 0 1px 0 rgba(255,255,255,0.85)`,
+                                  }
+                                : undefined
+                            }
+                          >
+                            {isEditing ? (
+                              <input
+                                autoFocus
+                                type="text"
+                                value={editingNotebookTitle}
+                                onChange={(e) => setEditingNotebookTitle(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSaveRenameNotebook(nb.id);
+                                  if (e.key === 'Escape') setEditingNotebookId(null);
+                                }}
+                                onBlur={() => handleSaveRenameNotebook(nb.id)}
+                                onClick={(e) => e.stopPropagation()}
+                                onPointerDown={(e) => e.stopPropagation()}
+                                className={`w-full px-2 py-1 text-xs font-semibold rounded-lg border focus:outline-none ${
+                                  darkMode ? 'bg-white/10 text-white' : 'bg-white text-slate-900'
+                                }`}
+                                style={{ borderColor: activePalette.primary }}
+                              />
+                            ) : (
+                              <div
+                                onClick={() => handleSelectNotebook(nb)}
+                                className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+                              >
+                                <span
+                                  className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border ${
+                                    darkMode
+                                      ? 'bg-white/[0.05] border-white/10'
+                                      : 'bg-slate-100/90 border-slate-200/80'
+                                  }`}
+                                  style={
+                                    isSelected
+                                      ? {
+                                          backgroundColor: `${activePalette.primary}26`,
+                                          borderColor: `${activePalette.primary}5c`,
+                                          color: activePalette.primary,
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  <Book
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: isSelected ? activePalette.primary : undefined }}
+                                  />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-semibold">{nb.title}</p>
+                                  <span
+                                    className={`text-[10px] font-mono block ${
+                                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {nb.sections.length} {nb.sections.length === 1 ? 'section' : 'sections'}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                              onPointerDown={(e) => e.stopPropagation()}
+                            >
+                              {!isEditing && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartRenameNotebook(nb.id, nb.title)}
+                                  className={`p-1 rounded-lg opacity-80 md:opacity-0 md:group-hover/nbitem:opacity-100 transition cursor-pointer ${
+                                    darkMode
+                                      ? 'hover:bg-white/10 text-slate-400 hover:text-white'
+                                      : 'hover:bg-slate-900/10 text-slate-500 hover:text-slate-900'
+                                  }`}
+                                  title="Rename notebook"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              )}
+                              {!isEditing && (
+                                <button
+                                  type="button"
+                                  onClick={() => setNotebookToDelete(nb)}
+                                  className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 opacity-80 md:opacity-0 md:group-hover/nbitem:opacity-100 transition cursor-pointer"
+                                  title={`Delete notebook "${nb.title}"`}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                              {isSelected && (
+                                <Check
+                                  className="w-3.5 h-3.5 shrink-0 stroke-[2.6]"
+                                  style={{ color: activePalette.primary }}
+                                />
+                              )}
+                            </div>
+                          </Reorder.Item>
+                        );
+                      })}
+                    </Reorder.Group>
+
+                    {/* Create New Notebook Action */}
+                    <div
+                      className={`relative mt-2 pt-2 border-t ${
+                        darkMode ? 'border-white/10' : 'border-slate-200/80'
+                      }`}
+                    >
+                      <motion.button
+                        whileHover={{ scale: 1.015 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={handleAddNotebook}
+                        className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-white/[0.06] hover:bg-white/[0.12] border-white/12 text-white'
+                            : 'bg-slate-100/90 hover:bg-slate-200/80 border-slate-200 text-slate-900'
+                        }`}
+                      >
+                        <Plus
+                          className="w-3.5 h-3.5"
+                          style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }}
+                        />
+                        <span>Create Notebook</span>
+                      </motion.button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
               </div>
 
               {/* Mobile Quick Back Button on Row 1 (overlay mode only) */}
@@ -14550,119 +14964,249 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         </div>
       )}
 
-      {/* Full-Viewport Modal: Confirm Delete Section */}
-      {sectionToDelete && (
-        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-md text-slate-100 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white">Delete Section?</h3>
-                <p className="text-xs text-slate-400 font-mono">This action cannot be undone.</p>
-              </div>
-            </div>
+      {/* Sleek Liquid Glass Delete Confirmation Modal (Page / Section / Notebook) with smooth blur-in & blur-out */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {(() => {
+              const activeDeleteModal = pageToDelete
+                ? {
+                    kind: 'page' as const,
+                    key: `delete-page-${pageToDelete.id}`,
+                    heading: 'Delete Page?',
+                    confirmLabel: 'Delete Page',
+                    itemLabel: 'Page',
+                    itemTitle: pageToDelete.title,
+                    description:
+                      'All blocks, diagrams, tables, and notes inside this page will be permanently removed.',
+                    Icon: FileText,
+                    onCancel: () => setPageToDelete(null),
+                    onConfirm: handleConfirmDeletePage,
+                  }
+                : sectionToDelete
+                ? {
+                    kind: 'section' as const,
+                    key: `delete-section-${sectionToDelete.id}`,
+                    heading: 'Delete Section?',
+                    confirmLabel: 'Delete Section',
+                    itemLabel: 'Section',
+                    itemTitle: sectionToDelete.title,
+                    description:
+                      'All pages and notes stored inside this section will be permanently removed.',
+                    Icon: Folder,
+                    onCancel: () => setSectionToDelete(null),
+                    onConfirm: handleConfirmDeleteSection,
+                  }
+                : notebookToDelete
+                ? {
+                    kind: 'notebook' as const,
+                    key: `delete-notebook-${notebookToDelete.id}`,
+                    heading: 'Delete Notebook?',
+                    confirmLabel: 'Delete Notebook',
+                    itemLabel: 'Notebook',
+                    itemTitle: notebookToDelete.title,
+                    description:
+                      'All sections, pages, and notes inside this notebook will be permanently removed.',
+                    Icon: Book,
+                    onCancel: () => setNotebookToDelete(null),
+                    onConfirm: handleConfirmDeleteNotebook,
+                  }
+                : null;
 
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Are you sure you want to permanently delete section <span className="font-semibold text-rose-300">&quot;{sectionToDelete.title}&quot;</span>? All pages and notes within this section will be removed.
-            </p>
+              if (!activeDeleteModal) return null;
+              const ItemIcon = activeDeleteModal.Icon;
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setSectionToDelete(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteSection}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition shadow-lg shadow-rose-900/40 cursor-pointer"
-              >
-                Delete Section
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              return (
+                <motion.div
+                  key={activeDeleteModal.key}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{
+                    duration: Math.max(0.14, blurTimings.eclipseOutSec),
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  onClick={activeDeleteModal.onCancel}
+                  className={`fixed inset-0 z-[260] flex items-center justify-center p-4 backdrop-blur-md ${
+                    darkMode ? 'bg-black/60' : 'bg-slate-900/35'
+                  }`}
+                >
+                  <motion.div
+                    initial={{ opacity: 0, filter: 'blur(16px)', scale: 0.93, y: 12 }}
+                    animate={{ opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 }}
+                    exit={{ opacity: 0, filter: 'blur(16px)', scale: 0.95, y: 8 }}
+                    transition={{
+                      duration: blurTimings.eclipseInSec,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`relative w-full max-w-md rounded-3xl border p-6 backdrop-blur-2xl overflow-hidden ${
+                      darkMode
+                        ? 'bg-[#0b101d]/86 text-slate-100 border-white/15'
+                        : 'bg-white/88 text-slate-900 border-slate-200/90'
+                    }`}
+                    style={{
+                      borderColor: darkMode
+                        ? 'rgba(244, 63, 94, 0.34)'
+                        : 'rgba(225, 29, 72, 0.28)',
+                      boxShadow: darkMode
+                        ? `0 28px 70px -16px rgba(0, 0, 0, 0.85), 0 0 36px -10px rgba(244, 63, 94, 0.28), 0 0 24px -12px ${activePalette.primary}30, inset 0 1px 0 rgba(255, 255, 255, 0.16)`
+                        : `0 24px 60px -16px rgba(15, 23, 42, 0.22), 0 0 28px -10px rgba(225, 29, 72, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95)`,
+                    }}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={activeDeleteModal.heading}
+                  >
+                    {/* Liquid Glass Specular Rim & Ambient Glow */}
+                    <div
+                      className="pointer-events-none absolute inset-x-6 top-0 h-px opacity-80"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent, rgba(255,255,255,0.45), rgba(251,113,133,0.45), transparent)',
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute -top-14 -left-12 w-36 h-36 rounded-full blur-3xl opacity-25"
+                      style={{
+                        background: `radial-gradient(circle, #f43f5e 0%, ${activePalette.primary} 75%, transparent 100%)`,
+                      }}
+                    />
 
-      {/* Full-Viewport Modal: Confirm Delete Page */}
-      {pageToDelete && (
-        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-md text-slate-100 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white">Delete Page?</h3>
-                <p className="text-xs text-slate-400 font-mono">This action cannot be undone.</p>
-              </div>
-            </div>
+                    {/* Header */}
+                    <div className="relative flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
+                            darkMode
+                              ? 'bg-rose-500/15 border-rose-400/35 text-rose-400'
+                              : 'bg-rose-50 border-rose-200 text-rose-600'
+                          }`}
+                          style={{
+                            boxShadow: darkMode
+                              ? '0 0 20px -4px rgba(244, 63, 94, 0.45), inset 0 1px 0 rgba(255,255,255,0.18)'
+                              : '0 6px 16px -6px rgba(225, 29, 72, 0.25)',
+                          }}
+                        >
+                          <AlertTriangle className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h3
+                            className={`text-base font-bold tracking-tight ${
+                              darkMode ? 'text-white' : 'text-slate-900'
+                            }`}
+                          >
+                            {activeDeleteModal.heading}
+                          </h3>
+                          <p
+                            className={`text-[11px] font-mono mt-0.5 ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            Permanent action · Cannot be undone
+                          </p>
+                        </div>
+                      </div>
+                      <motion.button
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.92 }}
+                        type="button"
+                        onClick={activeDeleteModal.onCancel}
+                        className={`p-1.5 rounded-xl transition cursor-pointer shrink-0 ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-400 hover:text-slate-800 hover:bg-slate-900/5'
+                        }`}
+                        aria-label="Close confirmation"
+                      >
+                        <X className="w-4 h-4" />
+                      </motion.button>
+                    </div>
 
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Are you sure you want to delete <span className="font-semibold text-rose-300">&quot;{pageToDelete.title}&quot;</span> and all its block content?
-            </p>
+                    {/* Target Item Liquid Preview Card */}
+                    <div
+                      className={`relative mt-4 px-3.5 py-3 rounded-2xl border flex items-center gap-3 ${
+                        darkMode
+                          ? 'bg-white/[0.04] border-white/10'
+                          : 'bg-slate-100/75 border-slate-200/80'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                          darkMode
+                            ? 'bg-rose-500/12 border-rose-400/25 text-rose-300'
+                            : 'bg-rose-50 border-rose-200 text-rose-600'
+                        }`}
+                      >
+                        <ItemIcon className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`text-[9.5px] font-mono uppercase tracking-[0.14em] font-semibold ${
+                            darkMode ? 'text-rose-300/80' : 'text-rose-600/80'
+                          }`}
+                        >
+                          {activeDeleteModal.itemLabel}
+                        </p>
+                        <p
+                          className={`text-xs font-semibold truncate mt-0.5 ${
+                            darkMode ? 'text-white' : 'text-slate-900'
+                          }`}
+                        >
+                          {activeDeleteModal.itemTitle}
+                        </p>
+                      </div>
+                    </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setPageToDelete(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeletePage}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition shadow-lg shadow-rose-900/40 cursor-pointer"
-              >
-                Delete Page
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                    <p
+                      className={`relative mt-3.5 text-xs leading-relaxed ${
+                        darkMode ? 'text-slate-300' : 'text-slate-600'
+                      }`}
+                    >
+                      {activeDeleteModal.description}
+                    </p>
 
-      {/* Full-Viewport Modal: Confirm Delete Notebook */}
-      {notebookToDelete && (
-        <div className="fixed inset-0 z-[260] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-white/20 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-md text-slate-100 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white">Delete Notebook?</h3>
-                <p className="text-xs text-slate-400 font-mono">This action will delete all sections and pages in this notebook.</p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Are you sure you want to delete <span className="font-semibold text-rose-300">&quot;{notebookToDelete.title}&quot;</span>?
-            </p>
-
-            <div className="flex items-center justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setNotebookToDelete(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteNotebook}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition shadow-lg shadow-rose-900/40 cursor-pointer"
-              >
-                Delete Notebook
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                    {/* Action Buttons */}
+                    <div
+                      className={`relative flex items-center justify-end gap-2.5 mt-5 pt-4 border-t ${
+                        darkMode ? 'border-white/10' : 'border-slate-200/80'
+                      }`}
+                    >
+                      <motion.button
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.97 }}
+                        type="button"
+                        onClick={activeDeleteModal.onCancel}
+                        className={`px-4 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/12 hover:text-white'
+                            : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200/80 hover:text-slate-950'
+                        }`}
+                      >
+                        Cancel
+                      </motion.button>
+                      <motion.button
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.96 }}
+                        type="button"
+                        onClick={activeDeleteModal.onConfirm}
+                        className="px-4 py-2 rounded-xl text-xs font-bold text-white transition cursor-pointer flex items-center gap-1.5 border border-rose-400/40"
+                        style={{
+                          background: 'linear-gradient(135deg, #f43f5e, #e11d48)',
+                          boxShadow:
+                            '0 10px 24px -6px rgba(225, 29, 72, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25)',
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{activeDeleteModal.confirmLabel}</span>
+                      </motion.button>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              );
+            })()}
+          </AnimatePresence>,
+          document.body
+        )}
 
       {/* Custom Fonts & Google Fonts Manager Modal */}
       {(() => {

@@ -51,6 +51,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { OneNoteScopeDropdown } from './OneNoteScopeBar';
+import { ModeToggleButton } from './ModeToggleButton';
 import { callGeminiChat, AVAILABLE_GEMINI_MODELS, GeminiModelInfo, mapClientRestModel } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import {
@@ -2497,25 +2498,16 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                 />
 
                 {/* Deep Thinking Mode Toggle */}
-                <button
-                  type="button"
+                <ModeToggleButton
+                  mode="thinking"
+                  enabled={enableThinking}
                   onClick={() => setEnableThinking(!enableThinking)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
-                    enableThinking
-                      ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 shadow-xs'
-                      : darkMode
-                      ? 'bg-white/5 text-slate-400 border-white/10 hover:text-white'
-                      : 'bg-slate-100 text-slate-600 border-slate-300 hover:text-slate-900'
-                  }`}
-                  title={enableThinking ? 'Thinking reasoning active' : 'Enable deep chain-of-thought'}
-                >
-                  <Brain
-                    className={`w-3.5 h-3.5 ${
-                      enableThinking ? 'text-purple-400 animate-pulse' : 'text-slate-400'
-                    }`}
-                  />
-                  <span>Thinking</span>
-                </button>
+                  darkMode={darkMode}
+                  label="Thinking"
+                  size="sm"
+                  className="py-1.5"
+                  title={enableThinking ? 'Deep Thinking ON — chain-of-thought reasoning active' : 'Deep Thinking OFF — click to enable'}
+                />
 
                 {/* Exit to Workspace Button */}
                 <button
@@ -2944,47 +2936,25 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                       direction="up"
                     />
 
-                    <button
-                      type="button"
+                    <ModeToggleButton
+                      mode="web"
+                      enabled={enableWebSearch}
                       onClick={() => setEnableWebSearch(!enableWebSearch)}
-                      className={`h-9 md:h-auto px-2.5 md:px-2 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
-                        enableWebSearch
-                          ? 'border-transparent shadow-xs'
-                          : darkMode
-                          ? 'text-slate-300 border-white/10 md:border-transparent hover:bg-white/5 hover:text-white'
-                          : 'text-slate-600 border-slate-200 md:border-transparent hover:bg-slate-100'
-                      }`}
-                      style={{
-                        backgroundColor: enableWebSearch ? `${activePalette.primary}25` : undefined,
-                        borderColor: enableWebSearch ? `${activePalette.primary}60` : undefined,
-                        color: enableWebSearch ? activePalette.primary : undefined,
-                      }}
-                      title="Toggle Web search"
-                    >
-                      <Globe className="w-3.5 h-3.5 md:w-3 md:h-3" style={{ color: enableWebSearch ? activePalette.primary : undefined }} />
-                      <span>Web</span>
-                    </button>
+                      darkMode={darkMode}
+                      label="Web"
+                      size="dock"
+                      title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
+                    />
 
-                    <button
-                      type="button"
+                    <ModeToggleButton
+                      mode="thinking"
+                      enabled={enableThinking}
                       onClick={() => setEnableThinking(!enableThinking)}
-                      className={`h-9 md:h-auto px-2.5 md:px-2 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold md:font-medium flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 ${
-                        enableThinking
-                          ? 'border-transparent'
-                          : darkMode
-                          ? 'text-slate-300 border-white/10 md:border-transparent hover:bg-white/5 hover:text-white'
-                          : 'text-slate-600 border-slate-200 md:border-transparent hover:bg-slate-100'
-                      }`}
-                      style={{
-                        backgroundColor: enableThinking ? `${activePalette.accent}25` : undefined,
-                        borderColor: enableThinking ? `${activePalette.accent}60` : undefined,
-                        color: enableThinking ? activePalette.accent : undefined,
-                      }}
-                      title="Toggle Thinking reasoning mode"
-                    >
-                      <Brain className="w-3.5 h-3.5 md:w-3 md:h-3" style={{ color: enableThinking ? activePalette.accent : undefined }} />
-                      <span>Think</span>
-                    </button>
+                      darkMode={darkMode}
+                      label="Think"
+                      size="dock"
+                      title={enableThinking ? 'Deep Thinking ON — click to disable' : 'Deep Thinking OFF — click to enable'}
+                    />
 
                     {/* Aether-Note Live Grounding Toggle + Vertical Scope Arrow Dropdown */}
                     {geminiOneNoteBundle && geminiOneNoteBundle.allPagesCount > 0 && (
@@ -3107,40 +3077,24 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
               {/* Quick Reasoning Toggles */}
               <div className="grid grid-cols-2 gap-2 py-3 border-b border-white/10 shrink-0">
-                <button
-                  type="button"
+                <ModeToggleButton
+                  mode="thinking"
+                  enabled={enableThinking}
                   onClick={() => setEnableThinking((v) => !v)}
-                  className={`min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-left transition active:scale-[0.98] ${
-                    enableThinking
-                      ? 'bg-purple-500/20 border-purple-400/60 text-purple-200'
-                      : darkMode
-                      ? 'bg-white/[0.04] border-white/10 text-slate-300'
-                      : 'bg-slate-50 border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <Brain className={`w-4 h-4 shrink-0 ${enableThinking ? 'text-purple-400' : 'text-slate-400'}`} />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold leading-tight">Deep Thinking</p>
-                    <p className="text-[10px] opacity-70">{enableThinking ? 'Enabled' : 'Off'}</p>
-                  </div>
-                </button>
-                <button
-                  type="button"
+                  darkMode={darkMode}
+                  label="Deep Thinking"
+                  subtitle={enableThinking ? 'Enabled' : 'Disabled'}
+                  size="tile"
+                />
+                <ModeToggleButton
+                  mode="web"
+                  enabled={enableWebSearch}
                   onClick={() => setEnableWebSearch((v) => !v)}
-                  className={`min-h-[48px] px-3 rounded-2xl border flex items-center gap-2.5 text-left transition active:scale-[0.98] ${
-                    enableWebSearch
-                      ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                      : darkMode
-                      ? 'bg-white/[0.04] border-white/10 text-slate-300'
-                      : 'bg-slate-50 border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <Globe className={`w-4 h-4 shrink-0 ${enableWebSearch ? 'text-sky-400' : 'text-slate-400'}`} />
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold leading-tight">Web Search</p>
-                    <p className="text-[10px] opacity-70">{enableWebSearch ? 'Enabled' : 'Off'}</p>
-                  </div>
-                </button>
+                  darkMode={darkMode}
+                  label="Web Search"
+                  subtitle={enableWebSearch ? 'Enabled' : 'Disabled'}
+                  size="tile"
+                />
               </div>
 
               <div className="flex-1 overflow-y-auto py-3 space-y-1.5 custom-scrollbar">

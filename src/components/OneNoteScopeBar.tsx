@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { FileText, FolderOpen, BookOpen, Layers, ChevronDown, Check, NotebookPen } from 'lucide-react';
 import { ColorPalette } from '../types';
 import { OneNoteGroundingBundle, OneNoteReadScope } from '../utils/onenoteContext';
+import { getBlurTransitionTimings } from '../utils/blurTransitionSpeed';
 
 interface OneNoteScopeBarProps {
   scope: OneNoteReadScope;
@@ -225,7 +226,12 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
   const [isOpen, setIsOpen] = useState(false);
   const groupRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number; openUp: boolean } | null>(null);
+  const [menuPos, setMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
 
   const activeOpt =
     ONENOTE_SCOPE_OPTIONS.find((opt) => opt.id === scope) || ONENOTE_SCOPE_OPTIONS[0];
@@ -234,24 +240,35 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
     const anchor = groupRef.current;
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const menuW = 244;
-    const menuH = 248;
+    const menuW = 256;
+    const menuH = 264;
+    const margin = 10;
 
     let left = align === 'right' ? rect.right - menuW : rect.left;
-    left = Math.max(10, Math.min(window.innerWidth - menuW - 10, left));
+    left = Math.max(margin, Math.min(window.innerWidth - menuW - margin, left));
 
+    const spaceAbove = rect.top - margin;
+    const spaceBelow = window.innerHeight - rect.bottom - margin;
     let openUp = direction === 'up';
-    let top = openUp ? rect.top - menuH - 8 : rect.bottom + 8;
-
-    if (top < 10) {
-      top = rect.bottom + 8;
+    if (openUp && spaceAbove < menuH && spaceBelow > spaceAbove) {
       openUp = false;
-    } else if (top + menuH > window.innerHeight - 10) {
-      top = Math.max(10, rect.top - menuH - 8);
+    } else if (!openUp && spaceBelow < menuH && spaceAbove > spaceBelow) {
       openUp = true;
     }
 
-    setMenuPos({ top, left, openUp });
+    if (openUp) {
+      setMenuPos({
+        bottom: Math.max(margin, window.innerHeight - rect.top + 8),
+        left,
+        openUp: true,
+      });
+    } else {
+      setMenuPos({
+        top: Math.max(margin, Math.min(window.innerHeight - margin - 120, rect.bottom + 8)),
+        left,
+        openUp: false,
+      });
+    }
   }, [align, direction]);
 
   useEffect(() => {
@@ -363,6 +380,7 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            if (!isOpen) updatePosition();
             setIsOpen((prev) => !prev);
           }}
           className={`${
@@ -386,115 +404,186 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
       {typeof document !== 'undefined' &&
         createPortal(
           <AnimatePresence>
-            {isOpen && menuPos && (
-              <motion.div
-                ref={menuRef}
-                onClick={(e) => e.stopPropagation()}
-                initial={{ opacity: 0, y: menuPos.openUp ? 6 : -6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: menuPos.openUp ? 4 : -4, scale: 0.97 }}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                style={{
-                  position: 'fixed',
-                  top: `${menuPos.top}px`,
-                  left: `${menuPos.left}px`,
-                  width: '244px',
-                  zIndex: 9999,
-                }}
-                className={`rounded-2xl p-1.5 border shadow-2xl backdrop-blur-2xl ${
-                  darkMode
-                    ? 'bg-slate-950/94 border-white/16 text-slate-100 shadow-black/70'
-                    : 'bg-white/96 border-slate-200 text-slate-900 shadow-slate-400/30'
-                }`}
-              >
-                <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 border-b border-white/8 mb-1">
-                  <span className="text-[9.5px] font-bold uppercase tracking-wider opacity-65">
-                    Aether-Note Scope
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onToggleEnabled()}
-                    className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md border transition cursor-pointer ${
-                      enabled
-                        ? ''
-                        : darkMode
-                        ? 'border-white/12 text-slate-400 hover:text-slate-200'
-                        : 'border-slate-300 text-slate-500 hover:text-slate-800'
-                    }`}
-                    style={
-                      enabled
-                        ? {
-                            backgroundColor: `${activePalette.accent}20`,
-                            borderColor: `${activePalette.accent}55`,
-                            color: activePalette.accent,
-                          }
-                        : undefined
-                    }
-                  >
-                    {enabled ? 'ON' : 'OFF'}
-                  </button>
-                </div>
+            {isOpen && menuPos && (() => {
+              const blurTimings = getBlurTransitionTimings();
+              return (
+                <motion.div
+                  ref={menuRef}
+                  data-lenis-prevent
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{
+                    opacity: 0,
+                    filter: 'blur(12px)',
+                    scale: 0.94,
+                    y: menuPos.openUp ? 8 : -8,
+                  }}
+                  animate={{ opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 }}
+                  exit={{
+                    opacity: 0,
+                    filter: 'blur(10px)',
+                    scale: 0.95,
+                    y: menuPos.openUp ? 6 : -6,
+                  }}
+                  transition={{
+                    duration: Math.max(0.14, blurTimings.eclipseInSec * 0.68),
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  style={{
+                    position: 'fixed',
+                    top: menuPos.top !== undefined ? `${menuPos.top}px` : undefined,
+                    bottom: menuPos.bottom !== undefined ? `${menuPos.bottom}px` : undefined,
+                    left: `${menuPos.left}px`,
+                    width: '256px',
+                    transformOrigin: `${menuPos.openUp ? 'bottom' : 'top'} ${align}`,
+                    zIndex: 9999,
+                    borderColor: `${activePalette.accent}48`,
+                    boxShadow: darkMode
+                      ? `0 24px 56px -14px rgba(0, 0, 0, 0.85), 0 0 28px -8px ${activePalette.accent}36, inset 0 1px 0 rgba(255, 255, 255, 0.16)`
+                      : `0 22px 48px -14px rgba(15, 23, 42, 0.22), 0 0 24px -8px ${activePalette.accent}26, inset 0 1px 0 rgba(255, 255, 255, 0.95)`,
+                  }}
+                  className={`rounded-2xl p-2 border backdrop-blur-2xl overflow-hidden select-none ${
+                    darkMode
+                      ? 'bg-[#0b101d]/88 text-slate-100'
+                      : 'bg-white/90 text-slate-900'
+                  }`}
+                >
+                  {/* Liquid Glass Specular Rim & Ambient Sheen */}
+                  <div
+                    className="pointer-events-none absolute inset-x-5 top-0 h-px opacity-80"
+                    style={{
+                      background: `linear-gradient(90deg, transparent, rgba(255,255,255,0.45), ${activePalette.accent}66, transparent)`,
+                    }}
+                  />
+                  <div
+                    className="pointer-events-none absolute -top-10 -right-10 w-24 h-24 rounded-full blur-2xl opacity-25"
+                    style={{ background: activePalette.accent }}
+                  />
 
-                <div className="flex flex-col gap-0.5">
-                  {ONENOTE_SCOPE_OPTIONS.map((opt) => {
-                    const Icon = opt.icon;
-                    const isSelected = scope === opt.id;
-                    const subtitle = getScopeOptionSubtitle(opt.id, bundle);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          onChangeScope(opt.id);
-                          if (!enabled) onToggleEnabled();
-                          setIsOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                          isSelected
-                            ? darkMode
-                              ? 'bg-white/10 text-white'
-                              : 'bg-slate-900/6 text-slate-950'
-                            : darkMode
-                            ? 'hover:bg-white/[0.06] text-slate-200'
-                            : 'hover:bg-slate-100 text-slate-800'
-                        }`}
-                        style={
-                          isSelected
-                            ? {
-                                borderLeft: `2px solid ${activePalette.accent}`,
+                  <div
+                    className={`relative px-2.5 pt-1 pb-2 flex items-center justify-between gap-2 border-b mb-1.5 ${
+                      darkMode ? 'border-white/10' : 'border-slate-200/80'
+                    }`}
+                  >
+                    <span
+                      className={`flex items-center gap-1.5 text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] ${
+                        darkMode ? 'text-slate-300' : 'text-slate-600'
+                      }`}
+                    >
+                      <NotebookPen className="w-3 h-3 shrink-0" style={{ color: activePalette.accent }} />
+                      <span>Aether-Note Scope</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleEnabled()}
+                      className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded-md border transition cursor-pointer ${
+                        enabled
+                          ? ''
+                          : darkMode
+                          ? 'bg-white/[0.04] border-white/12 text-slate-400 hover:text-slate-200'
+                          : 'bg-slate-100 border-slate-300 text-slate-500 hover:text-slate-800'
+                      }`}
+                      style={
+                        enabled
+                          ? {
+                              backgroundColor: `${activePalette.accent}20`,
+                              borderColor: `${activePalette.accent}55`,
+                              color: activePalette.accent,
+                            }
+                          : undefined
+                      }
+                    >
+                      {enabled ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+
+                  <div className="relative flex flex-col gap-1">
+                    {ONENOTE_SCOPE_OPTIONS.map((opt) => {
+                      const Icon = opt.icon;
+                      const isSelected = scope === opt.id;
+                      const subtitle = getScopeOptionSubtitle(opt.id, bundle);
+                      return (
+                        <motion.button
+                          key={opt.id}
+                          type="button"
+                          whileHover={{ x: 2 }}
+                          whileTap={{ scale: 0.985 }}
+                          onClick={() => {
+                            onChangeScope(opt.id);
+                            if (!enabled) onToggleEnabled();
+                            setIsOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer border ${
+                            isSelected
+                              ? darkMode
+                                ? 'text-white'
+                                : 'text-slate-950'
+                              : darkMode
+                              ? 'border-transparent hover:bg-white/[0.07] text-slate-200'
+                              : 'border-transparent hover:bg-slate-900/[0.05] text-slate-800'
+                          }`}
+                          style={
+                            isSelected
+                              ? {
+                                  backgroundColor: `${activePalette.accent}20`,
+                                  borderColor: `${activePalette.accent}55`,
+                                  boxShadow: darkMode
+                                    ? `inset 0 1px 0 rgba(255,255,255,0.12), 0 0 14px -4px ${activePalette.accent}34`
+                                    : `inset 0 1px 0 rgba(255,255,255,0.85)`,
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border ${
+                                darkMode
+                                  ? 'bg-white/[0.05] border-white/10'
+                                  : 'bg-slate-100/90 border-slate-200/80'
+                              }`}
+                              style={
+                                isSelected
+                                  ? {
+                                      backgroundColor: `${activePalette.accent}24`,
+                                      borderColor: `${activePalette.accent}58`,
+                                      color: activePalette.accent,
+                                    }
+                                  : undefined
                               }
-                            : undefined
-                        }
-                      >
-                        <div className="flex items-start gap-2 min-w-0">
-                          <Icon
-                            className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                            style={{
-                              color: isSelected ? activePalette.accent : undefined,
-                              opacity: isSelected ? 1 : 0.7,
-                            }}
-                          />
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-semibold leading-snug">
-                              {opt.fullLabel}
-                            </p>
-                            <p className="text-[9.5px] opacity-60 truncate mt-0.5 font-mono tabular-nums">
-                              {subtitle}
-                            </p>
+                            >
+                              <Icon
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{
+                                  color: isSelected ? activePalette.accent : undefined,
+                                  opacity: isSelected ? 1 : 0.72,
+                                }}
+                              />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-semibold leading-snug">
+                                {opt.fullLabel}
+                              </p>
+                              <p
+                                className={`text-[9.5px] truncate mt-0.5 font-mono tabular-nums ${
+                                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                                }`}
+                              >
+                                {subtitle}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                        {isSelected && (
-                          <Check
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: activePalette.accent }}
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
+                          {isSelected && (
+                            <Check
+                              className="w-3.5 h-3.5 shrink-0 stroke-[2.6]"
+                              style={{ color: activePalette.accent }}
+                            />
+                          )}
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              );
+            })()}
           </AnimatePresence>,
           document.body
         )}

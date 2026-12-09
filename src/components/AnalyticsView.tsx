@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Download,
@@ -15,6 +15,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { Workspace, AuditLog, ColorPalette } from '../types';
 import { GENERAL_SESSION_KEY } from '../utils/firebaseSync';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import { StudyTimelineGraph } from './analytics/StudyTimelineGraph';
 
 interface AnalyticsViewProps {
@@ -173,6 +174,31 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   const [logFilter, setLogFilter] = useState<'all' | 'system' | 'ai' | 'note' | 'source' | 'task'>('all');
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [auditPage, setAuditPage] = useState(0);
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+  const timeSpentGridRef = useRef<HTMLDivElement | null>(null);
+  const [timeSpentGridHeight, setTimeSpentGridHeight] = useState<number | null>(null);
+
+  // Measure the natural in-flow height of the active Time Spent grid so the card glides smoothly
+  // whenever page length or Workspaces/Folders grouping changes (e.g., 3 rows -> 1 row or vice versa).
+  useLayoutEffect(() => {
+    const node = timeSpentGridRef.current;
+    if (!node) return;
+    const syncHeight = () => {
+      const next = Math.ceil(node.getBoundingClientRect().height);
+      if (next > 0) {
+        setTimeSpentGridHeight((prev) => (prev !== null && Math.abs(prev - next) <= 1 ? prev : next));
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [breakdownMode, currentPage]);
 
   useEffect(() => {
     try {
@@ -708,139 +734,192 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
           )}
         </div>
 
-        {/* 3x3 Workspace / Folder Cards Grid (2-col compact on mobile) */}
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={`${breakdownMode}-${currentPage}`}
-            initial={{ opacity: 0, x: pageDirection * 18 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: pageDirection * -18 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
-            className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-4 pt-0.5 md:pt-1"
-          >
-            {pagedItems.map((item) => (
-              <div
-                key={item.id}
-                onClick={() => onOpenFolderInLibrary(item.targetFolder)}
-                title={`Open folder "${item.targetFolder === 'all' ? 'All Folders' : item.targetFolder}" in My Library`}
-                className={`perf-virtual-card relative z-20 p-2.5 md:p-4 rounded-xl border space-y-1.5 md:space-y-2.5 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
-                  darkMode
-                    ? 'bg-slate-900/65 border-white/10 hover:border-white/25'
-                    : 'bg-white/85 border-slate-200 hover:border-slate-300 shadow-sm'
-                }`}
-                style={
-                  item.isActive
-                    ? {
-                        borderColor: `${activePalette.primary}75`,
-                        boxShadow: `0 0 0 1px ${activePalette.primary}30`,
-                      }
-                    : undefined
-                }
+        {/* 3x3 Workspace / Folder Cards Grid with smooth height glide across page length changes */}
+        <motion.div
+          initial={false}
+          animate={
+            timeSpentGridHeight !== null
+              ? { height: timeSpentGridHeight }
+              : undefined
+          }
+          transition={{
+            height: {
+              type: 'spring',
+              stiffness: 290,
+              damping: 32,
+              mass: 0.82,
+            },
+          }}
+          className="relative overflow-hidden -mx-1 px-1"
+        >
+          <div ref={timeSpentGridRef} className="relative pt-1 pb-1">
+            <AnimatePresence mode="popLayout" initial={false} custom={pageDirection}>
+              <motion.div
+                key={`${breakdownMode}-${currentPage}`}
+                custom={pageDirection}
+                variants={{
+                  enter: (dir: number) => ({
+                    opacity: 0,
+                    x: dir * 20,
+                    filter: 'blur(8px)',
+                  }),
+                  center: {
+                    opacity: 1,
+                    x: 0,
+                    filter: 'blur(0px)',
+                    transitionEnd: { filter: 'none' },
+                  },
+                  exit: (dir: number) => ({
+                    opacity: 0,
+                    x: dir * -20,
+                    filter: 'blur(8px)',
+                  }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={{
+                  duration: Math.max(0.18, blurTimings.eclipseInSec * 0.68),
+                  ease: [0.22, 1, 0.36, 1],
+                }}
+                className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-4 w-full"
               >
-                  <div className="flex items-start justify-between gap-1.5 md:gap-2">
-                    <div className="min-w-0 flex items-center gap-1.5 md:gap-2.5">
-                      <span
-                        className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: item.color }}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1 md:gap-1.5">
-                          <h4
-                            className={`text-[11px] md:text-xs font-bold truncate ${
-                              darkMode ? 'text-slate-100' : 'text-slate-900'
+                {pagedItems.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => onOpenFolderInLibrary(item.targetFolder)}
+                    title={`Open folder "${item.targetFolder === 'all' ? 'All Folders' : item.targetFolder}" in My Library`}
+                    className={`perf-virtual-card relative z-20 p-2.5 md:p-4 rounded-xl border space-y-1.5 md:space-y-2.5 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-900/65 border-white/10 hover:border-white/25'
+                        : 'bg-white/85 border-slate-200 hover:border-slate-300 shadow-sm'
+                    }`}
+                    style={
+                      item.isActive
+                        ? {
+                            borderColor: `${activePalette.primary}75`,
+                            boxShadow: `0 0 0 1px ${activePalette.primary}30`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-start justify-between gap-1.5 md:gap-2">
+                      <div className="min-w-0 flex items-center gap-1.5 md:gap-2.5">
+                        <span
+                          className="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 md:gap-1.5">
+                            <h4
+                              className={`text-[11px] md:text-xs font-bold truncate ${
+                                darkMode ? 'text-slate-100' : 'text-slate-900'
+                              }`}
+                            >
+                              {item.name}
+                            </h4>
+                            {item.isActive && (
+                              <span
+                                className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-bold shrink-0"
+                                style={{
+                                  backgroundColor: `${activePalette.primary}25`,
+                                  color: primaryAccent,
+                                }}
+                              >
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={`hidden sm:block text-[11px] truncate ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
                             }`}
                           >
-                            {item.name}
-                          </h4>
-                          {item.isActive && (
-                            <span
-                              className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-bold shrink-0"
-                              style={{
-                                backgroundColor: `${activePalette.primary}25`,
-                                color: primaryAccent,
-                              }}
-                            >
-                              Active
-                            </span>
-                          )}
+                            {item.subtitle}
+                          </p>
                         </div>
-                        <p
-                          className={`hidden sm:block text-[11px] truncate ${
-                            darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {item.subtitle}
-                        </p>
                       </div>
+
+                      <span
+                        className={`text-[11px] md:text-xs font-mono font-bold tabular-nums shrink-0 ${
+                          darkMode ? 'text-slate-200' : 'text-slate-800'
+                        }`}
+                      >
+                        {item.percentage}%
+                      </span>
                     </div>
 
-                    <span
-                      className={`text-[11px] md:text-xs font-mono font-bold tabular-nums shrink-0 ${
-                        darkMode ? 'text-slate-200' : 'text-slate-800'
+                    {/* Mini proportional bar */}
+                    <div
+                      className={`w-full h-1 md:h-1.5 rounded-full overflow-hidden ${
+                        darkMode ? 'bg-slate-800' : 'bg-slate-200'
                       }`}
                     >
-                      {item.percentage}%
-                    </span>
-                  </div>
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${item.percentage}%`,
+                          backgroundColor: item.color,
+                        }}
+                      />
+                    </div>
 
-                  {/* Mini proportional bar */}
-                  <div
-                    className={`w-full h-1 md:h-1.5 rounded-full overflow-hidden ${
-                      darkMode ? 'bg-slate-800' : 'bg-slate-200'
-                    }`}
-                  >
                     <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{
-                        width: `${item.percentage}%`,
-                        backgroundColor: item.color,
-                      }}
-                    />
-                  </div>
-
-                  <div
-                    className={`flex items-center justify-between text-[10px] md:text-[11px] font-mono ${
-                      darkMode ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    <span className="tabular-nums font-semibold" style={{ color: item.seconds > 0 ? primaryAccent : undefined }}>
-                      {formatDuration(item.seconds)}
-                    </span>
-                    <span className="tabular-nums truncate">
-                      <span className="md:hidden">{item.interactions}×</span>
-                      <span className="hidden md:inline">
-                        {item.interactions} {item.interactions === 1 ? 'interaction' : 'interactions'}
+                      className={`flex items-center justify-between text-[10px] md:text-[11px] font-mono ${
+                        darkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      <span className="tabular-nums font-semibold" style={{ color: item.seconds > 0 ? primaryAccent : undefined }}>
+                        {formatDuration(item.seconds)}
                       </span>
-                    </span>
+                      <span className="tabular-nums truncate">
+                        <span className="md:hidden">{item.interactions}×</span>
+                        <span className="hidden md:inline">
+                          {item.interactions} {item.interactions === 1 ? 'interaction' : 'interactions'}
+                        </span>
+                      </span>
+                    </div>
                   </div>
-                </div>
-            ))}
-          </motion.div>
-        </AnimatePresence>
-
-        {totalPages > 1 && (
-          <div className="flex items-center justify-center gap-1.5 pt-1">
-            {Array.from({ length: totalPages }).map((_, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setPageDirection(idx > currentPage ? 1 : -1);
-                  setCurrentPage(idx);
-                }}
-                aria-label={`Go to page ${idx + 1}`}
-                className={`h-1.5 rounded-full transition-all ${
-                  idx === currentPage
-                    ? 'w-6'
-                    : darkMode
-                    ? 'w-2 bg-white/20 hover:bg-white/40'
-                    : 'w-2 bg-slate-300 hover:bg-slate-400'
-                }`}
-                style={idx === currentPage ? { backgroundColor: activePalette.primary } : undefined}
-              />
-            ))}
+                ))}
+              </motion.div>
+            </AnimatePresence>
           </div>
-        )}
+        </motion.div>
+
+        <AnimatePresence initial={false}>
+          {totalPages > 1 && (
+            <motion.div
+              key="time-spent-pagination-dots"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center justify-center gap-1.5 pt-1">
+                {Array.from({ length: totalPages }).map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setPageDirection(idx > currentPage ? 1 : -1);
+                      setCurrentPage(idx);
+                    }}
+                    aria-label={`Go to page ${idx + 1}`}
+                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                      idx === currentPage
+                        ? 'w-6'
+                        : darkMode
+                        ? 'w-2 bg-white/20 hover:bg-white/40'
+                        : 'w-2 bg-slate-300 hover:bg-slate-400'
+                    }`}
+                    style={idx === currentPage ? { backgroundColor: activePalette.primary } : undefined}
+                  />
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {/* Interaction Audit Ledger */}

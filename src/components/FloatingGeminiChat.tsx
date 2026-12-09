@@ -35,6 +35,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { OneNoteScopeDropdown } from './OneNoteScopeBar';
+import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import { callGeminiChat } from '../utils/geminiClient';
@@ -616,7 +617,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const dockOverlayRef = useRef<HTMLDivElement | null>(null);
-  const [dockHeight, setDockHeight] = useState<number>(112);
+  const [dockHeight, setDockHeight] = useState<number>(96);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
@@ -720,7 +721,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     oneNoteScope,
     workspaceId,
     oneNoteSelectionRev,
-    isOpen,
     onUpdateOneNoteNotebooks,
   ]);
   const readLatestNotebooks = useCallback(
@@ -798,11 +798,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
     const availableH = Math.max(420, vh - topCeiling - DOCKED_EDGE_GAP);
     const dynamicDefaultW = Math.round(Math.max(384, Math.min(468, vw * 0.31)));
-    setDockedMetrics({
-      top: topCeiling,
-      height: availableH,
-      defaultWidth: dynamicDefaultW,
-    });
+    setDockedMetrics((prev) =>
+      prev.top === topCeiling &&
+      prev.height === availableH &&
+      prev.defaultWidth === dynamicDefaultW
+        ? prev
+        : {
+            top: topCeiling,
+            height: availableH,
+            defaultWidth: dynamicDefaultW,
+          }
+    );
   }, []);
 
   // Eagerly keep docked metrics accurate whenever Eclipse is open in Aether-Note so toggling
@@ -1519,8 +1525,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  // Track live floating dock height for smooth thread bottom dissolve & unobstructed last message
-  useEffect(() => {
+  // Track live floating dock height before first paint to prevent any mid-open layout jump or stutter
+  useLayoutEffect(() => {
     if (!isOpen || hidden) return;
     const node = dockOverlayRef.current;
     if (!node) return;
@@ -1854,6 +1860,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     [blurTransitionSpeed]
   );
 
+  // Track whether the whole widget has ever been hidden so we never stick `filter: blur(0px)`
+  // on the outer <aside> at rest (any non-`none` filter establishes a Chromium Backdrop Root and
+  // disables live backdrop-filter glass refraction on every child inside Eclipse).
+  const hasAsideHiddenRef = useRef(hidden);
+  if (hidden) {
+    hasAsideHiddenRef.current = true;
+  }
+
   const widget = (
     <motion.aside
       aria-label={`Floating ${eclipseName} Assistant`}
@@ -1861,8 +1875,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       initial={false}
       animate={
         hidden
-          ? { opacity: 0, filter: 'blur(16px)', y: 18, scale: 0.96 }
-          : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+          ? { opacity: 0, filter: 'blur(12px)', y: 14, scale: 0.96 }
+          : hasAsideHiddenRef.current
+          ? {
+              opacity: 1,
+              filter: 'blur(0px)',
+              y: 0,
+              scale: 1,
+              transitionEnd: { filter: 'none' },
+            }
+          : { opacity: 1, y: 0, scale: 1 }
       }
       transition={
         hidden
@@ -1890,25 +1912,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
 
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" initial={false}>
         {/* Tucked Edge Reveal Tab (when hidden via arrow) */}
         {!isOpen && isTucked ? (
           <motion.button
             key="gemini-tucked-tab"
             type="button"
-            initial={{ x: 18, opacity: 0, scale: 0.94, filter: 'blur(12px)' }}
+            initial={{ x: 16, opacity: 0, scale: 0.94, filter: 'blur(10px)' }}
             animate={{
               x: 0,
               opacity: 1,
               scale: 1,
               filter: 'blur(0px)',
+              transitionEnd: { filter: 'none' },
               transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
-              x: 18,
+              x: 16,
               opacity: 0,
               scale: 0.94,
-              filter: 'blur(12px)',
+              filter: 'blur(10px)',
               transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
             }}
             onClick={() => toggleTucked(false)}
@@ -1917,7 +1940,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               boxShadow: `0 6px 24px ${activePalette.primary}22`,
               pointerEvents: hidden ? 'none' : 'auto',
             }}
-            className={`liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-all duration-200 flex items-center gap-1 cursor-pointer group ${
+            className={`eclipse-motion-surface liquid-glass no-lift border border-r-0 rounded-l-2xl rounded-r-none pl-2 pr-1.5 py-2.5 md:pl-2.5 md:pr-2 md:py-3 shadow-xl hover:pl-3.5 hover:pr-2.5 active:scale-95 transition-[padding,color,background-color,border-color] duration-200 flex items-center gap-1 cursor-pointer group ${
               darkMode ? 'text-slate-200 hover:text-white' : 'text-slate-700 hover:text-slate-950'
             }`}
             title={wasOpenBeforeTuck ? `Reopen ${eclipseName} Assistant` : `Show ${eclipseName} Assistant`}
@@ -1936,19 +1959,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           /* Floating Trigger Pill with integrated Hide Arrow (when closed & visible) */
           <motion.div
             key="gemini-trigger-btn"
-            initial={{ scale: 0.94, opacity: 0, x: 14, filter: 'blur(14px)' }}
+            initial={{ scale: 0.94, opacity: 0, x: 12, filter: 'blur(10px)' }}
             animate={{
               scale: 1,
               opacity: 1,
               x: 0,
               filter: 'blur(0px)',
+              transitionEnd: { filter: 'none' },
               transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               scale: 0.94,
               opacity: 0,
-              x: 16,
-              filter: 'blur(14px)',
+              x: 12,
+              filter: 'blur(10px)',
               transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
             }}
             style={{
@@ -1957,7 +1981,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               pointerEvents: hidden ? 'none' : 'auto',
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl transition-all duration-300 flex items-stretch ${
+            className={`eclipse-motion-surface acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl transition-[box-shadow,border-color,background-color] duration-300 flex items-stretch ${
               darkMode ? 'text-slate-100' : 'text-slate-900'
             }`}
           >
@@ -2024,13 +2048,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               isDesktop
                 ? {
                     opacity: 0,
-                    filter: 'blur(16px)',
+                    filter: 'blur(10px)',
                     scale: 0.96,
                     y: 10,
                     width: activeWidth,
                     height: activeHeight,
                   }
-                : { scale: 0.95, opacity: 0, filter: 'blur(16px)', y: 12 }
+                : { scale: 0.95, opacity: 0, filter: 'blur(10px)', y: 10 }
             }
             animate={
               isDesktop
@@ -2042,6 +2066,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     y: 0,
                     width: activeWidth,
                     height: activeHeight,
+                    transitionEnd: { filter: 'none' },
                     transition: {
                       duration: blurTimings.eclipseInSec,
                       ease: [0.22, 1, 0.36, 1],
@@ -2059,22 +2084,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     filter: 'blur(0px)',
                     x: 0,
                     y: 0,
+                    transitionEnd: { filter: 'none' },
                     transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
                   }
             }
             exit={
               isDockedInOneNote
                 ? {
-                    x: 24,
+                    x: 20,
                     opacity: 0,
-                    filter: 'blur(16px)',
+                    filter: 'blur(10px)',
                     scale: 0.97,
                     transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
                   }
                 : {
-                    scale: 0.95,
+                    scale: 0.96,
                     opacity: 0,
-                    filter: 'blur(16px)',
+                    filter: 'blur(10px)',
                     y: 10,
                     transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
                   }
@@ -2097,11 +2123,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               }
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
+            className={`eclipse-motion-surface group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
               isResizing
                 ? 'select-none'
                 : 'transition-[box-shadow,border-color,border-radius,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]'
-            } liquid-glass liquid-glass-tile floating-gemini-tile border ${
+            } acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
@@ -2340,34 +2366,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   align="left"
                   direction="down"
                 />
-                <button
-                  type="button"
+                <ModeToggleButton
+                  mode="web"
+                  enabled={enableWebSearch}
                   onClick={(e) => {
                     e.stopPropagation();
                     setEnableWebSearch((prev) => !prev);
                   }}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer shrink-0 ${
-                    enableWebSearch
-                      ? ''
-                      : darkMode
-                      ? 'bg-white/[0.04] border-white/12 text-slate-400 hover:text-slate-200 hover:bg-white/10'
-                      : 'bg-white/75 border-slate-300/80 text-slate-500 hover:text-slate-800 hover:bg-slate-100'
-                  }`}
-                  style={
-                    enableWebSearch
-                      ? {
-                          backgroundColor: `${activePalette.primary}20`,
-                          borderColor: `${activePalette.primary}55`,
-                          color: activePalette.primary,
-                        }
-                      : undefined
-                  }
-                  title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
-                  aria-pressed={enableWebSearch}
-                >
-                  <Globe className="w-2.5 h-2.5 shrink-0" />
-                  <span>Web</span>
-                </button>
+                  darkMode={darkMode}
+                  label="Web"
+                  size="xs"
+                  title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
+                />
                 {eclipseOneNoteBundle && eclipseOneNoteBundle.allPagesCount > 0 && (
                   <OneNoteScopeDropdown
                     enabled={includeOneNoteNotes}
@@ -2384,13 +2394,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
                 {enableThinking && (
                   <span
-                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[9px] font-mono font-bold shrink-0 ${
-                      darkMode
-                        ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
-                        : 'bg-rose-50 border-rose-200 text-rose-600'
-                    }`}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9px] font-bold shrink-0"
+                    style={{
+                      background: darkMode
+                        ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
+                        : 'linear-gradient(135deg, rgba(168, 85, 247, 0.18), rgba(139, 92, 246, 0.08))',
+                      borderColor: darkMode ? 'rgba(192, 132, 252, 0.78)' : 'rgba(124, 58, 237, 0.5)',
+                      color: darkMode ? '#e9d5ff' : '#6d28d9',
+                      boxShadow: darkMode ? '0 0 10px -2px rgba(168, 85, 247, 0.5)' : undefined,
+                    }}
+                    title="High Thinking Mode is enabled in Settings"
                   >
-                    High
+                    <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-2.5 h-2.5" />
+                    <span>High</span>
                   </span>
                 )}
               </div>
@@ -2510,10 +2526,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           isRestoringScrollRef.current = false;
                           scrollToBottom(false);
                         }}
-                        className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full border backdrop-blur-sm shadow-lg transition cursor-pointer ${
+                        className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full border shadow-lg transition cursor-pointer ${
                           isWideLayout ? 'px-3 py-1 text-[10px] font-semibold' : 'w-7 h-7 justify-center'
                         } ${
-                          darkMode ? 'bg-[#090d16]/88 text-slate-100' : 'bg-white/94 text-slate-800'
+                          darkMode ? 'bg-[#090d16]/86 text-slate-100' : 'bg-white/92 text-slate-800'
                         }`}
                         style={{
                           borderColor: `${activePalette.primary}99`,
@@ -2532,10 +2548,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
                 <form
                   onSubmit={(e) => handleSend(e)}
-                  className={`pointer-events-auto w-full max-w-2xl mx-auto rounded-2xl gemini-prompt-dock backdrop-blur-sm overflow-visible transition-colors ${
+                  className={`pointer-events-auto w-full max-w-2xl mx-auto rounded-2xl gemini-prompt-dock overflow-visible transition-colors ${
                     darkMode
-                      ? 'bg-[#090d16]/88 text-slate-100'
-                      : 'bg-white/94 text-slate-900'
+                      ? 'bg-[#090d16]/76 text-slate-100'
+                      : 'bg-white/84 text-slate-900'
                   }`}
                 >
                   {/* Integrated No API Key Notice */}

@@ -50,6 +50,7 @@ import { NotebookSource, ColorPalette, ChatAttachment, OneNoteNotebook } from '.
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
+import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
@@ -62,6 +63,7 @@ import {
 } from '../utils/onenoteContext';
 import { OneNoteScopeBar } from './OneNoteScopeBar';
 import { LiquidGlassTooltip } from './LiquidGlassTooltip';
+import { getBlurTransitionTimings } from '../utils/blurTransitionSpeed';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -2697,55 +2699,28 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </h3>
             </div>
 
-            {/* Mobile Slim Chat Controls Row: Unhinged Toggle + Model Bottom-Sheet Trigger */}
+            {/* Mobile Slim Chat Controls Row: Unhinged Toggle + Web Toggle + Model Bottom-Sheet Trigger */}
             <div className="flex md:hidden items-center justify-between gap-2 w-full">
-              <button
-                type="button"
+              <ModeToggleButton
+                mode="unhinged"
+                enabled={unhingedMode}
                 onClick={() => setUnhingedMode((prev) => !prev)}
-                aria-pressed={unhingedMode}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition active:scale-95 shrink-0 ${
-                  unhingedMode
-                    ? darkMode
-                      ? 'bg-rose-500/20 border-rose-500/60 text-rose-200'
-                      : 'bg-rose-50 border-rose-400/80 text-rose-700'
-                    : darkMode
-                    ? 'bg-white/[0.05] border-white/12 text-slate-300'
-                    : 'bg-white border-slate-200 text-slate-700 shadow-xs'
-                }`}
-              >
-                <Flame
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    unhingedMode ? 'text-rose-400 fill-rose-500/40' : 'opacity-70'
-                  }`}
-                />
-                <span>{unhingedMode ? 'Unhinged ON' : 'Grounded'}</span>
-              </button>
+                darkMode={darkMode}
+                label={unhingedMode ? 'Unhinged' : 'Grounded'}
+                size="md"
+                title={unhingedMode ? 'Unhinged Mode ON — click to return to Grounded mode' : 'Unhinged Mode OFF — click to talk freely outside sources'}
+              />
 
-              <button
-                type="button"
+              <ModeToggleButton
+                mode="web"
+                enabled={enableWebSearch}
                 onClick={() => setEnableWebSearch((prev) => !prev)}
-                aria-pressed={enableWebSearch}
-                className={`h-9 px-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 border transition active:scale-95 shrink-0 ${
-                  enableWebSearch
-                    ? ''
-                    : darkMode
-                    ? 'bg-white/[0.05] border-white/12 text-slate-300'
-                    : 'bg-white border-slate-200 text-slate-700 shadow-xs'
-                }`}
-                style={
-                  enableWebSearch
-                    ? {
-                        backgroundColor: `${activePalette.primary}22`,
-                        borderColor: `${activePalette.primary}60`,
-                        color: activePalette.primary,
-                      }
-                    : undefined
-                }
-                title={enableWebSearch ? 'Live Web Search ON' : 'Enable Live Web Search'}
-              >
-                <Globe className="w-3.5 h-3.5 shrink-0" />
-                <span>Web</span>
-              </button>
+                darkMode={darkMode}
+                label="Web"
+                size="md"
+                className="px-2.5"
+                title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
+              />
 
               <ResponseLengthDropdown
                 value={responseLength}
@@ -2774,63 +2749,34 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
             <div className="hidden md:flex items-center gap-2 shrink-0">
               {/* Live Web Search Toggle (Desktop >= 768px) */}
-              <button
-                type="button"
+              <ModeToggleButton
+                mode="web"
+                enabled={enableWebSearch}
                 onClick={() => setEnableWebSearch((prev) => !prev)}
-                aria-pressed={enableWebSearch}
-                className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer shrink-0 ${
-                  enableWebSearch
-                    ? ''
-                    : darkMode
-                    ? 'bg-slate-900/90 border-white/15 text-slate-300 hover:text-white hover:bg-slate-800'
-                    : 'bg-white/95 border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-white shadow-xs'
-                }`}
-                style={
-                  enableWebSearch
-                    ? {
-                        backgroundColor: `${activePalette.primary}22`,
-                        borderColor: `${activePalette.primary}60`,
-                        color: activePalette.primary,
-                      }
-                    : undefined
-                }
+                darkMode={darkMode}
+                label="Web"
+                size="sm"
                 title={
                   enableWebSearch
-                    ? 'Live Google Search & URL browsing ON'
-                    : 'Enable Live Google Search & URL browsing'
+                    ? 'Live Google Search & URL browsing ON — click to disable'
+                    : 'Live Google Search & URL browsing OFF — click to enable'
                 }
-              >
-                <Globe className="w-3.5 h-3.5 shrink-0" />
-                <span>Web</span>
-              </button>
+              />
 
               {/* Unhinged Mode Toggle (Desktop >= 768px) */}
-              <button
-                type="button"
+              <ModeToggleButton
+                mode="unhinged"
+                enabled={unhingedMode}
                 onClick={() => setUnhingedMode((prev) => !prev)}
-                aria-pressed={unhingedMode}
-                className={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer shrink-0 ${
-                  unhingedMode
-                    ? darkMode
-                      ? 'bg-rose-500/20 border-rose-500/60 text-rose-200 shadow-sm shadow-rose-500/20'
-                      : 'bg-rose-50 border-rose-400/80 text-rose-700 shadow-xs'
-                    : darkMode
-                    ? 'bg-slate-900/90 border-white/15 text-slate-300 hover:text-white hover:bg-slate-800'
-                    : 'bg-white/95 border-slate-300 text-slate-700 hover:text-slate-950 hover:bg-white shadow-xs'
-                }`}
+                darkMode={darkMode}
+                label="Unhinged"
+                size="sm"
                 title={
                   unhingedMode
                     ? 'Unhinged Mode ON — Source restrictions removed; AI can freely discuss outside ideas & topics'
-                    : 'Toggle Unhinged Mode — Remove source restrictions so AI can talk freely outside your sources & notes'
+                    : 'Unhinged Mode OFF — Click to remove source restrictions so AI can talk freely outside your sources & notes'
                 }
-              >
-                <Flame
-                  className={`w-3.5 h-3.5 transition-colors shrink-0 ${
-                    unhingedMode ? 'text-rose-400 fill-rose-500/40' : 'opacity-70'
-                  }`}
-                />
-                <span>Unhinged</span>
-              </button>
+              />
 
               {/* AI Response Length Selector */}
               <ResponseLengthDropdown
@@ -2859,13 +2805,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
               {enableThinking && (
                 <span
-                  className={`hidden sm:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                    darkMode
-                      ? 'bg-red-950 border border-red-500/40 text-red-300'
-                      : 'bg-red-100 border border-red-300 text-red-700'
-                  }`}
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[10px] font-bold border shrink-0"
+                  style={{
+                    background: darkMode
+                      ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
+                      : 'linear-gradient(135deg, rgba(168, 85, 247, 0.18), rgba(139, 92, 246, 0.08))',
+                    borderColor: darkMode ? 'rgba(192, 132, 252, 0.78)' : 'rgba(124, 58, 237, 0.5)',
+                    color: darkMode ? '#e9d5ff' : '#6d28d9',
+                    boxShadow: darkMode ? '0 0 12px -2px rgba(168, 85, 247, 0.48)' : undefined,
+                  }}
+                  title="High Thinking Mode is enabled in Settings"
                 >
-                  Thinking
+                  <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3 h-3" />
+                  <span>Thinking</span>
                 </span>
               )}
             </div>
@@ -3851,255 +3803,429 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           document.body
         )}
 
-      {/* Add Source Modal: Upload vs Write / Paste Tabs (Portaled above Header for clean blur backdrop) */}
-      {showAddSourceModal &&
+      {/* Add Source Modal: Liquid Glass with Upload vs Write/Paste Tabs & Smooth Blur-In/Blur-Out */}
+      {typeof document !== 'undefined' &&
         createPortal(
-          <div
-            onClick={() => setShowAddSourceModal(false)}
-            className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl p-6 border w-full max-w-xl shadow-2xl space-y-4 ${
-                darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
-              }`}
-            >
-              <div
-                className={`flex items-center justify-between pb-2 border-b ${
-                  darkMode ? 'border-white/10' : 'border-slate-200'
-                }`}
-              >
-                <h3
-                  className={`text-base font-bold flex items-center gap-2 ${
-                    darkMode ? 'text-slate-100' : 'text-slate-900'
-                  }`}
-                >
-                  <Plus className="w-4 h-4" style={{ color: activePalette.primary }} />
-                  <span>Add Source to Aether-Notebook</span>
-                </h3>
-                <button
+          <AnimatePresence>
+            {showAddSourceModal && (() => {
+              const modalBlur = getBlurTransitionTimings();
+              return (
+                <motion.div
+                  key="aether-notebook-add-source-modal"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{
+                    duration: Math.max(0.14, modalBlur.eclipseOutSec),
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
                   onClick={() => setShowAddSourceModal(false)}
-                  className={`text-xs p-1 rounded-lg transition cursor-pointer ${
-                    darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                  className={`fixed inset-0 z-[90] flex items-center justify-center p-4 backdrop-blur-md ${
+                    darkMode ? 'bg-black/62' : 'bg-slate-900/35'
                   }`}
                 >
-                  ✕
-                </button>
-              </div>
-
-              {/* Tab Switcher: Upload File vs Write / Paste Note */}
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-black/20 border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setAddSourceTab('upload')}
-                  className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-                    addSourceTab === 'upload'
-                      ? 'bg-amber-500 text-slate-950 shadow-md font-bold'
-                      : darkMode
-                      ? 'text-slate-400 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-950'
-                  }`}
-                >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>Upload File</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAddSourceTab('write')}
-                  className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-                    addSourceTab === 'write'
-                      ? 'bg-amber-500 text-slate-950 shadow-md font-bold'
-                      : darkMode
-                      ? 'text-slate-400 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-950'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>Write / Paste Note</span>
-                </button>
-              </div>
-
-              {addSourceTab === 'upload' ? (
-                <div className="space-y-4">
-                  <input
-                    ref={modalFileInputRef}
-                    type="file"
-                    multiple
-                    accept={UNIVERSAL_FILE_ACCEPT}
-                    className="hidden"
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files.length > 0) {
-                        handleFiles(e.target.files, true);
-                        setShowAddSourceModal(false);
-                      }
-                      e.target.value = '';
+                  <motion.div
+                    initial={{ opacity: 0, filter: 'blur(16px)', scale: 0.93, y: 14 }}
+                    animate={{ opacity: 1, filter: 'blur(0px)', scale: 1, y: 0 }}
+                    exit={{ opacity: 0, filter: 'blur(16px)', scale: 0.95, y: 8 }}
+                    transition={{
+                      duration: modalBlur.eclipseInSec,
+                      ease: [0.16, 1, 0.3, 1],
                     }}
-                  />
-
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setModalIsDragging(true);
-                    }}
-                    onDragLeave={() => setModalIsDragging(false)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setModalIsDragging(false);
-                      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                        handleFiles(e.dataTransfer.files, true);
-                        setShowAddSourceModal(false);
-                      }
-                    }}
-                  onClick={() => modalFileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
-                    modalIsDragging
-                      ? 'border-amber-400 bg-amber-500/10 scale-[1.01]'
-                      : darkMode
-                      ? 'border-white/20 hover:border-amber-400/60 bg-slate-950/40 hover:bg-slate-950/70'
-                      : 'border-slate-300 hover:border-amber-500/60 bg-slate-50/70 hover:bg-slate-50'
-                  }`}
-                >
-                  <div
-                    className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3 text-slate-950 shadow-lg"
-                    style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    }}
-                  >
-                    <UploadCloud className="w-6 h-6 stroke-[2.2]" />
-                  </div>
-                  <p className="text-sm font-bold text-slate-100 dark:text-slate-100">
-                    Click to browse or drag and drop files here
-                  </p>
-                  <p className={`text-xs mt-1 max-w-sm ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Supports PDF, Word, Markdown, Text, Code (.ts, .py, .cpp, .json), Images (.png, .jpg), and Audio recordings.
-                  </p>
-                  <div className="mt-4 flex flex-wrap justify-center gap-1.5 text-[10px] font-mono text-slate-400">
-                    <span className="px-2 py-0.5 rounded border border-white/10 bg-white/5">PDF</span>
-                    <span className="px-2 py-0.5 rounded border border-white/10 bg-white/5">DOCX</span>
-                    <span className="px-2 py-0.5 rounded border border-white/10 bg-white/5">TXT & MD</span>
-                    <span className="px-2 py-0.5 rounded border border-white/10 bg-white/5">Code</span>
-                    <span className="px-2 py-0.5 rounded border border-white/10 bg-white/5">Images</span>
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddSourceModal(false)}
-                    className={`px-4 py-2 rounded-xl text-xs font-semibold ${
-                      darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => modalFileInputRef.current?.click()}
-                    style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    }}
-                    className="px-4 py-2 rounded-xl text-slate-950 font-bold text-xs shadow hover:opacity-90 transition cursor-pointer"
-                  >
-                    Select Files
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleCreateSourceSubmit} className="space-y-3.5">
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1 ${
-                      darkMode ? 'text-slate-300' : 'text-slate-700'
-                    }`}
-                  >
-                    Source Title
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newSourceTitle}
-                    onChange={(e) => setNewSourceTitle(e.target.value)}
-                    placeholder="e.g. FlashAttention 3 GPU Kernel Optimization..."
-                    className={`w-full px-3 py-2 rounded-xl text-xs focus:outline-none focus:ring-2 border ${
+                    onClick={(e) => e.stopPropagation()}
+                    className={`relative rounded-3xl p-6 border w-full max-w-xl backdrop-blur-2xl overflow-hidden space-y-4 ${
                       darkMode
-                        ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
-                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                        ? 'bg-[#0b101d]/88 text-slate-100'
+                        : 'bg-white/90 text-slate-900'
                     }`}
-                    style={{ borderColor: `${activePalette.primary}40` }}
-                  />
-                </div>
-
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1 ${
-                      darkMode ? 'text-slate-300' : 'text-slate-700'
-                    }`}
-                  >
-                    Source Type
-                  </label>
-                  <select
-                    value={newSourceType}
-                    onChange={(e) => setNewSourceType(e.target.value as any)}
-                    className={`w-full px-3 py-2 rounded-xl text-xs focus:outline-none focus:ring-2 border ${
-                      darkMode
-                        ? 'bg-slate-950 border-white/10 text-slate-100'
-                        : 'bg-slate-50 border-slate-300 text-slate-900'
-                    }`}
-                  >
-                    <option value="pdf">Research Paper / PDF Extract</option>
-                    <option value="text">Lecture Notes / Textbook</option>
-                    <option value="web">Web Article / Documentation</option>
-                    <option value="notes">Personal Notes</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    className={`block text-xs font-medium mb-1 ${
-                      darkMode ? 'text-slate-300' : 'text-slate-700'
-                    }`}
-                  >
-                    Content / Excerpt
-                  </label>
-                  <textarea
-                    required
-                    rows={6}
-                    value={newSourceContent}
-                    onChange={(e) => setNewSourceContent(e.target.value)}
-                    placeholder="Paste research text, notes, equations, or transcript here..."
-                    className={`w-full px-3 py-2 rounded-xl text-xs focus:outline-none focus:ring-2 border ${
-                      darkMode
-                        ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
-                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
-                    }`}
-                    style={{ borderColor: `${activePalette.primary}40` }}
-                  />
-                </div>
-
-                <div className="pt-2 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddSourceModal(false)}
-                    className={`px-4 py-2 rounded-xl text-xs ${
-                      darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
                     style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      borderColor: `${activePalette.primary}48`,
+                      boxShadow: darkMode
+                        ? `0 28px 72px -16px rgba(0, 0, 0, 0.88), 0 0 38px -10px ${activePalette.primary}34, inset 0 1px 0 rgba(255, 255, 255, 0.16)`
+                        : `0 24px 60px -16px rgba(15, 23, 42, 0.24), 0 0 28px -10px ${activePalette.primary}26, inset 0 1px 0 rgba(255, 255, 255, 0.96)`,
                     }}
-                    className="px-4 py-2 rounded-xl text-slate-950 font-bold text-xs shadow hover:opacity-90 transition cursor-pointer"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Add Source to Aether-Notebook"
                   >
-                    Index Source
-                  </button>
-                </div>
-              </form>
-            )}
-            </div>
-          </div>,
+                    {/* Liquid Glass Specular Rim & Ambient Refraction Sheen */}
+                    <div
+                      className="pointer-events-none absolute inset-x-8 top-0 h-px opacity-85"
+                      style={{
+                        background: `linear-gradient(90deg, transparent, rgba(255,255,255,0.48), ${activePalette.primary}70, transparent)`,
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute -top-16 -right-14 w-44 h-44 rounded-full blur-3xl opacity-22"
+                      style={{
+                        background: `radial-gradient(circle, ${activePalette.primary} 0%, ${activePalette.accent} 65%, transparent 100%)`,
+                      }}
+                    />
+
+                    {/* Header */}
+                    <div
+                      className={`relative flex items-center justify-between pb-3 border-b ${
+                        darkMode ? 'border-white/10' : 'border-slate-200/80'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-9 h-9 rounded-2xl border flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: `${activePalette.primary}1e`,
+                            borderColor: `${activePalette.primary}4d`,
+                            color: activePalette.primary,
+                            boxShadow: darkMode
+                              ? `0 0 18px -4px ${activePalette.primary}45, inset 0 1px 0 rgba(255,255,255,0.18)`
+                              : `0 6px 14px -6px ${activePalette.primary}30`,
+                          }}
+                        >
+                          <Plus className="w-4 h-4 stroke-[2.6]" />
+                        </span>
+                        <div className="min-w-0">
+                          <h3
+                            className={`text-base font-bold tracking-tight truncate ${
+                              darkMode ? 'text-white' : 'text-slate-900'
+                            }`}
+                          >
+                            Add Source to Aether-Notebook
+                          </h3>
+                          <p
+                            className={`text-[11px] font-mono ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            Ground answers with documents, media, or direct notes
+                          </p>
+                        </div>
+                      </div>
+                      <motion.button
+                        whileHover={{ scale: 1.08 }}
+                        whileTap={{ scale: 0.92 }}
+                        type="button"
+                        onClick={() => setShowAddSourceModal(false)}
+                        className={`p-1.5 rounded-xl transition cursor-pointer shrink-0 ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-400 hover:text-slate-900 hover:bg-slate-900/5'
+                        }`}
+                        aria-label="Close Add Source modal"
+                      >
+                        <X className="w-4 h-4" />
+                      </motion.button>
+                    </div>
+
+                    {/* Liquid Segmented Tab Switcher: Upload File vs Write / Paste Note */}
+                    <div
+                      className={`relative grid grid-cols-2 gap-1.5 p-1 rounded-2xl border ${
+                        darkMode
+                          ? 'bg-white/[0.04] border-white/10'
+                          : 'bg-slate-100/85 border-slate-200/80'
+                      }`}
+                    >
+                      {(
+                        [
+                          { id: 'upload' as const, label: 'Upload File', Icon: UploadCloud },
+                          { id: 'write' as const, label: 'Write / Paste Note', Icon: FileText },
+                        ] as const
+                      ).map(({ id, label, Icon }) => {
+                        const isActive = addSourceTab === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setAddSourceTab(id)}
+                            className={`relative z-10 py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                              isActive
+                                ? 'text-slate-950 font-bold'
+                                : darkMode
+                                ? 'text-slate-400 hover:text-white'
+                                : 'text-slate-600 hover:text-slate-950'
+                            }`}
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="aether-add-source-tab-pill"
+                                transition={{
+                                  type: 'spring',
+                                  stiffness: 500,
+                                  damping: 36,
+                                  mass: 0.72,
+                                }}
+                                className="absolute inset-0 -z-10 rounded-xl shadow-md"
+                                style={{
+                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                  boxShadow: `0 6px 18px -4px ${activePalette.primary}55`,
+                                }}
+                              />
+                            )}
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <AnimatePresence mode="wait" initial={false}>
+                      {addSourceTab === 'upload' ? (
+                        <motion.div
+                          key="upload-tab"
+                          initial={{ opacity: 0, filter: 'blur(8px)', y: 6 }}
+                          animate={{ opacity: 1, filter: 'blur(0px)', y: 0 }}
+                          exit={{ opacity: 0, filter: 'blur(8px)', y: -6 }}
+                          transition={{
+                            duration: Math.max(0.14, modalBlur.eclipseOutSec * 0.85),
+                            ease: [0.16, 1, 0.3, 1],
+                          }}
+                          className="relative space-y-4"
+                        >
+                          <input
+                            ref={modalFileInputRef}
+                            type="file"
+                            multiple
+                            accept={UNIVERSAL_FILE_ACCEPT}
+                            className="hidden"
+                            onChange={(e) => {
+                              if (e.target.files && e.target.files.length > 0) {
+                                handleFiles(e.target.files, true);
+                                setShowAddSourceModal(false);
+                              }
+                              e.target.value = '';
+                            }}
+                          />
+
+                          <motion.div
+                            whileHover={{ scale: 1.008 }}
+                            whileTap={{ scale: 0.992 }}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setModalIsDragging(true);
+                            }}
+                            onDragLeave={() => setModalIsDragging(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setModalIsDragging(false);
+                              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                                handleFiles(e.dataTransfer.files, true);
+                                setShowAddSourceModal(false);
+                              }
+                            }}
+                            onClick={() => modalFileInputRef.current?.click()}
+                            className={`relative border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all overflow-hidden ${
+                              modalIsDragging
+                                ? 'scale-[1.01]'
+                                : darkMode
+                                ? 'bg-white/[0.03] hover:bg-white/[0.055]'
+                                : 'bg-slate-50/80 hover:bg-slate-100/80'
+                            }`}
+                            style={{
+                              borderColor: modalIsDragging
+                                ? activePalette.primary
+                                : `${activePalette.primary}45`,
+                              backgroundColor: modalIsDragging
+                                ? `${activePalette.primary}14`
+                                : undefined,
+                              boxShadow: modalIsDragging
+                                ? `0 0 28px -6px ${activePalette.primary}45`
+                                : undefined,
+                            }}
+                          >
+                            <div
+                              className="w-12 h-12 rounded-2xl flex items-center justify-center mb-3 text-slate-950 shadow-lg"
+                              style={{
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                boxShadow: `0 10px 24px -6px ${activePalette.primary}66`,
+                              }}
+                            >
+                              <UploadCloud className="w-6 h-6 stroke-[2.2]" />
+                            </div>
+                            <p
+                              className={`text-sm font-bold ${
+                                darkMode ? 'text-white' : 'text-slate-900'
+                              }`}
+                            >
+                              Click to browse or drag and drop files here
+                            </p>
+                            <p
+                              className={`text-xs mt-1 max-w-sm ${
+                                darkMode ? 'text-slate-400' : 'text-slate-600'
+                              }`}
+                            >
+                              Supports PDF, Word, Markdown, Text, Code (.ts, .py, .cpp, .json), Images (.png, .jpg), and Audio recordings.
+                            </p>
+                            <div className="mt-4 flex flex-wrap justify-center gap-1.5 text-[10px] font-mono">
+                              {['PDF', 'DOCX', 'TXT & MD', 'Code', 'Images'].map((tag) => (
+                                <span
+                                  key={tag}
+                                  className={`px-2 py-0.5 rounded-lg border ${
+                                    darkMode
+                                      ? 'border-white/12 bg-white/[0.05] text-slate-300'
+                                      : 'border-slate-200 bg-white/90 text-slate-600'
+                                  }`}
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          </motion.div>
+
+                          <div
+                            className={`flex justify-end gap-2.5 pt-3 border-t ${
+                              darkMode ? 'border-white/10' : 'border-slate-200/80'
+                            }`}
+                          >
+                            <motion.button
+                              whileHover={{ scale: 1.02 }}
+                              whileTap={{ scale: 0.97 }}
+                              type="button"
+                              onClick={() => setShowAddSourceModal(false)}
+                              className={`px-4 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                                darkMode
+                                  ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/12 hover:text-white'
+                                  : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200/80'
+                              }`}
+                            >
+                              Cancel
+                            </motion.button>
+                            <motion.button
+                              whileHover={{ scale: 1.03 }}
+                              whileTap={{ scale: 0.96 }}
+                              type="button"
+                              onClick={() => modalFileInputRef.current?.click()}
+                              style={{
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                boxShadow: `0 10px 24px -6px ${activePalette.primary}58`,
+                              }}
+                              className="px-4 py-2 rounded-xl text-slate-950 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                            >
+                              <UploadCloud className="w-3.5 h-3.5" />
+                              <span>Select Files</span>
+                            </motion.button>
+                          </div>
+                        </motion.div>
+                      ) : (
+                        <motion.form
+                          key="write-tab"
+                          initial={{ opacity: 0, filter: 'blur(8px)', y: 6 }}
+                          animate={{ opacity: 1, filter: 'blur(0px)', y: 0 }}
+                          exit={{ opacity: 0, filter: 'blur(8px)', y: -6 }}
+                          transition={{
+                            duration: Math.max(0.14, modalBlur.eclipseOutSec * 0.85),
+                            ease: [0.16, 1, 0.3, 1],
+                          }}
+                          onSubmit={handleCreateSourceSubmit}
+                          className="relative space-y-3.5"
+                        >
+                          <div>
+                            <label
+                              className={`block text-xs font-semibold mb-1.5 ${
+                                darkMode ? 'text-slate-300' : 'text-slate-700'
+                              }`}
+                            >
+                              Source Title
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={newSourceTitle}
+                              onChange={(e) => setNewSourceTitle(e.target.value)}
+                              placeholder="e.g. FlashAttention 3 GPU Kernel Optimization..."
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none border transition-colors ${
+                                darkMode
+                                  ? 'bg-white/[0.04] border-white/12 text-slate-100 placeholder-slate-500 focus:bg-white/[0.07]'
+                                  : 'bg-slate-100/75 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
+                              }`}
+                              style={{ borderColor: `${activePalette.primary}40` }}
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              className={`block text-xs font-semibold mb-1.5 ${
+                                darkMode ? 'text-slate-300' : 'text-slate-700'
+                              }`}
+                            >
+                              Source Type
+                            </label>
+                            <select
+                              value={newSourceType}
+                              onChange={(e) => setNewSourceType(e.target.value as any)}
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none border transition-colors cursor-pointer ${
+                                darkMode
+                                  ? 'bg-[#0e1526] border-white/12 text-slate-100'
+                                  : 'bg-slate-100/75 border-slate-200 text-slate-900'
+                              }`}
+                            >
+                              <option value="pdf">Research Paper / PDF Extract</option>
+                              <option value="text">Lecture Notes / Textbook</option>
+                              <option value="web">Web Article / Documentation</option>
+                              <option value="notes">Personal Notes</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label
+                              className={`block text-xs font-semibold mb-1.5 ${
+                                darkMode ? 'text-slate-300' : 'text-slate-700'
+                              }`}
+                            >
+                              Content / Excerpt
+                            </label>
+                            <textarea
+                              required
+                              rows={6}
+                              value={newSourceContent}
+                              onChange={(e) => setNewSourceContent(e.target.value)}
+                              placeholder="Paste research text, notes, equations, or transcript here..."
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs focus:outline-none border transition-colors custom-scrollbar ${
+                                darkMode
+                                  ? 'bg-white/[0.04] border-white/12 text-slate-100 placeholder-slate-500 focus:bg-white/[0.07]'
+                                  : 'bg-slate-100/75 border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
+                              }`}
+                              style={{ borderColor: `${activePalette.primary}40` }}
+                            />
+                          </div>
+
+                          <div
+                            className={`pt-3 flex justify-end gap-2.5 border-t ${
+                              darkMode ? 'border-white/10' : 'border-slate-200/80'
+                            }`}
+                          >
+                            <motion.button
+                              whileHover={{ scale: 1.02 }}
+                              whileTap={{ scale: 0.97 }}
+                              type="button"
+                              onClick={() => setShowAddSourceModal(false)}
+                              className={`px-4 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                                darkMode
+                                  ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/12 hover:text-white'
+                                  : 'bg-slate-100/90 border-slate-200 text-slate-700 hover:bg-slate-200/80'
+                              }`}
+                            >
+                              Cancel
+                            </motion.button>
+                            <motion.button
+                              whileHover={{ scale: 1.03 }}
+                              whileTap={{ scale: 0.96 }}
+                              type="submit"
+                              style={{
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                boxShadow: `0 10px 24px -6px ${activePalette.primary}58`,
+                              }}
+                              className="px-4 py-2 rounded-xl text-slate-950 font-bold text-xs transition cursor-pointer flex items-center gap-1.5"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>Index Source</span>
+                            </motion.button>
+                          </div>
+                        </motion.form>
+                      )}
+                    </AnimatePresence>
+                  </motion.div>
+                </motion.div>
+              );
+            })()}
+          </AnimatePresence>,
           document.body
         )}
 
