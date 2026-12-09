@@ -2026,6 +2026,13 @@ html.lenis body {
   overflow: clip;
 }
 
+/* Never allow Lenis stopped state to turn the Aether Note scroll canvas into overflow: clip, which wipes scrollTop to 0 */
+.onenote-scroll-stage.lenis.lenis-stopped,
+.onenote-scroll-stage.lenis:not(.lenis-autoToggle).lenis-stopped {
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}
+
 html:not(.lenis) {
   scroll-behavior: auto;
 }
