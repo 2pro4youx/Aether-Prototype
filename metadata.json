@@ -1,6 +1,6 @@
 {
-  "name": "AetherLearn - Red & Gold Neural Studio",
-  "description": "An advanced learning and research suite featuring interactive wavy polygon physics, Google NotebookLM multi-source grounding, OneNote rich block notes, topographic dashboard, and Gemini high thinking.",
+  "name": "Aether App",
+  "description": "A fluid, flexible and capable knowledge studio, uniting note taking with artificial intelligence and topographic study tracking with fully customizable liquid glass aesthetics and dashboards",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

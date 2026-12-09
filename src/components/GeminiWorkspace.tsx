@@ -123,6 +123,7 @@ interface GeminiWorkspaceProps {
   getOneNoteNotebooks?: () => OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
   onOpenOneNoteNotes?: () => void;
+  windowBlurPhase?: 'idle' | 'out' | 'hold' | 'in';
 }
 
 const SUPPORTED_MODELS: GeminiModelInfo[] = AVAILABLE_GEMINI_MODELS;
@@ -178,6 +179,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
   onOpenOneNoteNotes,
+  windowBlurPhase = 'idle',
 }) => {
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
@@ -1669,21 +1671,53 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     );
   }, [currentMessages, darkMode, activePalette.id, activePalette.primary, geminiName, workspaceId, copiedMsgId]);
 
+  const useWindowBlurMotion = transitionMode === 'frost';
+
   return (
-    <div
+    <motion.div
+      data-window-blur-stage={useWindowBlurMotion ? 'gemini' : undefined}
       aria-hidden={!isOpen}
+      initial={false}
+      animate={
+        useWindowBlurMotion
+          ? !isOpen
+            ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
+            : windowBlurPhase === 'out'
+            ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+            : windowBlurPhase === 'hold'
+            ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+            : windowBlurPhase === 'in'
+            ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+            : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+          : undefined
+      }
+      transition={
+        useWindowBlurMotion
+          ? !isOpen || windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
+            ? { duration: 0 }
+            : windowBlurPhase === 'out'
+            ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
+            : { duration: blurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
+          : undefined
+      }
       className={`fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex ${
-        transitionMode === 'frost' ? 'hyprland-frost-cut studio-surface-left' : 'hyprland-slide'
+        transitionMode === 'frost' ? '' : 'hyprland-slide'
       } ${isDormant && !isOpen ? 'hyprland-dormant' : ''} overflow-hidden ${
         isOpen
-          ? `translate-x-0 opacity-100 pointer-events-auto visible ${
-              transitionMode === 'slide' ? 'frost-edge' : ''
+          ? `translate-x-0 pointer-events-auto visible ${
+              transitionMode === 'slide' ? 'opacity-100 frost-edge' : ''
             }`
           : `${
-              transitionMode === 'frost' ? '' : '-translate-x-[100%]'
-            } opacity-0 pointer-events-none invisible`
+              transitionMode === 'frost' ? '' : '-translate-x-[100%] opacity-0'
+            } pointer-events-none invisible`
       } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
-      style={{ backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc' }}
+      style={{
+        backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc',
+        willChange:
+          useWindowBlurMotion && isOpen && windowBlurPhase !== 'idle'
+            ? 'opacity, filter, transform'
+            : 'auto',
+      }}
     >
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
@@ -3349,7 +3383,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           </div>,
           document.body
         )}
-    </div>
+    </motion.div>
   );
 });
 

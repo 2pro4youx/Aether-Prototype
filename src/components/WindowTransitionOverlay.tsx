@@ -89,8 +89,9 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
 
       if (!anySurfaceChanged) return;
 
-      // Skip overlay when returning to or leaving the full-canvas lander splash
-      if (activeTab === 'lander') return;
+      // Skip overlay when returning to or leaving the full-canvas lander splash,
+      // and in frost mode let the unified Aether-Note blur-out -> blur-in state machine drive the reveal cleanly
+      if (activeTab === 'lander' || transitionMode === 'frost') return;
 
       if (transitionMode === 'slide' && studioSurfaceChanged && !tabChanged) {
         if (enteredOneNote || exitedGemini) {
@@ -99,25 +100,6 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
           setEffect({ key: ++counterRef.current, variant: 'gemini' });
         }
         return;
-      }
-
-      // Studio surface switch (Aether-Notebook <-> Aether-Note <-> Gemini Workspace)
-      if (studioSurfaceChanged && !tabChanged) {
-        const direction: TransitionVariant =
-          nextStudioIdx > prevStudioIdx
-            ? 'studio-right'
-            : nextStudioIdx < prevStudioIdx
-            ? 'studio-left'
-            : 'studio';
-        setEffect({ key: ++counterRef.current, variant: direction });
-        return;
-      }
-
-      // Top-header window/tab change or workspace switch
-      if (tabChanged) {
-        setEffect({ key: ++counterRef.current, variant: 'header' });
-      } else {
-        setEffect({ key: ++counterRef.current, variant: 'studio' });
       }
     }, [
       activeTab,

@@ -8166,6 +8166,7 @@ interface OneNoteWorkspaceProps {
   standalone?: boolean;
   transitionMode?: 'slide' | 'frost';
   isDormant?: boolean;
+  windowBlurPhase?: 'idle' | 'out' | 'hold' | 'in';
 }
 
 function resolveInitialOneNoteSelection(
@@ -8203,6 +8204,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   standalone = false,
   transitionMode = 'slide',
   isDormant = false,
+  windowBlurPhase = 'idle',
 }) => {
   // Local instant draft state isolates rapid typing from App.tsx's root tree & localStorage serialization.
   // Typing updates local state in <1ms and flushes upstream to App.tsx after 220ms idle (or immediately on
@@ -11110,43 +11112,53 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     );
   };
 
-  // Add new Page with fast immutable update (no window.prompt to avoid iFrame freezing)
+  // Add new Page with fast immutable update and smooth blur-out -> blur-in transition
   const handleAddPage = React.useCallback(() => {
-    if (!currentNotebook?.id || !currentSection?.id) return;
-    const count = (currentSection.pages?.length || 0) + 1;
-    const title = `Untitled Page ${count}`;
+    const targetNotebookId = currentNotebook?.id || activeIdsRef.current.notebookId;
+    const targetSectionId = currentSection?.id || activeIdsRef.current.sectionId;
+    if (!targetNotebookId || !targetSectionId) return;
 
-    const newPageId = `page-${Date.now()}`;
-    const newP: OneNotePage = {
-      id: newPageId,
-      title,
-      updatedAt: 'Just now',
-      blocks: [
-        { id: `b-${Date.now()}`, type: 'h1', content: title },
-        { id: `b-${Date.now() + 1}`, type: 'paragraph', content: '' },
-      ],
-    };
+    scheduleBlurOutCommit('page', () => {
+      const latestNotebooks = notebooksRef.current;
+      const targetNb = latestNotebooks.find((nb) => nb.id === targetNotebookId);
+      const targetSec = targetNb?.sections.find((sec) => sec.id === targetSectionId);
+      if (!targetNb || !targetSec) return;
 
-    commitNotebooksImmediate(
-      notebooks.map((nb) => {
-        if (nb.id !== currentNotebook.id) return nb;
-        return {
-          ...nb,
-          sections: nb.sections.map((sec) => {
-            if (sec.id !== currentSection.id) return sec;
-            return {
-              ...sec,
-              pages: [...sec.pages, newP],
-            };
-          }),
-        };
-      })
-    );
-    sectionLastPageMapRef.current[currentSection.id] = newPageId;
-    setOneNoteSectionLastPage(activeWorkspaceIdRef.current, currentSection.id, newPageId);
-    setLastTransition('page');
-    setSelectedPageId(newPageId);
-  }, [notebooks, currentNotebook?.id, currentSection?.id, commitNotebooksImmediate]);
+      const count = (targetSec.pages?.length || 0) + 1;
+      const title = `Untitled Page ${count}`;
+      const now = Date.now();
+      const newPageId = `page-${now}`;
+      const newP: OneNotePage = {
+        id: newPageId,
+        title,
+        updatedAt: 'Just now',
+        blocks: [
+          { id: `b-${now}`, type: 'h1', content: title },
+          { id: `b-${now + 1}`, type: 'paragraph', content: '' },
+        ],
+      };
+
+      commitNotebooksImmediate(
+        latestNotebooks.map((nb) => {
+          if (nb.id !== targetNotebookId) return nb;
+          return {
+            ...nb,
+            sections: nb.sections.map((sec) => {
+              if (sec.id !== targetSectionId) return sec;
+              return {
+                ...sec,
+                pages: [...sec.pages, newP],
+              };
+            }),
+          };
+        })
+      );
+      sectionLastPageMapRef.current[targetSectionId] = newPageId;
+      setOneNoteSectionLastPage(activeWorkspaceIdRef.current, targetSectionId, newPageId);
+      setLastTransition('page');
+      setSelectedPageId(newPageId);
+    });
+  }, [currentNotebook?.id, currentSection?.id, commitNotebooksImmediate, scheduleBlurOutCommit]);
 
   const handleCopyPageText = () => {
     if (!currentPage) return;
@@ -11466,26 +11478,62 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     }
   }, [currentPage?.blocks.length]);
 
+  const useWindowBlurMotion = !standalone && transitionMode === 'frost';
+
   return (
-    <div
+    <motion.div
       data-onenote-root="true"
+      data-window-blur-stage={useWindowBlurMotion ? 'onenote' : undefined}
       aria-hidden={!isOpen}
+      initial={false}
+      animate={
+        useWindowBlurMotion
+          ? !isOpen
+            ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
+            : windowBlurPhase === 'out'
+            ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+            : windowBlurPhase === 'hold'
+            ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+            : windowBlurPhase === 'in'
+            ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+            : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+          : undefined
+      }
+      transition={
+        useWindowBlurMotion
+          ? !isOpen || windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
+            ? { duration: 0 }
+            : windowBlurPhase === 'out'
+            ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
+            : { duration: blurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
+          : undefined
+      }
       className={`${
         standalone
           ? 'relative flex-1 min-h-0 w-full h-full flex overflow-hidden'
           : `fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex ${
-              transitionMode === 'frost' ? 'hyprland-frost-cut studio-surface-right' : 'hyprland-slide'
+              transitionMode === 'frost' ? '' : 'hyprland-slide'
             } ${isDormant && !isOpen ? 'hyprland-dormant' : ''} ${
               isOpen
-                ? `translate-x-0 opacity-100 pointer-events-auto visible ${
-                    transitionMode === 'slide' ? 'frost-edge' : ''
+                ? `translate-x-0 pointer-events-auto visible ${
+                    transitionMode === 'slide' ? 'opacity-100 frost-edge' : ''
                   }`
                 : `${
-                    transitionMode === 'frost' ? '' : 'translate-x-[100%]'
-                  } opacity-0 pointer-events-none invisible`
+                    transitionMode === 'frost' ? '' : 'translate-x-[100%] opacity-0'
+                  } pointer-events-none invisible`
             }`
       } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
-      style={standalone ? undefined : { backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc' }}
+      style={
+        standalone
+          ? undefined
+          : {
+              backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc',
+              willChange:
+                useWindowBlurMotion && isOpen && windowBlurPhase !== 'idle'
+                  ? 'opacity, filter, transform'
+                  : 'auto',
+            }
+      }
     >
       {/* FAINTED ARROW ON THE LEFT (HYPRLAND BACK TRIGGER - omitted in standalone OneNote workspaces and mobile <768px) */}
       {!standalone && (
@@ -14655,6 +14703,6 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           />
         );
       })()}
-    </div>
+    </motion.div>
   );
 });

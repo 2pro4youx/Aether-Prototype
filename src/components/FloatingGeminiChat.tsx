@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMe
 import { createPortal } from 'react-dom';
 import {
   Sparkles,
-  Send,
   Square,
   X,
   Loader2,
@@ -10,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowDown,
+  ArrowUp,
   Copy,
   Trash2,
   Download,
@@ -615,6 +615,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   });
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const dockOverlayRef = useRef<HTMLDivElement | null>(null);
+  const [dockHeight, setDockHeight] = useState<number>(112);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
@@ -1517,24 +1519,45 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
+  // Track live floating dock height for smooth thread bottom dissolve & unobstructed last message
+  useEffect(() => {
+    if (!isOpen || hidden) return;
+    const node = dockOverlayRef.current;
+    if (!node) return;
+    const updateDockHeight = () => {
+      const next = Math.max(88, Math.ceil(node.getBoundingClientRect().height));
+      setDockHeight((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+    };
+    updateDockHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateDockHeight);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [isOpen, hidden, isWideLayout, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
+
+  useEffect(() => {
+    if (!isOpen || hidden) return;
+    chatLenisRef.current?.resize();
+  }, [dockHeight, isOpen, hidden]);
+
   // Auto-size Eclip5e multi-line textarea smoothly (resets cleanly to 1 row after send)
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const nextHeight = Math.min(136, Math.max(34, el.scrollHeight));
+    const nextHeight = Math.min(132, Math.max(28, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > 136 ? 'auto' : 'hidden';
+    el.style.overflowY = el.scrollHeight > 132 ? 'auto' : 'hidden';
   }, [input, isOpen, isVerticallyMaximized, panelSize?.width]);
 
-  const handleSend = async (e?: React.FormEvent) => {
+  const handleSend = async (e?: React.FormEvent, overridePrompt?: string) => {
     if (e) e.preventDefault();
     if (!hasGeminiApiKey) return;
-    if ((!input.trim() && attachments.length === 0) || isLoading || isProcessingFiles) return;
+    const rawTyped = typeof overridePrompt === 'string' ? overridePrompt.trim() : input.trim();
+    if ((!rawTyped && attachments.length === 0) || isLoading || isProcessingFiles) return;
 
     const currentAttachments = [...attachments];
     const activeReply = replyingTo;
-    const rawTyped = input.trim();
     const userText =
       rawTyped ||
       (currentAttachments.length === 1
@@ -2373,14 +2396,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
             </div>
 
-            {/* Chat Body: Messages + Input Form */}
-            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-              {/* Message List (strictly keyed per workspace so no history bleeds across workspace switches) */}
+            {/* Chat Body: Messages + Floating Illuminated Prompt Dock */}
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
+              {/* Message List (glides smoothly beneath the floating prompt dock with dynamic dissolve) */}
               <div
                 ref={handleChatScrollRef}
-                className="flex-1 overflow-y-auto p-4 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel"
+                style={{ '--gemini-dock-h': `${dockHeight}px` } as React.CSSProperties}
+                className="flex-1 overflow-y-auto px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel gemini-chat-backdrop-mask"
               >
-                <div ref={chatContentRef} key={activeWsKey} className="space-y-3">
+                <div
+                  ref={chatContentRef}
+                  key={activeWsKey}
+                  style={{ paddingBottom: `${dockHeight + 22}px` }}
+                  className="space-y-3"
+                >
                 <AnimatePresence initial={false}>
                   {messages.map((m) => {
                     const canManualSave =
@@ -2456,322 +2485,480 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 className="hidden"
               />
 
-              {/* Active Reply Context Banner */}
-              <AnimatePresence>
-                {replyingTo && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 6 }}
-                    className={`mx-3 mb-1.5 px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[11px] relative z-10 ${
-                      darkMode
-                        ? 'bg-slate-950/75 border-white/15 text-slate-200'
-                        : 'bg-white/90 border-slate-300 text-slate-800'
-                    }`}
-                    style={{ borderLeftWidth: '3px', borderLeftColor: activePalette.primary }}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider"
-                        style={{ color: activePalette.primary }}
-                      >
-                        <Reply className="w-2.5 h-2.5" />
-                        <span>Replying to {replyingTo.role === 'assistant' ? eclipseName : 'Your message'}</span>
-                      </div>
-                      <p className="truncate opacity-80 text-[10px] mt-0.5">
-                        {replyingTo.text.replace(/\s+/g, ' ').trim()}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setReplyingTo(null)}
-                      className={`p-1 rounded-lg transition cursor-pointer shrink-0 ${
-                        darkMode ? 'hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-500'
-                      }`}
-                      title="Cancel reply"
-                      aria-label="Cancel reply"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Staged Attachment Preview Strip */}
-              {(attachments.length > 0 || isProcessingFiles) && (
-                <div className="px-3 pb-1.5 flex items-center gap-1.5 flex-wrap relative z-10">
-                  {attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className={`flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg border text-[10px] max-w-[180px] ${
-                        darkMode
-                          ? 'bg-slate-900/80 border-white/15 text-slate-100'
-                          : 'bg-white/90 border-slate-300 text-slate-800'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setViewingAttachment(att)}
-                        className="flex items-center gap-1.5 min-w-0 cursor-pointer text-left"
-                        title="Preview attachment"
-                      >
-                        {att.isImage && att.dataUrl ? (
-                          <img src={att.dataUrl} alt={att.name} className="w-5 h-5 rounded object-cover shrink-0" />
-                        ) : (
-                          <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                        )}
-                        <span className="truncate font-semibold">{att.name}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
-                        className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
-                        title="Remove attachment"
-                        aria-label={`Remove ${att.name}`}
-                      >
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    </div>
-                  ))}
-                  {isProcessingFiles && (
-                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/10 text-[10px] text-amber-300">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      <span>Reading file...</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* No API Key Disabled AI Banner */}
-              {!hasGeminiApiKey && (
-                <div
-                  className={`mx-3 mb-2 px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-[11px] relative z-10 ${
-                    darkMode
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                      : 'bg-amber-50 border-amber-300 text-amber-900'
-                  }`}
-                >
-                  <span className="leading-snug">
-                    {eclipseName} AI is disabled because no Gemini API key is configured.
-                  </span>
-                  {onOpenSettings && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsOpen(false);
-                        onOpenSettings();
-                      }}
-                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
-                      style={{
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                        color: '#0f172a',
-                      }}
-                    >
-                      Add Key
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Translucent Frosted Acrylic Input Bar with Attachment Dropdown */}
-              <form
-                onSubmit={handleSend}
-                className={`p-3 border-t flex items-end gap-2 shrink-0 relative z-20 ${
-                  darkMode
-                    ? 'border-white/10 bg-white/[0.04]'
-                    : 'border-slate-200/60 bg-white/40'
+              {/* Floating Illuminated Prompt Dock Overlay (adapts seamlessly from narrow 360px to widened/maximized layouts) */}
+              <div
+                ref={dockOverlayRef}
+                className={`absolute inset-x-0 bottom-0 z-20 pointer-events-none ${
+                  isWideLayout ? 'px-3.5 pb-3 pt-2' : 'px-2.5 pb-2.5 pt-1.5'
                 }`}
               >
-                {/* Attachment Dropdown Trigger & Menu */}
-                <div ref={attachMenuRef} className="relative shrink-0">
-                  <motion.button
-                    whileHover={hasGeminiApiKey ? { scale: 1.06 } : undefined}
-                    whileTap={hasGeminiApiKey ? { scale: 0.94 } : undefined}
-                    type="button"
-                    disabled={!hasGeminiApiKey}
-                    onClick={() => setShowAttachMenu((v) => !v)}
-                    className={`p-2 rounded-xl border transition flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed ${
-                      showAttachMenu
-                        ? 'text-slate-950 border-transparent shadow-md cursor-pointer'
-                        : darkMode
-                        ? 'bg-slate-950/60 border-white/14 text-slate-200 hover:text-white hover:bg-white/10 cursor-pointer'
-                        : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer'
-                    }`}
-                    style={
-                      showAttachMenu
-                        ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
-                        : undefined
-                    }
-                    title="Attach Image, PDF, DOCX, PPTX or Document"
-                    aria-label={`Attach files to ${eclipseName}`}
-                  >
-                    <Plus className={`w-3.5 h-3.5 transition-transform duration-200 ${showAttachMenu ? 'rotate-45' : ''}`} />
-                  </motion.button>
-
-                  <AnimatePresence>
-                    {showAttachMenu && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 8, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: 6, scale: 0.95 }}
-                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                        className={`absolute left-0 bottom-full mb-2 w-56 rounded-2xl p-1.5 border shadow-2xl backdrop-blur-2xl z-50 ${
-                          darkMode
-                            ? 'bg-slate-950/92 border-white/15 text-slate-100'
-                            : 'bg-white/95 border-slate-200 text-slate-900'
+                {/* Floating Scroll-to-Bottom Pill (appears cleanly above dock only when scrolled away from latest message) */}
+                <AnimatePresence>
+                  {messages.length > 1 && isAwayFromBottom && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.9 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex justify-center mb-2 pointer-events-none"
+                    >
+                      <motion.button
+                        whileHover={{ scale: 1.06 }}
+                        whileTap={{ scale: 0.94 }}
+                        type="button"
+                        onClick={() => {
+                          isRestoringScrollRef.current = false;
+                          scrollToBottom(false);
+                        }}
+                        className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full border backdrop-blur-sm shadow-lg transition cursor-pointer ${
+                          isWideLayout ? 'px-3 py-1 text-[10px] font-semibold' : 'w-7 h-7 justify-center'
+                        } ${
+                          darkMode ? 'bg-[#090d16]/88 text-slate-100' : 'bg-white/94 text-slate-800'
                         }`}
+                        style={{
+                          borderColor: `${activePalette.primary}99`,
+                          color: activePalette.primary,
+                          boxShadow: `0 4px 16px -2px ${activePalette.primary}45`,
+                        }}
+                        title="Scroll to latest message"
+                        aria-label="Scroll to latest message"
                       >
-                        <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
-                          Attach to {eclipseName}
+                        <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                        {isWideLayout && <span>Latest</span>}
+                      </motion.button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <form
+                  onSubmit={(e) => handleSend(e)}
+                  className={`pointer-events-auto w-full max-w-2xl mx-auto rounded-2xl gemini-prompt-dock backdrop-blur-sm overflow-visible transition-colors ${
+                    darkMode
+                      ? 'bg-[#090d16]/88 text-slate-100'
+                      : 'bg-white/94 text-slate-900'
+                  }`}
+                >
+                  {/* Integrated No API Key Notice */}
+                  {!hasGeminiApiKey && (
+                    <div
+                      className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[10.5px] rounded-t-2xl ${
+                        darkMode
+                          ? 'bg-amber-500/12 border-amber-400/25 text-amber-200'
+                          : 'bg-amber-50/90 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <span className="leading-snug truncate">
+                        Add a Gemini API key in Settings to use {eclipseName}.
+                      </span>
+                      {onOpenSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOpen(false);
+                            onOpenSettings();
+                          }}
+                          className="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
+                          style={{
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            color: '#0f172a',
+                          }}
+                        >
+                          Add Key
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Integrated Active Reply Context Strip */}
+                  <AnimatePresence>
+                    {replyingTo && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="overflow-hidden"
+                      >
+                        <div
+                          className={`mx-2 mt-2 px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-[10.5px] ${
+                            darkMode
+                              ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                              : 'bg-slate-100/80 border-slate-200 text-slate-800'
+                          }`}
+                          style={{ borderLeftWidth: '3px', borderLeftColor: activePalette.primary }}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider"
+                              style={{ color: activePalette.primary }}
+                            >
+                              <Reply className="w-2.5 h-2.5" />
+                              <span>Replying to {replyingTo.role === 'assistant' ? eclipseName : 'Your message'}</span>
+                            </div>
+                            <p className="truncate opacity-75 text-[10px] mt-0.5">
+                              {replyingTo.text.replace(/\s+/g, ' ').trim()}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReplyingTo(null)}
+                            className={`p-1 rounded-lg transition cursor-pointer shrink-0 ${
+                              darkMode ? 'hover:bg-white/10 text-slate-400 hover:text-white' : 'hover:bg-slate-200 text-slate-500'
+                            }`}
+                            title="Cancel reply"
+                            aria-label="Cancel reply"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => imageInputRef.current?.click()}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
-                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="w-6 h-6 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0">
-                            <ImageIcon className="w-3.5 h-3.5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold leading-tight">Upload Image</p>
-                            <p className="text-[10px] opacity-65 truncate">PNG, JPG, WebP, screenshots</p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => pdfInputRef.current?.click()}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
-                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
-                            <FileText className="w-3.5 h-3.5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold leading-tight">Upload PDF</p>
-                            <p className="text-[10px] opacity-65 truncate">Papers, slides & textbooks</p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => docInputRef.current?.click()}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
-                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
-                            <FileSpreadsheet className="w-3.5 h-3.5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold leading-tight">DOCX, PPTX & Office</p>
-                            <p className="text-[10px] opacity-65 truncate">Word, PowerPoint, Excel, ODT</p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => docInputRef.current?.click()}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
-                            darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                            <FileCode className="w-3.5 h-3.5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold leading-tight">Code, Markdown & Text</p>
-                            <p className="text-[10px] opacity-65 truncate">TXT, MD, JSON, CSV, source</p>
-                          </div>
-                        </button>
                       </motion.div>
                     )}
                   </AnimatePresence>
-                </div>
 
-                <textarea
-                  ref={inputRef}
-                  rows={1}
-                  data-lenis-prevent
-                  disabled={!hasGeminiApiKey}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onPaste={handleInputPaste}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      handleSend();
-                    }
-                  }}
-                  placeholder={
-                    !hasGeminiApiKey
-                      ? `Add a Gemini API key in Settings to enable ${eclipseName}...`
-                      : replyingTo
-                      ? 'Ask a follow-up about the selected message...'
-                      : attachments.length > 0
-                      ? 'Ask about attached files or press Enter...'
-                      : `Ask ${eclipseName} or attach images / PDF / DOCX...`
-                  }
-                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs leading-relaxed resize-none min-h-[34px] max-h-[136px] focus:outline-none focus:ring-2 transition-[border-color,box-shadow,background-color] disabled:opacity-50 disabled:cursor-not-allowed ${
-                    darkMode
-                      ? 'bg-slate-950/50 border-white/14 text-slate-100 placeholder-slate-400 focus:border-amber-400/80 focus:ring-amber-400/20'
-                      : 'bg-white/90 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500/20 shadow-inner'
-                  }`}
-                />
-                {messages.length > 1 && (
-                  <motion.button
-                    whileHover={{ scale: 1.06 }}
-                    whileTap={{ scale: 0.94 }}
-                    type="button"
-                    onClick={() => {
-                      isRestoringScrollRef.current = false;
-                      scrollToBottom(false);
-                    }}
-                    className={`p-2 rounded-xl border transition-all duration-200 cursor-pointer flex items-center justify-center shrink-0 ${
-                      isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
-                    }`}
-                    style={{
-                      background: isAwayFromBottom
-                        ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
-                        : `${activePalette.primary}16`,
-                      borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
-                      color: activePalette.primary,
-                      boxShadow: isAwayFromBottom ? `0 0 12px ${activePalette.primary}45` : undefined,
-                    }}
-                    title="Scroll to bottom of conversation"
-                    aria-label="Scroll to bottom of conversation"
+                  {/* Integrated Staged Attachments Strip */}
+                  {(attachments.length > 0 || isProcessingFiles) && (
+                    <div
+                      className={`px-2.5 pt-2 pb-1 flex items-center gap-1.5 flex-wrap ${
+                        darkMode ? 'border-white/[0.06]' : 'border-slate-200/70'
+                      }`}
+                    >
+                      {attachments.map((att) => (
+                        <div
+                          key={att.id}
+                          className={`flex items-center gap-1.5 pl-1.5 pr-1 py-0.5 rounded-lg border text-[10px] max-w-[168px] ${
+                            darkMode
+                              ? 'bg-white/[0.06] border-white/12 text-slate-100'
+                              : 'bg-slate-100/90 border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setViewingAttachment(att)}
+                            className="flex items-center gap-1.5 min-w-0 cursor-pointer text-left"
+                            title="Preview attachment"
+                          >
+                            {att.isImage && att.dataUrl ? (
+                              <img src={att.dataUrl} alt={att.name} className="w-4 h-4 rounded object-cover shrink-0" />
+                            ) : (
+                              <FileText className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+                            )}
+                            <span className="truncate font-semibold">{att.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                            className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
+                            title="Remove attachment"
+                            aria-label={`Remove ${att.name}`}
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                      ))}
+                      {attachments.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setAttachments([])}
+                          className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold transition cursor-pointer ${
+                            darkMode
+                              ? 'text-slate-400 hover:text-rose-300 hover:bg-rose-500/10'
+                              : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'
+                          }`}
+                        >
+                          Clear
+                        </button>
+                      )}
+                      {isProcessingFiles && (
+                        <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-white/10 text-[10px] text-amber-300">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Reading file...</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Clean Borderless Multi-Line Composer */}
+                  <div className={isWideLayout ? 'px-3.5 pt-2.5 pb-1' : 'px-3 pt-2 pb-1'}>
+                    <textarea
+                      ref={inputRef}
+                      rows={1}
+                      data-lenis-prevent
+                      disabled={!hasGeminiApiKey}
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      onPaste={handleInputPaste}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          handleSend();
+                        }
+                      }}
+                      placeholder={
+                        !hasGeminiApiKey
+                          ? `Add a Gemini API key in Settings to enable ${eclipseName}...`
+                          : replyingTo
+                          ? 'Ask a follow-up about the selected message...'
+                          : attachments.length > 0
+                          ? 'Ask about attached files, or type "annote" to add to notes...'
+                          : isWideLayout
+                          ? `Ask ${eclipseName} anything, paste screenshots, or attach PDF / DOCX...`
+                          : `Ask ${eclipseName} or attach files...`
+                      }
+                      className={`w-full bg-transparent border-0 text-[12.5px] leading-relaxed resize-none min-h-[28px] max-h-[132px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                        darkMode
+                          ? 'text-slate-100 placeholder-slate-400/75'
+                          : 'text-slate-900 placeholder-slate-500/80'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Integrated Bottom Action Toolbar */}
+                  <div
+                    className={`flex items-center justify-between gap-1.5 border-t ${
+                      isWideLayout ? 'px-2.5 py-1.5' : 'px-2 py-1.5'
+                    } ${darkMode ? 'border-white/[0.07]' : 'border-slate-200/70'}`}
                   >
-                    <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
-                  </motion.button>
-                )}
-                {isLoading ? (
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    type="button"
-                    onClick={handleStop}
-                    className="p-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white transition font-bold shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0"
-                    title="Stop response"
-                    aria-label="Stop response"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                  </motion.button>
-                ) : (
-                  <motion.button
-                    whileHover={hasGeminiApiKey ? { scale: 1.05 } : undefined}
-                    whileTap={hasGeminiApiKey ? { scale: 0.95 } : undefined}
-                    type="submit"
-                    disabled={!hasGeminiApiKey || (!input.trim() && attachments.length === 0) || isProcessingFiles}
-                    className="p-2 rounded-xl text-slate-950 disabled:opacity-40 transition font-bold shadow-md cursor-pointer disabled:cursor-not-allowed shrink-0"
-                    style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    }}
-                    title="Send Prompt"
-                  >
-                    <Send className="w-3.5 h-3.5 fill-slate-950" />
-                  </motion.button>
-                )}
-              </form>
+                    {/* Left Action Cluster: Attach Menu + Quick Image Upload + Contextual Annote */}
+                    <div className="flex items-center gap-1 min-w-0">
+                      <div ref={attachMenuRef} className="relative shrink-0">
+                        <motion.button
+                          whileHover={hasGeminiApiKey ? { scale: 1.04 } : undefined}
+                          whileTap={hasGeminiApiKey ? { scale: 0.95 } : undefined}
+                          type="button"
+                          disabled={!hasGeminiApiKey}
+                          onClick={() => setShowAttachMenu((v) => !v)}
+                          className={`h-7 rounded-xl border transition flex items-center justify-center gap-1 text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                            isWideLayout ? 'px-2.5' : 'px-2'
+                          } ${
+                            showAttachMenu
+                              ? 'text-slate-950 border-transparent shadow-sm'
+                              : darkMode
+                              ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                              : 'bg-slate-100/80 border-slate-200 text-slate-700 hover:bg-slate-200/70'
+                          }`}
+                          style={
+                            showAttachMenu
+                              ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                              : attachments.length > 0
+                              ? { borderColor: `${activePalette.primary}66` }
+                              : undefined
+                          }
+                          title="Attach Image, PDF, DOCX, PPTX or Document"
+                          aria-label={`Attach files to ${eclipseName}`}
+                        >
+                          <Plus
+                            className={`w-3.5 h-3.5 stroke-[2.4] transition-transform duration-200 ${
+                              showAttachMenu ? 'rotate-45' : ''
+                            }`}
+                            style={!showAttachMenu && attachments.length > 0 ? { color: activePalette.primary } : undefined}
+                          />
+                          {isWideLayout && <span>Attach</span>}
+                          {attachments.length > 0 && (
+                            <span
+                              className="w-4 h-4 rounded-full text-slate-950 font-bold text-[9px] flex items-center justify-center"
+                              style={{ backgroundColor: showAttachMenu ? 'rgba(15,23,42,0.18)' : activePalette.primary }}
+                            >
+                              {attachments.length}
+                            </span>
+                          )}
+                        </motion.button>
+
+                        <AnimatePresence>
+                          {showAttachMenu && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                              className={`absolute left-0 bottom-full mb-2.5 w-56 rounded-2xl p-1.5 border shadow-2xl backdrop-blur-xl z-50 ${
+                                darkMode
+                                  ? 'bg-slate-950/95 border-white/15 text-slate-100'
+                                  : 'bg-white/97 border-slate-200 text-slate-900'
+                              }`}
+                            >
+                              <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
+                                Attach to {eclipseName}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => imageInputRef.current?.click()}
+                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                                  darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="w-6 h-6 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0">
+                                  <ImageIcon className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-semibold leading-tight">Upload Image</p>
+                                  <p className="text-[10px] opacity-65 truncate">PNG, JPG, WebP, screenshots</p>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => pdfInputRef.current?.click()}
+                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                                  darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="w-6 h-6 rounded-lg bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                                  <FileText className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-semibold leading-tight">Upload PDF</p>
+                                  <p className="text-[10px] opacity-65 truncate">Papers, slides & textbooks</p>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => docInputRef.current?.click()}
+                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                                  darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+                                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-semibold leading-tight">DOCX, PPTX & Office</p>
+                                  <p className="text-[10px] opacity-65 truncate">Word, PowerPoint, Excel, ODT</p>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => docInputRef.current?.click()}
+                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                                  darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                                }`}
+                              >
+                                <span className="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                                  <FileCode className="w-3.5 h-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="font-semibold leading-tight">Code, Markdown & Text</p>
+                                  <p className="text-[10px] opacity-65 truncate">TXT, MD, JSON, CSV, source</p>
+                                </div>
+                              </button>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+
+                      {/* Quick 1-Click Image Upload Shortcut */}
+                      <motion.button
+                        whileHover={hasGeminiApiKey ? { scale: 1.05 } : undefined}
+                        whileTap={hasGeminiApiKey ? { scale: 0.94 } : undefined}
+                        type="button"
+                        disabled={!hasGeminiApiKey}
+                        onClick={() => imageInputRef.current?.click()}
+                        className={`h-7 px-2 rounded-xl border transition flex items-center justify-center gap-1 text-[10.5px] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 ${
+                          darkMode
+                            ? 'bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-white/[0.08] hover:border-white/10'
+                            : 'bg-transparent border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100 hover:border-slate-200'
+                        }`}
+                        title="Quick upload image or screenshot"
+                        aria-label="Quick upload image"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        {isWideLayout && <span>Image</span>}
+                      </motion.button>
+
+                      {/* Contextual 1-Click Annote Button when attachments are staged & Aether-Note is connected */}
+                      {attachments.length > 0 && Boolean(onUpdateOneNoteNotebooks) && !isLoading && (
+                        <motion.button
+                          initial={{ opacity: 0, scale: 0.92 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          whileHover={{ scale: 1.04 }}
+                          whileTap={{ scale: 0.95 }}
+                          type="button"
+                          disabled={!hasGeminiApiKey || isProcessingFiles}
+                          onClick={() => handleSend(undefined, 'annote')}
+                          className="h-7 px-2 rounded-xl border text-[10.5px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 disabled:opacity-40"
+                          style={{
+                            backgroundColor: `${activePalette.primary}1f`,
+                            borderColor: `${activePalette.primary}60`,
+                            color: activePalette.primary,
+                          }}
+                          title="Extract & add attached content straight to the open Aether-Note page"
+                        >
+                          <NotebookPen className="w-3 h-3 shrink-0" />
+                          <span>Annote</span>
+                        </motion.button>
+                      )}
+                    </div>
+
+                    {/* Right Action Cluster: Keyboard Hint (wide) + Circular Send / Stop */}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isWideLayout && !isLoading && (
+                        <span
+                          className={`text-[9.5px] font-mono select-none ${
+                            darkMode ? 'text-slate-400/55' : 'text-slate-500/65'
+                          }`}
+                        >
+                          ↵ Send · ⇧↵ Line
+                        </span>
+                      )}
+
+                      {isLoading ? (
+                        <motion.button
+                          whileHover={{ scale: 1.06 }}
+                          whileTap={{ scale: 0.94 }}
+                          type="button"
+                          onClick={handleStop}
+                          className={`${
+                            isWideLayout ? 'w-8 h-8' : 'w-7 h-7'
+                          } rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white transition shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0`}
+                          title="Stop response"
+                          aria-label="Stop response"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                        </motion.button>
+                      ) : (
+                        <motion.button
+                          whileHover={
+                            hasGeminiApiKey && (input.trim() || attachments.length > 0)
+                              ? { scale: 1.06 }
+                              : undefined
+                          }
+                          whileTap={
+                            hasGeminiApiKey && (input.trim() || attachments.length > 0)
+                              ? { scale: 0.94 }
+                              : undefined
+                          }
+                          type="submit"
+                          disabled={
+                            !hasGeminiApiKey ||
+                            (!input.trim() && attachments.length === 0) ||
+                            isProcessingFiles
+                          }
+                          className={`${
+                            isWideLayout ? 'w-8 h-8' : 'w-7 h-7'
+                          } rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 ${
+                            hasGeminiApiKey && (input.trim() || attachments.length > 0) && !isProcessingFiles
+                              ? 'text-slate-950 opacity-100 cursor-pointer shadow-md'
+                              : darkMode
+                              ? 'bg-white/[0.06] border-white/12 text-slate-500 opacity-55 cursor-not-allowed'
+                              : 'bg-slate-100 border-slate-200 text-slate-400 opacity-65 cursor-not-allowed'
+                          }`}
+                          style={
+                            hasGeminiApiKey && (input.trim() || attachments.length > 0) && !isProcessingFiles
+                              ? {
+                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                  borderColor: `${activePalette.primary}99`,
+                                  boxShadow: `0 0 14px -1px ${activePalette.primary}66`,
+                                }
+                              : undefined
+                          }
+                          title="Send Prompt"
+                          aria-label="Send Prompt"
+                        >
+                          <ArrowUp className="w-4 h-4 stroke-[2.6]" />
+                        </motion.button>
+                      )}
+                    </div>
+                  </div>
+                </form>
+              </div>
             </div>
 
             {/* Left Edge Horizontal Drag-to-Widen Handle (vertical height is controlled by the Maximize button in the header) */}

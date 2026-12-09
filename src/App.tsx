@@ -4,10 +4,13 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { motion } from 'motion/react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
 import { GoogleAuthProvider, onAuthStateChanged, signOut, signInWithPopup, User } from 'firebase/auth';
 import { auth, ensureAuthPersistence, googleProvider } from './firebase';
 import {
+  AVAILABLE_GEMINI_MODELS,
   setActiveGeminiApiKey,
   getActiveGeminiApiKey,
   getRememberedGoogleApiKey,
@@ -336,6 +339,110 @@ export default function App() {
   const keepStudiosWarm = activeTab === 'notebooklm';
   const oneNotePresence = useDelayedPresence(isOneNoteOpen, 220, keepStudiosWarm);
   const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, 220, keepStudiosWarm);
+
+  // Unified Aether-Note smooth blur-out -> hold -> blur-in state machine for every window & studio change
+  // Supports 'full' (blur-out -> hold -> blur-in) and 'reveal-only' (mid-part hold -> blur-in when opening a workspace)
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const windowBlurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+  const windowBlurTimingsRef = useRef(windowBlurTimings);
+  windowBlurTimingsRef.current = windowBlurTimings;
+
+  const [windowBlurPhase, setWindowBlurPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
+  const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
+  windowBlurPhaseRef.current = windowBlurPhase;
+  const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
+  const [pendingStudioSurface, setPendingStudioSurface] = useState<'gemini' | 'notebooklm' | 'onenote' | null>(null);
+  const windowBlurTimersRef = useRef<{
+    outTimer: number | null;
+    inTimer: number | null;
+    raf1: number | null;
+    raf2: number | null;
+  }>({ outTimer: null, inTimer: null, raf1: null, raf2: null });
+
+  const clearWindowBlurTimers = useCallback(() => {
+    const timers = windowBlurTimersRef.current;
+    if (timers.outTimer !== null) {
+      window.clearTimeout(timers.outTimer);
+      timers.outTimer = null;
+    }
+    if (timers.inTimer !== null) {
+      window.clearTimeout(timers.inTimer);
+      timers.inTimer = null;
+    }
+    if (timers.raf1 !== null) {
+      window.cancelAnimationFrame(timers.raf1);
+      timers.raf1 = null;
+    }
+    if (timers.raf2 !== null) {
+      window.cancelAnimationFrame(timers.raf2);
+      timers.raf2 = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearWindowBlurTimers();
+  }, [clearWindowBlurTimers]);
+
+  const scheduleWindowBlurCommit = useCallback(
+    (
+      commit: () => void,
+      options?: {
+        mode?: 'full' | 'reveal-only';
+        nextTab?: ActiveTab | null;
+        nextStudioSurface?: 'gemini' | 'notebooklm' | 'onenote' | null;
+      }
+    ) => {
+      clearWindowBlurTimers();
+      const mode = options?.mode ?? 'full';
+      if (options?.nextTab !== undefined) {
+        setPendingHeaderTab(options.nextTab);
+      }
+      if (options?.nextStudioSurface !== undefined) {
+        setPendingStudioSurface(options.nextStudioSurface);
+      }
+
+      const startRevealFromMid = () => {
+        setWindowBlurPhase('hold');
+        commit();
+        setPendingHeaderTab(null);
+        setPendingStudioSurface(null);
+        windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
+          windowBlurTimersRef.current.raf1 = null;
+          windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
+            windowBlurTimersRef.current.raf2 = null;
+            setWindowBlurPhase('in');
+            windowBlurTimersRef.current.inTimer = window.setTimeout(() => {
+              windowBlurTimersRef.current.inTimer = null;
+              setWindowBlurPhase('idle');
+            }, windowBlurTimingsRef.current.inCleanupMs);
+          });
+        });
+      };
+
+      if (mode === 'reveal-only') {
+        startRevealFromMid();
+        return;
+      }
+
+      const timings = windowBlurTimingsRef.current;
+      const alreadyHidden =
+        windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold';
+      if (!alreadyHidden) {
+        setWindowBlurPhase('out');
+      }
+      windowBlurTimersRef.current.outTimer = window.setTimeout(
+        () => {
+          windowBlurTimersRef.current.outTimer = null;
+          startRevealFromMid();
+        },
+        alreadyHidden ? timings.alreadyHiddenDelayMs : timings.outDelayMs
+      );
+    },
+    [clearWindowBlurTimers]
+  );
   const [isMetaverseEdit, setIsMetaverseEdit] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -1579,10 +1686,16 @@ export default function App() {
   const getOneNoteNotebooks = useCallback(() => oneNoteNotebooksRef.current, []);
   const hasGeminiApiKey = Boolean(syncedGeminiKey.trim());
   const handleOpenSettingsFromAi = useCallback(() => {
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(false);
-    setActiveTab('settings');
-  }, []);
+    setSurfaceTransitionMode('frost');
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+        setActiveTab('settings');
+      },
+      { mode: 'full', nextTab: 'settings', nextStudioSurface: null }
+    );
+  }, [scheduleWindowBlurCommit]);
   const geminiConversations = activeWorkspace?.conversations || [];
   // Eclipse is strictly scoped to the active workspace ONLY while inside a workspace view;
   // on Dashboard / Library / Analytics / Settings it uses an isolated general thread so workspace histories never leak across views.
@@ -1831,7 +1944,31 @@ export default function App() {
     },
     [activePaletteId]
   );
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-4-hydrogen');
+  const LAST_AI_MODEL_STORAGE_KEY = 'aether_last_ai_model_v1';
+  const lastLocalModelChangeAtRef = useRef<number>(0);
+  const [selectedModel, setSelectedModel] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(LAST_AI_MODEL_STORAGE_KEY);
+      if (saved && saved.trim()) {
+        const normalized = mapClientRestModel(saved.trim());
+        if (AVAILABLE_GEMINI_MODELS.some((m) => m.id === normalized)) {
+          return normalized;
+        }
+        return normalized;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'gemini-4-hydrogen';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_AI_MODEL_STORAGE_KEY, selectedModel);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [selectedModel]);
   const [enableThinking, setEnableThinking] = useState<boolean>(false);
 
   // Precision Cursor Style & Dynamic Color Adapter Slider (0 to 100)
@@ -2239,22 +2376,17 @@ export default function App() {
     }
   }, [activePaletteId, activePalette, darkMode]);
 
-  // Pause hover spotlight overlays & heavy nested blurs briefly during window/studio transitions for locked 60–120 FPS compositing
-  const hasMountedTransitionEffectRef = useRef(false);
+  // Pause hover spotlight overlays & heavy nested blurs while window blur transitions run for locked 60–120 FPS compositing
   useEffect(() => {
-    if (!hasMountedTransitionEffectRef.current) {
-      hasMountedTransitionEffectRef.current = true;
-      return;
-    }
-    document.documentElement.setAttribute('data-window-transitioning', 'true');
-    const timer = setTimeout(() => {
+    if (windowBlurPhase !== 'idle') {
+      document.documentElement.setAttribute('data-window-transitioning', 'true');
+    } else {
       document.documentElement.removeAttribute('data-window-transitioning');
-    }, 300);
+    }
     return () => {
-      clearTimeout(timer);
       document.documentElement.removeAttribute('data-window-transitioning');
     };
-  }, [isOneNoteOpen, isGeminiWorkspaceOpen, activeTab, transitionNonce]);
+  }, [windowBlurPhase]);
 
   // Interactive Pointer Spotlight Glow, Right-Click Drag Opacity Calibrator & Windows Start Menu Hit Animation
   useEffect(() => {
@@ -3222,7 +3354,11 @@ export default function App() {
       if (typeof p.activePaletteId === 'string' && p.activePaletteId !== cur.activePaletteId) willUpdateState = true;
       if (customPaletteChanged) willUpdateState = true;
     }
-    if (typeof p.selectedModel === 'string' && p.selectedModel && p.selectedModel !== cur.selectedModel) willUpdateState = true;
+    const hasRecentLocalModelEdit = Date.now() - lastLocalModelChangeAtRef.current < 15000;
+    if (!hasRecentLocalModelEdit && typeof p.selectedModel === 'string' && p.selectedModel) {
+      const normalizedModel = mapClientRestModel(p.selectedModel);
+      if (normalizedModel !== cur.selectedModel) willUpdateState = true;
+    }
     if (typeof p.enableThinking === 'boolean' && p.enableThinking !== cur.enableThinking) willUpdateState = true;
     if (typeof p.cursorStyle === 'string' && p.cursorStyle !== cur.cursorStyle) willUpdateState = true;
     if (typeof p.cursorColorAdapter === 'number' && p.cursorColorAdapter !== cur.cursorColorAdapter) willUpdateState = true;
@@ -3243,10 +3379,15 @@ export default function App() {
         setCustomPaletteConfig({ ...p.customPaletteConfig });
       }
     }
-    if (typeof p.selectedModel === 'string' && p.selectedModel) {
+    if (!hasRecentLocalModelEdit && typeof p.selectedModel === 'string' && p.selectedModel) {
       const normalizedModel = mapClientRestModel(p.selectedModel);
       if (normalizedModel !== cur.selectedModel) {
         setSelectedModel(normalizedModel);
+        try {
+          localStorage.setItem(LAST_AI_MODEL_STORAGE_KEY, normalizedModel);
+        } catch {
+          // Ignore storage quota errors
+        }
       }
     }
     if (typeof p.enableThinking === 'boolean' && p.enableThinking !== cur.enableThinking) {
@@ -5330,38 +5471,64 @@ export default function App() {
     []
   );
 
-  const handleJumpToAudit = useCallback((log: AuditLog) => {
-    let targetWs = activeWorkspaceRef.current;
-    if (log.workspaceId && workspacesRef.current.some((w) => w.id === log.workspaceId)) {
-      targetWs = workspacesRef.current.find((w) => w.id === log.workspaceId) || targetWs;
-      if (targetWs?.isClosed) {
-        setWorkspaces((prev) =>
-          prev.map((w) =>
-            w.id === log.workspaceId ? { ...w, isClosed: false, lastOpenedAt: 'Just now' } : w
-          )
-        );
+  const handleJumpToAudit = useCallback(
+    (log: AuditLog) => {
+      let targetWs = activeWorkspaceRef.current;
+      const hasValidWorkspaceId = Boolean(
+        log.workspaceId && workspacesRef.current.some((w) => w.id === log.workspaceId)
+      );
+      if (hasValidWorkspaceId) {
+        targetWs = workspacesRef.current.find((w) => w.id === log.workspaceId) || targetWs;
       }
-      setActiveWorkspaceId(log.workspaceId);
-    }
+      const ctx = log.targetContext || 'notebooklm';
+      const isOpeningWorkspace =
+        hasValidWorkspaceId || ctx === 'notebooklm' || ctx === 'onenote' || ctx === 'gemini';
 
-    const ctx = log.targetContext || 'notebooklm';
-    if (ctx === 'onenote') {
-      setIsGeminiWorkspaceOpen(false);
-      if (targetWs?.mode === 'onenote-only') {
-        setIsOneNoteOpen(false);
-        setActiveTab('notebooklm');
-      } else {
-        setIsOneNoteOpen(true);
-      }
-    } else if (ctx === 'gemini') {
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(true);
-    } else {
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(false);
-      setActiveTab(ctx);
-    }
-  }, []);
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          if (hasValidWorkspaceId && log.workspaceId) {
+            if (targetWs?.isClosed) {
+              setWorkspaces((prev) =>
+                prev.map((w) =>
+                  w.id === log.workspaceId
+                    ? { ...w, isClosed: false, lastOpenedAt: 'Just now' }
+                    : w
+                )
+              );
+            }
+            setActiveWorkspaceId(log.workspaceId);
+          }
+
+          if (ctx === 'onenote') {
+            setIsGeminiWorkspaceOpen(false);
+            if (targetWs?.mode === 'onenote-only') {
+              setIsOneNoteOpen(false);
+              setActiveTab('notebooklm');
+            } else {
+              setActiveTab('notebooklm');
+              setIsOneNoteOpen(true);
+            }
+          } else if (ctx === 'gemini') {
+            setIsOneNoteOpen(false);
+            setActiveTab('notebooklm');
+            setIsGeminiWorkspaceOpen(true);
+          } else {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(false);
+            setActiveTab(ctx);
+          }
+        },
+        {
+          mode: isOpeningWorkspace ? 'reveal-only' : 'full',
+          nextTab: ctx === 'onenote' || ctx === 'gemini' ? 'notebooklm' : ctx,
+          nextStudioSurface:
+            ctx === 'onenote' || ctx === 'gemini' || ctx === 'notebooklm' ? ctx : null,
+        }
+      );
+    },
+    [scheduleWindowBlurCommit]
+  );
 
   // Task actions
   const handleToggleTask = (taskId: string) => {
@@ -6045,39 +6212,61 @@ export default function App() {
     // Only mutate workspace document in Firestore when reopening a closed workspace;
     // switching between already-open workspaces is session-local navigation and must not overwrite cloud state across sessions.
     const targetWs = workspacesRef.current.find((w) => w.id === workspaceId);
-    setWorkspaces((prev) => {
-      const target = prev.find((w) => w.id === workspaceId);
-      if (!target || !target.isClosed) return prev;
-      return prev.map((w) =>
-        w.id === workspaceId
-          ? { ...w, isClosed: false, lastOpenedAt: 'Just now', updatedAt: 'Just now' }
-          : w
-      );
-    });
+    const savedSurface =
+      targetWs?.mode === 'onenote-only'
+        ? 'onenote'
+        : getWorkspaceViewMemory(workspaceId).activeSurface;
+
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    setActiveWorkspaceId(workspaceId);
-    setActiveTab('notebooklm');
-    setIsWorkspaceSelectorOpen(false);
+    // Opening a workspace starts from the mid part (blurred -> crisp blur-in) on the container below the Workspaces Studio window tile
+    scheduleWindowBlurCommit(
+      () => {
+        setWorkspaces((prev) => {
+          const target = prev.find((w) => w.id === workspaceId);
+          if (!target || !target.isClosed) return prev;
+          return prev.map((w) =>
+            w.id === workspaceId
+              ? { ...w, isClosed: false, lastOpenedAt: 'Just now', updatedAt: 'Just now' }
+              : w
+          );
+        });
+        setActiveWorkspaceId(workspaceId);
+        setActiveTab('notebooklm');
+        setIsWorkspaceSelectorOpen(false);
 
-    // Restore the remembered surface (NotebookLM / OneNote / Gemini) for the target workspace
-    if (targetWs?.mode === 'onenote-only') {
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(false);
-    } else {
-      const savedSurface = getWorkspaceViewMemory(workspaceId).activeSurface;
-      setIsOneNoteOpen(savedSurface === 'onenote');
-      setIsGeminiWorkspaceOpen(savedSurface === 'gemini');
-    }
-  }, []);
+        if (targetWs?.mode === 'onenote-only') {
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+        } else {
+          setIsOneNoteOpen(savedSurface === 'onenote');
+          setIsGeminiWorkspaceOpen(savedSurface === 'gemini');
+        }
+      },
+      {
+        mode: 'reveal-only',
+        nextTab: 'notebooklm',
+        nextStudioSurface: savedSurface,
+      }
+    );
+  }, [scheduleWindowBlurCommit]);
 
-  const handleOpenFolderInLibrary = useCallback((folderName: string) => {
-    setLibraryFolderSignal({ folder: folderName || 'all', nonce: Date.now() });
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(false);
-    setIsWorkspaceSelectorOpen(false);
-    setActiveTab('library');
-  }, []);
+  const handleOpenFolderInLibrary = useCallback(
+    (folderName: string) => {
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          setLibraryFolderSignal({ folder: folderName || 'all', nonce: Date.now() });
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          setIsWorkspaceSelectorOpen(false);
+          setActiveTab('library');
+        },
+        { mode: 'full', nextTab: 'library', nextStudioSurface: null }
+      );
+    },
+    [scheduleWindowBlurCommit]
+  );
 
   const handleCreateNewWorkspace = useCallback(
     (
@@ -6139,12 +6328,22 @@ export default function App() {
         conversations: [],
       };
 
-      setWorkspaces((prev) => [newWs, ...prev]);
-      setActiveWorkspaceId(newId);
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(false);
-      setActiveTab('notebooklm');
-      setIsWorkspaceSelectorOpen(false);
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          setWorkspaces((prev) => [newWs, ...prev]);
+          setActiveWorkspaceId(newId);
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          setActiveTab('notebooklm');
+          setIsWorkspaceSelectorOpen(false);
+        },
+        {
+          mode: 'reveal-only',
+          nextTab: 'notebooklm',
+          nextStudioSurface: isOneNoteOnly ? 'onenote' : 'notebooklm',
+        }
+      );
       logAudit(
         isOneNoteOnly ? 'Aether-Note Workspace Created' : 'Workspace Created',
         `Created ${newWs.name} in folder "${targetFolder}"`,
@@ -6157,7 +6356,7 @@ export default function App() {
         }
       );
     },
-    [workspaces.length, activePalette.primary, logAudit]
+    [workspaces.length, activePalette.primary, logAudit, scheduleWindowBlurCommit]
   );
 
   const handleAssignWorkspaceToFolder = useCallback((workspaceId: string, folder: string) => {
@@ -6599,11 +6798,35 @@ export default function App() {
     if (item.type === 'workspace' && item.workspaceId) {
       handleSelectWorkspace(item.workspaceId);
     } else if (item.type === 'notebook') {
-      setActiveTab('notebooklm');
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          setActiveTab('notebooklm');
+        },
+        { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+      );
     } else if (item.type === 'onenote') {
-      setIsOneNoteOpen(true);
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          setActiveTab('notebooklm');
+          setIsGeminiWorkspaceOpen(false);
+          setIsOneNoteOpen(true);
+        },
+        { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
+      );
     } else {
-      setActiveTab('dashboard');
+      setSurfaceTransitionMode('frost');
+      scheduleWindowBlurCommit(
+        () => {
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          setActiveTab('dashboard');
+        },
+        { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
+      );
     }
     logAudit('Item Opened', `Accessed library asset "${item.title}"`, 'system');
   };
@@ -7416,93 +7639,170 @@ export default function App() {
     []
   );
   const handleOpenCreateModal = useCallback(() => setIsCreateModalOpen(true), []);
-  const handleOpenNotebookLMTab = useCallback(() => setActiveTab('notebooklm'), []);
+  const handleOpenNotebookLMTab = useCallback(() => {
+    setSurfaceTransitionMode('frost');
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+        setActiveTab('notebooklm');
+      },
+      { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleOpenOneNoteModal = useCallback(() => {
+    if (isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    setIsGeminiWorkspaceOpen(false);
-    setIsOneNoteOpen(true);
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
-  }, []);
+    scheduleWindowBlurCommit(
+      () => {
+        setIsGeminiWorkspaceOpen(false);
+        setIsOneNoteOpen(true);
+        patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
+      },
+      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleCloseOneNoteModal = useCallback(() => {
+    if (!isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    setIsOneNoteOpen(false);
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
-  }, []);
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
+      },
+      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleOpenGeminiModal = useCallback(() => {
+    if (isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(true);
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
-  }, []);
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(true);
+        patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'gemini' });
+      },
+      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'gemini' }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleCloseGeminiModal = useCallback(() => {
+    if (!isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    setIsGeminiWorkspaceOpen(false);
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
-  }, []);
-  const handleSelectStudioSurface = useCallback((surface: 'gemini' | 'notebooklm' | 'onenote') => {
-    const activeWs = workspacesRef.current.find((w) => w.id === activeWorkspaceIdRef.current);
-    const currentSurface: 'gemini' | 'notebooklm' | 'onenote' =
-      activeWs?.mode === 'onenote-only'
-        ? 'onenote'
-        : isGeminiOpenRef.current
-        ? 'gemini'
-        : isOneNoteOpenRef.current
-        ? 'onenote'
-        : 'notebooklm';
+    scheduleWindowBlurCommit(
+      () => {
+        setIsGeminiWorkspaceOpen(false);
+        patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'notebooklm' });
+      },
+      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+    );
+  }, [scheduleWindowBlurCommit]);
+  const handleSelectStudioSurface = useCallback(
+    (surface: 'gemini' | 'notebooklm' | 'onenote') => {
+      const activeWs = workspacesRef.current.find((w) => w.id === activeWorkspaceIdRef.current);
+      const currentSurface: 'gemini' | 'notebooklm' | 'onenote' =
+        activeWs?.mode === 'onenote-only'
+          ? 'onenote'
+          : isGeminiOpenRef.current
+          ? 'gemini'
+          : isOneNoteOpenRef.current
+          ? 'onenote'
+          : 'notebooklm';
 
-    // Top-header studio navigation uses the seamless fullscreen frosted window-change blur animation
-    setSurfaceTransitionMode('frost');
-    if (currentSurface !== surface || activeTabRef.current !== 'notebooklm') {
+      if (
+        currentSurface === surface &&
+        activeTabRef.current === 'notebooklm' &&
+        windowBlurPhaseRef.current === 'idle'
+      ) {
+        return;
+      }
+
+      setSurfaceTransitionMode('frost');
       setTransitionNonce((c) => c + 1);
-    }
 
-    if (activeTabRef.current !== 'notebooklm') {
-      setActiveTab('notebooklm');
-    }
-    if (activeWs?.mode === 'onenote-only') {
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(false);
-      patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
-      return;
-    }
-    if (surface === 'gemini') {
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(true);
-    } else if (surface === 'onenote') {
-      setIsGeminiWorkspaceOpen(false);
-      setIsOneNoteOpen(true);
-    } else {
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(false);
-    }
-    patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: surface });
-  }, []);
+      scheduleWindowBlurCommit(
+        () => {
+          if (activeTabRef.current !== 'notebooklm') {
+            setActiveTab('notebooklm');
+          }
+          if (activeWs?.mode === 'onenote-only') {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(false);
+            patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: 'onenote' });
+            return;
+          }
+          if (surface === 'gemini') {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(true);
+          } else if (surface === 'onenote') {
+            setIsGeminiWorkspaceOpen(false);
+            setIsOneNoteOpen(true);
+          } else {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(false);
+          }
+          patchWorkspaceViewMemory(activeWorkspaceIdRef.current, { activeSurface: surface });
+        },
+        {
+          mode: 'full',
+          nextTab: 'notebooklm',
+          nextStudioSurface: activeWs?.mode === 'onenote-only' ? 'onenote' : surface,
+        }
+      );
+    },
+    [scheduleWindowBlurCommit]
+  );
   const handleSlideExitWorkspace = useCallback(() => {
-    // Slide-to-exit header triggers the full frosted window-change blur cleanly back to Dashboard
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(false);
     setIsWorkspaceSelectorOpen(false);
-    setActiveTab('dashboard');
-  }, []);
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+        setActiveTab('dashboard');
+      },
+      { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleBackToLibraryFromOneNote = useCallback(() => {
     setSurfaceTransitionMode('frost');
-    setActiveTab('library');
-  }, []);
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+        setActiveTab('library');
+      },
+      { mode: 'full', nextTab: 'library', nextStudioSurface: null }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleBackFromNotebookLM = useCallback(() => {
     setSurfaceTransitionMode('frost');
     const prev = previousTabBeforeWorkspaceRef.current;
-    setActiveTab(prev && prev !== 'notebooklm' ? prev : 'dashboard');
-  }, []);
+    const nextTab: ActiveTab = prev && prev !== 'notebooklm' ? prev : 'dashboard';
+    scheduleWindowBlurCommit(
+      () => {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+        setActiveTab(nextTab);
+      },
+      { mode: 'full', nextTab, nextStudioSurface: null }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleChangeModelGlobal = useCallback(
     (m: string) => {
-      setSelectedModel(m);
-      logAudit('Model Changed', `Switched AI model to ${m}`, 'ai');
+      const normalized = mapClientRestModel(m);
+      lastLocalModelChangeAtRef.current = Date.now();
+      setSelectedModel(normalized);
+      try {
+        localStorage.setItem(LAST_AI_MODEL_STORAGE_KEY, normalized);
+      } catch {
+        // Ignore storage quota errors
+      }
+      logAudit('Model Changed', `Switched AI model to ${normalized}`, 'ai');
     },
     [logAudit]
   );
@@ -7513,37 +7813,67 @@ export default function App() {
     },
     [logAudit]
   );
-  const handleSelectHeaderTab = useCallback((tab: ActiveTab) => {
-    const cur = activeTabRef.current;
-    if (tab === 'settings' && cur !== 'settings') {
-      previousTabBeforeSettingsRef.current = cur === 'lander' ? 'dashboard' : cur;
-    }
-    if (tab === 'notebooklm' && cur !== 'notebooklm') {
-      previousTabBeforeWorkspaceRef.current =
-        cur === 'lander' || cur === 'settings' ? 'dashboard' : cur;
-    }
-    setSurfaceTransitionMode('frost');
-    if (isOneNoteOpenRef.current || isGeminiOpenRef.current || cur !== tab) {
+  const handleSelectHeaderTab = useCallback(
+    (tab: ActiveTab) => {
+      const cur = activeTabRef.current;
+      setIsWorkspaceSelectorOpen(false);
+      if (
+        cur === tab &&
+        !isOneNoteOpenRef.current &&
+        !isGeminiOpenRef.current &&
+        windowBlurPhaseRef.current === 'idle'
+      ) {
+        return;
+      }
+      if (tab === 'settings' && cur !== 'settings') {
+        previousTabBeforeSettingsRef.current = cur === 'lander' ? 'dashboard' : cur;
+      }
+      if (tab === 'notebooklm' && cur !== 'notebooklm') {
+        previousTabBeforeWorkspaceRef.current =
+          cur === 'lander' || cur === 'settings' ? 'dashboard' : cur;
+      }
+      setSurfaceTransitionMode('frost');
       setTransitionNonce((c) => c + 1);
-    }
-    setActiveTab(tab);
-    if (tab !== 'onenote') setIsOneNoteOpen(false);
-    if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
-    setIsWorkspaceSelectorOpen(false);
-  }, []);
+      scheduleWindowBlurCommit(
+        () => {
+          setActiveTab(tab);
+          if (tab !== 'onenote') setIsOneNoteOpen(false);
+          if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
+          if (typeof window !== 'undefined' && tab !== 'notebooklm') {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }
+        },
+        {
+          mode: tab === 'notebooklm' ? 'reveal-only' : 'full',
+          nextTab: tab,
+          nextStudioSurface: tab === 'notebooklm' ? 'notebooklm' : null,
+        }
+      );
+    },
+    [scheduleWindowBlurCommit]
+  );
   const handleToggleMobileSettingsTab = useCallback(() => {
     const cur = activeTabRef.current;
-    if (cur === 'settings') {
-      const prev = previousTabBeforeSettingsRef.current;
-      setActiveTab(prev && prev !== 'settings' ? prev : 'dashboard');
-    } else {
+    const nextTab: ActiveTab =
+      cur === 'settings'
+        ? previousTabBeforeSettingsRef.current && previousTabBeforeSettingsRef.current !== 'settings'
+          ? previousTabBeforeSettingsRef.current
+          : 'dashboard'
+        : 'settings';
+    if (cur !== 'settings') {
       previousTabBeforeSettingsRef.current = cur === 'lander' ? 'dashboard' : cur;
-      setActiveTab('settings');
     }
-    setIsOneNoteOpen(false);
-    setIsGeminiWorkspaceOpen(false);
+    setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
-  }, []);
+    scheduleWindowBlurCommit(
+      () => {
+        setActiveTab(nextTab);
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+      },
+      { mode: 'full', nextTab, nextStudioSurface: null }
+    );
+  }, [scheduleWindowBlurCommit]);
   const handleDashboardSearchSelect = useCallback(
     (q: string) => {
       logAudit('Search Performed', `Queried for "${q}" across knowledge store`, 'system');
@@ -7551,12 +7881,22 @@ export default function App() {
     [logAudit]
   );
   const handleDashboardOpenOneNote = useCallback(() => {
-    if (activeWorkspace?.mode === 'onenote-only') {
-      setActiveTab('notebooklm');
-    } else {
-      setIsOneNoteOpen(true);
-    }
-  }, [activeWorkspace?.mode]);
+    setSurfaceTransitionMode('frost');
+    scheduleWindowBlurCommit(
+      () => {
+        if (activeWorkspace?.mode === 'onenote-only') {
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          setActiveTab('notebooklm');
+        } else {
+          setActiveTab('notebooklm');
+          setIsGeminiWorkspaceOpen(false);
+          setIsOneNoteOpen(true);
+        }
+      },
+      { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
+    );
+  }, [activeWorkspace?.mode, scheduleWindowBlurCommit]);
   const handleDismissActiveExpiredNotice = useCallback(
     () => handleDismissExpiredNotice(activeWorkspace?.id),
     [handleDismissExpiredNotice, activeWorkspace?.id]
@@ -7662,7 +8002,7 @@ export default function App() {
         darkMode={darkMode}
       />
 
-      {/* Primary Workspace Stage (Frame-locked horizontal slide on side-button switches, clean frost cut on top-header navigation) */}
+      {/* Primary Workspace Stage (Container below the Header & Workspaces Studio window tile) */}
       <div
         aria-hidden={
           surfaceTransitionMode === 'frost'
@@ -7672,7 +8012,7 @@ export default function App() {
         className={`${
           activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-[100dvh] md:h-screen overflow-hidden' : 'min-h-[100dvh] md:min-h-screen'
         } flex flex-col w-full ${
-          surfaceTransitionMode === 'frost' ? 'hyprland-frost-cut' : 'hyprland-slide'
+          surfaceTransitionMode === 'frost' ? '' : 'hyprland-slide'
         } relative z-10 origin-top ${
           (surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible)
             ? `${
@@ -7685,10 +8025,10 @@ export default function App() {
             : 'translate-x-0 opacity-100 pointer-events-auto visible'
         }`}
       >
-        {/* Top Floating Centered Header (Dominating '+' icon, active palette colors, liquid glass accent) */}
+        {/* Top Floating Centered Header (Portaled above stage — stays sharp during window blur transitions) */}
         <Header
           isAuthenticated={isAuthenticated}
-          activeTab={activeTab}
+          activeTab={pendingHeaderTab ?? activeTab}
           onSelectTab={handleSelectHeaderTab}
           onSlideExitWorkspace={handleSlideExitWorkspace}
           onToggleMobileSettings={handleToggleMobileSettingsTab}
@@ -7703,19 +8043,43 @@ export default function App() {
           isStudioMode={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
           workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}
           activeStudioSurface={
-            activeWorkspace?.mode === 'onenote-only'
+            pendingStudioSurface ??
+            (activeWorkspace?.mode === 'onenote-only'
               ? 'onenote'
               : isGeminiWorkspaceOpen
               ? 'gemini'
               : isOneNoteOpen
               ? 'onenote'
-              : 'notebooklm'
+              : 'notebooklm')
           }
           onSelectStudioSurface={handleSelectStudioSurface}
         />
 
-        {/* Main Tab View Switcher — content fades in after frost peak for a seamless reveal */}
-        <main key={activeTab} className={`flex-1 w-full tab-content-reveal ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}>
+        {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
+        <motion.main
+          data-window-blur-stage="main"
+          initial={false}
+          animate={
+            windowBlurPhase === 'out'
+              ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+              : windowBlurPhase === 'hold'
+              ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+              : windowBlurPhase === 'in'
+              ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+              : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+          }
+          transition={
+            windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
+              ? { duration: 0 }
+              : windowBlurPhase === 'out'
+              ? { duration: windowBlurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
+              : { duration: windowBlurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
+          }
+          style={{
+            willChange: windowBlurPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
+          }}
+          className={`flex-1 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
+        >
               {activeTab === 'lander' && (
                 <PolygonCanvas
                   isLoggedIn={Boolean(firebaseUser) || (isAuthenticated && Boolean(authProfile.isGuest))}
@@ -7725,7 +8089,12 @@ export default function App() {
                       (isAuthenticated && Boolean(authProfile.isGuest))
                     ) {
                       setIsAuthenticated(true);
-                      setActiveTab('dashboard');
+                      scheduleWindowBlurCommit(
+                        () => {
+                          setActiveTab('dashboard');
+                        },
+                        { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
+                      );
                     } else {
                       setIsAuthModalOpen(true);
                     }
@@ -7907,7 +8276,7 @@ export default function App() {
                   onImportData={handleImportData}
                 />
               )}
-        </main>
+        </motion.main>
       </div>
 
       {/* Workspace Transition Scrim Curtain — slide mode only (omitted in frost mode so studio cross-dissolve has zero dark blink) */}
@@ -7917,8 +8286,13 @@ export default function App() {
             onClick={() => {
               setSurfaceTransitionMode('frost');
               setTransitionNonce((c) => c + 1);
-              setIsOneNoteOpen(false);
-              setIsGeminiWorkspaceOpen(false);
+              scheduleWindowBlurCommit(
+                () => {
+                  setIsOneNoteOpen(false);
+                  setIsGeminiWorkspaceOpen(false);
+                },
+                { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+              );
             }}
             className={`fixed inset-0 z-40 bg-slate-950/35 transition-opacity duration-[200ms] ease-out ${
               isOneNoteOpen || isGeminiWorkspaceOpen
@@ -7928,7 +8302,7 @@ export default function App() {
           />
         )}
 
-      {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED HYPRLAND SLIDE) */}
+      {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
       {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
         <OneNoteWorkspace
           workspaceId={activeWorkspace?.id}
@@ -7936,6 +8310,7 @@ export default function App() {
           isOpen={surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible}
           transitionMode={surfaceTransitionMode}
           isDormant={oneNotePresence.isDormant}
+          windowBlurPhase={windowBlurPhase}
           onCloseBack={handleCloseOneNoteModal}
           onUpdateNotebooks={handleUpdateActiveNotebooks}
           activePalette={activePalette}
@@ -7944,13 +8319,14 @@ export default function App() {
         />
       )}
 
-      {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED HYPRLAND SLIDE) */}
+      {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
       {geminiPresence.shouldRender && (
         <GeminiWorkspace
           workspaceId={activeWorkspace?.id}
           isOpen={surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible}
           transitionMode={surfaceTransitionMode}
           isDormant={geminiPresence.isDormant}
+          windowBlurPhase={windowBlurPhase}
           onCloseBack={handleCloseGeminiModal}
           activePalette={activePalette}
           darkMode={darkMode}
