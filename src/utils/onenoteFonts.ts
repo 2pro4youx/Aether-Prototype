@@ -10,6 +10,9 @@ export interface OneNoteFontOption {
   cssFamily: string;
   category: 'built-in' | 'curated-google' | 'google' | 'upload';
   googleFamily?: string;
+  googleSpec?: string;
+  hasNativeBold?: boolean;
+  hasNativeItalic?: boolean;
   dataUrl?: string;
   format?: string;
 }
@@ -25,30 +28,67 @@ export interface CustomOneNoteFont {
   createdAt: number;
 }
 
+export interface FontStyleCapabilities {
+  hasNativeBold: boolean;
+  hasNativeItalic: boolean;
+}
+
+export const ONENOTE_FONTS_UPDATED_EVENT = 'aether-onenote-fonts-updated';
+export const ONENOTE_RECALIBRATE_EVENT = 'aether-onenote-recalibrate';
+
 const CUSTOM_FONTS_STORAGE_KEY = 'aether_onenote_custom_fonts_v1';
 const MAX_UPLOAD_FONT_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
 const loadedGoogleFamilies = new Set<string>();
 const loadedUploadedFontIds = new Set<string>();
+const detectedFontCapabilities = new Map<string, FontStyleCapabilities>();
+
+function notifyFontReady(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(ONENOTE_FONTS_UPDATED_EVENT));
+  window.dispatchEvent(new Event(ONENOTE_RECALIBRATE_EVENT));
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      window.dispatchEvent(new Event(ONENOTE_RECALIBRATE_EVENT));
+    }).catch(() => {});
+  }
+}
 
 export const BUILTIN_ONENOTE_FONTS: OneNoteFontOption[] = [
-  { id: 'default', label: 'Default (UI Sans)', cssFamily: '', category: 'built-in' },
+  {
+    id: 'default',
+    label: 'Default (UI Sans)',
+    cssFamily: '',
+    category: 'built-in',
+    hasNativeBold: true,
+    hasNativeItalic: true,
+  },
   {
     id: 'sans',
     label: 'Clean Sans',
     cssFamily: "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
     category: 'built-in',
+    googleFamily: 'Inter',
+    googleSpec: 'Inter:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'serif',
     label: 'Editorial Serif',
     cssFamily: "Georgia, Cambria, 'Times New Roman', Times, serif",
     category: 'built-in',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'mono',
     label: 'Code Mono',
     cssFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
     category: 'built-in',
+    googleFamily: 'JetBrains Mono',
+    googleSpec: 'JetBrains+Mono:ital,wght@0,400..700;1,400..700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'cursive',
@@ -56,6 +96,9 @@ export const BUILTIN_ONENOTE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Caveat', 'Segoe Print', 'Bradley Hand', cursive",
     category: 'curated-google',
     googleFamily: 'Caveat',
+    googleSpec: 'Caveat:wght@400..700',
+    hasNativeBold: true,
+    hasNativeItalic: false,
   },
 ];
 
@@ -66,6 +109,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Inter', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Inter',
+    googleSpec: 'Inter:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'g-plus-jakarta',
@@ -73,6 +119,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Plus Jakarta Sans',
+    googleSpec: 'Plus+Jakarta+Sans:ital,wght@0,400..700;1,400..700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'g-space-grotesk',
@@ -80,6 +129,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Space Grotesk', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Space Grotesk',
+    googleSpec: 'Space+Grotesk:wght@400..700',
+    hasNativeBold: true,
+    hasNativeItalic: false,
   },
   {
     id: 'g-merriweather',
@@ -87,6 +139,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Merriweather', Georgia, serif",
     category: 'curated-google',
     googleFamily: 'Merriweather',
+    googleSpec: 'Merriweather:ital,wght@0,400;0,700;0,900;1,400;1,700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'g-lora',
@@ -94,6 +149,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Lora', Georgia, serif",
     category: 'curated-google',
     googleFamily: 'Lora',
+    googleSpec: 'Lora:ital,wght@0,400..700;1,400..700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'g-playfair',
@@ -101,6 +159,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Playfair Display', Georgia, serif",
     category: 'curated-google',
     googleFamily: 'Playfair Display',
+    googleSpec: 'Playfair+Display:ital,wght@0,400..700;1,400..700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'g-jetbrains-mono',
@@ -108,6 +169,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'JetBrains Mono', ui-monospace, monospace",
     category: 'curated-google',
     googleFamily: 'JetBrains Mono',
+    googleSpec: 'JetBrains+Mono:ital,wght@0,400..700;1,400..700',
+    hasNativeBold: true,
+    hasNativeItalic: true,
   },
   {
     id: 'g-fira-code',
@@ -115,6 +179,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Fira Code', ui-monospace, monospace",
     category: 'curated-google',
     googleFamily: 'Fira Code',
+    googleSpec: 'Fira+Code:wght@400..700',
+    hasNativeBold: true,
+    hasNativeItalic: false,
   },
   {
     id: 'g-patrick-hand',
@@ -122,6 +189,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Patrick Hand', cursive",
     category: 'curated-google',
     googleFamily: 'Patrick Hand',
+    googleSpec: 'Patrick+Hand',
+    hasNativeBold: false,
+    hasNativeItalic: false,
   },
   {
     id: 'g-lexend',
@@ -129,6 +199,9 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
     cssFamily: "'Lexend', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Lexend',
+    googleSpec: 'Lexend:wght@400..700',
+    hasNativeBold: true,
+    hasNativeItalic: false,
   },
 ];
 
@@ -184,23 +257,77 @@ export function parseGoogleFontInput(rawInput: string): { family: string; error?
   return { family: cleaned };
 }
 
-export function loadGoogleFontStylesheet(family: string): void {
+export function loadGoogleFontStylesheet(
+  family: string,
+  explicitSpec?: string,
+  knownCapabilities?: FontStyleCapabilities
+): void {
   if (typeof document === 'undefined') return;
   const cleaned = sanitizeFontFamilyName(family);
-  if (!cleaned || loadedGoogleFamilies.has(cleaned.toLowerCase())) return;
+  const key = cleaned.toLowerCase();
+  if (!cleaned || loadedGoogleFamilies.has(key)) return;
 
-  loadedGoogleFamilies.add(cleaned.toLowerCase());
+  loadedGoogleFamilies.add(key);
   const encoded = encodeURIComponent(cleaned).replace(/%20/g, '+');
-  const href = `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700&display=swap`;
 
-  const existing = document.querySelector(`link[data-aether-gfont="${cleaned.toLowerCase()}"]`);
+  const existing = document.querySelector(`link[data-aether-gfont="${key}"]`);
   if (existing) return;
 
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = href;
-  link.setAttribute('data-aether-gfont', cleaned.toLowerCase());
-  document.head.appendChild(link);
+  // Build resilient Google Fonts CSS2 fallback chain so fonts lacking italic or specific weights never 400
+  const candidates: Array<{ href: string; caps: FontStyleCapabilities }> = explicitSpec
+    ? [
+        {
+          href: `https://fonts.googleapis.com/css2?family=${explicitSpec}&display=swap`,
+          caps: knownCapabilities || { hasNativeBold: true, hasNativeItalic: true },
+        },
+        {
+          href: `https://fonts.googleapis.com/css2?family=${encoded}&display=swap`,
+          caps: { hasNativeBold: false, hasNativeItalic: false },
+        },
+      ]
+    : [
+        {
+          href: `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,400;0,700;1,400;1,700&display=swap`,
+          caps: { hasNativeBold: true, hasNativeItalic: true },
+        },
+        {
+          href: `https://fonts.googleapis.com/css2?family=${encoded}:wght@400;700&display=swap`,
+          caps: { hasNativeBold: true, hasNativeItalic: false },
+        },
+        {
+          href: `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,400;1,400&display=swap`,
+          caps: { hasNativeBold: false, hasNativeItalic: true },
+        },
+        {
+          href: `https://fonts.googleapis.com/css2?family=${encoded}&display=swap`,
+          caps: { hasNativeBold: false, hasNativeItalic: false },
+        },
+      ];
+
+  const tryLoadIndex = (idx: number) => {
+    const entry = candidates[idx];
+    if (!entry) return;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = entry.href;
+    link.setAttribute('data-aether-gfont', key);
+    link.onload = () => {
+      detectedFontCapabilities.set(key, entry.caps);
+      notifyFontReady();
+    };
+    link.onerror = () => {
+      link.remove();
+      if (idx + 1 < candidates.length) {
+        tryLoadIndex(idx + 1);
+      } else {
+        detectedFontCapabilities.set(key, { hasNativeBold: false, hasNativeItalic: false });
+        notifyFontReady();
+      }
+    };
+    document.head.appendChild(link);
+  };
+
+  tryLoadIndex(0);
 }
 
 export async function registerUploadedFontFace(font: CustomOneNoteFont): Promise<void> {
@@ -208,13 +335,22 @@ export async function registerUploadedFontFace(font: CustomOneNoteFont): Promise
   if (loadedUploadedFontIds.has(font.id)) return;
   loadedUploadedFontIds.add(font.id);
 
+  const faceFamily = sanitizeFontFamilyName(font.label);
+  if (faceFamily) {
+    // Single uploaded font files have one static weight/style, so enable clean synthetic bold & italic
+    detectedFontCapabilities.set(faceFamily.toLowerCase(), {
+      hasNativeBold: false,
+      hasNativeItalic: false,
+    });
+  }
+
   try {
-    const faceFamily = sanitizeFontFamilyName(font.label);
     if (!faceFamily) return;
     if (typeof FontFace !== 'undefined') {
       const face = new FontFace(faceFamily, `url(${font.dataUrl})`);
       const loaded = await face.load();
       document.fonts.add(loaded);
+      notifyFontReady();
       return;
     }
   } catch {
@@ -226,10 +362,10 @@ export async function registerUploadedFontFace(font: CustomOneNoteFont): Promise
     if (document.getElementById(styleId)) return;
     const style = document.createElement('style');
     style.id = styleId;
-    const faceFamily = sanitizeFontFamilyName(font.label);
     const fmt = font.format ? ` format('${font.format}')` : '';
     style.textContent = `@font-face { font-family: '${faceFamily}'; src: url('${font.dataUrl}')${fmt}; font-display: swap; }`;
     document.head.appendChild(style);
+    notifyFontReady();
   } catch {
     // Ignore DOM injection failures
   }
@@ -370,11 +506,48 @@ export function ensureOneNoteFontLoaded(
   const found = all.find((f) => f.id === fontId);
   if (!found) return;
   if (found.googleFamily) {
-    loadGoogleFontStylesheet(found.googleFamily);
+    const knownCaps =
+      typeof found.hasNativeBold === 'boolean' && typeof found.hasNativeItalic === 'boolean'
+        ? { hasNativeBold: found.hasNativeBold, hasNativeItalic: found.hasNativeItalic }
+        : undefined;
+    loadGoogleFontStylesheet(found.googleFamily, found.googleSpec, knownCaps);
   } else if (found.category === 'upload' && found.dataUrl) {
     const match = customFonts.find((c) => c.id === found.id);
     if (match) void registerUploadedFontFace(match);
   }
+}
+
+export function getOneNoteFontCapabilities(
+  fontId: string | undefined,
+  customFonts: CustomOneNoteFont[] = []
+): { needsSynthBold: boolean; needsSynthItalic: boolean } {
+  if (!fontId || fontId === 'default') {
+    return { needsSynthBold: false, needsSynthItalic: false };
+  }
+  const all = getAllOneNoteFonts(customFonts);
+  const found = all.find((f) => f.id === fontId);
+  if (!found) {
+    return { needsSynthBold: false, needsSynthItalic: false };
+  }
+  if (found.category === 'upload') {
+    return { needsSynthBold: true, needsSynthItalic: true };
+  }
+  const lookupKey = (found.googleFamily || found.label).toLowerCase();
+  const detected = detectedFontCapabilities.get(lookupKey);
+  if (detected) {
+    return {
+      needsSynthBold: !detected.hasNativeBold,
+      needsSynthItalic: !detected.hasNativeItalic,
+    };
+  }
+  if (typeof found.hasNativeBold === 'boolean' || typeof found.hasNativeItalic === 'boolean') {
+    return {
+      needsSynthBold: found.hasNativeBold === false,
+      needsSynthItalic: found.hasNativeItalic === false,
+    };
+  }
+  // Custom Google font still loading or unknown: err on the side of crisp italic/bold synthesis until detected
+  return { needsSynthBold: false, needsSynthItalic: false };
 }
 
 export function resolveOneNoteFontCss(

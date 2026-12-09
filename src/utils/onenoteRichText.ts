@@ -219,6 +219,8 @@ export function hasRichFormatting(raw: string): boolean {
   if (/(?<!\*)\*(?!\s)[^*\n]+?(?<!\s)\*(?!\*)/.test(raw)) return true;
   if (/(?<![A-Za-z0-9_])_(?!\s)[^_\n]+?(?<!\s)_(?![A-Za-z0-9_])/.test(raw)) return true;
   if (/~~(?!\s)(?:(?!~~)[^\n])+?(?<!\s)~~/.test(raw)) return true;
+  if (/\^(?!\s)[^\^\n]+?(?<!\s)\^/.test(raw)) return true;
+  if (/(?<!~)~(?!~|\s)[^~\n]+?(?<!\s)~(?!~)/.test(raw)) return true;
   if (/`[^`\n]+?`/.test(raw)) return true;
   if (/\[[^\]]+\]\((?:https?:\/\/|mailto:)[^)\s]+\)/i.test(raw)) return true;
   if (containsMarkdownTable(raw)) return true;
@@ -322,7 +324,7 @@ function renderOneNoteInlineRichText(
   working = working.replace(/`([^`\n]+?)`/g, (_, codeText) => {
     hasFormatting = true;
     return pushToken(
-      `<code class="font-mono text-[0.88em] px-1.5 py-0.5 rounded-md ${codeClass}">${escapeHtml(codeText)}</code>`
+      `<code class="onenote-md-code font-mono text-[0.88em] px-1.5 py-0.5 rounded-md ${codeClass}">${escapeHtml(codeText)}</code>`
     );
   });
 
@@ -390,7 +392,7 @@ function renderOneNoteInlineRichText(
     /\*\*\*((?!\s)(?:(?!\*\*\*)[^\n])+?(?<!\s))\*\*\*/g,
     (_, inner: string) => {
       hasFormatting = true;
-      return `<strong class="font-bold"><em class="italic">${inner}</em></strong>`;
+      return `<strong class="onenote-md-bold font-bold"><em class="onenote-md-italic italic">${inner}</em></strong>`;
     }
   );
 
@@ -399,7 +401,7 @@ function renderOneNoteInlineRichText(
     /\*\*((?!\s)(?:(?!\*\*)[^\n])*?(?:\*[^*\n]+\*|[^\s*]))\*\*/g,
     (_, inner: string) => {
       hasFormatting = true;
-      return `<strong class="font-bold">${inner}</strong>`;
+      return `<strong class="onenote-md-bold font-bold">${inner}</strong>`;
     }
   );
 
@@ -408,7 +410,7 @@ function renderOneNoteInlineRichText(
     /__((?!\s)(?:(?!__)[^\n])+?(?<!\s))__/g,
     (_, inner: string) => {
       hasFormatting = true;
-      return `<u class="underline underline-offset-2">${inner}</u>`;
+      return `<u class="onenote-md-underline underline underline-offset-2">${inner}</u>`;
     }
   );
 
@@ -417,14 +419,14 @@ function renderOneNoteInlineRichText(
     /(?<!\*)\*((?!\s)[^*\n]+?(?<!\s))\*(?!\*)/g,
     (_, inner: string) => {
       hasFormatting = true;
-      return `<em class="italic">${inner}</em>`;
+      return `<em class="onenote-md-italic italic">${inner}</em>`;
     }
   );
   html = html.replace(
     /(?<![A-Za-z0-9_])_((?!\s)[^_\n]+?(?<!\s))_(?![A-Za-z0-9_])/g,
     (_, inner: string) => {
       hasFormatting = true;
-      return `<em class="italic">${inner}</em>`;
+      return `<em class="onenote-md-italic italic">${inner}</em>`;
     }
   );
 
@@ -433,7 +435,23 @@ function renderOneNoteInlineRichText(
     /~~((?!\s)(?:(?!~~)[^\n])+?(?<!\s))~~/g,
     (_, inner: string) => {
       hasFormatting = true;
-      return `<del class="line-through opacity-75">${inner}</del>`;
+      return `<del class="onenote-md-strike line-through opacity-75">${inner}</del>`;
+    }
+  );
+
+  // 14b. Single-line Superscript ^text^ and Subscript ~text~
+  html = html.replace(
+    /\^((?!\s)[^\^\n]+?(?<!\s))\^/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<sup class="onenote-md-sup">${inner}</sup>`;
+    }
+  );
+  html = html.replace(
+    /(?<!~)~((?!~|\s)[^~\n]+?(?<!\s))~(?!~)/g,
+    (_, inner: string) => {
+      hasFormatting = true;
+      return `<sub class="onenote-md-sub">${inner}</sub>`;
     }
   );
 
@@ -695,7 +713,7 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
 
   const marker = (sym: string) => `<span style="opacity:0.42">${sym}</span>`;
   const faintMarker = (sym: string) => `<span style="opacity:0.32">${sym}</span>`;
-  const boldShadow = 'text-shadow:0.45px 0 0 currentColor,-0.15px 0 0 currentColor';
+  const boldShadow = 'text-shadow:0.034em 0 0 currentColor,-0.016em 0 0 currentColor';
 
   let working = raw;
 
@@ -814,6 +832,18 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
       `${marker('~~')}<span style="text-decoration:line-through;opacity:0.75">${inner}</span>${marker('~~')}`
   );
 
+  // 12b. Single-line Superscript ^text^ & Subscript ~text~ (paint-only transform -> 0.000px caret drift)
+  html = html.replace(
+    /\^((?!\s)[^\^\n]+?(?<!\s))\^/g,
+    (_, inner: string) =>
+      `${marker('^')}<span style="display:inline-block;transform:translateY(-0.24em) scale(0.84)">${inner}</span>${marker('^')}`
+  );
+  html = html.replace(
+    /(?<!~)~((?!~|\s)[^~\n]+?(?<!\s))~(?!~)/g,
+    (_, inner: string) =>
+      `${marker('~')}<span style="display:inline-block;transform:translateY(0.22em) scale(0.84)">${inner}</span>${marker('~')}`
+  );
+
   // 13. Discord line-level live accents (headings, subtext, quotes, inline bullets, inline numbered items)
   const accentMarkerColor = darkMode ? '#fbbf24' : '#d97706';
   html = html.replace(
@@ -897,6 +927,8 @@ function stripAllInlineFormatting(snippet: string): string {
     .replace(/\*\*([\s\S]*?)\*\*/g, '$1')
     .replace(/__([\s\S]*?)__/g, '$1')
     .replace(/~~([\s\S]*?)~~/g, '$1')
+    .replace(/\^((?!\s)[^\^\n]+?(?<!\s))\^/g, '$1')
+    .replace(/(?<!~)~((?!~|\s)[^~\n]+?(?<!\s))~(?!~)/g, '$1')
     .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, '$1')
     .replace(/(?<![A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])/g, '$1')
     .replace(/`([^`\n]+?)`/g, '$1');
@@ -1230,6 +1262,34 @@ function buildPlainToRawIndices(raw: string): { plain: string; rawIdxForChar: nu
           rawIdxForChar.push(i + 1 + k);
         }
         i += underMatch[0].length;
+        continue;
+      }
+    }
+
+    // Single ^ superscript or ~ subscript pair
+    if (raw[i] === '^') {
+      const rest = raw.slice(i);
+      const supMatch = rest.match(/^\^((?!\s)[^\^\n]+?(?<!\s))\^/);
+      if (supMatch) {
+        const inner = supMatch[1];
+        for (let k = 0; k < inner.length; k++) {
+          plain += inner[k];
+          rawIdxForChar.push(i + 1 + k);
+        }
+        i += supMatch[0].length;
+        continue;
+      }
+    }
+    if (raw[i] === '~' && raw[i + 1] !== '~') {
+      const rest = raw.slice(i);
+      const subMatch = rest.match(/^~((?!~|\s)[^~\n]+?(?<!\s))~(?!~)/);
+      if (subMatch) {
+        const inner = subMatch[1];
+        for (let k = 0; k < inner.length; k++) {
+          plain += inner[k];
+          rawIdxForChar.push(i + 1 + k);
+        }
+        i += subMatch[0].length;
         continue;
       }
     }

@@ -39,7 +39,7 @@ export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generati
 You are directly connected to the user's Aether-Note Canvas (Notebooks > Sections > Pages).
 The user explicitly asked you to write, save, add, append, insert, draw, or update content in their Aether-Note notes.
 - STRICT LIVE DIRECTORY RULE: ONLY the notebooks, sections, and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. Match exact page/section/notebook titles from that directory. NEVER invent or reference deleted pages/sections from earlier chat turns.
-- TARGET ANY PAGE ACCURATELY: Whether the user says "add this to this page" / "add to notes" (when scope is Current Page, ALWAYS target the [CURRENTLY OPEN PAGE]) or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
+- TARGET ANY PAGE ACCURATELY: Whether the user says "annote" (ALWAYS target the [CURRENTLY OPEN PAGE] immediately!), "add this to this page" / "add to notes" (when scope is Current Page, ALWAYS target the [CURRENTLY OPEN PAGE]), or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
 - NOTEBOOKLM-GRADE DEPTH & RICH VISUAL BLOCKS: Inside [[APPEND_ONENOTE:...]] or [[SAVE_ONENOTE:...]], write cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) AND you can directly insert native Aether-Note visual blocks whenever the user asks for an image, illustration, diagram, flowchart, mind map, sketch, or drawing:
   1. **Native Image Block (AI-generated or attached)**: Put this exact directive on its own line inside the note tag:
      [[NOTE_IMAGE: detailed visual prompt describing the exact educational illustration, chart, photo, or diagram to generate | Optional short caption | Optional aspect ratio like 16:9 or 1:1]]
@@ -561,6 +561,95 @@ export function getActiveOneNoteContext(workspaceId?: string): ActiveOneNoteCont
 }
 
 /**
+ * Detects the dedicated `annote` keyword (e.g., "annote", "/annote", "annote this",
+ * "annote image", "please annote") used across all agents (Eclipse, Aether-Notebook, Gemini)
+ * to extract an attached image's or attached context's content and append it straight to the
+ * currently open Aether-Note page.
+ */
+export function detectAnnoteKeywordIntent(userQuery: string): boolean {
+  const q = (userQuery || '').trim();
+  if (!q) return false;
+  if (/^(?:what|how|why)\s+(?:is|does)\s+["'`]?annote["'`]?\s*(?:mean|do)?\??$/i.test(q)) {
+    return false;
+  }
+  return /(?:^|[\s/([{"'`])annote\b/i.test(q);
+}
+
+/**
+ * Builds a high-priority protocol block when the user invokes the `annote` keyword,
+ * locking the write target onto the currently open Aether-Note page and instructing
+ * the agent to transcribe/extract attached image or context content cleanly.
+ */
+export function buildAnnoteProtocolPrompt(
+  notebooks: OneNoteNotebook[],
+  workspaceId?: string,
+  options?: {
+    hasImages?: boolean;
+    hasFiles?: boolean;
+    hasReplyContext?: boolean;
+    hasGroundedSources?: boolean;
+  }
+): string {
+  const activeCtx = getActiveOneNoteContext(workspaceId);
+  let activeNb: OneNoteNotebook | undefined;
+  let activeSec: OneNoteNotebook['sections'][number] | undefined;
+  let activePage: OneNotePage | undefined;
+
+  if (activeCtx?.pageId) {
+    for (const nb of notebooks || []) {
+      for (const sec of nb.sections || []) {
+        const pg = sec.pages.find((p) => p.id === activeCtx.pageId);
+        if (pg) {
+          activeNb = nb;
+          activeSec = sec;
+          activePage = pg;
+          break;
+        }
+      }
+      if (activePage) break;
+    }
+  }
+  if (!activePage && notebooks && notebooks.length > 0) {
+    activeNb = (activeCtx?.notebookId && notebooks.find((n) => n.id === activeCtx.notebookId)) || notebooks[0];
+    activeSec = (activeCtx?.sectionId && activeNb?.sections?.find((s) => s.id === activeCtx.sectionId)) || activeNb?.sections?.[0];
+    activePage = activeSec?.pages?.[0];
+  }
+
+  const targetDirective = activePage && activeSec && activeNb
+    ? `[[APPEND_ONENOTE: ${activePage.title} | ${activeSec.title} | ${activeNb.title}]]`
+    : `[[SAVE_ONENOTE: Annotated Notes | AI Generated Notes | Aether-Notebook Notes]]`;
+
+  const sourceHintLines: string[] = [];
+  if (options?.hasImages) {
+    sourceHintLines.push(
+      `- IMAGE CONTENT EXTRACTION: An image is attached. Carefully read and transcribe ALL meaningful content from the image(s) — headings, handwritten/printed text, bullet points, numbered steps, definitions, equations/formulas (using clean LaTeX $...$ / $$...$$), tables (Markdown tables), code snippets, labeled diagram details, and key points — into clean, well-structured Aether-Note Markdown blocks. Do NOT skip details or summarize away formulas/labels. Only embed the raw image with [[NOTE_IMAGE: ATTACHED_IMAGE | Caption]] if the visual figure itself is essential alongside the text or the user specifically asked to keep the image.`
+    );
+  }
+  if (options?.hasFiles || options?.hasGroundedSources || options?.hasReplyContext) {
+    sourceHintLines.push(
+      `- ATTACHED CONTEXT EXTRACTION: Extract and structure the content from the attached document/file, replied-to message, or active context into clean, well-organized Aether-Note Markdown blocks (headings, bullets, formulas, tables, key takeaways).`
+    );
+  }
+  if (sourceHintLines.length === 0) {
+    sourceHintLines.push(
+      `- CONTEXT EXTRACTION: Extract the relevant content from the user's message, attached media, or immediately preceding conversation context into clean, well-structured Aether-Note Markdown blocks.`
+    );
+  }
+
+  return (
+    `\n[ANNOTE KEYWORD ACTIVATED — DIRECT APPEND TO CURRENTLY OPEN PAGE]:\n` +
+    `The user invoked the \`annote\` command keyword. Execute immediately with ZERO questions or confirmations:\n` +
+    `1. MANDATORY TARGET: Append the extracted content directly to the currently open Aether-Note page using:\n` +
+    `   ${targetDirective}\n` +
+    `   ...pure structured Aether-Note Markdown blocks ONLY...\n` +
+    `   ${activePage ? '[[/APPEND_ONENOTE]]' : '[[/SAVE_ONENOTE]]'}\n` +
+    `   NEVER create a separate page unless the user explicitly requested a new page, and NEVER ask which page to write to.\n` +
+    `${sourceHintLines.join('\n')}\n` +
+    `3. CLEAN OUTPUT: Put ZERO greetings, filler, or follow-up questions inside the note tag. Outside the closing tag, reply with only a brief 1-sentence confirmation.\n`
+  );
+}
+
+/**
  * Detects whether the user explicitly prompted the AI to create/make/generate/add/append/save
  * content to their notes, a section, or a specific page in Aether-Note.
  */
@@ -570,6 +659,9 @@ export function detectExplicitMakeNotesIntent(
 ): boolean {
   const q = (userQuery || '').trim();
   if (!q) return false;
+
+  // Dedicated `annote` keyword works across all agents to immediately add image/context content to the current open page
+  if (detectAnnoteKeywordIntent(q)) return true;
 
   const hasWriteVerb =
     /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|place|paste|drop|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
@@ -683,13 +775,15 @@ export function inferTargetFromUserPrompt(
 } {
   const q = (userPrompt || '').trim();
   const qNorm = normalizeLookup(q, false);
+  const isAnnote = detectAnnoteKeywordIntent(q);
   const explicitCreateNewPage =
     /\b(?:create|make|start|open)\s+(?:a\s+)?new\s+(?:note\s+)?page\b/i.test(q);
   const wantsAppendVerb =
     !explicitCreateNewPage &&
-    /\b(append|add|save|put|insert|update|place|attach|include|write|paste|drop|draw|sketch|diagram|illustrate|embed)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
-      q
-    );
+    (isAnnote ||
+      /\b(append|add|save|put|insert|update|place|attach|include|write|paste|drop|draw|sketch|diagram|illustrate|embed)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
+        q
+      ));
 
   // Helper to resolve currently active page (with safe fallback to first notebook/section/page)
   const resolveActivePage = () => {
@@ -707,6 +801,29 @@ export function inferTargetFromUserPrompt(
     if (nb && sec && pg) return { nb, sec, pg };
     return null;
   };
+
+  // Dedicated `annote` keyword: ALWAYS append straight to the currently open page
+  // unless the user explicitly requested a brand-new page or explicitly wrote a destination ("annote to/into/onto <Other Page>")
+  const annoteHasExplicitDestination =
+    isAnnote &&
+    /\bannote\b[\s\S]{0,80}\b(?:to|into|onto)\s+(?!this\b|current\b|active\b|open\b|my\s+notes?\b|notes?\b)[a-z0-9]/i.test(
+      q
+    );
+  if (isAnnote && !explicitCreateNewPage && !annoteHasExplicitDestination) {
+    const active = resolveActivePage();
+    if (active) {
+      return {
+        mode: 'append',
+        notebookName: active.nb.title,
+        sectionName: active.sec.title,
+        pageTitle: active.pg.title,
+        targetNotebookId: active.nb.id,
+        targetSectionId: active.sec.id,
+        targetPageId: active.pg.id,
+        explicitPageMatched: true,
+      };
+    }
+  }
 
   // Check if user explicitly mentions "this page" / "current page" / "active page" / "add this here"
   const mentionsCurrentPage =

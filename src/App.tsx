@@ -109,6 +109,7 @@ import { FloatingGeminiChat } from './components/FloatingGeminiChat';
 import { AuthOnboardingModal } from './components/AuthOnboardingModal';
 import { SmoothCursor } from './components/SmoothCursor';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
+import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import {
   DEFAULT_GEMINI_PERSONALIZATION,
@@ -117,6 +118,7 @@ import {
   PERSONALIZATION_EVENT,
   PERSONALIZATION_STORAGE_KEY,
   resolvePreferredNames,
+  sanitizePersonalizationConfig,
   setActiveAccountBaseName,
   setGeminiPersonalization,
 } from './utils/personalization';
@@ -1710,17 +1712,43 @@ export default function App() {
   });
 
   const lastLocalPaletteChangeAtRef = useRef<number>(0);
+  const [themeTransition, setThemeTransition] = useState<ThemeTransitionRequest | null>(null);
+  const themeSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const themeClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (themeSwapTimerRef.current) clearTimeout(themeSwapTimerRef.current);
+      if (themeClearTimerRef.current) clearTimeout(themeClearTimerRef.current);
+    };
+  }, []);
 
   const handleToggleDarkMode = useCallback(
     (newDark: boolean) => {
       if (newDark === darkMode) return;
       lastLocalPaletteChangeAtRef.current = Date.now();
 
-      // Flowy blur veil when toggling light/dark theme (theme swaps right at the 20% frost crest)
-      setTransitionNonce((c) => c + 1);
-      setTimeout(() => {
+      if (themeSwapTimerRef.current) clearTimeout(themeSwapTimerRef.current);
+      if (themeClearTimerRef.current) clearTimeout(themeClearTimerRef.current);
+
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      const reqId = Date.now();
+      setThemeTransition({ id: reqId, fromDark: darkMode, toDark: newDark });
+
+      // Flip actual light/dark theme invisibly right at the frosted blur crest while Sun <-> Moon morphs
+      themeSwapTimerRef.current = setTimeout(() => {
         setDarkMode(newDark);
-      }, 95);
+        themeSwapTimerRef.current = null;
+      }, prefersReducedMotion ? 70 : 270);
+
+      // Unmount overlay cleanly after the blur finishes fading out
+      themeClearTimerRef.current = setTimeout(() => {
+        setThemeTransition((cur) => (cur?.id === reqId ? null : cur));
+        themeClearTimerRef.current = null;
+      }, prefersReducedMotion ? 440 : 1040);
     },
     [darkMode]
   );
@@ -1809,17 +1837,17 @@ export default function App() {
   // Precision Cursor Style & Dynamic Color Adapter Slider (0 to 100)
   const [cursorStyle, setCursorStyle] = useState<CursorStyleId>(() => {
     const saved = localStorage.getItem('aether_cursor_style') as CursorStyleId;
-    const migratedDefault = localStorage.getItem('aether_cursor_default_v2');
+    const migratedDefault = localStorage.getItem('aether_cursor_default_v3');
     if (!migratedDefault) {
-      localStorage.setItem('aether_cursor_default_v2', '1');
-      if (!saved || saved === 'chevron') return 'circle';
+      localStorage.setItem('aether_cursor_default_v3', '1');
+      if (!saved || saved === 'chevron' || saved === 'circle' || saved === 'default') return 'arrow';
     }
     if (saved === 'default') return 'arrow';
     if (saved === 'white-circle') return 'circle';
     if (saved === 'white-plus' || saved === 'white-crosshair') return 'crosshair';
     if (saved === 'white-cross') return 'cross';
     if (saved === 'white-pen') return 'pen';
-    return saved || 'circle';
+    return saved || 'arrow';
   });
   const [cursorColorAdapter, setCursorColorAdapter] = useState<number>(() => {
     const saved = localStorage.getItem('aether_cursor_adapter');
@@ -6602,6 +6630,13 @@ export default function App() {
     let canvasQuality: 'eco' | 'balanced' | 'high' | 'ultra' | undefined;
     let notebookIncludeOneNote: boolean | undefined;
     let notebookUnhingedMode: boolean | undefined;
+    let notebookOneNoteScope: string | undefined;
+    let notebookWebSearch: boolean | undefined;
+    let eclipseIncludeOneNote: boolean | undefined;
+    let eclipseOneNoteScope: string | undefined;
+    let eclipseWebSearch: boolean | undefined;
+    let geminiOneNoteScope: string | undefined;
+    let drawingPressure: { enabled?: boolean; sensitivity?: number } | undefined;
     let assistantTucked: boolean | undefined;
     let assistantWasOpen: boolean | undefined;
 
@@ -6644,14 +6679,49 @@ export default function App() {
         canvasQuality = savedQuality;
       }
 
-      const savedIncludeNotes = localStorage.getItem('aether_notebook_include_onenote_v1');
+      const savedIncludeNotes =
+        localStorage.getItem('aether_notebooklm_include_onenote_v1') ??
+        localStorage.getItem('aether_notebook_include_onenote_v1');
       if (savedIncludeNotes !== null) {
         notebookIncludeOneNote = savedIncludeNotes === 'true';
       }
 
-      const savedUnhinged = localStorage.getItem('aether_notebook_unhinged_mode_v1');
+      const savedUnhinged =
+        localStorage.getItem('aether_notebooklm_unhinged_v1') ??
+        localStorage.getItem('aether_notebook_unhinged_mode_v1');
       if (savedUnhinged !== null) {
         notebookUnhingedMode = savedUnhinged === 'true';
+      }
+
+      const savedNbScope = localStorage.getItem('aether_notebook_onenote_scope_v1');
+      if (savedNbScope) notebookOneNoteScope = savedNbScope;
+
+      const savedNbWeb = localStorage.getItem('aether_notebook_web_search_v1');
+      if (savedNbWeb !== null) notebookWebSearch = savedNbWeb === 'true';
+
+      const savedEclipseNotes = localStorage.getItem('aether_eclipse_include_onenote_v1');
+      if (savedEclipseNotes !== null) eclipseIncludeOneNote = savedEclipseNotes === 'true';
+
+      const savedEclipseScope = localStorage.getItem('aether_eclipse_onenote_scope_v1');
+      if (savedEclipseScope) eclipseOneNoteScope = savedEclipseScope;
+
+      const savedEclipseWeb = localStorage.getItem('aether_eclipse_web_search_v1');
+      if (savedEclipseWeb !== null) eclipseWebSearch = savedEclipseWeb === 'true';
+
+      const savedGeminiScope = localStorage.getItem('aether_gemini_onenote_scope_v1');
+      if (savedGeminiScope) geminiOneNoteScope = savedGeminiScope;
+
+      const rawPressure = localStorage.getItem('aether_drawing_pressure_v1');
+      if (rawPressure) {
+        const parsedPressure = JSON.parse(rawPressure);
+        if (parsedPressure && typeof parsedPressure === 'object') {
+          drawingPressure = {
+            ...(typeof parsedPressure.enabled === 'boolean' ? { enabled: parsedPressure.enabled } : {}),
+            ...(typeof parsedPressure.sensitivity === 'number'
+              ? { sensitivity: parsedPressure.sensitivity }
+              : {}),
+          };
+        }
       }
 
       const savedTucked = localStorage.getItem('aether_assistant_tucked_v1');
@@ -6667,12 +6737,23 @@ export default function App() {
       // Ignore storage read errors
     }
 
+    // Always capture the freshest live personalization (user custom name, agent names, memories, instructions)
+    const liveStoredPers = getGeminiPersonalization();
+    const exportPersonalization = sanitizePersonalizationConfig({
+      ...liveStoredPers,
+      ...geminiPersonalization,
+      memories:
+        geminiPersonalization.memories.length >= liveStoredPers.memories.length
+          ? geminiPersonalization.memories
+          : liveStoredPers.memories,
+    });
+
     const fbUser = firebaseUserRef.current || auth.currentUser;
     const savedProfile = authProfileRef.current;
+    const accountName = fbUser?.displayName || savedProfile.name || undefined;
     const displayName =
-      geminiPersonalization.customName?.trim() ||
-      fbUser?.displayName ||
-      savedProfile.name ||
+      exportPersonalization.customName?.trim() ||
+      accountName ||
       undefined;
     const email = fbUser?.email || (!savedProfile.isGuest ? savedProfile.email : undefined);
     const photoURL = fbUser?.photoURL || undefined;
@@ -6686,6 +6767,7 @@ export default function App() {
       {
         userProfile: {
           ...(displayName ? { displayName } : {}),
+          ...(accountName ? { accountName } : {}),
           ...(email ? { email } : {}),
           ...(photoURL ? { photoURL } : {}),
           authMode,
@@ -6726,9 +6808,16 @@ export default function App() {
           ...(customOneNoteFonts.length > 0 ? { customOneNoteFonts } : {}),
           ...(typeof notebookIncludeOneNote === 'boolean' ? { notebookIncludeOneNote } : {}),
           ...(typeof notebookUnhingedMode === 'boolean' ? { notebookUnhingedMode } : {}),
+          ...(notebookOneNoteScope ? { notebookOneNoteScope } : {}),
+          ...(typeof notebookWebSearch === 'boolean' ? { notebookWebSearch } : {}),
+          ...(typeof eclipseIncludeOneNote === 'boolean' ? { eclipseIncludeOneNote } : {}),
+          ...(eclipseOneNoteScope ? { eclipseOneNoteScope } : {}),
+          ...(typeof eclipseWebSearch === 'boolean' ? { eclipseWebSearch } : {}),
+          ...(geminiOneNoteScope ? { geminiOneNoteScope } : {}),
+          ...(drawingPressure ? { drawingPressure } : {}),
           ...(typeof assistantTucked === 'boolean' ? { assistantTucked } : {}),
           ...(typeof assistantWasOpen === 'boolean' ? { assistantWasOpen } : {}),
-          personalization: geminiPersonalization,
+          personalization: exportPersonalization,
         },
       },
       'full'
@@ -6736,7 +6825,7 @@ export default function App() {
     const { filename, sizeBytes } = downloadBackupJson(backup);
     logAudit(
       'Data Backup Exported',
-      `Exported full backup (${summary.workspaceCount} workspace(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.auditCount} audit(s), settings & analytics) to ${filename}`,
+      `Exported full backup (${summary.workspaceCount} workspace(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.learnedMemoryCount} learned trait(s), profile & personalisations, settings & analytics) to ${filename}`,
       'system'
     );
     return { filename, sizeBytes, summary };
@@ -6866,6 +6955,46 @@ export default function App() {
 
         // Apply preferences if provided (never overwrites user's Gemini API key)
         const p = incoming.preferences || {};
+        const importedProfileName =
+          incoming.userProfile?.displayName?.trim() ||
+          incoming.userProfile?.accountName?.trim() ||
+          '';
+
+        // Compute restored personalization (handles both Replace & Merge cleanly, preserving name & traits)
+        let resolvedPersonalization: GeminiPersonalizationConfig | null = null;
+        if (p.personalization) {
+          const incomingPers = sanitizePersonalizationConfig(p.personalization);
+          if (isMerge) {
+            const curPers = getGeminiPersonalization();
+            const mergedMemories = mergeById(curPers.memories, incomingPers.memories).slice(0, 40);
+            resolvedPersonalization = sanitizePersonalizationConfig({
+              customName: incomingPers.customName.trim() || curPers.customName || importedProfileName,
+              geminiName: incomingPers.geminiName || curPers.geminiName,
+              eclipseName: incomingPers.eclipseName || curPers.eclipseName,
+              sharePersonalizationSettings: incomingPers.sharePersonalizationSettings,
+              memoryLevel: incomingPers.memoryLevel,
+              eclipseMemoryLevel: incomingPers.eclipseMemoryLevel,
+              memories: mergedMemories,
+              customInstructions: incomingPers.customInstructions.trim() || curPers.customInstructions,
+              eclipseCustomInstructions:
+                incomingPers.eclipseCustomInstructions.trim() || curPers.eclipseCustomInstructions,
+            });
+          } else {
+            resolvedPersonalization = sanitizePersonalizationConfig({
+              ...incomingPers,
+              customName: incomingPers.customName.trim() || importedProfileName,
+            });
+          }
+        } else if (importedProfileName) {
+          const curPers = getGeminiPersonalization();
+          if (!curPers.customName.trim()) {
+            resolvedPersonalization = sanitizePersonalizationConfig({
+              ...curPers,
+              customName: importedProfileName,
+            });
+          }
+        }
+
         const nextPrefs: PreferencesStatePayload = {
           ...latestSlicesRef.current.preferences,
           ...(typeof p.darkMode === 'boolean' ? { darkMode: p.darkMode } : {}),
@@ -6880,17 +7009,17 @@ export default function App() {
           ...(typeof p.smoothScroll === 'boolean' ? { smoothScroll: p.smoothScroll } : {}),
           ...(typeof p.glowMultiplier === 'number' ? { glowMultiplier: p.glowMultiplier } : {}),
           ...(typeof p.canvasQuality === 'string' ? { canvasQuality: p.canvasQuality } : {}),
-          ...(p.personalization
+          ...(resolvedPersonalization
             ? {
-                customUserName: p.personalization.customName,
-                geminiName: p.personalization.geminiName,
-                eclipseName: p.personalization.eclipseName,
-                sharePersonalizationSettings: p.personalization.sharePersonalizationSettings,
-                geminiMemoryLevel: p.personalization.memoryLevel,
-                geminiLearnedMemories: p.personalization.memories,
-                geminiCustomInstructions: p.personalization.customInstructions,
-                eclipseMemoryLevel: p.personalization.eclipseMemoryLevel,
-                eclipseCustomInstructions: p.personalization.eclipseCustomInstructions,
+                customUserName: resolvedPersonalization.customName,
+                geminiName: resolvedPersonalization.geminiName,
+                eclipseName: resolvedPersonalization.eclipseName,
+                sharePersonalizationSettings: resolvedPersonalization.sharePersonalizationSettings,
+                geminiMemoryLevel: resolvedPersonalization.memoryLevel,
+                geminiLearnedMemories: resolvedPersonalization.memories,
+                geminiCustomInstructions: resolvedPersonalization.customInstructions,
+                eclipseMemoryLevel: resolvedPersonalization.eclipseMemoryLevel,
+                eclipseCustomInstructions: resolvedPersonalization.eclipseCustomInstructions,
               }
             : {}),
         };
@@ -7037,11 +7166,41 @@ export default function App() {
         }
 
         if (typeof p.notebookIncludeOneNote === 'boolean') {
+          safeSetLocalStorage('aether_notebooklm_include_onenote_v1', String(p.notebookIncludeOneNote));
           safeSetLocalStorage('aether_notebook_include_onenote_v1', String(p.notebookIncludeOneNote));
         }
 
         if (typeof p.notebookUnhingedMode === 'boolean') {
+          safeSetLocalStorage('aether_notebooklm_unhinged_v1', String(p.notebookUnhingedMode));
           safeSetLocalStorage('aether_notebook_unhinged_mode_v1', String(p.notebookUnhingedMode));
+        }
+
+        if (typeof p.notebookOneNoteScope === 'string' && p.notebookOneNoteScope) {
+          safeSetLocalStorage('aether_notebook_onenote_scope_v1', p.notebookOneNoteScope);
+        }
+
+        if (typeof p.notebookWebSearch === 'boolean') {
+          safeSetLocalStorage('aether_notebook_web_search_v1', String(p.notebookWebSearch));
+        }
+
+        if (typeof p.eclipseIncludeOneNote === 'boolean') {
+          safeSetLocalStorage('aether_eclipse_include_onenote_v1', String(p.eclipseIncludeOneNote));
+        }
+
+        if (typeof p.eclipseOneNoteScope === 'string' && p.eclipseOneNoteScope) {
+          safeSetLocalStorage('aether_eclipse_onenote_scope_v1', p.eclipseOneNoteScope);
+        }
+
+        if (typeof p.eclipseWebSearch === 'boolean') {
+          safeSetLocalStorage('aether_eclipse_web_search_v1', String(p.eclipseWebSearch));
+        }
+
+        if (typeof p.geminiOneNoteScope === 'string' && p.geminiOneNoteScope) {
+          safeSetLocalStorage('aether_gemini_onenote_scope_v1', p.geminiOneNoteScope);
+        }
+
+        if (p.drawingPressure && typeof p.drawingPressure === 'object') {
+          safeSetLocalStorage('aether_drawing_pressure_v1', JSON.stringify(p.drawingPressure));
         }
 
         if (typeof p.assistantTucked === 'boolean' || typeof p.assistantWasOpen === 'boolean') {
@@ -7059,6 +7218,25 @@ export default function App() {
               },
             })
           );
+        }
+
+        // Restore exported profile name into local guest profile if present
+        if (importedProfileName && (!firebaseUserRef.current || authProfileRef.current.isGuest)) {
+          const nextProfile: SavedAuthProfile = {
+            ...authProfileRef.current,
+            name: importedProfileName,
+          };
+          setAuthProfile(nextProfile);
+          try {
+            const rawAuth = localStorage.getItem('aether_auth_user');
+            const parsedAuth = rawAuth ? JSON.parse(rawAuth) : {};
+            safeSetLocalStorage(
+              'aether_auth_user',
+              JSON.stringify({ ...parsedAuth, name: importedProfileName })
+            );
+          } catch {
+            // Ignore auth storage update error
+          }
         }
 
         // Suppress duplicate debounced pushes while our authoritative backup sync commits cleanly
@@ -7104,8 +7282,8 @@ export default function App() {
           setGlowMultiplier(nextPrefs.glowMultiplier);
           updateGlowMultiplier(nextPrefs.glowMultiplier);
         }
-        if (p.personalization) {
-          const savedPers = setGeminiPersonalization(p.personalization, { silent: true });
+        if (resolvedPersonalization) {
+          const savedPers = setGeminiPersonalization(resolvedPersonalization);
           setGeminiPersonalizationState(savedPers);
         }
 
@@ -7198,7 +7376,7 @@ export default function App() {
     setStoredTimelineGraphView({ granularity: 'month' });
     setActivePaletteId('gold-obsidian');
     setDarkMode(true);
-    setCursorStyle('circle');
+    setCursorStyle('arrow');
     setCursorColorAdapter(70);
     setGeminiPersonalization(DEFAULT_GEMINI_PERSONALIZATION, { silent: true });
     setGeminiPersonalizationState(DEFAULT_GEMINI_PERSONALIZATION);
@@ -7421,6 +7599,12 @@ export default function App() {
         activeWorkspaceId={activeWorkspaceId}
         transitionNonce={transitionNonce}
         transitionMode={surfaceTransitionMode}
+      />
+
+      {/* Seamless Light <-> Dark Celestial Blur Transition Overlay */}
+      <ThemeTransitionOverlay
+        transition={themeTransition}
+        activePalette={activePalette}
       />
 
       {/* Top-to-Bottom Glowing Blur Morph Animation on Color Theme Change (Disabled on lander page) */}

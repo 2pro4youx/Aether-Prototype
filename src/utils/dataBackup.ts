@@ -15,7 +15,10 @@ import {
   Workspace,
 } from '../types';
 import type { FloatingChatMessage } from './firebaseSync';
-import type { GeminiPersonalizationConfig } from './personalization';
+import {
+  sanitizePersonalizationConfig,
+  type GeminiPersonalizationConfig,
+} from './personalization';
 import type { WorkspaceViewMemory } from './workspaceViewMemory';
 import type { CustomOneNoteFont } from './onenoteFonts';
 import type { AiResponseLength } from './geminiClient';
@@ -29,6 +32,7 @@ export const BACKUP_FORMAT_VERSION = 1 as const;
 
 export interface AetherBackupUserProfile {
   displayName?: string;
+  accountName?: string;
   email?: string;
   photoURL?: string;
   authMode?: 'google' | 'guest';
@@ -49,6 +53,16 @@ export interface AetherBackupPreferences {
   customOneNoteFonts?: CustomOneNoteFont[];
   notebookIncludeOneNote?: boolean;
   notebookUnhingedMode?: boolean;
+  notebookOneNoteScope?: string;
+  notebookWebSearch?: boolean;
+  eclipseIncludeOneNote?: boolean;
+  eclipseOneNoteScope?: string;
+  eclipseWebSearch?: boolean;
+  geminiOneNoteScope?: string;
+  drawingPressure?: {
+    enabled?: boolean;
+    sensitivity?: number;
+  };
   assistantTucked?: boolean;
   assistantWasOpen?: boolean;
   personalization?: GeminiPersonalizationConfig;
@@ -122,6 +136,9 @@ export interface BackupSummary {
   calendarEventCount: number;
   studyDayCount: number;
   auditCount: number;
+  profileName?: string;
+  learnedMemoryCount: number;
+  hasPersonalization: boolean;
 }
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -166,6 +183,24 @@ export function summarizeBackupData(
     if (Array.isArray(ws.conversations)) conversationCount += ws.conversations.length;
   }
 
+  const pers = data.preferences?.personalization;
+  const profileName =
+    (typeof pers?.customName === 'string' && pers.customName.trim()) ||
+    (typeof data.userProfile?.displayName === 'string' && data.userProfile.displayName.trim()) ||
+    (typeof data.userProfile?.accountName === 'string' && data.userProfile.accountName.trim()) ||
+    undefined;
+  const learnedMemoryCount = Array.isArray(pers?.memories) ? pers.memories.length : 0;
+  const hasPersonalization = Boolean(
+    pers &&
+      (pers.customName?.trim() ||
+        pers.customInstructions?.trim() ||
+        pers.eclipseCustomInstructions?.trim() ||
+        learnedMemoryCount > 0 ||
+        (pers.geminiName && pers.geminiName !== 'Gemini') ||
+        (pers.eclipseName && pers.eclipseName !== 'Eclipse') ||
+        pers.sharePersonalizationSettings === false)
+  );
+
   return {
     exportedAt,
     workspaceCount: workspaces.length,
@@ -185,6 +220,9 @@ export function summarizeBackupData(
       : 0,
     studyDayCount: Object.keys(data.analytics?.dailyStudySeconds || {}).length,
     auditCount: Array.isArray(data.analytics?.auditLogs) ? data.analytics.auditLogs.length : 0,
+    ...(profileName ? { profileName } : {}),
+    learnedMemoryCount,
+    hasPersonalization,
   };
 }
 
@@ -351,12 +389,52 @@ export function parseAndValidateBackupFile(rawText: string):
   const rawFloating = (rawData.floatingChat && typeof rawData.floatingChat === 'object'
     ? rawData.floatingChat
     : {}) as Record<string, unknown>;
-  const rawPrefs = (rawData.preferences && typeof rawData.preferences === 'object'
-    ? rawData.preferences
-    : {}) as AetherBackupPreferences;
+  const rawPrefsObj = (rawData.preferences && typeof rawData.preferences === 'object'
+    ? { ...(rawData.preferences as Record<string, unknown>) }
+    : {}) as Record<string, unknown>;
 
   // Strip any accidental secret fields if someone hand-edited the JSON
-  delete (rawPrefs as Record<string, unknown>).geminiApiKey;
+  delete rawPrefsObj.geminiApiKey;
+
+  // Normalize & validate Gemini/Eclipse personalization (supports nested object or legacy flat fields)
+  const rawPersCandidate =
+    rawPrefsObj.personalization && typeof rawPrefsObj.personalization === 'object' && !Array.isArray(rawPrefsObj.personalization)
+      ? (rawPrefsObj.personalization as Partial<GeminiPersonalizationConfig>)
+      : typeof rawPrefsObj.customUserName === 'string' ||
+        typeof rawPrefsObj.geminiName === 'string' ||
+        typeof rawPrefsObj.eclipseName === 'string' ||
+        typeof rawPrefsObj.geminiMemoryLevel === 'number' ||
+        Array.isArray(rawPrefsObj.geminiLearnedMemories) ||
+        typeof rawPrefsObj.geminiCustomInstructions === 'string'
+      ? ({
+          customName: typeof rawPrefsObj.customUserName === 'string' ? rawPrefsObj.customUserName : undefined,
+          geminiName: typeof rawPrefsObj.geminiName === 'string' ? rawPrefsObj.geminiName : undefined,
+          eclipseName: typeof rawPrefsObj.eclipseName === 'string' ? rawPrefsObj.eclipseName : undefined,
+          sharePersonalizationSettings:
+            typeof rawPrefsObj.sharePersonalizationSettings === 'boolean'
+              ? rawPrefsObj.sharePersonalizationSettings
+              : undefined,
+          memoryLevel: typeof rawPrefsObj.geminiMemoryLevel === 'number' ? rawPrefsObj.geminiMemoryLevel : undefined,
+          eclipseMemoryLevel:
+            typeof rawPrefsObj.eclipseMemoryLevel === 'number' ? rawPrefsObj.eclipseMemoryLevel : undefined,
+          memories: Array.isArray(rawPrefsObj.geminiLearnedMemories)
+            ? (rawPrefsObj.geminiLearnedMemories as GeminiPersonalizationConfig['memories'])
+            : undefined,
+          customInstructions:
+            typeof rawPrefsObj.geminiCustomInstructions === 'string'
+              ? rawPrefsObj.geminiCustomInstructions
+              : undefined,
+          eclipseCustomInstructions:
+            typeof rawPrefsObj.eclipseCustomInstructions === 'string'
+              ? rawPrefsObj.eclipseCustomInstructions
+              : undefined,
+        } as Partial<GeminiPersonalizationConfig>)
+      : null;
+
+  const rawPrefs = rawPrefsObj as AetherBackupPreferences;
+  if (rawPersCandidate) {
+    rawPrefs.personalization = sanitizePersonalizationConfig(rawPersCandidate);
+  }
 
   const rawExportScope =
     root.exportScope === 'workspace' || root.exportScope === 'folder' || root.exportScope === 'full'
@@ -383,6 +461,7 @@ export function parseAndValidateBackupFile(rawText: string):
   const normalizedProfile: AetherBackupUserProfile | undefined = rawProfile
     ? {
         ...(typeof rawProfile.displayName === 'string' ? { displayName: rawProfile.displayName } : {}),
+        ...(typeof rawProfile.accountName === 'string' ? { accountName: rawProfile.accountName } : {}),
         ...(typeof rawProfile.email === 'string' ? { email: rawProfile.email } : {}),
         ...(typeof rawProfile.photoURL === 'string' ? { photoURL: rawProfile.photoURL } : {}),
         ...(rawProfile.authMode === 'google' || rawProfile.authMode === 'guest'

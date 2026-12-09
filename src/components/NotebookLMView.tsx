@@ -68,6 +68,8 @@ import {
   SavedOneNotePageRef,
   ParsedOneNoteSpec,
   extractOneNoteDirectives,
+  detectAnnoteKeywordIntent,
+  buildAnnoteProtocolPrompt,
   detectExplicitMakeNotesIntent,
   inferNoteTitleFromMarkdownOrPrompt,
   inferTargetFromUserPrompt,
@@ -784,7 +786,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     () => initialWsMem?.mobileActivePane || 'chat'
   );
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
-  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Auto-size Aether Notebook multi-line chat textarea smoothly (resets cleanly after sending)
+  useEffect(() => {
+    const el = chatInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const minH = isMobileViewport ? 44 : 48;
+    const nextHeight = Math.min(160, Math.max(minH, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
+  }, [inputQuery, isMobileViewport]);
 
   const handleReplyToMessage = useCallback((msg: ChatMessage) => {
     setReplyingTo(msg);
@@ -1423,6 +1436,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     if (!customPrompt) setInputQuery('');
 
     const liveNotebooks = oneNoteNotebooksRef.current;
+    const isAnnoteAction = detectAnnoteKeywordIntent(textToSend);
     const isMakeNotesRequest = detectExplicitMakeNotesIntent(textToSend, liveNotebooks);
 
     // In standard Grounded mode, require at least one checked source, OneNote page, attached file,
@@ -1548,17 +1562,33 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         });
       }
 
-      const combinedAttachments = [...currentAttachments, ...sourceMultimodalAttachments];
+      let effectiveCurrentAttachments = currentAttachments;
+      if (isAnnoteAction && effectiveCurrentAttachments.length === 0) {
+        if (activeReplyContext?.attachments && activeReplyContext.attachments.length > 0) {
+          effectiveCurrentAttachments = activeReplyContext.attachments;
+        } else if (sourceMultimodalAttachments.length === 0) {
+          const recentWithAttachment = [...messages]
+            .slice(-2)
+            .reverse()
+            .find((m) => Array.isArray(m.attachments) && m.attachments.length > 0);
+          if (recentWithAttachment?.attachments) {
+            effectiveCurrentAttachments = recentWithAttachment.attachments;
+          }
+        }
+      }
+
+      const combinedAttachments = [...effectiveCurrentAttachments, ...sourceMultimodalAttachments];
 
       // Recompute fresh query-aware, zero-drop packed Aether-Note bundle directly from live notebooks ref
-      const liveSendOneNoteBundle = includeOneNoteNotes
-        ? extractOneNoteGroundingSources(oneNoteNotebooksRef.current, {
-            scope: oneNoteScope,
-            workspaceId,
-            userQuery: textToSend || queryWithContext,
-            maxTotalChars: 280_000,
-          })
-        : null;
+      const liveSendOneNoteBundle =
+        (includeOneNoteNotes || isMakeNotesRequest) && oneNoteNotebooksRef.current.length > 0
+          ? extractOneNoteGroundingSources(oneNoteNotebooksRef.current, {
+              scope: includeOneNoteNotes ? oneNoteScope : 'current_page',
+              workspaceId,
+              userQuery: textToSend || queryWithContext,
+              maxTotalChars: 280_000,
+            })
+          : null;
 
       const sendGroundingSources: Array<{ title: string; content: string }> = [
         ...selectedSources.map((s) => ({ title: s.title, content: s.fullContent })),
@@ -1597,11 +1627,27 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         ? buildOneNoteScopeContextHeader(liveSendOneNoteBundle)
         : '';
 
+      const annoteProtocol =
+        onUpdateOneNoteNotebooks && isAnnoteAction
+          ? buildAnnoteProtocolPrompt(oneNoteNotebooksRef.current, workspaceId, {
+              hasImages: combinedAttachments.some((a) => a.isImage),
+              hasFiles: combinedAttachments.some((a) => !a.isImage),
+              hasReplyContext: Boolean(activeReplyContext),
+              hasGroundedSources: selectedSources.length > 0,
+            })
+          : '';
+
       const oneNoteGuidance = onUpdateOneNoteNotebooks
-        ? `${isMakeNotesRequest ? ONENOTE_AUTO_GENERATION_PROTOCOL : ONENOTE_PROPOSAL_PROTOCOL}${scopeContextHeader}${liveDirectoryPrompt}\n\n`
+        ? `${
+            isMakeNotesRequest
+              ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
+              : ONENOTE_PROPOSAL_PROTOCOL
+          }${scopeContextHeader}${liveDirectoryPrompt}\n\n`
         : `${scopeContextHeader}${liveDirectoryPrompt}\n\n`;
 
-      const groundingPrefix = unhingedMode
+      const groundingPrefix = isAnnoteAction
+        ? `[Aether-Notebook Annote Mode: Extract and structure ALL meaningful content from the attached image(s), document(s), replied-to context, or selected sources directly into clean Aether-Note Markdown blocks and immediately append them to the currently open Aether-Note page. Stay strictly focused on the attached image/context without adding unrequested filler or follow-up quizzes.]`
+        : unhingedMode
         ? `[Aether-Notebook Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
             boundedGroundingSources.length > 0
               ? ` If any of the active ${sourceKindLabel} are relevant to the prompt, feel free to weave them in and cite them.`
@@ -1711,7 +1757,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             !displayReply.trim().startsWith('⚠️')
           ) {
             const sanitizedFallback = sanitizeNoteMarkdown(displayReply);
-            if (sanitizedFallback.length > 24 || mediaResult.attachments.some((a) => a.isImage)) {
+            const minFallbackLen = isAnnoteAction ? 0 : 24;
+            if (sanitizedFallback.length > minFallbackLen || mediaResult.attachments.some((a) => a.isImage)) {
               const target = inferTargetFromUserPrompt(
                 textToSend || queryWithContext,
                 latestNotebooks,
@@ -3057,7 +3104,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className="flex items-center gap-2"
+              className="flex items-end gap-2"
             >
               {/* + Option on left side of chat input */}
               <button
@@ -3076,13 +3123,20 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </button>
 
-              <div className="relative flex-1 flex items-center min-w-0">
-                <input
+              <div className="relative flex-1 flex items-end min-w-0">
+                <textarea
                   ref={chatInputRef}
-                  type="text"
+                  rows={1}
+                  data-lenis-prevent
                   disabled={!effectiveHasApiKey}
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleSendMessage();
+                    }
+                  }}
                   onPaste={(e) => {
                     if (!effectiveHasApiKey) return;
                     const items = e.clipboardData?.items;
@@ -3114,14 +3168,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }
                   className={`w-full pl-3.5 ${
                     messages.length > 1 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
-                  } py-2.5 md:pl-4 md:py-3.5 rounded-xl border text-[15px] md:text-sm shadow-inner transition focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                  } py-2.5 md:pl-4 md:py-3 rounded-xl border text-[15px] md:text-sm leading-relaxed resize-none min-h-[44px] md:min-h-[48px] max-h-[160px] shadow-inner transition-[border-color,box-shadow,background-color] focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-950/35 md:bg-slate-950/25 border-white/12 text-slate-100 placeholder-slate-500'
                       : 'bg-white/95 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
                   }`}
                   style={{ borderColor: `${activePalette.primary}40` }}
                 />
-                <div className="absolute right-1.5 md:right-2 flex items-center gap-1.5">
+                <div className="absolute right-1.5 md:right-2 bottom-1.5 md:bottom-2 flex items-center gap-1.5">
                   {messages.length > 1 && (
                     <button
                       type="button"

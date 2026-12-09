@@ -3053,10 +3053,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </span>
                 </div>
                 <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Export a complete portable JSON snapshot of your profile, {workspaceCount}{' '}
+                  Export a complete portable JSON snapshot of your name &amp; profile, Gemini &amp; Eclipse personalisations (agent names, memories &amp; instructions), {workspaceCount}{' '}
                   {workspaceCount === 1 ? 'workspace' : 'workspaces'}, {folderCount}{' '}
                   {folderCount === 1 ? 'folder' : 'folders'} &amp; library, full dashboard ({taskCount}{' '}
-                  {taskCount === 1 ? 'task' : 'tasks'}, planners, scratchpad, schedules &amp; card layouts), audits, analytics graph view, and all settings.
+                  {taskCount === 1 ? 'task' : 'tasks'}, planners, scratchpad, schedules &amp; card layouts), audits, analytics, and all settings.
                 </p>
               </div>
             </div>
@@ -3118,6 +3118,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+                  {pendingImport.summary.profileName && (
+                    <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                      Profile: {pendingImport.summary.profileName}
+                    </span>
+                  )}
+                  {pendingImport.summary.hasPersonalization && (
+                    <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                      AI Personalisations{pendingImport.summary.learnedMemoryCount > 0 ? ` (${pendingImport.summary.learnedMemoryCount} traits)` : ''}
+                    </span>
+                  )}
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
                     {pendingImport.summary.workspaceCount} Workspaces
                   </span>

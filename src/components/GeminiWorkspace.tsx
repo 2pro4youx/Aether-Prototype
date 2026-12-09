@@ -84,6 +84,8 @@ import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
   extractOneNoteDirectives,
+  detectAnnoteKeywordIntent,
+  buildAnnoteProtocolPrompt,
   detectExplicitMakeNotesIntent,
   inferNoteTitleFromMarkdownOrPrompt,
   inferTargetFromUserPrompt,
@@ -1037,10 +1039,36 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     try {
       const liveNotebooks = readLatestNotebooks();
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
+      const isAnnoteAction = detectAnnoteKeywordIntent(query);
       const wantsNoteAction = hasNoteWriter && detectExplicitMakeNotesIntent(query, liveNotebooks);
+
+      let effectiveAttachments = currentAttachments;
+      if (isAnnoteAction && effectiveAttachments.length === 0) {
+        if (activeReply?.attachments && activeReply.attachments.length > 0) {
+          effectiveAttachments = activeReply.attachments;
+        } else {
+          const recentWithAttachment = [...targetConv.messages]
+            .slice(-2)
+            .reverse()
+            .find((m) => Array.isArray(m.attachments) && m.attachments.length > 0);
+          if (recentWithAttachment?.attachments) {
+            effectiveAttachments = recentWithAttachment.attachments;
+          }
+        }
+      }
 
       let noteSources: Array<{ title: string; content: string }> = [];
       let oneNotePrefix = '';
+
+      const annoteProtocol =
+        hasNoteWriter && isAnnoteAction
+          ? buildAnnoteProtocolPrompt(liveNotebooks, workspaceId, {
+              hasImages: effectiveAttachments.some((a) => a.isImage),
+              hasFiles: effectiveAttachments.some((a) => !a.isImage),
+              hasReplyContext: Boolean(replyMeta),
+              hasGroundedSources: includeOneNoteNotes,
+            })
+          : '';
 
       if (liveNotebooks.length > 0 && (includeOneNoteNotes || wantsNoteAction)) {
         const bundle = extractOneNoteGroundingSources(liveNotebooks, {
@@ -1054,7 +1082,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         const liveDir = buildLiveOneNoteDirectoryPrompt(liveNotebooks, workspaceId);
         const protocol = hasNoteWriter
           ? wantsNoteAction
-            ? ONENOTE_AUTO_GENERATION_PROTOCOL
+            ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
             : ONENOTE_PROPOSAL_PROTOCOL
           : '';
         oneNotePrefix = `${protocol}${scopeHeader}${liveDir}\n\n`;
@@ -1091,7 +1119,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         responseLength,
         skipResponseLengthCap: wantsNoteAction,
         sources: noteSources.length > 0 ? noteSources : undefined,
-        attachments: currentAttachments,
+        attachments: effectiveAttachments,
         history: isolatedHistory,
         agentContext: {
           agentName: geminiName,
@@ -1108,7 +1136,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
         extractOneNoteDirectives(result.reply || '');
 
-      const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, currentAttachments, {
+      const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, effectiveAttachments, {
         enableWebSearch,
       });
       if (ac.signal.aborted) return;
@@ -1127,7 +1155,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           const activeCtx = getActiveOneNoteContext(workspaceId);
           if (specs.length === 0 && !cleanedReply.trim().startsWith('⚠️')) {
             const sanitizedFallback = sanitizeNoteMarkdown(cleanedReply);
-            if (sanitizedFallback.length > 24 || mediaResult.attachments.some((a) => a.isImage)) {
+            const minFallbackLen = isAnnoteAction ? 0 : 24;
+            if (sanitizedFallback.length > minFallbackLen || mediaResult.attachments.some((a) => a.isImage)) {
               const target = inferTargetFromUserPrompt(query, latestNotebooks, activeCtx, {
                 scope: oneNoteScope,
               });
@@ -1151,7 +1180,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
           if (specs.length > 0) {
             const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
-              referenceAttachments: currentAttachments,
+              referenceAttachments: effectiveAttachments,
               generatedAttachments: mediaResult.attachments,
               userPrompt: query,
             });

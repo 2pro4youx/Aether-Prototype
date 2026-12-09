@@ -62,6 +62,8 @@ import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
   extractOneNoteDirectives,
+  detectAnnoteKeywordIntent,
+  buildAnnoteProtocolPrompt,
   detectExplicitMakeNotesIntent,
   inferNoteTitleFromMarkdownOrPrompt,
   inferTargetFromUserPrompt,
@@ -611,7 +613,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     defaultWidth: 416,
   });
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
@@ -1499,7 +1501,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     setShowAttachMenu(false);
   };
 
-  const handleInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+  const handleInputPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = Array.from(e.clipboardData?.items || []);
     const pastedFiles: File[] = [];
     for (const item of items) {
@@ -1513,6 +1515,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       void processFiles(pastedFiles);
     }
   };
+
+  // Auto-size Eclip5e multi-line textarea smoothly (resets cleanly to 1 row after send)
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(136, Math.max(34, el.scrollHeight));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 136 ? 'auto' : 'hidden';
+  }, [input, isOpen, isVerticallyMaximized, panelSize?.width]);
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1578,8 +1590,30 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     try {
       const currentNotebooks = readLatestNotebooks();
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
+      const isAnnoteAction = detectAnnoteKeywordIntent(userText);
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
       const effectiveWsId = originWorkspaceId === '__general__' ? undefined : originWorkspaceId;
+
+      // When the user says `annote` without attaching a new file in the same turn,
+      // carry over any image/file attachments from the replied-to message or immediately preceding turn
+      // so the model can extract the attached image's or document's content straight into the open page.
+      let effectiveAttachments = currentAttachments;
+      if (isAnnoteAction && effectiveAttachments.length === 0) {
+        if (activeReply?.attachments && activeReply.attachments.length > 0) {
+          effectiveAttachments = activeReply.attachments;
+        } else {
+          const priorMsgs = messagesRef.current
+            .filter((m) => m.id !== userMsg.id)
+            .slice(-2)
+            .reverse();
+          const recentWithAttachment = priorMsgs.find(
+            (m) => Array.isArray(m.attachments) && m.attachments.length > 0
+          );
+          if (recentWithAttachment?.attachments) {
+            effectiveAttachments = recentWithAttachment.attachments;
+          }
+        }
+      }
 
       const replyContextPrefix = replyMeta
         ? `[User is specifically replying to this earlier ${
@@ -1619,10 +1653,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         scopeContextHeader = buildOneNoteScopeContextHeader(bundle);
       }
 
+      const annoteProtocol =
+        hasNoteWriter && isAnnoteAction
+          ? buildAnnoteProtocolPrompt(currentNotebooks, effectiveWsId, {
+              hasImages: effectiveAttachments.some((a) => a.isImage),
+              hasFiles: effectiveAttachments.some((a) => !a.isImage),
+              hasReplyContext: Boolean(replyMeta),
+              hasGroundedSources: noteSources.length > 0,
+            })
+          : '';
+
       if (hasNoteWriter) {
         const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, effectiveWsId);
         const activeNoteProtocol = wantsNoteAction
-          ? ONENOTE_AUTO_GENERATION_PROTOCOL
+          ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
           : ONENOTE_PROPOSAL_PROTOCOL;
 
         promptToSend = `${activeNoteProtocol}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
@@ -1639,7 +1683,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         responseLength,
         skipResponseLengthCap: wantsNoteAction,
         sources: noteSources.length > 0 ? noteSources : undefined,
-        attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+        attachments: effectiveAttachments.length > 0 ? effectiveAttachments : undefined,
         history: recentHistory,
         agentContext: {
           agentName: eclipseName,
@@ -1662,7 +1706,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         extractOneNoteDirectives(workingReply);
 
       // 2. Process chat-level image/PDF media directives
-      const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, currentAttachments, {
+      const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, effectiveAttachments, {
         enableWebSearch,
       });
       if (ac.signal.aborted) return;
@@ -1676,14 +1720,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
         if (wantsNoteAction) {
           const latestNotebooks = readLatestNotebooks();
-          const activeCtx = getActiveOneNoteContext(originWorkspaceId);
+          const activeCtx = getActiveOneNoteContext(effectiveWsId || originWorkspaceId);
           // Safety-net fallback if user explicitly asked to save/add/append/create notes and AI omitted tags
           if (
             extractedSpecs.length === 0 &&
             !workingReply.trim().startsWith('⚠️')
           ) {
             const sanitizedFallback = sanitizeNoteMarkdown(workingReply);
-            if (sanitizedFallback.length > 24 || mediaResult.attachments.some((a) => a.isImage)) {
+            const minFallbackLen = isAnnoteAction ? 0 : 24;
+            if (sanitizedFallback.length > minFallbackLen || mediaResult.attachments.some((a) => a.isImage)) {
               const target = inferTargetFromUserPrompt(userText, latestNotebooks, activeCtx, {
                 scope: oneNoteScope,
               });
@@ -1707,7 +1752,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
           if (extractedSpecs.length > 0) {
             const resolvedSpecs = await resolveOneNoteVisualDirectives(extractedSpecs, {
-              referenceAttachments: currentAttachments,
+              referenceAttachments: effectiveAttachments,
               generatedAttachments: mediaResult.attachments,
               userPrompt: userText,
             });
@@ -1717,7 +1762,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               latestNotebooks,
               resolvedSpecs,
               {
-                workspaceId: originWorkspaceId,
+                workspaceId: effectiveWsId || originWorkspaceId,
                 activeContext: activeCtx,
                 userPrompt: userText,
                 scope: oneNoteScope,
@@ -2467,7 +2512,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               {/* Translucent Frosted Acrylic Input Bar with Attachment Dropdown */}
               <form
                 onSubmit={handleSend}
-                className={`p-3 border-t flex items-center gap-2 shrink-0 relative z-20 ${
+                className={`p-3 border-t flex items-end gap-2 shrink-0 relative z-20 ${
                   darkMode
                     ? 'border-white/10 bg-white/[0.04]'
                     : 'border-slate-200/60 bg-white/40'
@@ -2580,13 +2625,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </AnimatePresence>
                 </div>
 
-                <input
+                <textarea
                   ref={inputRef}
-                  type="text"
+                  rows={1}
+                  data-lenis-prevent
                   disabled={!hasGeminiApiKey}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPaste={handleInputPaste}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleSend();
+                    }
+                  }}
                   placeholder={
                     !hasGeminiApiKey
                       ? `Add a Gemini API key in Settings to enable ${eclipseName}...`
@@ -2596,7 +2648,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       ? 'Ask about attached files or press Enter...'
                       : `Ask ${eclipseName} or attach images / PDF / DOCX...`
                   }
-                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 transition disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs leading-relaxed resize-none min-h-[34px] max-h-[136px] focus:outline-none focus:ring-2 transition-[border-color,box-shadow,background-color] disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-950/50 border-white/14 text-slate-100 placeholder-slate-400 focus:border-amber-400/80 focus:ring-amber-400/20'
                       : 'bg-white/90 border-slate-300 text-slate-900 placeholder-slate-500 focus:border-amber-500 focus:ring-amber-500/20 shadow-inner'

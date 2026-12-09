@@ -2201,42 +2201,42 @@ html:not(.lenis) {
   animation-delay: 160ms;
 }
 
-/* Stage 1: Outgoing page/section text slowly dissolves with velvety blur-fade (zero abrupt snap) */
+/* Stage 1: Outgoing notes container smoothly blurs out without any flash */
 @keyframes onenoteCanvasCrossfadeOut {
   0% {
-    opacity: 0.92;
-    transform: translate3d(0, 0, 0);
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
     filter: blur(0px);
   }
-  45% {
-    opacity: 0.48;
-    transform: translate3d(0, -2px, 0);
-    filter: blur(5px);
+  50% {
+    opacity: 0.42;
+    transform: translate3d(0, -2px, 0) scale(0.996);
+    filter: blur(7px);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -5px, 0);
-    filter: blur(12px);
+    transform: translate3d(0, -4px, 0) scale(0.992);
+    filter: blur(16px);
   }
 }
 
 .onenote-canvas-crossfade-out {
-  animation: onenoteCanvasCrossfadeOut 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteCanvasCrossfadeOut 300ms cubic-bezier(0.32, 0, 0.24, 1) forwards;
   will-change: opacity, transform, filter;
   pointer-events: none;
 }
 
-/* Stage 3: Incoming page/section text rises smoothly out of a soft frosted blur */
+/* Stage 2: Incoming notes container slowly and smoothly blurs into sharp focus */
 @keyframes onenotePageContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 5px, 0);
-    filter: blur(10px);
+    transform: translate3d(0, 5px, 0) scale(0.994);
+    filter: blur(16px);
   }
-  48% {
-    opacity: 0.68;
-    transform: translate3d(0, 1.5px, 0);
-    filter: blur(3px);
+  45% {
+    opacity: 0.62;
+    transform: translate3d(0, 1.5px, 0) scale(0.998);
+    filter: blur(5.5px);
   }
   100% {
     opacity: 1;
@@ -2246,20 +2246,20 @@ html:not(.lenis) {
 }
 
 .onenote-page-content-reveal {
-  animation: onenotePageContentReveal 540ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+  animation: onenotePageContentReveal 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform, filter;
 }
 
 @keyframes onenoteSectionContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
-    filter: blur(12px);
+    transform: translate3d(0, 6px, 0) scale(0.993);
+    filter: blur(18px);
   }
-  48% {
-    opacity: 0.66;
-    transform: translate3d(0, 2px, 0);
-    filter: blur(3.5px);
+  45% {
+    opacity: 0.6;
+    transform: translate3d(0, 2px, 0) scale(0.997);
+    filter: blur(6px);
   }
   100% {
     opacity: 1;
@@ -2269,20 +2269,20 @@ html:not(.lenis) {
 }
 
 .onenote-section-content-reveal {
-  animation: onenoteSectionContentReveal 580ms cubic-bezier(0.22, 1, 0.36, 1) 260ms both;
+  animation: onenoteSectionContentReveal 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform, filter;
 }
 
 @keyframes onenoteNotebookContentReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 7px, 0);
-    filter: blur(14px);
+    transform: translate3d(0, 7px, 0) scale(0.992);
+    filter: blur(18px);
   }
-  48% {
-    opacity: 0.64;
-    transform: translate3d(0, 2px, 0);
-    filter: blur(4px);
+  45% {
+    opacity: 0.58;
+    transform: translate3d(0, 2px, 0) scale(0.997);
+    filter: blur(6.5px);
   }
   100% {
     opacity: 1;
@@ -2292,8 +2292,53 @@ html:not(.lenis) {
 }
 
 .onenote-notebook-content-reveal {
-  animation: onenoteNotebookContentReveal 620ms cubic-bezier(0.22, 1, 0.36, 1) 280ms both;
+  animation: onenoteNotebookContentReveal 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform, filter;
+}
+
+/* Viewport-Sized Notes Container Smooth Blur-Out -> Swap -> Blur-In Transitions */
+.onenote-container-stage {
+  transform-origin: center top;
+}
+
+.onenote-container-phase-out {
+  opacity: 0;
+  filter: blur(14px);
+  transform: translate3d(0, -6px, 0) scale(0.992);
+  transition:
+    opacity 230ms cubic-bezier(0.32, 0, 0.24, 1),
+    filter 230ms cubic-bezier(0.32, 0, 0.24, 1),
+    transform 230ms cubic-bezier(0.32, 0, 0.24, 1);
+  will-change: opacity, filter, transform;
+  pointer-events: none;
+}
+
+.onenote-container-phase-hold {
+  opacity: 0;
+  filter: blur(14px);
+  transform: translate3d(0, 8px, 0) scale(0.992);
+  transition: none !important;
+  will-change: opacity, filter, transform;
+  pointer-events: none;
+}
+
+.onenote-container-phase-in {
+  opacity: 1;
+  filter: blur(0px);
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, filter, transform;
+}
+
+.onenote-container-phase-in--section {
+  transition-duration: 500ms, 500ms, 500ms;
+}
+
+.onenote-container-phase-in--notebook {
+  transition-duration: 540ms, 540ms, 540ms;
 }
 
 @keyframes onenoteBubbleTooltipIn {
@@ -2340,6 +2385,13 @@ html:not(.lenis) {
     animation-delay: 0ms !important;
     filter: none !important;
   }
+  .onenote-container-phase-out,
+  .onenote-container-phase-hold,
+  .onenote-container-phase-in {
+    filter: none !important;
+    transform: none !important;
+    transition-duration: 120ms !important;
+  }
 }
 
 /* Sidebar Frosted Blur Loading Animation — synchronized in lockstep with page content */
@@ -2382,26 +2434,16 @@ html:not(.lenis) {
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  backdrop-filter: blur(5px) saturate(1.16);
-  -webkit-backdrop-filter: blur(5px) saturate(1.16);
-  background: radial-gradient(
-    ellipse 85% 55% at 50% 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 18%, rgba(255, 255, 255, 0.12)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 8%, transparent) 48%,
-    transparent 86%
-  );
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  background: transparent;
   animation: onenoteSidebarBlurVeil 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: opacity;
   contain: strict;
 }
 
 .dark .onenote-sidebar-blur-veil {
-  background: radial-gradient(
-    ellipse 85% 55% at 50% 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 22%, rgba(255, 255, 255, 0.05)) 0%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 10%, rgba(15, 23, 42, 0.16)) 52%,
-    transparent 88%
-  );
+  background: transparent;
 }
 
 /* Kept for any other callers referencing .onenote-page-blur-sweep */
@@ -3143,27 +3185,131 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   contain: layout style;
 }
 
-/* Aether-Note Live Font Size Scaling (scales headings, body, lists & markdown cleanly via --onenote-font-scale) */
+/* Aether-Note Live Font Size Scaling (scales headings, body, lists & markdown cleanly with proportional line-height via --onenote-font-scale) */
 .onenote-scaled-canvas [class*="text-xs"] {
   font-size: calc(0.75rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.55 !important;
+}
+.onenote-scaled-canvas [class*="text-[13px]"] {
+  font-size: calc(13px * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.6 !important;
 }
 .onenote-scaled-canvas [class*="text-sm"] {
   font-size: calc(0.875rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.6 !important;
+}
+.onenote-scaled-canvas [class*="text-[15px]"] {
+  font-size: calc(15px * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.6 !important;
 }
 .onenote-scaled-canvas [class*="text-base"] {
   font-size: calc(1rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.55 !important;
 }
 .onenote-scaled-canvas [class*="text-lg"] {
   font-size: calc(1.125rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.45 !important;
 }
 .onenote-scaled-canvas [class*="text-xl"] {
   font-size: calc(1.25rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.4 !important;
 }
 .onenote-scaled-canvas [class*="text-2xl"] {
   font-size: calc(1.5rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.32 !important;
 }
 .onenote-scaled-canvas [class*="text-3xl"] {
   font-size: calc(1.875rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.25 !important;
+}
+.onenote-scaled-canvas [class*="text-4xl"] {
+  font-size: calc(2.25rem * var(--onenote-font-scale, 1)) !important;
+  line-height: 1.2 !important;
+}
+
+/* Aether-Note Cross-Font Markdown Formatting Reliability (bold, italic, underline, strike, inline code, superscript, subscript) */
+.onenote-editor-canvas {
+  font-synthesis: weight style small-caps;
+  font-synthesis-weight: auto;
+  font-synthesis-style: auto;
+}
+
+.onenote-editor-canvas .onenote-md-bold,
+.onenote-editor-canvas strong,
+.onenote-editor-canvas b {
+  font-weight: 700;
+  font-synthesis-weight: auto;
+}
+
+/* Keep **bold** visibly stronger even inside already-bold headings */
+.onenote-editor-canvas .font-bold .onenote-md-bold,
+.onenote-editor-canvas .font-bold strong,
+.onenote-editor-canvas .font-semibold .onenote-md-bold,
+.onenote-editor-canvas .font-semibold strong {
+  font-weight: 900;
+  text-shadow: 0.024em 0 0 currentColor;
+}
+
+.onenote-editor-canvas .onenote-md-italic,
+.onenote-editor-canvas em,
+.onenote-editor-canvas i {
+  font-style: italic;
+  font-synthesis-style: auto;
+}
+
+.onenote-editor-canvas .onenote-md-underline,
+.onenote-editor-canvas u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+}
+
+.onenote-editor-canvas .onenote-md-strike,
+.onenote-editor-canvas s,
+.onenote-editor-canvas del {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.onenote-editor-canvas .onenote-md-code,
+.onenote-editor-canvas code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-variant-ligatures: none;
+}
+
+.onenote-editor-canvas .onenote-md-sup,
+.onenote-editor-canvas sup {
+  font-size: 0.72em !important;
+  line-height: 0 !important;
+  position: relative;
+  vertical-align: baseline;
+  top: -0.45em;
+}
+
+.onenote-editor-canvas .onenote-md-sub,
+.onenote-editor-canvas sub {
+  font-size: 0.72em !important;
+  line-height: 0 !important;
+  position: relative;
+  vertical-align: baseline;
+  bottom: -0.25em;
+}
+
+/* Synthetic bold reinforcement for single-weight, script/handwriting, display, or uploaded single-file fonts */
+.onenote-editor-canvas [data-onenote-synth-bold="true"] .onenote-md-bold,
+.onenote-editor-canvas [data-onenote-synth-bold="true"] strong,
+.onenote-editor-canvas [data-onenote-synth-bold="true"] b {
+  font-weight: 700;
+  text-shadow: 0.032em 0 0 currentColor, -0.014em 0 0 currentColor;
+}
+
+/* Synthetic italic reinforcement for fonts without native italic faces (e.g. Caveat, Space Grotesk, Fira Code, Patrick Hand, Lexend, uploaded fonts) */
+.onenote-editor-canvas [data-onenote-synth-italic="true"] .onenote-md-italic,
+.onenote-editor-canvas [data-onenote-synth-italic="true"] em,
+.onenote-editor-canvas [data-onenote-synth-italic="true"] i,
+.onenote-editor-canvas [data-onenote-synth-italic="true"] .onenote-live-md-backdrop span[style*="italic"] {
+  font-style: oblique 14deg !important;
+  font-synthesis-style: auto;
 }
 
 /* Aether-Note Table Safe Cell Containment (Zero Horizontal Scrollbar) */
