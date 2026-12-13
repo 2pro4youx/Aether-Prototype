@@ -2085,6 +2085,24 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [isEnteringSideUrl, setIsEnteringSideUrl] = useState(false);
   const [sideUrlInput, setSideUrlInput] = useState('');
   const [sideImageFitCover, setSideImageFitCover] = useState(true);
+  const [imgLoadError, setImgLoadError] = useState(false);
+  const [sideImgLoadError, setSideImgLoadError] = useState(false);
+
+  const isLegacyBundledAssetUrl = (url?: string) =>
+    Boolean(url && /(?:^|\/)assets\/aistudio\//i.test(url.trim()));
+
+  const validMainImageUrl =
+    block.imageUrl && !isLegacyBundledAssetUrl(block.imageUrl) ? block.imageUrl : '';
+  const validSideImageUrl =
+    block.sideImageUrl && !isLegacyBundledAssetUrl(block.sideImageUrl) ? block.sideImageUrl : '';
+
+  useEffect(() => {
+    setImgLoadError(false);
+  }, [block.imageUrl]);
+
+  useEffect(() => {
+    setSideImgLoadError(false);
+  }, [block.sideImageUrl]);
 
   // Handle companion image upload from local disk as Base64 data URL
   const handleSideFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2632,7 +2650,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
         {/* Image Content Body (Bezel-free edge-to-edge layout) */}
         <div className="flex-1 flex flex-col justify-between overflow-hidden rounded-b-2xl relative">
-          {block.imageUrl ? (
+          {validMainImageUrl ? (
             <div className="flex-1 flex flex-col justify-between w-full h-full relative">
               <div
                 className={`relative group/img overflow-hidden w-full flex items-center justify-center bg-black/10 ${
@@ -2644,18 +2662,51 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   transition: isResizing ? 'none' : undefined,
                 }}
               >
-                <img
-                  src={block.imageUrl}
-                  alt={block.caption || 'Inserted diagram'}
-                  draggable={false}
-                  className={`w-full h-full ${
-                    imageFitCover ? 'object-cover' : 'object-contain'
-                  } select-none pointer-events-none transition-all duration-200`}
-                  onError={() => {
-                    // Fallback to sample diagram if URL failed
-                    onUpdateBlock(block.id, { imageUrl: '/assets/aistudio/image_0b4c09c1.png' });
-                  }}
-                />
+                {imgLoadError ? (
+                  <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center">
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
+                      <AlertTriangle className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold text-amber-300">
+                        Image source could not be loaded
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5 max-w-xs">
+                        Upload a local image or paste a valid image URL to replace this block.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 mt-1">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-600 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Upload Image</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsEnteringUrl(true)}
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 text-xs flex items-center gap-1.5 transition"
+                      >
+                        <LinkIcon className="w-3.5 h-3.5" />
+                        <span>Replace URL</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <img
+                    src={validMainImageUrl}
+                    alt={block.caption || 'Inserted diagram'}
+                    draggable={false}
+                    className={`w-full h-full ${
+                      imageFitCover ? 'object-cover' : 'object-contain'
+                    } select-none pointer-events-none transition-all duration-200`}
+                    onError={() => {
+                      setImgLoadError(true);
+                    }}
+                  />
+                )}
 
                 {/* Hover overlay quick buttons (Icon-only: Bezel icon, Split/Parallel toggle icon, Trash icon) */}
                 <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-85 md:opacity-0 md:group-hover/img:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
@@ -2744,39 +2795,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     <LinkIcon className="w-3.5 h-3.5" />
                     <span>Paste URL</span>
                   </button>
-                </div>
-
-                {/* Sample Architecture Diagram Chips */}
-                <div className="pt-2 border-t border-white/5 w-full flex flex-col sm:flex-row items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                    Quick Sample Diagrams:
-                  </span>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateBlock(block.id, {
-                          imageUrl: '/assets/aistudio/image_0b4c09c1.png',
-                          caption: 'Figure 1: Multi-Head Attention Architecture',
-                        })
-                      }
-                      className="px-2 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] transition"
-                    >
-                      🧠 Attention Schematic
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateBlock(block.id, {
-                          imageUrl: '/assets/aistudio/image_43eecb83.png',
-                          caption: 'Figure 2: Pipeline Data Flowchart',
-                        })
-                      }
-                      className="px-2 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] transition"
-                    >
-                      📊 Data Flowchart
-                    </button>
-                  </div>
                 </div>
               </div>
             </div>
@@ -4094,7 +4112,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
             {/* Side Image Content Body */}
             <div className="flex-1 flex flex-col justify-between overflow-hidden relative">
-              {block.sideImageUrl ? (
+              {validSideImageUrl ? (
                 <div className="flex-1 flex flex-col justify-between w-full h-full relative">
                   <div
                     className={`relative group/sideimg overflow-hidden w-full flex items-center justify-center bg-black/10 ${
@@ -4106,17 +4124,46 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       transition: isResizing ? 'none' : undefined,
                     }}
                   >
-                    <img
-                      src={block.sideImageUrl}
-                      alt={block.sideCaption || 'Parallel diagram'}
-                      draggable={false}
-                      className={`w-full h-full ${
-                        sideImageFitCover ? 'object-cover' : 'object-contain'
-                      } select-none pointer-events-none transition-all duration-200`}
-                      onError={() => {
-                        onUpdateBlock(block.id, { sideImageUrl: '/assets/aistudio/image_43eecb83.png' });
-                      }}
-                    />
+                    {sideImgLoadError ? (
+                      <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center">
+                        <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
+                          <AlertTriangle className="w-6 h-6" />
+                        </div>
+                        <p className="text-xs font-semibold text-amber-300">
+                          Image source could not be loaded
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => sideFileInputRef.current?.click()}
+                            className="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-600 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload Image</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsEnteringSideUrl(true)}
+                            className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 text-xs flex items-center gap-1.5 transition"
+                          >
+                            <LinkIcon className="w-3.5 h-3.5" />
+                            <span>Replace URL</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <img
+                        src={validSideImageUrl}
+                        alt={block.sideCaption || 'Parallel diagram'}
+                        draggable={false}
+                        className={`w-full h-full ${
+                          sideImageFitCover ? 'object-cover' : 'object-contain'
+                        } select-none pointer-events-none transition-all duration-200`}
+                        onError={() => {
+                          setSideImgLoadError(true);
+                        }}
+                      />
+                    )}
 
                     {/* Hover overlay quick buttons (Icon-only: Bezel icon, Swap icon, Trash icon) */}
                     <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-85 md:opacity-0 md:group-hover/sideimg:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
@@ -4192,38 +4239,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                         <LinkIcon className="w-3.5 h-3.5" />
                         <span>Paste URL</span>
                       </button>
-                    </div>
-
-                    <div className="pt-2 border-t border-white/5 w-full flex flex-col sm:flex-row items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
-                        Quick Sample Diagrams:
-                      </span>
-                      <div className="flex flex-wrap items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateBlock(block.id, {
-                              sideImageUrl: '/assets/aistudio/image_0b4c09c1.png',
-                              sideCaption: 'Figure 1: Multi-Head Attention Architecture',
-                            })
-                          }
-                          className="px-2 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] transition"
-                        >
-                          🧠 Attention Schematic
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateBlock(block.id, {
-                              sideImageUrl: '/assets/aistudio/image_43eecb83.png',
-                              sideCaption: 'Figure 2: Pipeline Data Flowchart',
-                            })
-                          }
-                          className="px-2 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] transition"
-                        >
-                          📊 Data Flowchart
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>

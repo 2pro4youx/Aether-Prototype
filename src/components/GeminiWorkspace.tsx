@@ -46,6 +46,7 @@ import {
   ChatAttachment,
   ColorPalette,
   OneNoteNotebook,
+  NotebookSource,
 } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
@@ -95,6 +96,7 @@ import {
   inferNoteTitleFromMarkdownOrPrompt,
   inferTargetFromUserPrompt,
   buildLiveOneNoteDirectoryPrompt,
+  buildAvailableSourceImagesPrompt,
   getActiveOneNoteContext,
   sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
@@ -103,6 +105,7 @@ import {
   ParsedOneNoteSpec,
   SavedOneNotePageRef,
 } from '../utils/onenoteNoteWriter';
+import { getMultipleSourceBinaries } from '../utils/localFileStore';
 
 interface GeminiWorkspaceProps {
   workspaceId?: string;
@@ -124,6 +127,7 @@ interface GeminiWorkspaceProps {
   getOneNoteNotebooks?: () => OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
   onOpenOneNoteNotes?: () => void;
+  workspaceSources?: NotebookSource[];
   windowBlurPhase?: 'idle' | 'out' | 'hold' | 'in';
 }
 
@@ -180,6 +184,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
   onOpenOneNoteNotes,
+  workspaceSources,
   windowBlurPhase = 'idle',
 }) => {
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
@@ -1124,12 +1129,18 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       const wantsNoteAction = hasNoteWriter && detectExplicitMakeNotesIntent(query, liveNotebooks);
 
       let effectiveAttachments = currentAttachments;
-      if (isAnnoteAction && effectiveAttachments.length === 0) {
+      const mentionsPriorMedia =
+        isAnnoteAction ||
+        (wantsNoteAction &&
+          /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|that|this|above|it)\b/i.test(
+            query
+          ));
+      if (effectiveAttachments.length === 0) {
         if (activeReply?.attachments && activeReply.attachments.length > 0) {
           effectiveAttachments = activeReply.attachments;
-        } else {
+        } else if (mentionsPriorMedia) {
           const recentWithAttachment = [...targetConv.messages]
-            .slice(-2)
+            .slice(-3)
             .reverse()
             .find((m) => Array.isArray(m.attachments) && m.attachments.length > 0);
           if (recentWithAttachment?.attachments) {
@@ -1138,16 +1149,32 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
         }
       }
 
+      const rawWsSources = [
+        ...(workspaceSources || []).filter((s) => !s.isExpired && s.selected !== false),
+        ...(workspaceSources || []).filter((s) => !s.isExpired && s.selected === false),
+      ];
+      const missingWsIds = rawWsSources.filter((s) => !s.dataUrl && s.id).map((s) => s.id);
+      const hydratedWsMap =
+        missingWsIds.length > 0 ? await getMultipleSourceBinaries(missingWsIds) : new Map<string, string>();
+      const activeWorkspaceSources = rawWsSources.map((s) =>
+        s.dataUrl ? s : { ...s, dataUrl: hydratedWsMap.get(s.id) }
+      );
+
       let noteSources: Array<{ title: string; content: string }> = [];
       let oneNotePrefix = '';
+      const availableVisualsPrompt = hasNoteWriter
+        ? buildAvailableSourceImagesPrompt(effectiveAttachments, activeWorkspaceSources)
+        : '';
 
       const annoteProtocol =
         hasNoteWriter && isAnnoteAction
           ? buildAnnoteProtocolPrompt(liveNotebooks, workspaceId, {
-              hasImages: effectiveAttachments.some((a) => a.isImage),
+              hasImages:
+                effectiveAttachments.some((a) => a.isImage) ||
+                activeWorkspaceSources.some((s) => Boolean(s.isImage || s.dataUrl?.startsWith('data:image/'))),
               hasFiles: effectiveAttachments.some((a) => !a.isImage),
               hasReplyContext: Boolean(replyMeta),
-              hasGroundedSources: includeOneNoteNotes,
+              hasGroundedSources: includeOneNoteNotes || activeWorkspaceSources.length > 0,
             })
           : '';
 
@@ -1166,10 +1193,10 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
             : ONENOTE_PROPOSAL_PROTOCOL
           : '';
-        oneNotePrefix = `${protocol}${scopeHeader}${liveDir}\n\n`;
+        oneNotePrefix = `${protocol}${availableVisualsPrompt}${scopeHeader}${liveDir}\n\n`;
       } else if (hasNoteWriter && liveNotebooks.length > 0) {
         const liveDir = buildLiveOneNoteDirectoryPrompt(liveNotebooks, workspaceId);
-        oneNotePrefix = `${ONENOTE_PROPOSAL_PROTOCOL}${liveDir}\n\n`;
+        oneNotePrefix = `${ONENOTE_PROPOSAL_PROTOCOL}${availableVisualsPrompt}${liveDir}\n\n`;
       }
 
       const finalMessageToSend = oneNotePrefix
@@ -1263,6 +1290,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
             const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
               referenceAttachments: effectiveAttachments,
               generatedAttachments: mediaResult.attachments,
+              workspaceSources: activeWorkspaceSources,
               userPrompt: query,
             });
             if (ac.signal.aborted) return;

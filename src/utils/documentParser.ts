@@ -811,3 +811,155 @@ export async function extractUploadedDocumentText(
   }
   return { text: '' };
 }
+
+export interface ExtractedSourceVisual {
+  id: string;
+  name: string;
+  sourceTitle: string;
+  dataUrl: string;
+  mimeType: string;
+  pageNumber?: number;
+}
+
+/**
+ * Renders a specific 1-based PDF page from a PDF data URL into a crisp JPEG data URL
+ * so AI agents can embed real figures/pages directly from an uploaded PDF source.
+ */
+export async function renderPdfPageToDataUrl(
+  pdfDataUrl: string,
+  pageNumber = 1,
+  maxDimension = 1400
+): Promise<string | null> {
+  if (typeof document === 'undefined' || !pdfDataUrl) return null;
+  const bytes = dataUrlToUint8Array(pdfDataUrl);
+  if (!bytes) return null;
+
+  try {
+    const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
+    const pdf = await loadingTask.promise;
+    const safePage = Math.max(1, Math.min(pdf.numPages, Math.round(pageNumber) || 1));
+    const page = await pdf.getPage(safePage);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const longest = Math.max(baseViewport.width, baseViewport.height, 1);
+    const scale = Math.min(2.2, Math.max(1.0, maxDimension / longest));
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+    const jpegUrl = canvas.toDataURL('image/jpeg', 0.88);
+    return jpegUrl && jpegUrl.startsWith('data:image/') ? jpegUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extracts real embedded raster images (or rendered PDF pages) directly from an uploaded
+ * workspace source or chat document attachment (Image, PDF, PPTX, DOCX).
+ */
+export async function extractSourceDocumentVisuals(
+  source: {
+    id?: string;
+    title: string;
+    mimeType?: string;
+    dataUrl?: string;
+    isImage?: boolean;
+    type?: string;
+  },
+  options?: {
+    maxImages?: number;
+    pdfPages?: number[];
+  }
+): Promise<ExtractedSourceVisual[]> {
+  if (!source?.dataUrl) return [];
+  const maxImages = Math.max(1, Math.min(6, options?.maxImages ?? 3));
+  const kind = detectDocumentKind(source.title, source.mimeType, source.dataUrl, source.isImage);
+
+  // 1. Direct image source
+  if (kind === 'image' && source.dataUrl.startsWith('data:image/')) {
+    const mimeMatch = source.dataUrl.match(/^data:(image\/[^;,]+)/i);
+    return [
+      {
+        id: `vis-${source.id || source.title}-0`,
+        name: source.title,
+        sourceTitle: source.title,
+        dataUrl: source.dataUrl,
+        mimeType: source.mimeType || mimeMatch?.[1] || 'image/png',
+      },
+    ];
+  }
+
+  // 2. PPTX / DOCX embedded raster media
+  if (kind === 'pptx' || kind === 'docx') {
+    const bytes = dataUrlToUint8Array(source.dataUrl);
+    if (!bytes) return [];
+    try {
+      const zip = await JSZip.loadAsync(bytes);
+      const mediaPrefix = kind === 'pptx' ? 'ppt/media/' : 'word/media/';
+      const mediaPaths = Object.keys(zip.files)
+        .filter((p) => p.startsWith(mediaPrefix) && !zip.files[p].dir)
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+      const visuals: ExtractedSourceVisual[] = [];
+      for (const path of mediaPaths) {
+        if (visuals.length >= maxImages) break;
+        const mime = getMediaMimeFromExt(path);
+        if (!mime || mime === 'image/svg+xml') continue;
+        const entry = zip.file(path);
+        if (!entry) continue;
+        try {
+          const b64 = await entry.async('base64');
+          // Skip tiny bullet/icon artifacts (< ~2 KB)
+          if (b64.length < 2800) continue;
+          const fileName = path.split('/').pop() || `image-${visuals.length + 1}`;
+          visuals.push({
+            id: `vis-${source.id || source.title}-${visuals.length}`,
+            name: `${source.title} (${fileName})`,
+            sourceTitle: source.title,
+            dataUrl: `data:${mime};base64,${b64}`,
+            mimeType: mime,
+          });
+        } catch {
+          // ignore unreadable media entry
+        }
+      }
+      return visuals;
+    } catch {
+      return [];
+    }
+  }
+
+  // 3. PDF page snapshot(s)
+  if (kind === 'pdf') {
+    const requestedPages =
+      options?.pdfPages && options.pdfPages.length > 0
+        ? options.pdfPages.slice(0, maxImages)
+        : [1];
+    const visuals: ExtractedSourceVisual[] = [];
+    for (const p of requestedPages) {
+      const dataUrl = await renderPdfPageToDataUrl(source.dataUrl, p);
+      if (dataUrl) {
+        visuals.push({
+          id: `vis-${source.id || source.title}-p${p}`,
+          name: `${source.title} — Page ${p}`,
+          sourceTitle: source.title,
+          dataUrl,
+          mimeType: 'image/jpeg',
+          pageNumber: p,
+        });
+      }
+    }
+    return visuals;
+  }
+
+  return [];
+}
+

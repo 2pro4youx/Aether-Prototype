@@ -8517,6 +8517,7 @@ export default function App() {
           getOneNoteNotebooks={getOneNoteNotebooks}
           onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
           onOpenOneNoteNotes={handleOpenOneNoteModal}
+          workspaceSources={activeWorkspace?.sources}
         />
       )}
 
@@ -8544,6 +8545,9 @@ export default function App() {
           }
           workspaceConversations={
             eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.conversations
+          }
+          workspaceSources={
+            eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.sources
           }
           getOneNoteNotebooks={getOneNoteNotebooks}
           onUpdateOneNoteNotebooks={eclipseScopeKey === '__general__' ? undefined : handleUpdateActiveNotebooks}

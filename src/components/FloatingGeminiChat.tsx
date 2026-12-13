@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { ColorPalette, OneNoteNotebook, ChatAttachment, GeminiChatMessage, GeminiConversation } from '../types';
+import { ColorPalette, OneNoteNotebook, ChatAttachment, GeminiChatMessage, GeminiConversation, NotebookSource } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
@@ -59,6 +59,7 @@ import {
   getCleanMimeType,
   extractUploadedDocumentText,
 } from '../utils/documentParser';
+import { getMultipleSourceBinaries } from '../utils/localFileStore';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -69,6 +70,7 @@ import {
   inferNoteTitleFromMarkdownOrPrompt,
   inferTargetFromUserPrompt,
   buildLiveOneNoteDirectoryPrompt,
+  buildAvailableSourceImagesPrompt,
   getActiveOneNoteContext,
   sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
@@ -117,6 +119,7 @@ interface FloatingGeminiChatProps {
   workspaceName?: string;
   workspaceChatMessages?: GeminiChatMessage[];
   workspaceConversations?: GeminiConversation[];
+  workspaceSources?: NotebookSource[];
   oneNoteNotebooks?: OneNoteNotebook[];
   getOneNoteNotebooks?: () => OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
@@ -557,6 +560,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   workspaceName,
   workspaceChatMessages,
   workspaceConversations,
+  workspaceSources,
   oneNoteNotebooks = [],
   getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
@@ -733,6 +737,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   workspaceChatMessagesRef.current = workspaceChatMessages;
   const workspaceConversationsRef = useRef<GeminiConversation[] | undefined>(workspaceConversations);
   workspaceConversationsRef.current = workspaceConversations;
+  const workspaceSourcesRef = useRef<NotebookSource[] | undefined>(workspaceSources);
+  workspaceSourcesRef.current = workspaceSources;
 
   // Legacy default size (384x520) everywhere; Aether-Note canvas ALWAYS glides into the remaining
   // open space whenever Eclipse is open, while full-height docking engages when enlarged/maximized.
@@ -1348,10 +1354,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           : '';
 
       const inferredTitle = inferNoteTitleFromMarkdownOrPrompt(msg.text, prevUserPrompt);
+      let markdownToSave = msg.text;
+      const msgImages = (msg.attachments || []).filter((a) => a.isImage && a.dataUrl?.startsWith('data:image/'));
+      if (msgImages.length > 0 && !/!\[[^\]]*\]\(data:image\//i.test(markdownToSave)) {
+        const imgLines = msgImages
+          .map((img) => {
+            const cap = img.name.replace(/\.[^.]+$/, '').replace(/[\[\]()]/g, '').trim() || 'Visual';
+            return `![${cap}](${img.dataUrl})`;
+          })
+          .join('\n\n');
+        markdownToSave = `${markdownToSave.trim()}\n\n${imgLines}`;
+      }
       const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
         readLatestNotebooks(),
         workspaceId,
-        msg.text,
+        markdownToSave,
         {
           fallbackTitle: inferredTitle,
           includeSourceBanner: false,
@@ -1387,7 +1404,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const handleApprovePendingNotes = useCallback(
     async (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
-      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs);
+      const msgIdx = messagesRef.current.findIndex((m) => m.id === msgId);
+      const targetMsg = msgIdx >= 0 ? messagesRef.current[msgIdx] : undefined;
+      const priorUserMsg =
+        msgIdx > 0
+          ? [...messagesRef.current.slice(0, msgIdx)].reverse().find((m) => m.role === 'user')
+          : undefined;
+      const activeSources = (workspaceSourcesRef.current || []).filter((s) => !s.isExpired);
+      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
+        referenceAttachments: priorUserMsg?.attachments,
+        generatedAttachments: targetMsg?.attachments,
+        workspaceSources: activeSources,
+        userPrompt: priorUserMsg?.text,
+      });
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         readLatestNotebooks(),
         resolvedSpecs,
@@ -1624,17 +1653,22 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
       const effectiveWsId = originWorkspaceId === '__general__' ? undefined : originWorkspaceId;
 
-      // When the user says `annote` without attaching a new file in the same turn,
-      // carry over any image/file attachments from the replied-to message or immediately preceding turn
-      // so the model can extract the attached image's or document's content straight into the open page.
+      // Carry over attachments from replied-to messages (always) or from the immediately preceding turn
+      // when using `annote` or explicitly asking to write/append images or documents to Aether-Note.
       let effectiveAttachments = currentAttachments;
-      if (isAnnoteAction && effectiveAttachments.length === 0) {
+      const mentionsPriorMedia =
+        isAnnoteAction ||
+        (wantsNoteAction &&
+          /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|that|this|above|it)\b/i.test(
+            userText
+          ));
+      if (effectiveAttachments.length === 0) {
         if (activeReply?.attachments && activeReply.attachments.length > 0) {
           effectiveAttachments = activeReply.attachments;
-        } else {
+        } else if (mentionsPriorMedia) {
           const priorMsgs = messagesRef.current
             .filter((m) => m.id !== userMsg.id)
-            .slice(-2)
+            .slice(-3)
             .reverse();
           const recentWithAttachment = priorMsgs.find(
             (m) => Array.isArray(m.attachments) && m.attachments.length > 0
@@ -1644,6 +1678,67 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           }
         }
       }
+
+      // Gather active workspace sources (Aether-Notebook sources: images, PDFs, Office docs, text)
+      // and hydrate any compacted binaries from IndexedDB so Eclipse AI always sees real source visuals!
+      const rawActiveWorkspaceSources: NotebookSource[] =
+        originWsKey === '__general__'
+          ? []
+          : [
+              ...(workspaceSourcesRef.current || []).filter((s) => !s.isExpired && s.selected !== false),
+              ...(workspaceSourcesRef.current || []).filter((s) => !s.isExpired && s.selected === false),
+            ];
+      const missingWsBinaryIds = rawActiveWorkspaceSources
+        .filter((s) => !s.dataUrl && s.id)
+        .map((s) => s.id);
+      const hydratedWsBinaries =
+        missingWsBinaryIds.length > 0
+          ? await getMultipleSourceBinaries(missingWsBinaryIds)
+          : new Map<string, string>();
+      const allActiveWorkspaceSources: NotebookSource[] = rawActiveWorkspaceSources.map((s) =>
+        s.dataUrl ? s : { ...s, dataUrl: hydratedWsBinaries.get(s.id) }
+      );
+
+      const attachedNames = new Set(effectiveAttachments.map((a) => a.name.toLowerCase()));
+      const sourceMultimodalAttachments: ChatAttachment[] = [];
+      const MAX_SOURCE_BINARY_CHARS = 8_000_000;
+      let usedBinaryChars = effectiveAttachments.reduce((sum, a) => sum + (a.dataUrl?.length || 0), 0);
+      const promptMentionsVisualOrSource =
+        /\b(image|images|picture|photo|figure|diagram|visual|slide|page|source|sources|pdf|chart|graph)\b/i.test(
+          userText
+        );
+
+      for (const s of allActiveWorkspaceSources) {
+        if (sourceMultimodalAttachments.length >= 3) break;
+        if (!s.dataUrl || attachedNames.has(s.title.toLowerCase())) continue;
+        const isImg = Boolean(s.isImage || s.mimeType?.startsWith('image/') || s.dataUrl.startsWith('data:image/'));
+        const isPdf = s.type === 'pdf' || s.mimeType === 'application/pdf';
+        if (!isImg && !isPdf) continue;
+
+        if (isPdf) {
+          const textBody = (s.fullContent || '').trim();
+          const hasExtractedText = textBody.length >= 220 && !textBody.startsWith('[Document Attached:');
+          // Forward raw PDF only if it lacks extracted text OR the user is explicitly asking about PDF visuals/images
+          if (hasExtractedText && !promptMentionsVisualOrSource) continue;
+        }
+
+        const singleLimit = isImg ? 4_500_000 : 6_000_000;
+        if (s.dataUrl.length > singleLimit) continue;
+        if (usedBinaryChars + s.dataUrl.length > MAX_SOURCE_BINARY_CHARS) continue;
+
+        usedBinaryChars += s.dataUrl.length;
+        sourceMultimodalAttachments.push({
+          id: `ws-src-mm-${s.id}`,
+          name: s.title,
+          type: s.mimeType || (isImg ? 'image/png' : 'application/pdf'),
+          size: Math.round((s.dataUrl.length * 3) / 4),
+          sizeFormatted: 'Workspace Source',
+          isImage: isImg,
+          dataUrl: s.dataUrl,
+        });
+      }
+
+      const modelAttachments = [...effectiveAttachments, ...sourceMultimodalAttachments];
 
       const replyContextPrefix = replyMeta
         ? `[User is specifically replying to this earlier ${
@@ -1677,19 +1772,39 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           scope: oneNoteScope,
           workspaceId: effectiveWsId,
           userQuery: userText,
-          maxTotalChars: 300_000,
+          maxTotalChars: 240_000,
         });
         noteSources = bundle.packedSources;
         scopeContextHeader = buildOneNoteScopeContextHeader(bundle);
       }
 
+      // Ground Eclipse with workspace text sources too (capped cleanly so notes + sources fit comfortably)
+      const workspaceTextSources: Array<{ title: string; content: string }> = [];
+      let wsSourceBudget = 90_000;
+      for (const s of allActiveWorkspaceSources) {
+        if (wsSourceBudget <= 1000) break;
+        const body = (s.fullContent || s.excerpt || '').trim();
+        if (!body) continue;
+        const slice = body.slice(0, Math.min(24_000, wsSourceBudget));
+        wsSourceBudget -= slice.length;
+        workspaceTextSources.push({
+          title: `Workspace Source: ${s.title}`,
+          content: slice,
+        });
+      }
+      const combinedGroundingSources = [...workspaceTextSources, ...noteSources];
+
+      const availableVisualsPrompt = hasNoteWriter
+        ? buildAvailableSourceImagesPrompt(effectiveAttachments, allActiveWorkspaceSources)
+        : '';
+
       const annoteProtocol =
         hasNoteWriter && isAnnoteAction
           ? buildAnnoteProtocolPrompt(currentNotebooks, effectiveWsId, {
-              hasImages: effectiveAttachments.some((a) => a.isImage),
-              hasFiles: effectiveAttachments.some((a) => !a.isImage),
+              hasImages: modelAttachments.some((a) => a.isImage),
+              hasFiles: modelAttachments.some((a) => !a.isImage),
               hasReplyContext: Boolean(replyMeta),
-              hasGroundedSources: noteSources.length > 0,
+              hasGroundedSources: combinedGroundingSources.length > 0,
             })
           : '';
 
@@ -1699,7 +1814,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
           : ONENOTE_PROPOSAL_PROTOCOL;
 
-        promptToSend = `${activeNoteProtocol}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
+        promptToSend = `${activeNoteProtocol}${availableVisualsPrompt}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
       } else if (scopeContextHeader) {
         promptToSend = `${scopeContextHeader}\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
       }
@@ -1712,15 +1827,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         enableWebSearch,
         responseLength,
         skipResponseLengthCap: wantsNoteAction,
-        sources: noteSources.length > 0 ? noteSources : undefined,
-        attachments: effectiveAttachments.length > 0 ? effectiveAttachments : undefined,
+        sources: combinedGroundingSources.length > 0 ? combinedGroundingSources : undefined,
+        attachments: modelAttachments.length > 0 ? modelAttachments : undefined,
         history: recentHistory,
         agentContext: {
           agentName: eclipseName,
           surface: 'eclipse',
           workspaceName,
           activeModel: selectedModel,
-          hasSources: noteSources.length > 0,
+          hasSources: combinedGroundingSources.length > 0,
           hasOneNote: hasNoteWriter,
         },
       });
@@ -1758,7 +1873,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           ) {
             const sanitizedFallback = sanitizeNoteMarkdown(workingReply);
             const minFallbackLen = isAnnoteAction ? 0 : 24;
-            if (sanitizedFallback.length > minFallbackLen || mediaResult.attachments.some((a) => a.isImage)) {
+            if (
+              sanitizedFallback.length > minFallbackLen ||
+              mediaResult.attachments.some((a) => a.isImage) ||
+              (promptMentionsVisualOrSource &&
+                (modelAttachments.some((a) => a.isImage) ||
+                  allActiveWorkspaceSources.some((s) => Boolean(s.dataUrl))))
+            ) {
               const target = inferTargetFromUserPrompt(userText, latestNotebooks, activeCtx, {
                 scope: oneNoteScope,
               });
@@ -1784,6 +1905,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             const resolvedSpecs = await resolveOneNoteVisualDirectives(extractedSpecs, {
               referenceAttachments: effectiveAttachments,
               generatedAttachments: mediaResult.attachments,
+              workspaceSources: allActiveWorkspaceSources,
               userPrompt: userText,
             });
             if (ac.signal.aborted) return;

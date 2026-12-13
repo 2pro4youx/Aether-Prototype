@@ -2205,7 +2205,7 @@ function parseDrawingJsonBlock(rawJson: string, nextId: (prefix: string) => stri
   };
 }
 
-const STANDALONE_MD_IMAGE_RE = /^!\[([^\]]*)\]\(((?:data:image\/[a-zA-Z0-9.+-]+;base64,[^\s)]+|https?:\/\/[^\s)]+|\/assets\/[^\s)]+))\)\s*$/;
+const STANDALONE_MD_IMAGE_RE = /^!\[([^\]]*)\]\(((?:data:image\/[a-zA-Z0-9.+-]+;base64,[^\s)]+|https?:\/\/[^\s)]+))\)\s*$/;
 
 export function parseMarkdownToNoteBlocks(markdown: string): NoteBlock[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');

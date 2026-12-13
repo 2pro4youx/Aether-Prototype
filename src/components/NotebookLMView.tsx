@@ -76,6 +76,7 @@ import {
   inferNoteTitleFromMarkdownOrPrompt,
   inferTargetFromUserPrompt,
   buildLiveOneNoteDirectoryPrompt,
+  buildAvailableSourceImagesPrompt,
   getActiveOneNoteContext,
   sanitizeNoteMarkdown,
   createOneNotePagesFromSpecs,
@@ -1387,7 +1388,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const handleApprovePendingNotes = useCallback(
     async (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
-      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs);
+      const msgIdx = messages.findIndex((m) => m.id === msgId);
+      const targetMsg = msgIdx >= 0 ? messages[msgIdx] : undefined;
+      const priorUserMsg =
+        msgIdx > 0
+          ? [...messages.slice(0, msgIdx)].reverse().find((m) => m.role === 'user')
+          : undefined;
+      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
+        referenceAttachments: priorUserMsg?.attachments,
+        generatedAttachments: targetMsg?.attachments,
+        workspaceSources: sources,
+        userPrompt: priorUserMsg?.content,
+      });
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         oneNoteNotebooksRef.current,
         resolvedSpecs,
@@ -1410,7 +1422,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         return updated;
       });
     },
-    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, onUpdateChatMessages]
+    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, onUpdateChatMessages, messages, sources]
   );
 
   const handleDismissPendingNotes = useCallback(
@@ -1639,12 +1651,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             })
           : '';
 
+      const availableVisualsPrompt = onUpdateOneNoteNotebooks
+        ? buildAvailableSourceImagesPrompt(effectiveCurrentAttachments, sources)
+        : '';
+
       const oneNoteGuidance = onUpdateOneNoteNotebooks
         ? `${
             isMakeNotesRequest
               ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
               : ONENOTE_PROPOSAL_PROTOCOL
-          }${scopeContextHeader}${liveDirectoryPrompt}\n\n`
+          }${availableVisualsPrompt}${scopeContextHeader}${liveDirectoryPrompt}\n\n`
         : `${scopeContextHeader}${liveDirectoryPrompt}\n\n`;
 
       const groundingPrefix = isAnnoteAction
@@ -1801,6 +1817,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             const resolvedSpecs = await resolveOneNoteVisualDirectives(extractedSpecs, {
               referenceAttachments: combinedAttachments,
               generatedAttachments: mediaResult.attachments,
+              workspaceSources: sources,
               userPrompt: textToSend || queryWithContext,
             });
             if (ac.signal.aborted) return;

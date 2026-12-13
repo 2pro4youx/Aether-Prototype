@@ -1,7 +1,13 @@
-import { ChatAttachment, NoteBlock, OneNoteNotebook, OneNotePage } from '../types';
+import { ChatAttachment, NoteBlock, NotebookSource, OneNoteNotebook, OneNotePage } from '../types';
 import { parseMarkdownToNoteBlocks, stripRichTextMarkup } from './onenoteRichText';
 import { getWorkspaceViewMemory, OneNoteReadScope, patchOneNoteViewMemory } from './workspaceViewMemory';
 import { generateGeminiImage } from './geminiClient';
+import {
+  detectDocumentKind,
+  extractSourceDocumentVisuals,
+  renderPdfPageToDataUrl,
+} from './documentParser';
+import { getMultipleSourceBinaries } from './localFileStore';
 
 export interface SavedOneNotePageRef {
   notebookId: string;
@@ -41,9 +47,12 @@ The user explicitly asked you to write, save, add, append, insert, draw, or upda
 - STRICT LIVE DIRECTORY RULE: ONLY the notebooks, sections, and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. Match exact page/section/notebook titles from that directory. NEVER invent or reference deleted pages/sections from earlier chat turns.
 - TARGET ANY PAGE ACCURATELY: Whether the user says "annote" (ALWAYS target the [CURRENTLY OPEN PAGE] immediately!), "add this to this page" / "add to notes" (when scope is Current Page, ALWAYS target the [CURRENTLY OPEN PAGE]), or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
 - NOTEBOOKLM-GRADE DEPTH & RICH VISUAL BLOCKS: Inside [[APPEND_ONENOTE:...]] or [[SAVE_ONENOTE:...]], write cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) AND you can directly insert native Aether-Note visual blocks whenever the user asks for an image, illustration, diagram, flowchart, mind map, sketch, or drawing:
-  1. **Native Image Block (AI-generated or attached)**: Put this exact directive on its own line inside the note tag:
-     [[NOTE_IMAGE: detailed visual prompt describing the exact educational illustration, chart, photo, or diagram to generate | Optional short caption | Optional aspect ratio like 16:9 or 1:1]]
-     (If the user attached an image and asked to add it to notes, use [[NOTE_IMAGE: ATTACHED_IMAGE | Optional caption]] or standard Markdown ![Caption](https://...).)
+  1. **Native Image Block (from uploaded source, chat attachment, or AI-generated)**: Put one of these exact directives on its own line inside the note tag:
+     - To embed an EXACT uploaded workspace source image or document image (PNG/JPG/WebP/PPTX/DOCX): [[NOTE_IMAGE: SOURCE_IMAGE: exact source title or filename | Optional short caption]]
+     - To embed an EXACT page/diagram from an uploaded PDF source: [[NOTE_IMAGE: PDF_PAGE: exact PDF source title | page number (e.g. 2) | Optional short caption]]
+     - To embed an image attached in the chat: [[NOTE_IMAGE: ATTACHED_IMAGE | Optional short caption]] (or [[NOTE_IMAGE: ATTACHED_IMAGE: filename | Optional short caption]])
+     - ONLY to generate a brand-new AI illustration (NOT for existing source images): [[NOTE_IMAGE: detailed visual prompt describing the exact educational illustration, chart, photo, or diagram to generate | Optional short caption | Optional aspect ratio like 16:9 or 1:1]]
+     - STRICT IMAGE URL RULE: NEVER invent, guess, or fabricate https:// image URLs (only embed an https:// URL if returned verbatim by live web image search in this turn), and NEVER write local paths like /assets/... or image.png. Always use SOURCE_IMAGE / PDF_PAGE / ATTACHED_IMAGE for user/workspace source visuals.
   2. **Native Interactive Diagram Block** (editable flowcharts, system architectures, concept maps, state machines): Use a fenced \`\`\`aether-diagram block with valid JSON:
      \`\`\`aether-diagram
      {"title":"Diagram Title","nodes":[{"id":"n1","label":"Step 1","shape":"rounded","color":"#38bdf8"},{"id":"n2","label":"Decision?","shape":"diamond","color":"#fbbf24"},{"id":"n3","label":"Outcome","shape":"pill","color":"#34d399"}],"edges":[{"from":"n1","to":"n2","label":"next"},{"from":"n2","to":"n3","label":"yes"}]}
@@ -275,31 +284,343 @@ export function extractOneNoteDirectives(rawReply: string): {
 const NOTE_IMAGE_TAG_RE = /`?\[\[\s*(?:NOTE_IMAGE|SEND_IMAGE)\s*:\s*([^\]]+?)\s*\]\]`?/gi;
 const VALID_NOTE_ASPECT_RATIOS = new Set(['1:1', '3:4', '4:3', '9:16', '16:9']);
 
+const FORBIDDEN_IMAGE_URL_RE =
+  /^(?:\/?assets\/aistudio\/|\/?assets\/|\/?image\.png$|\/?favicon\.(?:png|ico)$|\/?app-icon\.jpg$|\/?apple-touch-icon\.png$|\.{1,2}\/)/i;
+
+const HALLUCINATED_IMAGE_HOST_RE =
+  /^https?:\/\/(?:(?:www\.)?example\.(?:com|org|net)|(?:via\.)?placeholder\.com|placehold\.it|dummyimage\.com|your-?domain\.com)\b/i;
+
+interface VisualCandidate {
+  id: string;
+  name: string;
+  dataUrl: string;
+  mimeType: string;
+  origin: 'chat' | 'source' | 'generated';
+}
+
+interface VisualDocCandidate {
+  id: string;
+  title: string;
+  dataUrl: string;
+  mimeType?: string;
+  kind: 'pdf' | 'pptx' | 'docx';
+  origin: 'chat' | 'source';
+}
+
+function normalizeImageNameKey(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/\.[^.\s]{1,5}$/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function scoreNameMatch(query: string, candidateName: string): number {
+  const qRaw = (query || '').toLowerCase().trim();
+  const cRaw = (candidateName || '').toLowerCase().trim();
+  if (!qRaw || !cRaw) return 0;
+  if (qRaw === cRaw) return 100;
+
+  const qNorm = normalizeImageNameKey(qRaw);
+  const cNorm = normalizeImageNameKey(cRaw);
+  if (!qNorm || !cNorm) return 0;
+  if (qNorm === cNorm) return 95;
+  if (cNorm.includes(qNorm) && qNorm.length >= 3) return 80;
+  if (qNorm.includes(cNorm) && cNorm.length >= 3) return 75;
+
+  const qTokens = qNorm.split(/\s+/).filter((t) => t.length >= 2);
+  const cTokens = new Set(cNorm.split(/\s+/).filter((t) => t.length >= 2));
+  if (qTokens.length === 0 || cTokens.size === 0) return 0;
+  let hits = 0;
+  for (const t of qTokens) {
+    if (cTokens.has(t)) hits++;
+  }
+  return hits > 0 ? Math.round((hits / Math.max(qTokens.length, cTokens.size)) * 65) : 0;
+}
+
+function parseRequestedPageNumbers(text: string): number[] {
+  if (!text) return [];
+  const nums: number[] = [];
+  const re = /\b(?:page|pg|p\.?|slide)\s*#?\s*(\d{1,3})\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const n = parseInt(m[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 500 && !nums.includes(n)) {
+      nums.push(n);
+    }
+  }
+  return nums;
+}
+
 /**
- * Resolves any `[[NOTE_IMAGE: prompt | caption | aspectRatio]]` (or `[[SEND_IMAGE:...]]`) directives
- * inside extracted Aether-Note specs into real Markdown image blocks (`![Caption](data:image/...)`)
- * using Gemini image generation or attached/already-generated images.
+ * Builds an authoritative manifest of real chat-attached images and workspace visual sources
+ * (images, PDFs, PPTX, DOCX) so AI agents reference exact source visuals via SOURCE_IMAGE / PDF_PAGE
+ * instead of guessing URLs or leaking local app assets.
+ */
+export function buildAvailableSourceImagesPrompt(
+  attachments?: ChatAttachment[],
+  workspaceSources?: NotebookSource[]
+): string {
+  const lines: string[] = [];
+  let idx = 1;
+  const seenNames = new Set<string>();
+
+  for (const att of attachments || []) {
+    if (!att.dataUrl) continue;
+    const key = `att:${att.name.toLowerCase()}`;
+    if (seenNames.has(key)) continue;
+    const kind = detectDocumentKind(att.name, att.type, att.dataUrl, att.isImage);
+    if (kind === 'image' && att.dataUrl.startsWith('data:image/')) {
+      seenNames.add(key);
+      lines.push(
+        `  ${idx++}. [Chat Attachment Image] "${att.name}" -> embed with: [[NOTE_IMAGE: ATTACHED_IMAGE: ${att.name} | Short caption]]`
+      );
+    } else if (kind === 'pdf') {
+      seenNames.add(key);
+      lines.push(
+        `  ${idx++}. [Chat Attachment PDF] "${att.name}" -> embed any page visually with: [[NOTE_IMAGE: PDF_PAGE: ${att.name} | <page number> | Short caption]]`
+      );
+    } else if (kind === 'pptx' || kind === 'docx') {
+      seenNames.add(key);
+      lines.push(
+        `  ${idx++}. [Chat Attachment ${kind.toUpperCase()}] "${att.name}" -> embed embedded visuals with: [[NOTE_IMAGE: SOURCE_IMAGE: ${att.name} | Short caption]]`
+      );
+    }
+  }
+
+  for (const src of workspaceSources || []) {
+    if (src.isExpired) continue;
+    const key = `src:${src.title.toLowerCase()}`;
+    if (seenNames.has(key)) continue;
+    const kind = detectDocumentKind(src.title, src.mimeType, src.dataUrl, src.isImage);
+    if (kind === 'image' && (src.dataUrl?.startsWith('data:image/') || src.isImage || src.mimeType?.startsWith('image/'))) {
+      seenNames.add(key);
+      lines.push(
+        `  ${idx++}. [Workspace Source Image] "${src.title}" -> embed with: [[NOTE_IMAGE: SOURCE_IMAGE: ${src.title} | Short caption]]`
+      );
+    } else if (kind === 'pdf' && (src.dataUrl || src.type === 'pdf')) {
+      seenNames.add(key);
+      lines.push(
+        `  ${idx++}. [Workspace Source PDF] "${src.title}" -> embed any page/figure visually with: [[NOTE_IMAGE: PDF_PAGE: ${src.title} | <page number> | Short caption]]`
+      );
+    } else if ((kind === 'pptx' || kind === 'docx') && src.dataUrl) {
+      seenNames.add(key);
+      lines.push(
+        `  ${idx++}. [Workspace Source ${kind.toUpperCase()}] "${src.title}" -> embed embedded figures with: [[NOTE_IMAGE: SOURCE_IMAGE: ${src.title} | Short caption]]`
+      );
+    }
+  }
+
+  if (lines.length === 0) return '';
+
+  return (
+    `\n[AVAILABLE REAL VISUALS FROM ATTACHMENTS & WORKSPACE SOURCES]:\n` +
+    `When the user asks to append, add, or embed an image/figure/diagram from their sources or attachments into Aether-Note, you MUST use one of these exact directives (NEVER invent https:// URLs or local paths like /assets/... or image.png):\n` +
+    `${lines.join('\n')}\n`
+  );
+}
+
+/**
+ * Resolves any `[[NOTE_IMAGE: ...]]` (or `[[SEND_IMAGE:...]]`) directives inside extracted Aether-Note specs
+ * into real Markdown image blocks (`![Caption](data:image/...)`) using exact workspace source images,
+ * chat attachments, rendered PDF pages, PPTX/DOCX embedded images, or Gemini image generation.
+ * Also strips any forbidden local app asset paths (/assets/aistudio/..., image.png) or placeholder URLs.
  */
 export async function resolveOneNoteVisualDirectives(
   specs: ParsedOneNoteSpec[],
   options?: {
     referenceAttachments?: ChatAttachment[];
     generatedAttachments?: ChatAttachment[];
+    workspaceSources?: NotebookSource[];
     userPrompt?: string;
   }
 ): Promise<ParsedOneNoteSpec[]> {
   if (!specs || specs.length === 0) return specs;
 
-  const refImages = (options?.referenceAttachments || []).filter(
-    (a) => a.isImage && Boolean(a.dataUrl)
+  const directImages: VisualCandidate[] = [];
+  const docVisualSources: VisualDocCandidate[] = [];
+  const seenDataUrls = new Set<string>();
+
+  const pushDirectImage = (cand: VisualCandidate) => {
+    if (!cand.dataUrl || !cand.dataUrl.startsWith('data:image/')) return;
+    if (seenDataUrls.has(cand.dataUrl)) return;
+    seenDataUrls.add(cand.dataUrl);
+    directImages.push(cand);
+  };
+
+  for (const a of options?.referenceAttachments || []) {
+    if (!a.dataUrl) continue;
+    const kind = detectDocumentKind(a.name, a.type, a.dataUrl, a.isImage);
+    if (kind === 'image' && a.dataUrl.startsWith('data:image/')) {
+      pushDirectImage({
+        id: a.id,
+        name: a.name,
+        dataUrl: a.dataUrl,
+        mimeType: a.type || 'image/png',
+        origin: 'chat',
+      });
+    } else if (kind === 'pdf' || kind === 'pptx' || kind === 'docx') {
+      docVisualSources.push({
+        id: a.id,
+        title: a.name,
+        dataUrl: a.dataUrl,
+        mimeType: a.type,
+        kind,
+        origin: 'chat',
+      });
+    }
+  }
+
+  // Add workspace sources (prioritizing selected sources first, then other non-expired sources)
+  // Hydrate any missing dataUrl from IndexedDB (localFileStore) so reloaded/synced workspaces still resolve real source visuals!
+  const rawOrderedWorkspaceSources = [
+    ...(options?.workspaceSources || []).filter((s) => !s.isExpired && s.selected !== false),
+    ...(options?.workspaceSources || []).filter((s) => !s.isExpired && s.selected === false),
+  ];
+  const missingBinaryIds = rawOrderedWorkspaceSources
+    .filter((s) => !s.dataUrl && s.id)
+    .map((s) => s.id);
+  const hydratedBinaries =
+    missingBinaryIds.length > 0 ? await getMultipleSourceBinaries(missingBinaryIds) : new Map<string, string>();
+  const orderedWorkspaceSources = rawOrderedWorkspaceSources.map((s) =>
+    s.dataUrl ? s : { ...s, dataUrl: hydratedBinaries.get(s.id) }
   );
-  const genImages = (options?.generatedAttachments || []).filter(
-    (a) => a.isImage && Boolean(a.dataUrl)
-  );
+
+  for (const s of orderedWorkspaceSources) {
+    if (!s.dataUrl) continue;
+    const kind = detectDocumentKind(s.title, s.mimeType, s.dataUrl, s.isImage);
+    if (kind === 'image' && s.dataUrl.startsWith('data:image/')) {
+      pushDirectImage({
+        id: s.id,
+        name: s.title,
+        dataUrl: s.dataUrl,
+        mimeType: s.mimeType || 'image/png',
+        origin: 'source',
+      });
+    } else if (kind === 'pdf' || kind === 'pptx' || kind === 'docx') {
+      if (!docVisualSources.some((d) => d.title.toLowerCase() === s.title.toLowerCase())) {
+        docVisualSources.push({
+          id: s.id,
+          title: s.title,
+          dataUrl: s.dataUrl,
+          mimeType: s.mimeType,
+          kind,
+          origin: 'source',
+        });
+      }
+    }
+  }
+
+  const genImages: VisualCandidate[] = [];
+  for (const a of options?.generatedAttachments || []) {
+    if (a.isImage && a.dataUrl && a.dataUrl.startsWith('data:image/')) {
+      genImages.push({
+        id: a.id,
+        name: a.name,
+        dataUrl: a.dataUrl,
+        mimeType: a.type || 'image/png',
+        origin: 'generated',
+      });
+    }
+  }
+
+  const findBestDirectImage = (queryHint?: string, preferOrigin?: 'chat' | 'source'): VisualCandidate | null => {
+    if (directImages.length === 0) return null;
+    const pool =
+      preferOrigin && directImages.some((img) => img.origin === preferOrigin)
+        ? directImages.filter((img) => img.origin === preferOrigin)
+        : directImages;
+
+    if (queryHint) {
+      const idxMatch = queryHint.match(/^(?:image|img|source|attachment)?[\s_#-]*(\d{1,2})$/i);
+      if (idxMatch) {
+        const oneBased = parseInt(idxMatch[1], 10);
+        if (oneBased >= 1 && oneBased <= directImages.length) {
+          return directImages[oneBased - 1];
+        }
+      }
+
+      let best: VisualCandidate | null = null;
+      let bestScore = 0;
+      for (const img of directImages) {
+        const s = scoreNameMatch(queryHint, img.name);
+        if (s > bestScore) {
+          bestScore = s;
+          best = img;
+        }
+      }
+      if (best && bestScore >= 25) return best;
+    }
+
+    if (options?.userPrompt && pool.length > 1) {
+      let best: VisualCandidate | null = null;
+      let bestScore = 0;
+      for (const img of pool) {
+        const s = scoreNameMatch(options.userPrompt, img.name);
+        if (s > bestScore) {
+          bestScore = s;
+          best = img;
+        }
+      }
+      if (best && bestScore >= 25) return best;
+    }
+
+    return pool[0] || directImages[0] || null;
+  };
+
+  const findBestDocSource = (
+    queryHint?: string,
+    onlyKind?: 'pdf' | 'pptx' | 'docx'
+  ): VisualDocCandidate | null => {
+    const pool = onlyKind ? docVisualSources.filter((d) => d.kind === onlyKind) : docVisualSources;
+    if (pool.length === 0) return null;
+
+    if (queryHint) {
+      let best: VisualDocCandidate | null = null;
+      let bestScore = 0;
+      for (const doc of pool) {
+        const s = scoreNameMatch(queryHint, doc.title);
+        if (s > bestScore) {
+          bestScore = s;
+          best = doc;
+        }
+      }
+      if (best && bestScore >= 20) return best;
+    }
+
+    if (options?.userPrompt && pool.length > 1) {
+      let best: VisualDocCandidate | null = null;
+      let bestScore = 0;
+      for (const doc of pool) {
+        const s = scoreNameMatch(options.userPrompt, doc.title);
+        if (s > bestScore) {
+          bestScore = s;
+          best = doc;
+        }
+      }
+      if (best && bestScore >= 20) return best;
+    }
+
+    return pool[0] || null;
+  };
+
+  const userPromptText = options?.userPrompt || '';
   const promptWantsImage = Boolean(
-    options?.userPrompt &&
-      /\b(image|picture|photo|illustration|artwork|visual|poster|infographic|graphic)\b/i.test(
-        options.userPrompt
+    userPromptText &&
+      /\b(image|images|picture|pictures|photo|photos|figure|figures|diagram|diagrams|illustration|artwork|visual|visuals|poster|infographic|graphic|screenshot|chart|slide)\b/i.test(
+        userPromptText
+      )
+  );
+  const promptExplicitlyRefersToSource = Boolean(
+    userPromptText &&
+      /\b(source|sources|uploaded|attached|attachment|pdf|document|file|slide|slides|from\s+(?:the|my|this|that)\s+(?:pdf|doc|file|source|paper|deck|image|photo|picture))\b/i.test(
+        userPromptText
+      )
+  );
+  const promptAsksToEditImage = Boolean(
+    userPromptText &&
+      /\b(edit|modify|restyle|annotate|redraw|recreate|transform|based\s+on\s+(?:this|the)\s+image|using\s+(?:this|the)\s+image)\b/i.test(
+        userPromptText
       )
   );
 
@@ -307,12 +628,36 @@ export async function resolveOneNoteVisualDirectives(
 
   for (const spec of specs) {
     let md = spec.markdown || '';
+
+    // 0. Sanitize existing Markdown images:
+    //    - If AI wrote a relative filename matching a real source/attachment, swap in the real dataUrl!
+    //    - Strip any forbidden local app asset path (/assets/aistudio/..., image.png) or placeholder URL.
+    md = md.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (full, alt: string, rawUrl: string) => {
+      const url = (rawUrl || '').trim();
+      if (url.startsWith('data:image/')) return full;
+      if (FORBIDDEN_IMAGE_URL_RE.test(url) || HALLUCINATED_IMAGE_HOST_RE.test(url)) {
+        return '';
+      }
+      if (!/^https?:\/\//i.test(url)) {
+        // Relative filename like ![Diagram](circuit.png) -> resolve from real source/chat images if it matches
+        const matched = findBestDirectImage(url) || findBestDirectImage(alt);
+        if (matched) {
+          const cleanAlt = (alt || matched.name.replace(/\.[^.]+$/, '')).replace(/[\[\]()]/g, '').trim() || 'Visual';
+          return `![${cleanAlt}](${matched.dataUrl})`;
+        }
+        return '';
+      }
+      return full;
+    });
+
     const matches = Array.from(md.matchAll(NOTE_IMAGE_TAG_RE));
 
     if (matches.length > 0) {
       let cursor = 0;
       let rebuilt = '';
-      for (const m of matches.slice(0, 4)) {
+      const usedDataUrlsInSpec = new Set<string>();
+
+      for (const m of matches.slice(0, 6)) {
         const full = m[0];
         const idx = m.index ?? 0;
         rebuilt += md.slice(cursor, idx);
@@ -338,30 +683,140 @@ export async function resolveOneNoteVisualDirectives(
           caption = maybeSecond;
         }
 
-        const safeCaption = (caption || rawPrompt.slice(0, 72) || 'Generated Visual')
-          .replace(/[\[\]()]/g, '')
-          .trim();
+        // Case A: Explicit PDF page render directive: [[NOTE_IMAGE: PDF_PAGE: <title> | <pageNum> | <caption?>]]
+        const pdfPageMatch = rawPrompt.match(/^PDF_PAGE(?:\s*:\s*(.*))?$/i);
+        if (pdfPageMatch) {
+          const pdfQuery = (pdfPageMatch[1] || '').trim();
+          const secondIsPage = /^\s*(?:page\s*)?(\d{1,3})\s*$/i.exec(maybeSecond);
+          const inlinePages = parseRequestedPageNumbers(`${pdfQuery} ${maybeSecond} ${userPromptText}`);
+          const pageNum = secondIsPage
+            ? parseInt(secondIsPage[1], 10)
+            : inlinePages[0] || 1;
+          const resolvedCaption = (
+            (secondIsPage ? maybeThird : maybeSecond) ||
+            `${pdfQuery || 'PDF Source'} — Page ${pageNum}`
+          )
+            .replace(/[\[\]()]/g, '')
+            .trim();
 
-        // Allow directly embedding user's attached image or an image generated in the same turn
-        if (/^(?:ATTACHED_IMAGE|USER_IMAGE|UPLOADED_IMAGE)$/i.test(rawPrompt)) {
-          const fallbackImg = refImages[0] || genImages[0];
-          if (fallbackImg?.dataUrl) {
-            rebuilt += `\n![${safeCaption}](${fallbackImg.dataUrl})\n`;
+          const pdfDoc = findBestDocSource(pdfQuery, 'pdf');
+          if (pdfDoc) {
+            const rendered = await renderPdfPageToDataUrl(pdfDoc.dataUrl, pageNum);
+            if (rendered) {
+              usedDataUrlsInSpec.add(rendered);
+              rebuilt += `\n![${resolvedCaption || `${pdfDoc.title} — Page ${pageNum}`}](${rendered})\n`;
+            }
+          }
+          continue;
+        }
+
+        // Case B: Explicit SOURCE_IMAGE / ATTACHED_IMAGE / USER_IMAGE / UPLOADED_IMAGE directive (with optional ": <name>")
+        const sourceImgMatch = rawPrompt.match(
+          /^(SOURCE_IMAGE|ATTACHED_IMAGE|USER_IMAGE|UPLOADED_IMAGE)(?:\s*:\s*(.*))?$/i
+        );
+        if (sourceImgMatch) {
+          const directiveKind = sourceImgMatch[1].toUpperCase();
+          const targetHint = (sourceImgMatch[2] || '').trim();
+          const preferOrigin = directiveKind === 'SOURCE_IMAGE' ? 'source' : 'chat';
+
+          // 1. Try matching a direct image (workspace image source or chat image attachment)
+          let picked = findBestDirectImage(targetHint || caption, preferOrigin);
+          if (!picked && !targetHint) {
+            picked = genImages[0] || null;
+          }
+
+          // If targetHint specifically names a PDF/PPTX/DOCX source and direct image didn't strongly match it, extract from doc!
+          const directScore = picked && targetHint ? scoreNameMatch(targetHint, picked.name) : 0;
+          if (!picked || (targetHint && directScore < 35 && docVisualSources.length > 0)) {
+            const matchedDoc = findBestDocSource(targetHint || caption);
+            if (matchedDoc && (!picked || scoreNameMatch(targetHint || caption, matchedDoc.title) > directScore)) {
+              const requestedPages = parseRequestedPageNumbers(`${targetHint} ${caption} ${userPromptText}`);
+              const visuals = await extractSourceDocumentVisuals(
+                {
+                  id: matchedDoc.id,
+                  title: matchedDoc.title,
+                  dataUrl: matchedDoc.dataUrl,
+                  mimeType: matchedDoc.mimeType,
+                },
+                {
+                  maxImages: 2,
+                  pdfPages: requestedPages.length > 0 ? requestedPages : [1],
+                }
+              );
+              if (visuals.length > 0) {
+                for (const vis of visuals) {
+                  if (usedDataUrlsInSpec.has(vis.dataUrl)) continue;
+                  usedDataUrlsInSpec.add(vis.dataUrl);
+                  const cap = (caption || vis.name).replace(/[\[\]()]/g, '').trim() || 'Source Visual';
+                  rebuilt += `\n![${cap}](${vis.dataUrl})\n`;
+                }
+                continue;
+              }
+            }
+          }
+
+          if (picked?.dataUrl) {
+            usedDataUrlsInSpec.add(picked.dataUrl);
+            const cap = (caption || picked.name.replace(/\.[^.]+$/, ''))
+              .replace(/[\[\]()]/g, '')
+              .trim() || 'Source Visual';
+            rebuilt += `\n![${cap}](${picked.dataUrl})\n`;
+          }
+          continue;
+        }
+
+        // Case C: Raw prompt directly matches an actual uploaded image/source filename
+        const exactFileMatch = findBestDirectImage(rawPrompt);
+        if (exactFileMatch && scoreNameMatch(rawPrompt, exactFileMatch.name) >= 65) {
+          usedDataUrlsInSpec.add(exactFileMatch.dataUrl);
+          const cap = (caption || exactFileMatch.name.replace(/\.[^.]+$/, ''))
+            .replace(/[\[\]()]/g, '')
+            .trim() || 'Source Visual';
+          rebuilt += `\n![${cap}](${exactFileMatch.dataUrl})\n`;
+          continue;
+        }
+
+        // If user explicitly asked for an image FROM their source and the model emitted a descriptive prompt
+        // while we DO have a matching direct source image (and user didn't ask to generate/draw a new one),
+        // prefer the genuine source image rather than fabricating a replacement!
+        const userAskedToGenerateNew = /\b(generate|create|draw|design|render|make\s+(?:a\s+)?new)\b/i.test(
+          userPromptText
+        );
+        if (promptExplicitlyRefersToSource && !userAskedToGenerateNew) {
+          const unusedSourceImg =
+            directImages.find((img) => !usedDataUrlsInSpec.has(img.dataUrl)) || null;
+          if (unusedSourceImg) {
+            usedDataUrlsInSpec.add(unusedSourceImg.dataUrl);
+            const cap = (caption || unusedSourceImg.name.replace(/\.[^.]+$/, ''))
+              .replace(/[\[\]()]/g, '')
+              .trim() || 'Source Visual';
+            rebuilt += `\n![${cap}](${unusedSourceImg.dataUrl})\n`;
             continue;
           }
         }
 
         if (!rawPrompt) continue;
 
+        const safeCaption = (caption || rawPrompt.slice(0, 72) || 'Generated Visual')
+          .replace(/[\[\]()]/g, '')
+          .trim();
+
+        // Case D: Genuine AI image generation — only pass referenceImages if the user asked to edit/base on an attached image
+        const chatRefImages = promptAsksToEditImage
+          ? directImages
+              .filter((img) => img.origin === 'chat')
+              .slice(0, 2)
+              .map((img) => ({
+                dataUrl: img.dataUrl,
+                mimeType: img.mimeType,
+              }))
+          : undefined;
+
         try {
           const gen = await generateGeminiImage({
             prompt: rawPrompt,
             aspectRatio,
-            referenceImages: refImages.map((img) => ({
-              dataUrl: img.dataUrl!,
-              mimeType: img.type,
-              name: img.name,
-            })),
+            referenceImages: chatRefImages && chatRefImages.length > 0 ? chatRefImages : undefined,
           });
           if (gen.dataUrl) {
             rebuilt += `\n![${safeCaption}](${gen.dataUrl})\n`;
@@ -374,11 +829,55 @@ export async function resolveOneNoteVisualDirectives(
       md = rebuilt.replace(NOTE_IMAGE_TAG_RE, '').trim();
     }
 
-    // If the user explicitly asked to add an image to notes AND we already have a generated or attached image
-    // that isn't embedded in the note yet, seamlessly append it as an image block.
-    const alreadyHasImage = /!\[[^\]]*\]\((?:data:image\/|https?:\/\/|\/assets\/)/i.test(md);
+    // If the user explicitly asked to add an image to notes AND no real image is embedded yet,
+    // seamlessly append the matching generated / chat-attached / workspace-source visual.
+    const alreadyHasImage = /!\[[^\]]*\]\((?:data:image\/|https?:\/\/)/i.test(md);
     if (!alreadyHasImage && promptWantsImage) {
-      const candidateImages = genImages.length > 0 ? genImages : refImages;
+      const candidateImages: VisualCandidate[] = [];
+      if (genImages.length > 0 && !promptExplicitlyRefersToSource) {
+        candidateImages.push(...genImages.slice(0, 3));
+      } else if (directImages.length > 0) {
+        const bestMatch = findBestDirectImage(userPromptText);
+        if (bestMatch) {
+          candidateImages.push(bestMatch);
+          // If prompt is plural ("images", "figures", "photos"), include up to 3 direct images
+          if (/\b(images|pictures|photos|figures|diagrams|visuals|all)\b/i.test(userPromptText)) {
+            for (const img of directImages) {
+              if (candidateImages.length >= 3) break;
+              if (!candidateImages.some((c) => c.dataUrl === img.dataUrl)) {
+                candidateImages.push(img);
+              }
+            }
+          }
+        }
+      } else if (docVisualSources.length > 0 && promptExplicitlyRefersToSource) {
+        const bestDoc = findBestDocSource(userPromptText);
+        if (bestDoc) {
+          const requestedPages = parseRequestedPageNumbers(userPromptText);
+          const extracted = await extractSourceDocumentVisuals(
+            {
+              id: bestDoc.id,
+              title: bestDoc.title,
+              dataUrl: bestDoc.dataUrl,
+              mimeType: bestDoc.mimeType,
+            },
+            {
+              maxImages: /\b(images|figures|diagrams|pages|slides|all)\b/i.test(userPromptText) ? 3 : 1,
+              pdfPages: requestedPages.length > 0 ? requestedPages : [1],
+            }
+          );
+          for (const vis of extracted) {
+            candidateImages.push({
+              id: vis.id,
+              name: vis.name,
+              dataUrl: vis.dataUrl,
+              mimeType: vis.mimeType,
+              origin: 'source',
+            });
+          }
+        }
+      }
+
       if (candidateImages.length > 0) {
         const imageLines = candidateImages
           .slice(0, 3)
