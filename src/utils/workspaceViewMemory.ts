@@ -128,10 +128,10 @@ function scheduleFlush(): void {
       }
     });
   }
-  if (flushTimer) clearTimeout(flushTimer);
+  if (flushTimer !== null) return;
   flushTimer = setTimeout(() => {
     flushWorkspaceViewMemoryNow();
-  }, 250);
+  }, 350);
 }
 
 export function getWorkspaceViewMemory(workspaceId?: string | null): WorkspaceViewMemory {
@@ -235,19 +235,29 @@ export function setOneNotePageScroll(
   if (!workspaceId || !pageId) return;
   const clamped = Math.max(0, Math.round(scrollTop));
   const cache = loadCache();
-  const prev = cache[workspaceId] || {};
-  const prevOneNote = prev.oneNote || {};
-  const prevMap = prevOneNote.pageScrollById || {};
-  if (prevMap[pageId] === clamped) return;
+  let ws = cache[workspaceId];
+  if (!ws) {
+    ws = {};
+    cache[workspaceId] = ws;
+  }
+  let oneNote = ws.oneNote;
+  if (!oneNote) {
+    oneNote = {};
+    ws.oneNote = oneNote;
+  }
+  let map = oneNote.pageScrollById;
+  if (!map) {
+    map = {};
+    oneNote.pageScrollById = map;
+  }
+  if (map[pageId] === clamped) return;
 
-  cache[workspaceId] = {
-    ...prev,
-    oneNote: {
-      ...prevOneNote,
-      pageScrollById: pruneRecord({ ...prevMap, [pageId]: clamped }),
-    },
-    updatedAt: Date.now(),
-  };
+  const isNewKey = !(pageId in map);
+  map[pageId] = clamped;
+  if (isNewKey) {
+    oneNote.pageScrollById = pruneRecord(map);
+  }
+  ws.updatedAt = Date.now();
   scheduleFlush();
 }
 
@@ -301,19 +311,29 @@ export function setGeminiConvScroll(
   if (!workspaceId || !convId) return;
   const clamped = Math.max(0, Math.round(scrollTop));
   const cache = loadCache();
-  const prev = cache[workspaceId] || {};
-  const prevGemini = prev.gemini || {};
-  const prevMap = prevGemini.convScrollById || {};
-  if (prevMap[convId] === clamped) return;
+  let ws = cache[workspaceId];
+  if (!ws) {
+    ws = {};
+    cache[workspaceId] = ws;
+  }
+  let gemini = ws.gemini;
+  if (!gemini) {
+    gemini = {};
+    ws.gemini = gemini;
+  }
+  let map = gemini.convScrollById;
+  if (!map) {
+    map = {};
+    gemini.convScrollById = map;
+  }
+  if (map[convId] === clamped) return;
 
-  cache[workspaceId] = {
-    ...prev,
-    gemini: {
-      ...prevGemini,
-      convScrollById: pruneRecord({ ...prevMap, [convId]: clamped }),
-    },
-    updatedAt: Date.now(),
-  };
+  const isNewKey = !(convId in map);
+  map[convId] = clamped;
+  if (isNewKey) {
+    gemini.convScrollById = pruneRecord(map);
+  }
+  ws.updatedAt = Date.now();
   scheduleFlush();
 }
 

@@ -4938,7 +4938,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             </button>
           )}
           <button
-            data-lenis-prevent
+            data-lenis-prevent-touch
             data-select-drag-handle="true"
             type="button"
             onPointerDown={(e) => {
@@ -5096,7 +5096,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             </button>
           )}
           <button
-            data-lenis-prevent
+            data-lenis-prevent-touch
             data-select-drag-handle="true"
             type="button"
             onPointerDown={(e) => {
@@ -11854,9 +11854,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           );
         },
       });
+      let contentScrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
+      let latestContentScroll = wrapper.scrollTop;
       lenis.on('scroll', (e: { scroll: number }) => {
-        if (!isRestoringScrollRef.current) {
-          setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, e.scroll);
+        if (isRestoringScrollRef.current) return;
+        latestContentScroll = e.scroll;
+        if (contentScrollSaveTimer === null) {
+          contentScrollSaveTimer = setTimeout(() => {
+            contentScrollSaveTimer = null;
+            setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, latestContentScroll);
+          }, 160);
         }
       });
       const rafController = attachOnDemandLenisRaf(lenis, wrapper);
@@ -11869,7 +11876,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         resizeRaf = requestAnimationFrame(() => {
           resizeRaf = null;
           // Preserve active smooth scroll animations by only updating dimension limits while gliding
-          if (canvasGlideCleanupRef.current || lenis.isScrolling === 'smooth') {
+          if (
+            canvasGlideCleanupRef.current ||
+            lenis.isScrolling === 'smooth' ||
+            Math.abs(lenis.targetScroll - lenis.animatedScroll) > 0.5
+          ) {
             lenis.dimensions.resize();
           } else {
             lenis.resize();
@@ -11884,6 +11895,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
 
       cleanups.push(() => {
+        if (contentScrollSaveTimer !== null) {
+          clearTimeout(contentScrollSaveTimer);
+          contentScrollSaveTimer = null;
+          if (!isRestoringScrollRef.current) {
+            setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, latestContentScroll);
+          }
+        }
         if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
         ro?.disconnect();
         rafController.cleanup();
@@ -11909,11 +11927,18 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         overscroll: false,
         respectReducedMotion: false,
       });
+      let pagesScrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
+      let latestPagesScroll = wrapper.scrollTop;
       pLenis.on('scroll', (e: { scroll: number }) => {
-        if (!isRestoringScrollRef.current) {
-          patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
-            pagesSidebarScrollTop: Math.max(0, Math.round(e.scroll)),
-          });
+        if (isRestoringScrollRef.current) return;
+        latestPagesScroll = e.scroll;
+        if (pagesScrollSaveTimer === null) {
+          pagesScrollSaveTimer = setTimeout(() => {
+            pagesScrollSaveTimer = null;
+            patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
+              pagesSidebarScrollTop: Math.max(0, Math.round(latestPagesScroll)),
+            });
+          }, 160);
         }
       });
       const pRafController = attachOnDemandLenisRaf(pLenis, wrapper);
@@ -11925,7 +11950,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         if (pResizeRaf !== null) return;
         pResizeRaf = requestAnimationFrame(() => {
           pResizeRaf = null;
-          pLenis.resize();
+          if (
+            pLenis.isScrolling === 'smooth' ||
+            Math.abs(pLenis.targetScroll - pLenis.animatedScroll) > 0.5
+          ) {
+            pLenis.dimensions.resize();
+          } else {
+            pLenis.resize();
+          }
         });
       };
       let pRo: ResizeObserver | null = null;
@@ -11936,6 +11968,15 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
 
       cleanups.push(() => {
+        if (pagesScrollSaveTimer !== null) {
+          clearTimeout(pagesScrollSaveTimer);
+          pagesScrollSaveTimer = null;
+          if (!isRestoringScrollRef.current) {
+            patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
+              pagesSidebarScrollTop: Math.max(0, Math.round(latestPagesScroll)),
+            });
+          }
+        }
         if (pResizeRaf !== null) cancelAnimationFrame(pResizeRaf);
         pRo?.disconnect();
         pRafController.cleanup();

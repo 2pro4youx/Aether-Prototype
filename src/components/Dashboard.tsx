@@ -2457,7 +2457,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     <>
                       <div
                         data-resize-corner="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'nw')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/corner absolute top-0 left-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nwse-resize touch-none flex items-start justify-start p-1.5 md:p-1"
@@ -2474,7 +2474,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
                       <div
                         data-resize-corner="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'ne')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/corner absolute top-0 right-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nesw-resize touch-none flex items-start justify-end p-1.5 md:p-1"
@@ -2491,7 +2491,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
                       <div
                         data-resize-corner="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'sw')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/corner absolute bottom-0 left-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nesw-resize touch-none flex items-end justify-start p-1.5 md:p-1"
@@ -2508,7 +2508,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
                       <div
                         data-resize-corner="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'se')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/corner absolute bottom-0 right-0 w-10 h-10 md:w-5 md:h-5 z-30 cursor-nwse-resize touch-none flex items-end justify-end p-1.5 md:p-1"
@@ -2530,7 +2530,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   {!isMetaverseEdit && isMobileViewport && !isPinned && (
                     <div
                       data-resize-edge="true"
-                      data-lenis-prevent="true"
+                      data-lenis-prevent-touch="true"
                       onPointerDown={(e) => startResize(e, card, 's')}
                       onTouchStart={(e) => e.stopPropagation()}
                       className="md:hidden absolute bottom-0 left-10 right-10 h-5 z-30 cursor-ns-resize touch-none flex items-end justify-center pb-1"
@@ -2548,7 +2548,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     <>
                       <div
                         data-resize-edge="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'n')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/edge absolute top-0 left-10 right-10 md:left-6 md:right-6 h-5 md:h-2.5 z-30 cursor-ns-resize touch-none flex items-start justify-center"
@@ -2567,7 +2567,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
                       <div
                         data-resize-edge="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 's')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/edge absolute bottom-0 left-10 right-10 md:left-6 md:right-6 h-5 md:h-2.5 z-30 cursor-ns-resize touch-none flex items-end justify-center"
@@ -2586,7 +2586,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
                       <div
                         data-resize-edge="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'w')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/edge absolute left-0 top-10 bottom-10 md:top-6 md:bottom-6 w-5 md:w-3 z-30 cursor-ew-resize touch-none flex items-center justify-start"
@@ -2605,7 +2605,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       </div>
                       <div
                         data-resize-edge="true"
-                        data-lenis-prevent="true"
+                        data-lenis-prevent-touch="true"
                         onPointerDown={(e) => startResize(e, card, 'e')}
                         onTouchStart={(e) => e.stopPropagation()}
                         className="group/edge absolute right-0 top-10 bottom-10 md:top-6 md:bottom-6 w-5 md:w-3 z-30 cursor-ew-resize touch-none flex items-center justify-end"

@@ -2044,10 +2044,10 @@ html:not(.lenis) {
   scroll-behavior: auto;
 }
 
-/* Off-screen card rendering optimization for 120 FPS momentum scrolling */
+/* Card rendering isolation without content-visibility height snapping during smooth scroll */
 .smooth-scroll-contain {
-  content-visibility: auto;
-  contain-intrinsic-size: 1px 400px;
+  contain: layout style;
+  overflow-anchor: none;
 }
 
 /* =========================================================================
@@ -3129,9 +3129,8 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
    and isolating subtree invalidations via CSS containment.
    ========================================================================= */
 .perf-virtual-msg {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 132px;
   contain: layout style;
+  overflow-anchor: none;
 }
 
 /* Isolate per-block layout/style recalculation so editing one block never reflows sibling blocks */
@@ -3151,9 +3150,8 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
 }
 
 .perf-virtual-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 180px;
   contain: layout style;
+  overflow-anchor: none;
 }
 
 .perf-contain-panel {

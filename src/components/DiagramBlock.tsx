@@ -899,7 +899,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
         {/* Center: 5 Core Shapes + Arrow Connect Tool */}
         <div
-          data-lenis-prevent
+          data-lenis-prevent-horizontal
           className="order-3 sm:order-none w-full sm:w-auto flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:pb-0"
         >
           {SHAPE_DEFS.map((s) => (
@@ -1053,7 +1053,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       {/* Interactive Dot-Grid Canvas (Hold Right Mouse Button & move to explore/pan) */}
       <div
         ref={canvasRef}
-        data-lenis-prevent
+        data-lenis-prevent={isFullscreen ? true : undefined}
+        data-lenis-prevent-touch="true"
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
         onContextMenu={(e) => e.preventDefault()}

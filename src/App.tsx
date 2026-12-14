@@ -2621,13 +2621,13 @@ export default function App() {
           const targetEl = resolveTargetElement(pos.target);
           if (!targetEl) return;
 
-          const isActivelyScrolling = performance.now() - lastScrollEventAt < 90;
+          if (performance.now() - lastScrollEventAt < 110) return;
           updateSpotlightForTarget(
             targetEl,
             pos.clientX,
             pos.clientY,
             pos.buttons ?? 0,
-            isActivelyScrolling
+            false
           );
         });
       }
@@ -2826,7 +2826,8 @@ export default function App() {
     };
 
     let lastScrollEventAt = 0;
-    const runReactiveScrollGlowFrame = () => {
+    let scrollGlowSettleTimer: number | null = null;
+    const syncGlowAfterScrollSettle = () => {
       scrollGlowRafRef.current = null;
       if (activeTabRef.current === 'lander') return;
       const pos = lastPointerPosRef.current;
@@ -2837,15 +2838,11 @@ export default function App() {
         pos.target = hitEl;
         updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
       }
-
-      // Stay vsync-locked through smooth scroll deceleration frames, then sleep at 0% idle CPU
-      if (performance.now() - lastScrollEventAt < 75) {
-        scrollGlowRafRef.current = requestAnimationFrame(runReactiveScrollGlowFrame);
-      }
     };
 
     const handleScrollGlow = (e: Event) => {
-      // Skip expensive synchronous elementFromPoint hit-testing when scrolling Aether-Note blocks or Eclipse messages
+      // Never run synchronous hit-tests or glass spotlight repaints mid-scroll — wait until scroll settles
+      // so Dashboard, Gemini Workspace, Aether-Note, and Library stay locked at smooth 60–120fps.
       const scrollTarget = e.target instanceof HTMLElement ? e.target : null;
       if (
         scrollTarget &&
@@ -2856,9 +2853,17 @@ export default function App() {
       }
       if (activeTabRef.current === 'lander') return;
       lastScrollEventAt = performance.now();
-      if (!scrollGlowRafRef.current) {
-        scrollGlowRafRef.current = requestAnimationFrame(runReactiveScrollGlowFrame);
+      if (scrollGlowSettleTimer !== null) {
+        window.clearTimeout(scrollGlowSettleTimer);
       }
+      if (scrollGlowRafRef.current !== null) {
+        cancelAnimationFrame(scrollGlowRafRef.current);
+        scrollGlowRafRef.current = null;
+      }
+      scrollGlowSettleTimer = window.setTimeout(() => {
+        scrollGlowSettleTimer = null;
+        scrollGlowRafRef.current = requestAnimationFrame(syncGlowAfterScrollSettle);
+      }, 120);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -3020,6 +3025,7 @@ export default function App() {
       if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
       if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
       if (scrollGlowRafRef.current) cancelAnimationFrame(scrollGlowRafRef.current);
+      if (scrollGlowSettleTimer !== null) window.clearTimeout(scrollGlowSettleTimer);
       if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
       if (clickGlowRaf2) cancelAnimationFrame(clickGlowRaf2);
       if (clickGlowSettleTimer) window.clearTimeout(clickGlowSettleTimer);
