@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion } from 'motion/react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
@@ -295,10 +295,6 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false
   return { shouldRender, isVisible, isDormant };
 }
 
-const EMPTY_SOURCES: NotebookSource[] = [];
-const EMPTY_NOTEBOOKS: OneNoteNotebook[] = [];
-const EMPTY_CONVERSATIONS: GeminiConversation[] = [];
-
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
   const firebaseUserRef = useRef<User | null>(firebaseUser);
@@ -413,13 +409,11 @@ export default function App() {
 
       const startRevealFromMid = () => {
         setWindowBlurPhase('hold');
+        commit();
+        setPendingHeaderTab(null);
+        setPendingStudioSurface(null);
         windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
           windowBlurTimersRef.current.raf1 = null;
-          startTransition(() => {
-            commit();
-            setPendingHeaderTab(null);
-            setPendingStudioSurface(null);
-          });
           windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
             windowBlurTimersRef.current.raf2 = null;
             setWindowBlurPhase('in');
@@ -1600,17 +1594,10 @@ export default function App() {
     if (localPersistTimerRef.current) clearTimeout(localPersistTimerRef.current);
     localPersistTimerRef.current = setTimeout(() => {
       localPersistTimerRef.current = null;
-      const runPersist = () => {
-        const latest = pendingLocalPersistRef.current;
-        pendingLocalPersistRef.current = null;
-        if (latest) {
-          persistWorkspacesToLocalStorage(latest);
-        }
-      };
-      if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(runPersist, { timeout: 1500 });
-      } else {
-        runPersist();
+      const latest = pendingLocalPersistRef.current;
+      pendingLocalPersistRef.current = null;
+      if (latest) {
+        persistWorkspacesToLocalStorage(latest);
       }
     }, 450);
   }, [workspaces, persistWorkspacesToLocalStorage]);
@@ -1684,10 +1671,7 @@ export default function App() {
   }, [activeWorkspaceId, workspaces]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      safeSetLocalStorage('aether_active_workspace_v2', activeWorkspaceId);
-    }, 120);
-    return () => window.clearTimeout(timer);
+    safeSetLocalStorage('aether_active_workspace_v2', activeWorkspaceId);
   }, [activeWorkspaceId]);
 
   const activeWorkspace = useMemo(() => {
@@ -1698,8 +1682,8 @@ export default function App() {
     );
   }, [workspaces, activeWorkspaceId]);
 
-  const sources = activeWorkspace?.sources || EMPTY_SOURCES;
-  const oneNoteNotebooks = activeWorkspace?.notebooks || EMPTY_NOTEBOOKS;
+  const sources = activeWorkspace?.sources || [];
+  const oneNoteNotebooks = activeWorkspace?.notebooks || [];
   const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   oneNoteNotebooksRef.current = oneNoteNotebooks;
   const getOneNoteNotebooks = useCallback(() => oneNoteNotebooksRef.current, []);
@@ -1715,7 +1699,7 @@ export default function App() {
       { mode: 'full', nextTab: 'settings', nextStudioSurface: null }
     );
   }, [scheduleWindowBlurCommit]);
-  const geminiConversations = activeWorkspace?.conversations || EMPTY_CONVERSATIONS;
+  const geminiConversations = activeWorkspace?.conversations || [];
   // Eclipse is strictly scoped to the active workspace ONLY while inside a workspace view;
   // on Dashboard / Library / Analytics / Settings it uses an isolated general thread so workspace histories never leak across views.
   const isInsideWorkspaceView = activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen;
@@ -6225,13 +6209,6 @@ export default function App() {
   // Workspace management & switching (preserves each workspace's active surface, page, and scroll state)
   const handleSelectWorkspace = useCallback((workspaceId: string) => {
     const outgoingId = activeWorkspaceIdRef.current;
-
-    // Fast-path: clicking the already-active workspace while already in studio simply closes the selector
-    if (outgoingId === workspaceId && activeTabRef.current === 'notebooklm') {
-      setIsWorkspaceSelectorOpen(false);
-      return;
-    }
-
     if (outgoingId && outgoingId !== workspaceId) {
       const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
         ? 'onenote'
@@ -6249,26 +6226,23 @@ export default function App() {
         ? 'onenote'
         : getWorkspaceViewMemory(workspaceId).activeSurface;
 
-    // Close the Workspace Selector immediately on Frame 0 so its slide-up runs smoothly without waiting on workspace mount
-    setIsWorkspaceSelectorOpen(false);
     setSurfaceTransitionMode('frost');
-
+    setTransitionNonce((c) => c + 1);
     // Opening a workspace starts from the mid part (blurred -> crisp blur-in) on the container below the Workspaces Studio window tile
     scheduleWindowBlurCommit(
       () => {
-        if (targetWs?.isClosed) {
-          setWorkspaces((prev) => {
-            const target = prev.find((w) => w.id === workspaceId);
-            if (!target || !target.isClosed) return prev;
-            return prev.map((w) =>
-              w.id === workspaceId
-                ? { ...w, isClosed: false, lastOpenedAt: 'Just now', updatedAt: 'Just now' }
-                : w
-            );
-          });
-        }
+        setWorkspaces((prev) => {
+          const target = prev.find((w) => w.id === workspaceId);
+          if (!target || !target.isClosed) return prev;
+          return prev.map((w) =>
+            w.id === workspaceId
+              ? { ...w, isClosed: false, lastOpenedAt: 'Just now', updatedAt: 'Just now' }
+              : w
+          );
+        });
         setActiveWorkspaceId(workspaceId);
         setActiveTab('notebooklm');
+        setIsWorkspaceSelectorOpen(false);
 
         if (targetWs?.mode === 'onenote-only') {
           setIsOneNoteOpen(false);
@@ -8264,28 +8238,23 @@ export default function App() {
           data-window-blur-stage="main"
           initial={false}
           animate={
-            isOneNoteOpen || isGeminiWorkspaceOpen
-              ? { opacity: 1, filter: 'none', y: 0, scale: 1 }
-              : windowBlurPhase === 'out'
-              ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
+            windowBlurPhase === 'out'
+              ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
               : windowBlurPhase === 'hold'
-              ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
+              ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
               : windowBlurPhase === 'in'
               ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
               : { opacity: 1, filter: 'none', y: 0, scale: 1 }
           }
           transition={
-            isOneNoteOpen || isGeminiWorkspaceOpen || windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
+            windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
               ? { duration: 0 }
               : windowBlurPhase === 'out'
               ? { duration: windowBlurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
               : { duration: windowBlurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
           }
           style={{
-            willChange:
-              isOneNoteOpen || isGeminiWorkspaceOpen || windowBlurPhase === 'idle'
-                ? 'auto'
-                : 'opacity, filter, transform',
+            willChange: windowBlurPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
           }}
           className={`flex-1 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
         >
@@ -8354,7 +8323,7 @@ export default function App() {
               {activeTab === 'notebooklm' &&
                 (activeWorkspace?.mode === 'onenote-only' ? (
                   <OneNoteWorkspace
-                    key="standalone-onenote"
+                    key={activeWorkspace.id}
                     workspaceId={activeWorkspace.id}
                     standalone={true}
                     isOpen={true}
@@ -8367,7 +8336,7 @@ export default function App() {
                   />
                 ) : (
                   <NotebookLMView
-                    key="notebooklm-studio"
+                    key={activeWorkspace?.id || 'ws-default'}
                     workspaceId={activeWorkspace?.id}
                     chatMessages={activeWorkspace?.chatMessages}
                     onUpdateChatMessages={handleUpdateActiveChatMessages}

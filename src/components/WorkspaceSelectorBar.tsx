@@ -119,7 +119,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             exit={{ opacity: 0 }}
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/38 pointer-events-auto"
+            className="fixed inset-0 bg-slate-950/32 backdrop-blur-[2px] pointer-events-auto"
           />
 
           {/* Outer Slide Wrapper: Pure GPU Y-translation (no opacity/scale reduction) so liquid-glass backdrop-filter stays live on every frame */}
@@ -281,6 +281,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         onClick={() => {
                           if (justDraggedRef.current) return;
                           onSelectWorkspace(ws.id);
+                          onClose();
                         }}
                         onMouseEnter={() => {
                           if (!draggedWorkspaceId) setHoveredWorkspaceId(ws.id);

@@ -623,10 +623,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     return () => window.removeEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
   }, [workspaceId]);
 
-  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  useEffect(() => {
+    const savedScope = getWorkspaceViewMemory(workspaceId).notebookLM?.oneNoteReadScope;
+    if (savedScope) setOneNoteScope(savedScope);
+  }, [workspaceId]);
 
   useEffect(() => {
-    if (prevWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { oneNoteReadScope: oneNoteScope });
     try {
       localStorage.setItem('aether_notebook_onenote_scope_v1', oneNoteScope);
@@ -651,7 +653,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   oneNoteNotebooksRef.current = oneNoteNotebooks || [];
 
   useEffect(() => {
-    if (prevWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { includeOneNoteNotes });
     try {
       localStorage.setItem(NOTEBOOK_INCLUDE_ONENOTE_KEY, String(includeOneNoteNotes));
@@ -661,7 +662,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [workspaceId, includeOneNoteNotes]);
 
   useEffect(() => {
-    if (prevWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { unhingedMode });
     try {
       localStorage.setItem(NOTEBOOK_UNHINGED_MODE_KEY, String(unhingedMode));
@@ -808,42 +808,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     window.setTimeout(() => chatInputRef.current?.focus(), 40);
   }, []);
 
-  // Hydrate workspace-scoped UI state in-place when switching workspaces (avoids full DOM/Lenis remount)
-  useEffect(() => {
-    if (prevWorkspaceIdRef.current === workspaceId) return;
-    prevWorkspaceIdRef.current = workspaceId;
-
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    setIsLoading(false);
-    setIsSynthesizing(false);
-    setReplyingTo(null);
-    setIsModelDropdownOpen(false);
-    setStudioOutput(null);
-    setSavedStudioToSources(false);
-    setSavedStudioToOneNote(null);
-
-    const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
-    setInputQuery(saved?.inputDraft || '');
-    setIsSourcesMinimized(Boolean(saved?.isSourcesMinimized));
-    setIsStudioMinimized(Boolean(saved?.isStudioMinimized));
-    setMobileActivePane(saved?.mobileActivePane || 'chat');
-    if (typeof saved?.includeOneNoteNotes === 'boolean') {
-      setIncludeOneNoteNotes(saved.includeOneNoteNotes);
-    }
-    if (saved?.oneNoteReadScope) {
-      setOneNoteScope(saved.oneNoteReadScope);
-    }
-    if (typeof saved?.unhingedMode === 'boolean') {
-      setUnhingedMode(saved.unhingedMode);
-    }
-  }, [workspaceId]);
-
   // Persist NotebookLM UI toggles & prompt draft per workspace
   useEffect(() => {
-    if (prevWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, {
       isSourcesMinimized,
       isStudioMinimized,

@@ -709,9 +709,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   getOneNoteNotebooksRef.current = getOneNoteNotebooks;
 
   const eclipseOneNoteBundle = useMemo(() => {
-    if (!isOpen || hidden) {
-      return null;
-    }
     if (!onUpdateOneNoteNotebooks && (!oneNoteNotebooks || oneNoteNotebooks.length === 0)) {
       return null;
     }
@@ -724,8 +721,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       workspaceId: workspaceId === '__general__' ? undefined : workspaceId,
     });
   }, [
-    isOpen,
-    hidden,
     oneNoteNotebooks,
     oneNoteScope,
     workspaceId,

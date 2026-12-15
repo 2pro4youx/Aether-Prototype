@@ -12377,9 +12377,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ? !isOpen
             ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
             : windowBlurPhase === 'out'
-            ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
+            ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
             : windowBlurPhase === 'hold'
-            ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
+            ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
             : windowBlurPhase === 'in'
             ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
             : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -15988,31 +15988,5 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         activePalette={activePalette}
       />
     </motion.div>
-  );
-}, (prev, next) => {
-  // While hidden/dormant in the background, skip all workspace/notebook/phase re-renders;
-  // as soon as isOpen flips to true, React renders with the exact latest workspace props.
-  if (
-    !prev.isOpen &&
-    !next.isOpen &&
-    !prev.standalone &&
-    !next.standalone &&
-    prev.isDormant === next.isDormant
-  ) {
-    return true;
-  }
-  return (
-    prev.workspaceId === next.workspaceId &&
-    prev.notebooks === next.notebooks &&
-    prev.isOpen === next.isOpen &&
-    prev.standalone === next.standalone &&
-    prev.transitionMode === next.transitionMode &&
-    prev.isDormant === next.isDormant &&
-    prev.windowBlurPhase === next.windowBlurPhase &&
-    prev.darkMode === next.darkMode &&
-    prev.smoothScroll === next.smoothScroll &&
-    prev.activePalette === next.activePalette &&
-    prev.onCloseBack === next.onCloseBack &&
-    prev.onUpdateNotebooks === next.onUpdateNotebooks
   );
 });
