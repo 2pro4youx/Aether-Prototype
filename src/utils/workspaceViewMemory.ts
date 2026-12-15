@@ -19,6 +19,7 @@ export interface OneNoteViewMemory {
   pageScrollById?: Record<string, number>;
   pagesSidebarScrollTop?: number;
   isPagesSidebarCollapsed?: boolean;
+  isReadMode?: boolean;
 }
 
 export interface NotebookLMViewMemory {

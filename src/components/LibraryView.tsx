@@ -38,6 +38,7 @@ import {
   WorkspaceExportOptions,
   parseAndValidateBackupFile,
 } from '../utils/dataBackup';
+import { getLenis } from '../hooks/useSmoothScroll';
 
 const ASSORTED_FOLDER = 'Assorted Workspaces';
 const STARRED_FOLDER = 'Starred';
@@ -98,6 +99,26 @@ interface LibraryViewProps {
 
 type FolderSortMode = 'custom' | 'name-asc' | 'name-desc' | 'count-desc';
 type LibraryDragScope = 'root-folder' | 'branch-folder' | 'item';
+
+// In-memory session snapshot: remembers where the user left the Library while navigating
+// within the app, and resets cleanly whenever the website is reloaded or reopened.
+interface LibrarySessionState {
+  activeFolder: string;
+  activeType: string;
+  searchFilter: string;
+  folderSortMode: FolderSortMode;
+  scrollY: number;
+  lastHandledSignalNonce: number | null;
+}
+
+const librarySessionState: LibrarySessionState = {
+  activeFolder: 'all',
+  activeType: 'all',
+  searchFilter: '',
+  folderSortMode: 'custom',
+  scrollY: 0,
+  lastHandledSignalNonce: null,
+};
 
 interface ActiveLibraryDrag {
   scope: LibraryDragScope;
@@ -165,9 +186,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   activePalette,
   darkMode,
 }) => {
-  const [activeFolder, setActiveFolder] = useState<string>('all');
-  const [activeType, setActiveType] = useState<string>('all');
-  const [searchFilter, setSearchFilter] = useState('');
+  const [activeFolder, setActiveFolder] = useState<string>(() => librarySessionState.activeFolder);
+  const [activeType, setActiveType] = useState<string>(() => librarySessionState.activeType);
+  const [searchFilter, setSearchFilter] = useState(() => librarySessionState.searchFilter);
 
   // Create Folder / Branch Folder Modal
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
@@ -181,7 +202,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [editFolderError, setEditFolderError] = useState<string | null>(null);
 
   const [showAddWorkspaceModal, setShowAddWorkspaceModal] = useState(false);
-  const [folderSortMode, setFolderSortMode] = useState<FolderSortMode>('custom');
+  const [folderSortMode, setFolderSortMode] = useState<FolderSortMode>(() => librarySessionState.folderSortMode);
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const sortTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
@@ -402,8 +423,102 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     return Array.from(set);
   }, [folders, workspaces]);
 
+  // Keep in-memory Library session state synchronized during this website session
+  useEffect(() => {
+    librarySessionState.activeFolder = activeFolder;
+    librarySessionState.activeType = activeType;
+    librarySessionState.searchFilter = searchFilter;
+    librarySessionState.folderSortMode = folderSortMode;
+  }, [activeFolder, activeType, searchFilter, folderSortMode]);
+
+  // If the remembered folder was deleted while away, fall back to its nearest surviving parent or 'all'
+  useEffect(() => {
+    if (
+      activeFolder === 'all' ||
+      activeFolder === ASSORTED_FOLDER ||
+      activeFolder === STARRED_FOLDER ||
+      normalizedCustomFolders.includes(activeFolder)
+    ) {
+      return;
+    }
+    let candidate = getParentFolderPath(activeFolder);
+    while (candidate && !normalizedCustomFolders.includes(candidate)) {
+      candidate = getParentFolderPath(candidate);
+    }
+    const fallback = candidate || 'all';
+    setActiveFolder(fallback);
+    librarySessionState.activeFolder = fallback;
+  }, [activeFolder, normalizedCustomFolders]);
+
+  // Restore & track Library scroll position for this session (unless a fresh folderSignal is opening a specific folder)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const hasFreshSignal =
+      Boolean(folderSignal) && folderSignal!.nonce !== librarySessionState.lastHandledSignalNonce;
+    const savedScrollY = hasFreshSignal ? 0 : librarySessionState.scrollY;
+    let userScrolled = false;
+    const markUserScrolled = () => {
+      userScrolled = true;
+    };
+
+    const applySavedScroll = () => {
+      if (userScrolled) return;
+      const lenis = getLenis();
+      if (lenis) {
+        lenis.resize();
+        const clamped = Math.max(0, Math.min(savedScrollY, Math.max(0, lenis.limit)));
+        lenis.scrollTo(clamped, { immediate: true, force: true });
+      }
+      window.scrollTo({ top: savedScrollY, behavior: 'auto' });
+    };
+
+    window.addEventListener('wheel', markUserScrolled, { passive: true, once: true });
+    window.addEventListener('touchstart', markUserScrolled, { passive: true, once: true });
+
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    if (savedScrollY > 0) {
+      applySavedScroll();
+      raf1 = window.requestAnimationFrame(() => {
+        applySavedScroll();
+        raf2 = window.requestAnimationFrame(() => {
+          applySavedScroll();
+        });
+      });
+    } else if (hasFreshSignal) {
+      librarySessionState.scrollY = 0;
+      const lenis = getLenis();
+      if (lenis) {
+        lenis.scrollTo(0, { immediate: true, force: true });
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+
+    const recordScroll = () => {
+      const lenis = getLenis();
+      const y =
+        lenis && typeof lenis.actualScroll === 'number'
+          ? lenis.actualScroll
+          : window.scrollY || document.documentElement.scrollTop || 0;
+      librarySessionState.scrollY = Math.max(0, Math.round(y));
+    };
+
+    window.addEventListener('scroll', recordScroll, { passive: true });
+    return () => {
+      recordScroll();
+      if (raf1 !== null) window.cancelAnimationFrame(raf1);
+      if (raf2 !== null) window.cancelAnimationFrame(raf2);
+      window.removeEventListener('scroll', recordScroll);
+      window.removeEventListener('wheel', markUserScrolled);
+      window.removeEventListener('touchstart', markUserScrolled);
+    };
+  }, []);
+
   useEffect(() => {
     if (!folderSignal) return;
+    if (folderSignal.nonce === librarySessionState.lastHandledSignalNonce) return;
+    librarySessionState.lastHandledSignalNonce = folderSignal.nonce;
     const target = folderSignal.folder;
     const resolved =
       target === 'all' ||
@@ -412,6 +527,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       normalizedCustomFolders.includes(target)
         ? target
         : 'all';
+    librarySessionState.activeFolder = resolved;
+    librarySessionState.activeType = 'all';
+    librarySessionState.searchFilter = '';
+    librarySessionState.scrollY = 0;
     scheduleFolderBlurCommit(() => {
       setActiveFolder(resolved);
       setActiveType('all');

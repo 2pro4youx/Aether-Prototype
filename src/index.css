@@ -3342,3 +3342,15 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   max-width: 100%;
   white-space: normal;
 }
+
+/* Aether-Note Read Mode: distraction-free reading without accidental carets, focus rings, or edit chrome */
+[data-onenote-read-mode="true"] .onenote-table-block input,
+[data-onenote-read-mode="true"] .onenote-table-block textarea {
+  caret-color: transparent;
+  outline: none !important;
+  box-shadow: none !important;
+}
+[data-onenote-read-mode="true"] [data-onenote-edit-only="true"] {
+  display: none !important;
+}
+

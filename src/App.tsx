@@ -7851,7 +7851,7 @@ export default function App() {
           setActiveTab(tab);
           if (tab !== 'onenote') setIsOneNoteOpen(false);
           if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
-          if (typeof window !== 'undefined' && tab !== 'notebooklm') {
+          if (typeof window !== 'undefined' && tab !== 'notebooklm' && tab !== 'library') {
             window.scrollTo({ top: 0, behavior: 'auto' });
           }
         },

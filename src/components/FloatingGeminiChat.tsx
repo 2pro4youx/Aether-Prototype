@@ -740,8 +740,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const workspaceSourcesRef = useRef<NotebookSource[] | undefined>(workspaceSources);
   workspaceSourcesRef.current = workspaceSources;
 
-  // Legacy default size (384x520) everywhere; Aether-Note canvas ALWAYS glides into the remaining
-  // open space whenever Eclipse is open, while full-height docking engages when enlarged/maximized.
+  // Default size (384x520) overlays cleanly over Aether-Note without shifting text;
+  // extended/enlarged versions (width-resized or vertically maximized) dock and shift the canvas as before.
   const isWidthResized = panelSize !== null && panelSize.width > DEFAULT_PANEL_WIDTH + 4;
   const isEnlarged = isVerticallyMaximized || isWidthResized;
   const isOpenInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible;
@@ -929,14 +929,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isResized = isWidthResized;
   const isWideLayout = isDesktop && activeWidth >= 460;
 
-  // Sync live CSS variable & docked attribute whenever Eclipse is open in Aether-Note so the canvas
-  // smoothly glides and re-centers itself in the remaining open space on the left.
+  // Sync live CSS variable & docked attribute ONLY when Eclipse is extended (width-resized or
+  // vertically maximized) in Aether-Note; at default size Eclipse overlays without shifting text.
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    if (isOpenInOneNote) {
-      const edgeGap = isDockedInOneNote ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP;
-      const insetPx = Math.round(activeWidth + edgeGap + 14);
+    if (isDockedInOneNote) {
+      const insetPx = Math.round(activeWidth + DOCKED_EDGE_GAP + 14);
       root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
       root.setAttribute('data-eclip5e-docked', 'true');
     } else {
@@ -948,7 +947,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       root.removeAttribute('data-eclip5e-docked');
       root.removeAttribute('data-eclip5e-resizing');
     };
-  }, [isOpenInOneNote, isDockedInOneNote, activeWidth]);
+  }, [isDockedInOneNote, activeWidth]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -999,13 +998,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
       if (isOneNoteVisible) {
         const enlargedNow =
-          latestW > DEFAULT_PANEL_WIDTH + 4 || latestH > DEFAULT_PANEL_HEIGHT + 4;
-        const edgeGap = enlargedNow ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP;
-        document.documentElement.setAttribute('data-eclip5e-docked', 'true');
-        document.documentElement.style.setProperty(
-          '--aether-eclip5e-inset',
-          `${Math.round(latestW + edgeGap + 14)}px`
-        );
+          latestW > DEFAULT_PANEL_WIDTH + 4 ||
+          latestH > DEFAULT_PANEL_HEIGHT + 4 ||
+          isVerticallyMaximized;
+        if (enlargedNow) {
+          document.documentElement.setAttribute('data-eclip5e-docked', 'true');
+          document.documentElement.style.setProperty(
+            '--aether-eclip5e-inset',
+            `${Math.round(latestW + DOCKED_EDGE_GAP + 14)}px`
+          );
+        } else {
+          document.documentElement.removeAttribute('data-eclip5e-docked');
+          document.documentElement.style.setProperty('--aether-eclip5e-inset', '0px');
+        }
       }
     };
 

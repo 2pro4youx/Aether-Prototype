@@ -813,6 +813,7 @@ export interface CodeEditorProps {
   placeholder?: string;
   minHeight?: number;
   isCompanion?: boolean;
+  readOnly?: boolean;
 }
 
 const CODE_FONT_FAMILY =
@@ -828,6 +829,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   placeholder,
   minHeight = 160,
   isCompanion = false,
+  readOnly = false,
 }) => {
   const [copied, setCopied] = useState(false);
   const [autoDetectEnabled, setAutoDetectEnabled] = useState(true);
@@ -1032,7 +1034,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <Code2 className="w-3.5 h-3.5 shrink-0 transition-colors" style={{ color: langTheme.dotColor }} />
 
           {/* Language Selector */}
-          {onLanguageChange ? (
+          {onLanguageChange && !readOnly ? (
             <select
               value={langTheme.id}
               onChange={(e) => handleManualLanguageChange(e.target.value)}
@@ -1220,12 +1222,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
       {/* Unified Scroll Container: Sticky Line Number Gutter + Pixel-Locked CSS Grid Overlay */}
       <div
-        className={`aether-code-editor-surface relative flex items-stretch overflow-auto ${
-          isCompanion ? 'flex-1 min-h-0' : ''
+        className={`aether-code-editor-surface relative flex items-stretch ${
+          isCompanion ? 'flex-1 min-h-0 overflow-auto' : 'overflow-x-auto overflow-y-hidden'
         }`}
         style={{ minHeight: `${minHeight}px` }}
         onClick={(e) => {
-          if (e.target === e.currentTarget && textareaRef.current) {
+          if (!readOnly && e.target === e.currentTarget && textareaRef.current) {
             textareaRef.current.focus();
           }
         }}
@@ -1259,11 +1261,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           className="grid flex-1 min-w-0"
           style={{ gridTemplateColumns: 'minmax(100%, max-content)' }}
         >
-          {/* Layer 1: Background Syntax-Highlighted Code (drives exact content width & height) */}
+          {/* Layer 1: Background Syntax-Highlighted Code (drives exact content width & height; selectable in Read Mode) */}
           <pre
-            className="aether-code-editor-layer m-0 font-mono whitespace-pre pointer-events-none select-none z-0 min-w-full w-max box-border"
+            className={`aether-code-editor-layer m-0 font-mono whitespace-pre z-0 min-w-full w-max box-border ${
+              readOnly ? 'select-text cursor-text' : 'pointer-events-none select-none'
+            }`}
             style={sharedCodeStyle}
-            aria-hidden="true"
+            aria-hidden={!readOnly}
           >
             <code className="aether-code-editor-code">
               {highlightedTokens}
@@ -1271,34 +1275,36 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </code>
           </pre>
 
-          {/* Layer 2: Foreground Transparent Textarea (exact 1:1 overlay, zero internal scroll desync) */}
-          <textarea
-            ref={textareaRef}
-            value={safeValue}
-            rows={1}
-            wrap="off"
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                e.stopPropagation();
-                void handleRunCode();
-                return;
-              }
-              handleCodeIndentKeyDown(e, safeValue, onChange, language);
-            }}
-            placeholder={placeholder || `# Enter ${langTheme.name} implementation... (Ctrl+Enter to run)`}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            className={`aether-code-editor-layer m-0 w-full h-full min-w-full min-h-full font-mono whitespace-pre overflow-hidden bg-transparent text-transparent focus:outline-none resize-none z-10 box-border appearance-none ${
-              darkMode
-                ? 'caret-cyan-400 selection:bg-cyan-500/35 selection:text-transparent placeholder:text-slate-500/40'
-                : 'caret-blue-600 selection:bg-blue-500/25 selection:text-transparent placeholder:text-slate-400'
-            }`}
-            style={sharedCodeStyle}
-          />
+          {/* Layer 2: Foreground Transparent Textarea (exact 1:1 overlay, zero internal scroll desync; omitted in Read Mode) */}
+          {!readOnly && (
+            <textarea
+              ref={textareaRef}
+              value={safeValue}
+              rows={1}
+              wrap="off"
+              onChange={(e) => onChange(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void handleRunCode();
+                  return;
+                }
+                handleCodeIndentKeyDown(e, safeValue, onChange, language);
+              }}
+              placeholder={placeholder || `# Enter ${langTheme.name} implementation... (Ctrl+Enter to run)`}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoComplete="off"
+              autoCorrect="off"
+              className={`aether-code-editor-layer m-0 w-full h-full min-w-full min-h-full font-mono whitespace-pre overflow-hidden bg-transparent text-transparent focus:outline-none resize-none z-10 box-border appearance-none ${
+                darkMode
+                  ? 'caret-cyan-400 selection:bg-cyan-500/35 selection:text-transparent placeholder:text-slate-500/40'
+                  : 'caret-blue-600 selection:bg-blue-500/25 selection:text-transparent placeholder:text-slate-400'
+              }`}
+              style={sharedCodeStyle}
+            />
+          )}
         </div>
       </div>
 
