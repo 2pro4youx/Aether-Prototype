@@ -3354,3 +3354,103 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   display: none !important;
 }
 
+/* Aether-Note Read Mode: Clean edit-icon slot collapse behind ReadModeTransitionOverlay */
+
+.onenote-rm-slot-x {
+  display: inline-grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+  flex-shrink: 0;
+  visibility: visible;
+  transition:
+    grid-template-columns 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0s;
+}
+.onenote-rm-slot-x > .onenote-rm-slot-inner {
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center center;
+  transition:
+    opacity 210ms cubic-bezier(0.22, 1, 0.36, 1) 35ms,
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onenote-rm-slot-x[data-collapsed="true"] {
+  grid-template-columns: 0fr;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    grid-template-columns 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 280ms;
+}
+.onenote-rm-slot-x[data-collapsed="true"] > .onenote-rm-slot-inner {
+  opacity: 0;
+  transform: translate3d(-4px, 0, 0) scale(0.84);
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.onenote-rm-slot-y {
+  display: grid;
+  grid-template-rows: 1fr;
+  justify-items: center;
+  flex-shrink: 0;
+  visibility: visible;
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0s;
+}
+.onenote-rm-slot-y > .onenote-rm-slot-inner {
+  min-height: 0;
+  overflow: hidden;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: center center;
+  transition:
+    opacity 210ms cubic-bezier(0.22, 1, 0.36, 1) 35ms,
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onenote-rm-slot-y[data-collapsed="true"] {
+  grid-template-rows: 0fr;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 280ms;
+}
+.onenote-rm-slot-y[data-collapsed="true"] > .onenote-rm-slot-inner {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0) scale(0.84);
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onenote-rm-slot-x,
+  .onenote-rm-slot-x > .onenote-rm-slot-inner,
+  .onenote-rm-slot-y,
+  .onenote-rm-slot-y > .onenote-rm-slot-inner {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+

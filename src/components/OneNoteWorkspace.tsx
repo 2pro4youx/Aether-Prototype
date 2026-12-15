@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { createPortal } from 'react-dom';
 import Lenis from 'lenis';
 import { Reorder, motion, AnimatePresence, useDragControls, useMotionValue, type MotionValue } from 'motion/react';
@@ -124,6 +124,10 @@ import {
 } from './OneNoteSearchPanel';
 import { LiquidGlassTooltip } from './LiquidGlassTooltip';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
+import {
+  ReadModeTransitionOverlay,
+  ReadModeTransitionRequest,
+} from './ReadModeTransitionOverlay';
 
 interface ActiveTextSelection {
   blockId: string;
@@ -163,6 +167,7 @@ const AutoExpandingTextarea: React.FC<{
   onBlur?: () => void;
   darkMode?: boolean;
   liveMarkdown?: boolean;
+  readOnly?: boolean;
 }> = React.memo(({
   id,
   value,
@@ -181,6 +186,7 @@ const AutoExpandingTextarea: React.FC<{
   onBlur,
   darkMode = true,
   liveMarkdown = true,
+  readOnly = false,
 }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
   const lastObservedWidthRef = useRef<number>(0);
@@ -343,32 +349,39 @@ const AutoExpandingTextarea: React.FC<{
       <textarea
         id={id}
         ref={ref}
-        autoFocus={autoFocus && !hasPendingClickCaret}
+        readOnly={readOnly}
+        autoFocus={!readOnly && autoFocus && !hasPendingClickCaret}
         value={value}
-        placeholder={placeholder}
-        className={`${showLiveOverlay ? 'onenote-live-md-input relative z-10' : ''} block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${cleanClass}`}
+        placeholder={readOnly ? '' : placeholder}
+        className={`${showLiveOverlay ? 'onenote-live-md-input relative z-10' : ''} block w-full bg-transparent resize-none overflow-hidden focus:outline-none ${
+          readOnly ? 'cursor-text select-text focus:border-transparent' : ''
+        } ${cleanClass}`}
         style={
           showLiveOverlay
             ? {
                 ...resolvedStyle,
                 color: 'transparent',
                 WebkitTextFillColor: 'transparent',
-                caretColor,
+                caretColor: readOnly ? 'transparent' : caretColor,
               }
-            : { ...resolvedStyle, caretColor }
+            : { ...resolvedStyle, caretColor: readOnly ? 'transparent' : caretColor }
         }
         rows={1}
-        onFocus={onFocus}
-        onBlur={onBlur}
-        onSelect={onSelect}
-        onMouseUp={onMouseUp}
-        onKeyUp={onKeyUp}
-        onPaste={onPaste}
-        onContextMenu={onContextMenu}
-        onChange={(e) => {
-          onChange(e.target.value);
-        }}
-        onKeyDown={onKeyDown}
+        onFocus={readOnly ? undefined : onFocus}
+        onBlur={readOnly ? undefined : onBlur}
+        onSelect={readOnly ? undefined : onSelect}
+        onMouseUp={readOnly ? undefined : onMouseUp}
+        onKeyUp={readOnly ? undefined : onKeyUp}
+        onPaste={readOnly ? undefined : onPaste}
+        onContextMenu={readOnly ? undefined : onContextMenu}
+        onChange={
+          readOnly
+            ? undefined
+            : (e) => {
+                onChange(e.target.value);
+              }
+        }
+        onKeyDown={readOnly ? undefined : onKeyDown}
       />
     </div>
   );
@@ -5076,14 +5089,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       </div>
       )}
 
-      {/* Desktop Outer Skirt Controls (>= 768px ONLY): Select Checkbox (when active), Drag Handle, Split, and Delete */}
-      {!isReadMode && (
+      {/* Desktop Outer Skirt Controls (>= 768px ONLY): Keep exact width reserved in Read Mode (opacity-0 invisible) so text NEVER shifts horizontally */}
       <div
+        aria-hidden={isReadMode || undefined}
         className={`hidden md:flex ${
-          isSelectMode || isParallelMenuOpen || isDragging
+          isReadMode
+            ? 'opacity-0 invisible pointer-events-none'
+            : isSelectMode || isParallelMenuOpen || isDragging
             ? 'md:opacity-100'
             : 'md:opacity-0 md:group-hover:opacity-100'
-        } transition flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30`}
+        } transition-opacity duration-200 flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30`}
       >
         <div className="flex items-center gap-0.5 h-5">
           {isSelectMode && (
@@ -5251,7 +5266,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         )}
 
       </div>
-      )}
 
       {/* Portal-Backed Liquid Glass Split Companion Block Picker (immune to block stacking/clipping) */}
       {typeof document !== 'undefined' &&
@@ -5590,10 +5604,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             <>
         {block.type === 'h1' && (() => {
           const showRendered =
-            isReadMode ||
-            (editingField !== 'h1' &&
-              Boolean(block.content.trim()) &&
-              (richInfo.hasFormatting || isHighlighterActive));
+            editingField !== 'h1' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
           return (
             <div className="flex items-start gap-2.5 w-full group/heading">
               {block.bulleted && (
@@ -5639,6 +5652,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
+                    readOnly={isReadMode}
                     autoFocus={editingField === 'h1'}
                     value={block.content}
                     onFocus={() => setEditingField('h1')}
@@ -5650,43 +5664,48 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Heading 1... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-xl sm:text-2xl font-bold leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-xl sm:text-2xl font-bold leading-snug py-0.5 border-b border-transparent ${
+                      isReadMode ? '' : 'focus:border-amber-500'
+                    } placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
                     }`}
                   />
                 )}
               </div>
-              {!isReadMode && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
-                  title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
-                    block.bulleted
-                      ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
-                      : darkMode
-                      ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
-                      : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: effectiveThemeColor }}
-                  />
-                  <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                aria-hidden={isReadMode || undefined}
+                tabIndex={isReadMode ? -1 : undefined}
+                onClick={isReadMode ? undefined : () => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`${
+                  isReadMode
+                    ? 'opacity-0 invisible pointer-events-none'
+                    : 'opacity-0 group-hover/heading:opacity-100 focus:opacity-100 cursor-pointer'
+                } shrink-0 mt-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
             </div>
           );
         })()}
 
         {block.type === 'h2' && (() => {
           const showRendered =
-            isReadMode ||
-            (editingField !== 'h2' &&
-              Boolean(block.content.trim()) &&
-              (richInfo.hasFormatting || isHighlighterActive));
+            editingField !== 'h2' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
           return (
             <div className="flex items-start gap-2 w-full group/heading">
               {block.bulleted && (
@@ -5732,6 +5751,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
+                    readOnly={isReadMode}
                     autoFocus={editingField === 'h2'}
                     value={block.content}
                     onFocus={() => setEditingField('h2')}
@@ -5743,43 +5763,48 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Sub-heading 2... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-lg sm:text-xl font-semibold leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-lg sm:text-xl font-semibold leading-snug py-0.5 border-b border-transparent ${
+                      isReadMode ? '' : 'focus:border-amber-500'
+                    } placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
                     }`}
                   />
                 )}
               </div>
-              {!isReadMode && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
-                  title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
-                    block.bulleted
-                      ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
-                      : darkMode
-                      ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
-                      : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: effectiveThemeColor }}
-                  />
-                  <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                aria-hidden={isReadMode || undefined}
+                tabIndex={isReadMode ? -1 : undefined}
+                onClick={isReadMode ? undefined : () => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`${
+                  isReadMode
+                    ? 'opacity-0 invisible pointer-events-none'
+                    : 'opacity-0 group-hover/heading:opacity-100 focus:opacity-100 cursor-pointer'
+                } shrink-0 mt-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
             </div>
           );
         })()}
 
         {block.type === 'h3' && (() => {
           const showRendered =
-            isReadMode ||
-            (editingField !== 'h3' &&
-              Boolean(block.content.trim()) &&
-              (richInfo.hasFormatting || isHighlighterActive));
+            editingField !== 'h3' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
           return (
             <div className="flex items-start gap-2 w-full group/heading">
               {block.bulleted && (
@@ -5825,6 +5850,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
+                    readOnly={isReadMode}
                     autoFocus={editingField === 'h3'}
                     value={block.content}
                     onFocus={() => setEditingField('h3')}
@@ -5836,43 +5862,48 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Heading 3... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-base sm:text-lg font-semibold leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-base sm:text-lg font-semibold leading-snug py-0.5 border-b border-transparent ${
+                      isReadMode ? '' : 'focus:border-amber-500'
+                    } placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                     }`}
                   />
                 )}
               </div>
-              {!isReadMode && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
-                  title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
-                    block.bulleted
-                      ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
-                      : darkMode
-                      ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
-                      : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: effectiveThemeColor }}
-                  />
-                  <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                aria-hidden={isReadMode || undefined}
+                tabIndex={isReadMode ? -1 : undefined}
+                onClick={isReadMode ? undefined : () => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`${
+                  isReadMode
+                    ? 'opacity-0 invisible pointer-events-none'
+                    : 'opacity-0 group-hover/heading:opacity-100 focus:opacity-100 cursor-pointer'
+                } shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
             </div>
           );
         })()}
 
         {block.type === 'h4' && (() => {
           const showRendered =
-            isReadMode ||
-            (editingField !== 'h4' &&
-              Boolean(block.content.trim()) &&
-              (richInfo.hasFormatting || isHighlighterActive));
+            editingField !== 'h4' &&
+            Boolean(block.content.trim()) &&
+            (richInfo.hasFormatting || isHighlighterActive);
           return (
             <div className="flex items-start gap-2 w-full group/heading">
               {block.bulleted && (
@@ -5918,6 +5949,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                   <AutoExpandingTextarea
                     id={`heading-input-${block.id}`}
                     darkMode={darkMode}
+                    readOnly={isReadMode}
                     autoFocus={editingField === 'h4'}
                     value={block.content}
                     onFocus={() => setEditingField('h4')}
@@ -5929,33 +5961,39 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     onKeyDown={handleKeyDown}
                     placeholder="Heading 4... (type '- ' to bullet)"
                     style={blockTextStyle}
-                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight leading-snug py-0.5 border-b border-transparent focus:border-amber-500 placeholder:opacity-40 ${blockFontClass} ${
+                    className={`w-full text-[15px] sm:text-base font-semibold tracking-tight leading-snug py-0.5 border-b border-transparent ${
+                      isReadMode ? '' : 'focus:border-amber-500'
+                    } placeholder:opacity-40 ${blockFontClass} ${
                       darkMode ? 'text-slate-200 placeholder:text-slate-500' : 'text-slate-800 placeholder:text-slate-400'
                     }`}
                   />
                 )}
               </div>
-              {!isReadMode && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
-                  title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
-                  className={`opacity-0 group-hover/heading:opacity-100 focus:opacity-100 shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
-                    block.bulleted
-                      ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
-                      : darkMode
-                      ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
-                      : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: effectiveThemeColor }}
-                  />
-                  <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                aria-hidden={isReadMode || undefined}
+                tabIndex={isReadMode ? -1 : undefined}
+                onClick={isReadMode ? undefined : () => onUpdateBlock(block.id, { bulleted: !block.bulleted })}
+                title={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                aria-label={block.bulleted ? 'Remove heading bullet' : 'Add bullet to heading'}
+                className={`${
+                  isReadMode
+                    ? 'opacity-0 invisible pointer-events-none'
+                    : 'opacity-0 group-hover/heading:opacity-100 focus:opacity-100 cursor-pointer'
+                } shrink-0 mt-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold flex items-center gap-1 border transition ${
+                  block.bulleted
+                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300'
+                    : darkMode
+                    ? 'border-white/10 bg-white/5 text-slate-400 hover:text-white'
+                    : 'border-slate-200 bg-slate-100 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: effectiveThemeColor }}
+                />
+                <span>{block.bulleted ? 'Unbullet' : 'Bullet'}</span>
+              </button>
             </div>
           );
         })()}
@@ -6016,9 +6054,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
 
         {block.type === 'paragraph' && (
           <div className="relative group/para w-full">
-            {(isReadMode ||
-              ((richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
-                !isEditingParagraphMath)) ? (
+            {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
+              !isEditingParagraphMath ? (
               <div
                 data-rich-block-id={block.id}
                 className={`text-sm leading-relaxed select-text py-0.5 whitespace-pre-wrap break-words ${
@@ -6049,6 +6086,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               <AutoExpandingTextarea
                 id={`para-input-${block.id}`}
                 darkMode={darkMode}
+                readOnly={isReadMode}
                 value={block.content}
                 autoFocus={isEditingParagraphMath}
                 onFocus={() => setIsEditingParagraphMath(true)}
@@ -6239,10 +6277,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 const fieldKey = `bullet:${item.id}`;
                 const itemHasRich = hasRichFormatting(item.text);
                 const showRendered =
-                  isReadMode ||
-                  (editingField !== fieldKey &&
-                    Boolean(item.text.trim()) &&
-                    (itemHasRich || isHighlighterActive));
+                  editingField !== fieldKey &&
+                  Boolean(item.text.trim()) &&
+                  (itemHasRich || isHighlighterActive);
 
                 return (
                   <div
@@ -6291,6 +6328,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     ) : (
                       <AutoExpandingTextarea
                         darkMode={darkMode}
+                        readOnly={isReadMode}
                         id={`bullet-input-${block.id}-${item.id}`}
                         autoFocus={editingField === fieldKey}
                         onFocus={() => setEditingField(fieldKey)}
@@ -6496,10 +6534,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 const fieldKey = `numbered:${item.id}`;
                 const itemHasRich = hasRichFormatting(item.text);
                 const showRendered =
-                  isReadMode ||
-                  (editingField !== fieldKey &&
-                    Boolean(item.text.trim()) &&
-                    (itemHasRich || isHighlighterActive));
+                  editingField !== fieldKey &&
+                  Boolean(item.text.trim()) &&
+                  (itemHasRich || isHighlighterActive);
 
                 return (
                   <div
@@ -6544,6 +6581,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     ) : (
                       <AutoExpandingTextarea
                         darkMode={darkMode}
+                        readOnly={isReadMode}
                         id={`numbered-input-${block.id}-${item.id}`}
                         autoFocus={editingField === fieldKey}
                         onFocus={() => setEditingField(fieldKey)}
@@ -6687,10 +6725,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 const fieldKey = `todo:${item.id}`;
                 const itemHasRich = hasRichFormatting(item.text);
                 const showRendered =
-                  isReadMode ||
-                  (editingField !== fieldKey &&
-                    Boolean(item.text.trim()) &&
-                    (itemHasRich || isHighlighterActive));
+                  editingField !== fieldKey &&
+                  Boolean(item.text.trim()) &&
+                  (itemHasRich || isHighlighterActive);
 
                 return (
                   <div key={item.id} className="flex items-start gap-2.5 w-full">
@@ -6752,6 +6789,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     ) : (
                       <AutoExpandingTextarea
                         darkMode={darkMode}
+                        readOnly={isReadMode}
                         id={`todo-input-${block.id}-${item.id}`}
                         autoFocus={editingField === fieldKey}
                         onFocus={() => setEditingField(fieldKey)}
@@ -6833,9 +6871,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           >
             <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0">
-              {(isReadMode ||
-                ((richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
-                  !isEditingCalloutMath)) ? (
+              {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
+                !isEditingCalloutMath ? (
                 <div
                   data-rich-block-id={block.id}
                   className={`text-xs sm:text-sm font-medium leading-relaxed select-text break-words ${
@@ -6866,6 +6903,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 <AutoExpandingTextarea
                   id={`callout-input-${block.id}`}
                   darkMode={darkMode}
+                  readOnly={isReadMode}
                   value={block.content}
                   autoFocus={isEditingCalloutMath}
                   onFocus={() => setIsEditingCalloutMath(true)}
@@ -6883,14 +6921,24 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 />
               )}
             </div>
-            {!isReadMode && richInfo.hasFormatting && !isHighlighterActive && (
+            {richInfo.hasFormatting && !isHighlighterActive && (
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsEditingCalloutMath(!isEditingCalloutMath);
-                }}
-                className={`opacity-0 group-hover/callout:opacity-100 px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider flex items-center gap-1 border transition shrink-0 select-none ${
+                aria-hidden={isReadMode || undefined}
+                tabIndex={isReadMode ? -1 : undefined}
+                onClick={
+                  isReadMode
+                    ? undefined
+                    : (e) => {
+                        e.stopPropagation();
+                        setIsEditingCalloutMath(!isEditingCalloutMath);
+                      }
+                }
+                className={`${
+                  isReadMode
+                    ? 'opacity-0 invisible pointer-events-none'
+                    : 'opacity-0 group-hover/callout:opacity-100'
+                } px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider flex items-center gap-1 border transition shrink-0 select-none ${
                   isEditingCalloutMath
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                     : 'bg-white/10 text-slate-300 border-white/10 hover:bg-white/20'
@@ -6914,9 +6962,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               darkMode ? 'text-slate-300' : 'text-slate-800'
             }`}
           >
-            {(isReadMode ||
-              ((richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
-                !isEditingQuoteMath)) ? (
+            {(richInfo.hasFormatting || (isHighlighterActive && Boolean(block.content.trim()))) &&
+              !isEditingQuoteMath ? (
               <div
                 data-rich-block-id={block.id}
                 className={`text-xs sm:text-sm leading-relaxed select-text py-0.5 break-words ${
@@ -6947,6 +6994,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               <AutoExpandingTextarea
                 id={`quote-input-${block.id}`}
                 darkMode={darkMode}
+                readOnly={isReadMode}
                 value={block.content}
                 autoFocus={isEditingQuoteMath}
                 onFocus={() => setIsEditingQuoteMath(true)}
@@ -7027,24 +7075,18 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             >
               <div className="flex items-center gap-2 font-mono">
                 <Sigma className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                {isReadMode ? (
-                  <span
-                    className="font-mono font-semibold uppercase tracking-wider text-[11px] px-1 -ml-1 truncate max-w-[180px] sm:max-w-none"
-                    style={{ color: effectiveThemeColor }}
-                  >
-                    {block.sideBlockName ?? 'Mathematical Formulation'}
-                  </span>
-                ) : (
-                  <input
-                    type="text"
-                    value={block.sideBlockName ?? 'Mathematical Formulation'}
-                    onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                    placeholder="Mathematical Formulation"
-                    title="Click to edit block name"
-                    className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 max-w-[180px] sm:max-w-none"
-                    style={{ color: effectiveThemeColor }}
-                  />
-                )}
+                <input
+                  type="text"
+                  readOnly={isReadMode}
+                  value={block.sideBlockName ?? 'Mathematical Formulation'}
+                  onChange={isReadMode ? undefined : (e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
+                  placeholder={isReadMode ? '' : 'Mathematical Formulation'}
+                  title={isReadMode ? undefined : 'Click to edit block name'}
+                  className={`font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none rounded px-1 -ml-1 transition max-w-[180px] sm:max-w-none ${
+                    isReadMode ? 'caret-transparent cursor-text select-text' : 'focus:ring-1 focus:ring-slate-400 hover:opacity-90'
+                  }`}
+                  style={{ color: effectiveThemeColor }}
+                />
               </div>
 
               <div className="flex items-center gap-1.5 relative">
@@ -7176,24 +7218,18 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             >
               <div className="flex items-center gap-2">
                 <TableIcon className="w-3.5 h-3.5 shrink-0" style={{ color: effectiveThemeColor }} />
-                {isReadMode ? (
-                  <span
-                    className="font-semibold uppercase tracking-wider text-[11px] px-1 -ml-1 truncate max-w-[180px] sm:max-w-none"
-                    style={{ color: effectiveThemeColor }}
-                  >
-                    {block.sideBlockName ?? 'Interactive Table'}
-                  </span>
-                ) : (
-                  <input
-                    type="text"
-                    value={block.sideBlockName ?? 'Interactive Table'}
-                    onChange={(e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
-                    placeholder="Interactive Table"
-                    title="Click to edit table name"
-                    className="font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 max-w-[180px] sm:max-w-none"
-                    style={{ color: effectiveThemeColor }}
-                  />
-                )}
+                <input
+                  type="text"
+                  readOnly={isReadMode}
+                  value={block.sideBlockName ?? 'Interactive Table'}
+                  onChange={isReadMode ? undefined : (e) => onUpdateBlock(block.id, { sideBlockName: e.target.value })}
+                  placeholder={isReadMode ? '' : 'Interactive Table'}
+                  title={isReadMode ? undefined : 'Click to edit table name'}
+                  className={`font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none rounded px-1 -ml-1 transition max-w-[180px] sm:max-w-none ${
+                    isReadMode ? 'caret-transparent cursor-text select-text' : 'focus:ring-1 focus:ring-slate-400 hover:opacity-90'
+                  }`}
+                  style={{ color: effectiveThemeColor }}
+                />
                 <span className="text-[10px] opacity-60 shrink-0 font-sans">
                   ({(block.tableRows || []).length} rows × {(block.tableHeaders || []).length} cols)
                 </span>
@@ -8324,28 +8360,31 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       </div>
       </div>
 
-      {/* Sleek Animated In-Between + Block Inserter Line */}
-      {!isReadMode && onInsertBlockAfter && (
-        <div
-          className={
-            isDragging
-              ? 'opacity-0 pointer-events-none transition-opacity duration-150'
-              : 'transition-opacity duration-150'
-          }
-        >
-          <BlockInserterLine
-            inserterId={`after-${block.id}`}
-            afterBlockId={block.id}
-            darkMode={darkMode}
-            accentColor={effectiveThemeColor}
-            onInsertAfter={onInsertBlockAfter}
-            selectMode={isSelectMode}
-            pasteMode={pasteMode}
-            pasteCount={pasteCount}
-            onPasteHere={onPasteAfterBlock}
-          />
-        </div>
-      )}
+      {/* Sleek Animated In-Between + Block Inserter Line (inert spacer in Read Mode keeps 0px scroll jump) */}
+      {onInsertBlockAfter &&
+        (isReadMode ? (
+          <div aria-hidden="true" className="hidden md:block h-[10px] shrink-0 pointer-events-none" />
+        ) : (
+          <div
+            className={
+              isDragging
+                ? 'opacity-0 pointer-events-none transition-opacity duration-150'
+                : 'transition-opacity duration-150'
+            }
+          >
+            <BlockInserterLine
+              inserterId={`after-${block.id}`}
+              afterBlockId={block.id}
+              darkMode={darkMode}
+              accentColor={effectiveThemeColor}
+              onInsertAfter={onInsertBlockAfter}
+              selectMode={isSelectMode}
+              pasteMode={pasteMode}
+              pasteCount={pasteCount}
+              onPasteHere={onPasteAfterBlock}
+            />
+          </div>
+        ))}
     </Reorder.Item>
   );
 });
@@ -8716,13 +8755,22 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [isReadMode, setIsReadMode] = useState<boolean>(
     () => Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isReadMode)
   );
+  const [canvasReadMode, setCanvasReadMode] = useState<boolean>(
+    () => Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isReadMode)
+  );
   const isReadModeRef = useRef<boolean>(isReadMode);
   isReadModeRef.current = isReadMode;
+  const targetReadModeRef = useRef<boolean>(isReadMode);
+  const [readModeTransition, setReadModeTransition] = useState<ReadModeTransitionRequest | null>(null);
+  const readModeSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readModeClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isAnyBlockDragging, setIsAnyBlockDragging] = useState(false);
   const blockDragSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
       if (blockDragSettleTimerRef.current) clearTimeout(blockDragSettleTimerRef.current);
+      if (readModeSwapTimerRef.current) clearTimeout(readModeSwapTimerRef.current);
+      if (readModeClearTimerRef.current) clearTimeout(readModeClearTimerRef.current);
     };
   }, []);
   const [mobilePagesOpen, setMobilePagesOpen] = useState(false);
@@ -8739,7 +8787,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
-  useSmoothHoverHorizontalScroll(insertBlockBarRef, { enabled: isOpen && !isMobileViewport });
+  useSmoothHoverHorizontalScroll(insertBlockBarRef, {
+    enabled: isOpen && !isMobileViewport && !isReadMode,
+  });
   useSmoothHoverHorizontalScroll(sectionTabsRef, { enabled: isOpen && !isMobileViewport });
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   const isRestoringScrollRef = useRef(false);
@@ -9219,9 +9269,20 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     setIsPagesSidebarCollapsed(
       Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isPagesSidebarCollapsed)
     );
-    setIsReadMode(
-      Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isReadMode)
-    );
+    const savedReadMode = Boolean(getWorkspaceViewMemory(workspaceId).oneNote?.isReadMode);
+    if (readModeSwapTimerRef.current) {
+      clearTimeout(readModeSwapTimerRef.current);
+      readModeSwapTimerRef.current = null;
+    }
+    if (readModeClearTimerRef.current) {
+      clearTimeout(readModeClearTimerRef.current);
+      readModeClearTimerRef.current = null;
+    }
+    setReadModeTransition(null);
+    isReadModeRef.current = savedReadMode;
+    targetReadModeRef.current = savedReadMode;
+    setIsReadMode(savedReadMode);
+    setCanvasReadMode(savedReadMode);
   }, [workspaceId, notebooks]);
 
   // Persist active notebook / section / page / sidebar collapse / read mode state per workspace
@@ -11971,9 +12032,26 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   }, []);
 
   const handleToggleReadMode = useCallback(() => {
-    setIsReadMode((prev) => {
-      const next = !prev;
+    if (readModeSwapTimerRef.current) clearTimeout(readModeSwapTimerRef.current);
+    if (readModeClearTimerRef.current) clearTimeout(readModeClearTimerRef.current);
+
+    const fromRead = isReadModeRef.current;
+    const next = !targetReadModeRef.current;
+    targetReadModeRef.current = next;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const reqId = Date.now();
+    setReadModeTransition({ id: reqId, fromReadMode: fromRead, toReadMode: next });
+
+    // Flip Read/Edit Mode cleanly right at the frosted blur crest while Pencil <-> Eye morphs
+    readModeSwapTimerRef.current = setTimeout(() => {
       isReadModeRef.current = next;
+      setIsReadMode(next);
+      setCanvasReadMode(next);
+
       if (next) {
         setIsBlockSelectMode(false);
         setSelectedBlockIds([]);
@@ -11992,11 +12070,21 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           activeEl.blur();
         }
       }
-      requestAnimationFrame(() => {
-        contentLenisRef.current?.dimensions.resize();
-      });
-      return next;
-    });
+
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          contentLenisRef.current?.dimensions.resize();
+          window.dispatchEvent(new CustomEvent('aether-onenote-layout-change'));
+        });
+      }
+      readModeSwapTimerRef.current = null;
+    }, prefersReducedMotion ? 70 : 270);
+
+    // Unmount overlay cleanly after the frosted blur finishes fading out
+    readModeClearTimerRef.current = setTimeout(() => {
+      setReadModeTransition((cur) => (cur?.id === reqId ? null : cur));
+      readModeClearTimerRef.current = null;
+    }, prefersReducedMotion ? 440 : 1040);
   }, []);
 
   // Passively remember user scroll position on native scroll (when Lenis is disabled or on touch devices)
@@ -12289,9 +12377,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ? !isOpen
             ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
             : windowBlurPhase === 'out'
-            ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+            ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
             : windowBlurPhase === 'hold'
-            ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+            ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
             : windowBlurPhase === 'in'
             ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
             : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -12390,11 +12478,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
           {/* Single-row 54px Mobile App Bar */}
-          <div className="h-[54px] px-2.5 flex items-center gap-2">
+          <div className="h-[54px] px-2.5 flex items-center">
             <button
               type="button"
               onClick={onCloseBack}
-              className={`w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 ${
+              className={`mr-2 w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 ${
                 darkMode
                   ? 'bg-white/5 border-white/10 text-slate-200 active:bg-white/15'
                   : 'bg-slate-100/90 border-slate-200 text-slate-700 active:bg-slate-200'
@@ -12411,7 +12499,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 setMobileNavTab('pages');
                 setMobilePagesOpen(true);
               }}
-              className={`flex-1 min-w-0 h-10 px-2.5 rounded-xl border flex items-center gap-2 text-left transition active:scale-[0.98] ${
+              className={`mr-2 flex-1 min-w-0 h-10 px-2.5 rounded-xl border flex items-center gap-2 text-left transition active:scale-[0.98] ${
                 darkMode
                   ? 'bg-white/[0.04] border-white/10 active:bg-white/10'
                   : 'bg-slate-50 border-slate-200/90 active:bg-slate-100'
@@ -12443,7 +12531,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             <button
               type="button"
               onClick={handleToggleReadMode}
-              className={`w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 ${
+              className={`mr-2 w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${
                 isReadMode
                   ? darkMode
                     ? 'text-white'
@@ -12466,7 +12554,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               aria-pressed={isReadMode}
               title={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
             >
-              <Eye className="w-4 h-4" />
+              <Eye
+                className={`w-4 h-4 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  isReadMode ? 'scale-110' : 'scale-100'
+                }`}
+              />
             </button>
 
             <button
@@ -12497,23 +12589,30 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <Search className="w-4 h-4" />
             </button>
 
-            {!isReadMode && (
-              <button
-                type="button"
-                onClick={handleAddPage}
-                disabled={!currentNotebook || !currentSection}
-                className="w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40"
-                style={{
-                  backgroundColor: `${activePalette.primary}20`,
-                  borderColor: `${activePalette.primary}45`,
-                  color: darkMode ? '#ffffff' : activePalette.primary,
-                }}
-                aria-label="New Page"
-                title="New Page"
-              >
-                <FilePlus className="w-4.5 h-4.5" />
-              </button>
-            )}
+            <div
+              className="onenote-rm-slot-x ml-2"
+              data-collapsed={isReadMode ? 'true' : 'false'}
+              aria-hidden={isReadMode}
+            >
+              <div className="onenote-rm-slot-inner">
+                <button
+                  type="button"
+                  onClick={handleAddPage}
+                  disabled={!currentNotebook || !currentSection}
+                  tabIndex={isReadMode ? -1 : undefined}
+                  className="w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40"
+                  style={{
+                    backgroundColor: `${activePalette.primary}20`,
+                    borderColor: `${activePalette.primary}45`,
+                    color: darkMode ? '#ffffff' : activePalette.primary,
+                  }}
+                  aria-label="New Page"
+                  title="New Page"
+                >
+                  <FilePlus className="w-4.5 h-4.5" />
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Slim Native-Scroll Section Pills Strip (no Reorder.Group fighting touch swipe) */}
@@ -12558,27 +12657,35 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 );
               })}
 
-              {!isReadMode && (
-                <button
-                  type="button"
-                  onClick={handleAddSection}
-                  className={`h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap transition active:scale-95 ${
-                    darkMode
-                      ? 'bg-white/[0.03] border-white/12 text-slate-300'
-                      : 'bg-white border-slate-200 text-slate-700'
-                  }`}
-                  title="Add new section"
-                >
-                  <Plus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                  <span>Section</span>
-                </button>
-              )}
+              <div
+                className="onenote-rm-slot-x"
+                data-collapsed={isReadMode ? 'true' : 'false'}
+                aria-hidden={isReadMode}
+              >
+                <div className="onenote-rm-slot-inner">
+                  <button
+                    type="button"
+                    onClick={handleAddSection}
+                    tabIndex={isReadMode ? -1 : undefined}
+                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap transition active:scale-95 ${
+                      darkMode
+                        ? 'bg-white/[0.03] border-white/12 text-slate-300'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                    title="Add new section"
+                  >
+                    <Plus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                    <span>Section</span>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
 
         {/* Desktop Top OneNote App Bar & Section Tabs (>= 768px ONLY) */}
         <div
+          data-onenote-section-bar="true"
           className="hidden md:flex mx-3 mt-3 mb-0 rounded-2xl liquid-glass no-lift border border-white/10 px-4 py-2 flex-row items-center justify-between gap-3 shrink-0 min-h-[50px] shadow-xl relative z-[150]"
           style={{ isolation: 'auto' }}
         >
@@ -12889,10 +12996,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               </div>
 
               {/* Icon-only Read Mode Toggle — next to Notebook toggle on Section Bar */}
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.92 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                 onClick={handleToggleReadMode}
-                className={`p-[7px] rounded-lg md:rounded-xl border transition select-none liquid-glass-tile cursor-pointer shrink-0 flex items-center justify-center ${
+                className={`p-[7px] rounded-lg md:rounded-xl border transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none liquid-glass-tile cursor-pointer shrink-0 flex items-center justify-center ${
                   isReadMode
                     ? darkMode
                       ? 'text-white shadow-md'
@@ -12916,10 +13026,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 title={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
               >
                 <Eye
-                  className="w-3.5 h-3.5 shrink-0"
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    isReadMode ? 'scale-110' : 'scale-100'
+                  }`}
                   style={isReadMode ? { color: activePalette.primary } : undefined}
                 />
-              </button>
+              </motion.button>
 
               {/* Mobile Quick Back Button on Row 1 (overlay mode only) */}
               {!standalone && (
@@ -13088,18 +13200,26 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   </Reorder.Group>
                 </div>
 
-                {!isReadMode && (
-                  <button
-                    onClick={handleAddSection}
-                    className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border cursor-pointer ${
-                      darkMode ? 'text-slate-200 hover:text-white hover:bg-white/10 border-white/15' : 'text-slate-700 hover:text-slate-950 hover:bg-white/80 border-slate-300'
-                    }`}
-                    title="Add new section tab"
-                  >
-                    <Plus className="w-3 h-3 md:w-3.5 md:h-3.5" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
-                    <span className="text-[11px] font-bold">Section</span>
-                  </button>
-                )}
+                <div
+                  className="onenote-rm-slot-x"
+                  data-collapsed={isReadMode ? 'true' : 'false'}
+                  aria-hidden={isReadMode}
+                >
+                  <div className="onenote-rm-slot-inner">
+                    <button
+                      type="button"
+                      onClick={handleAddSection}
+                      tabIndex={isReadMode ? -1 : undefined}
+                      className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border cursor-pointer ${
+                        darkMode ? 'text-slate-200 hover:text-white hover:bg-white/10 border-white/15' : 'text-slate-700 hover:text-slate-950 hover:bg-white/80 border-slate-300'
+                      }`}
+                      title="Add new section tab"
+                    >
+                      <Plus className="w-3 h-3 md:w-3.5 md:h-3.5" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
+                      <span className="text-[11px] font-bold">Section</span>
+                    </button>
+                  </div>
+                </div>
               </motion.div>
             </div>
           </div>
@@ -13122,7 +13242,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         </div>
 
         {/* 2-Column Body: Pages Navigation (Page Tile) + Rich Block Canvas (Main Body Tile) */}
-        <div className="flex-1 min-h-0 flex overflow-hidden relative z-10 pt-0 md:pt-2.5">
+        <div className="flex-1 min-h-0 flex overflow-hidden relative z-10 pt-0">
           {/* UNIFIED MOBILE NAVIGATOR DRAWER: PAGES + NOTEBOOKS (< 768px ONLY) */}
           <AnimatePresence>
             {mobilePagesOpen && (
@@ -13453,7 +13573,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               damping: 34,
               mass: 0.65,
             }}
-            className={`hidden md:flex relative shrink-0 liquid-glass rounded-2xl border shadow-xl flex-col overflow-hidden z-20 ml-2.5 sm:ml-3 mb-2.5 sm:mb-3 ${
+            className={`hidden md:flex relative shrink-0 liquid-glass rounded-2xl border shadow-xl flex-col overflow-hidden z-20 ml-2.5 sm:ml-3 md:mt-2.5 mb-2.5 sm:mb-3 ${
               darkMode
                 ? 'border-white/15 bg-slate-900/60 shadow-black/50 text-slate-200'
                 : 'border-slate-300/80 bg-white/85 shadow-slate-300/50 text-slate-800'
@@ -13470,7 +13590,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               className="absolute inset-0 w-[56px] flex flex-col items-center justify-between py-3 px-1 select-none"
             >
                 {/* Top Action: Expand Button, Add Page & Search */}
-                <div className="flex flex-col items-center gap-1.5 shrink-0">
+                <div className="flex flex-col items-center shrink-0">
                   <LiquidGlassTooltip
                     title="Expand Pages Sidebar"
                     meta={`${currentSection?.pages.length || 0} pgs`}
@@ -13489,24 +13609,31 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     </button>
                   </LiquidGlassTooltip>
 
-                  {!isReadMode && (
-                    <LiquidGlassTooltip
-                      title="New Page"
-                      darkMode={darkMode}
-                      accentColor={currentSection?.color || activePalette.primary}
-                      side="right"
-                      disabled={!isPagesSidebarCollapsed}
-                    >
-                      <button
-                        type="button"
-                        onClick={handleAddPage}
-                        className="p-1.5 rounded-lg border border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5 transition cursor-pointer"
-                        aria-label="Add new page"
+                  <div
+                    className="onenote-rm-slot-y mt-1.5"
+                    data-collapsed={isReadMode ? 'true' : 'false'}
+                    aria-hidden={isReadMode}
+                  >
+                    <div className="onenote-rm-slot-inner">
+                      <LiquidGlassTooltip
+                        title="New Page"
+                        darkMode={darkMode}
+                        accentColor={currentSection?.color || activePalette.primary}
+                        side="right"
+                        disabled={!isPagesSidebarCollapsed || isReadMode}
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </LiquidGlassTooltip>
-                  )}
+                        <button
+                          type="button"
+                          onClick={handleAddPage}
+                          tabIndex={isReadMode ? -1 : undefined}
+                          className="p-1.5 rounded-lg border border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5 transition cursor-pointer"
+                          aria-label="Add new page"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </LiquidGlassTooltip>
+                    </div>
+                  </div>
 
                   <LiquidGlassTooltip
                     title="Search Notes"
@@ -13516,6 +13643,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     isActive={isSearchOpen}
                     side="right"
                     disabled={!isPagesSidebarCollapsed}
+                    className="relative inline-flex items-center justify-center shrink-0 mt-1.5"
                   >
                     <motion.button
                       type="button"
@@ -13590,51 +13718,58 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div className="w-6 h-px bg-white/10 my-2 shrink-0" />
 
                 {/* Bottom Select Blocks Toggle (Minimized Sidebar — matches width of pages counter below) */}
-                {!isReadMode && (
-                  <LiquidGlassTooltip
-                    title={isBlockSelectMode ? 'Exit Select Mode' : 'Select Blocks'}
-                    meta={
-                      isBlockSelectMode
-                        ? `${selectedBlockIds.length} selected`
-                        : 'Copy, cut, paste & reorder'
-                    }
-                    darkMode={darkMode}
-                    accentColor={activePalette.primary}
-                    isActive={isBlockSelectMode}
-                    side="right"
-                    disabled={!isPagesSidebarCollapsed}
-                    className="relative w-full flex items-center justify-center shrink-0 mb-1.5"
-                  >
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.04 }}
-                      whileTap={{ scale: 0.95 }}
-                      onClick={handleToggleBlockSelectMode}
-                      className={`w-full py-1.5 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                <div
+                  className="onenote-rm-slot-y w-full mb-1.5"
+                  data-collapsed={isReadMode ? 'true' : 'false'}
+                  aria-hidden={isReadMode}
+                >
+                  <div className="onenote-rm-slot-inner">
+                    <LiquidGlassTooltip
+                      title={isBlockSelectMode ? 'Exit Select Mode' : 'Select Blocks'}
+                      meta={
                         isBlockSelectMode
-                          ? darkMode
-                            ? 'text-white shadow-sm'
-                            : 'text-slate-950 shadow-sm'
-                          : darkMode
-                          ? 'border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5'
-                          : 'border-slate-300/70 hover:border-amber-500/50 text-slate-600 hover:text-slate-950 hover:bg-slate-100'
-                      }`}
-                      style={
-                        isBlockSelectMode
-                          ? {
-                              backgroundColor: `${activePalette.primary}28`,
-                              borderColor: `${activePalette.primary}75`,
-                              color: darkMode ? '#ffffff' : activePalette.primary,
-                              boxShadow: `0 0 12px ${activePalette.primary}38`,
-                            }
-                          : undefined
+                          ? `${selectedBlockIds.length} selected`
+                          : 'Copy, cut, paste & reorder'
                       }
-                      aria-label="Toggle multi-block select mode"
+                      darkMode={darkMode}
+                      accentColor={activePalette.primary}
+                      isActive={isBlockSelectMode}
+                      side="right"
+                      disabled={!isPagesSidebarCollapsed || isReadMode}
+                      className="relative w-full flex items-center justify-center shrink-0"
                     >
-                      <ListChecks className="w-3.5 h-3.5" />
-                    </motion.button>
-                  </LiquidGlassTooltip>
-                )}
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.04 }}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={handleToggleBlockSelectMode}
+                        tabIndex={isReadMode ? -1 : undefined}
+                        className={`w-full py-1.5 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                          isBlockSelectMode
+                            ? darkMode
+                              ? 'text-white shadow-sm'
+                              : 'text-slate-950 shadow-sm'
+                            : darkMode
+                            ? 'border-white/10 hover:border-amber-500/40 text-slate-400 hover:text-amber-300 hover:bg-white/5'
+                            : 'border-slate-300/70 hover:border-amber-500/50 text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                        }`}
+                        style={
+                          isBlockSelectMode
+                            ? {
+                                backgroundColor: `${activePalette.primary}28`,
+                                borderColor: `${activePalette.primary}75`,
+                                color: darkMode ? '#ffffff' : activePalette.primary,
+                                boxShadow: `0 0 12px ${activePalette.primary}38`,
+                              }
+                            : undefined
+                        }
+                        aria-label="Toggle multi-block select mode"
+                      >
+                        <ListChecks className="w-3.5 h-3.5" />
+                      </motion.button>
+                    </LiquidGlassTooltip>
+                  </div>
+                </div>
 
                 {/* Bottom Total Pages Bubble / Indicator */}
                 <LiquidGlassTooltip
@@ -13679,49 +13814,56 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {!isReadMode && (
-                      <motion.button
-                        type="button"
-                        whileHover={{ scale: 1.06 }}
-                        whileTap={{ scale: 0.94 }}
-                        onClick={handleToggleBlockSelectMode}
-                        className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                          isBlockSelectMode
-                            ? darkMode
-                              ? 'text-white shadow-sm'
-                              : 'text-slate-950 shadow-sm'
-                            : darkMode
-                            ? 'border-white/10 bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white'
-                            : 'border-slate-300/70 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-950 shadow-sm'
-                        }`}
-                        style={
-                          isBlockSelectMode
-                            ? {
-                                backgroundColor: `${activePalette.primary}28`,
-                                borderColor: `${activePalette.primary}75`,
-                                color: darkMode ? '#ffffff' : activePalette.primary,
-                                boxShadow: `0 0 12px ${activePalette.primary}38`,
-                              }
-                            : undefined
-                        }
-                        title={
-                          isBlockSelectMode
-                            ? 'Exit Select Mode (Esc)'
-                            : 'Select multiple blocks (copy, paste, delete, reorder)'
-                        }
-                        aria-label="Toggle multi-block select mode"
-                      >
-                        <ListChecks className="w-3.5 h-3.5" />
-                      </motion.button>
-                    )}
+                  <div className="flex items-center shrink-0">
+                    <div
+                      className="onenote-rm-slot-x mr-1.5"
+                      data-collapsed={isReadMode ? 'true' : 'false'}
+                      aria-hidden={isReadMode}
+                    >
+                      <div className="onenote-rm-slot-inner">
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.06 }}
+                          whileTap={{ scale: 0.94 }}
+                          onClick={handleToggleBlockSelectMode}
+                          tabIndex={isReadMode ? -1 : undefined}
+                          className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                            isBlockSelectMode
+                              ? darkMode
+                                ? 'text-white shadow-sm'
+                                : 'text-slate-950 shadow-sm'
+                              : darkMode
+                              ? 'border-white/10 bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white'
+                              : 'border-slate-300/70 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-950 shadow-sm'
+                          }`}
+                          style={
+                            isBlockSelectMode
+                              ? {
+                                  backgroundColor: `${activePalette.primary}28`,
+                                  borderColor: `${activePalette.primary}75`,
+                                  color: darkMode ? '#ffffff' : activePalette.primary,
+                                  boxShadow: `0 0 12px ${activePalette.primary}38`,
+                                }
+                              : undefined
+                          }
+                          title={
+                            isBlockSelectMode
+                              ? 'Exit Select Mode (Esc)'
+                              : 'Select multiple blocks (copy, paste, delete, reorder)'
+                          }
+                          aria-label="Toggle multi-block select mode"
+                        >
+                          <ListChecks className="w-3.5 h-3.5" />
+                        </motion.button>
+                      </div>
+                    </div>
 
                     <motion.button
                       type="button"
                       whileHover={{ scale: 1.06 }}
                       whileTap={{ scale: 0.94 }}
                       onClick={handleToggleSearch}
-                      className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                      className={`mr-1.5 p-1.5 rounded-lg border transition cursor-pointer ${
                         isSearchOpen
                           ? darkMode
                             ? 'text-white shadow-sm'
@@ -13746,17 +13888,24 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       <Search className="w-3.5 h-3.5" />
                     </motion.button>
 
-                    {!isReadMode && (
-                      <button
-                        type="button"
-                        onClick={handleAddPage}
-                        className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1 transition shadow-sm cursor-pointer select-none liquid-glass-tile onenote-page-tile"
-                        title="Create a new page in this section"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Page</span>
-                      </button>
-                    )}
+                    <div
+                      className="onenote-rm-slot-x mr-1.5"
+                      data-collapsed={isReadMode ? 'true' : 'false'}
+                      aria-hidden={isReadMode}
+                    >
+                      <div className="onenote-rm-slot-inner">
+                        <button
+                          type="button"
+                          onClick={handleAddPage}
+                          tabIndex={isReadMode ? -1 : undefined}
+                          className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1 transition shadow-sm cursor-pointer select-none liquid-glass-tile onenote-page-tile"
+                          title="Create a new page in this section"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Page</span>
+                        </button>
+                      </div>
+                    </div>
 
                     {/* Minimize Button */}
                     <button
@@ -13846,25 +13995,17 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               darkMode ? 'bg-transparent' : 'bg-transparent'
             }`}
           >
-            {/* Desktop Block Insert Toolbar (>= 768px ONLY; mobile uses thumb-zone bottom dock) */}
-            <AnimatePresence initial={false}>
-              {!isReadMode && (
-                <motion.div
-                  key="onenote-insert-bar-shell"
-                  initial={{ height: 0, opacity: 0, marginBottom: 0 }}
-                  animate={{ height: 'auto', opacity: 1, marginBottom: 8 }}
-                  exit={{ height: 0, opacity: 0, marginBottom: 0 }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="hidden md:block overflow-hidden shrink-0"
+            {/* Desktop Block Insert Toolbar (>= 768px ONLY; hidden in Read Mode so main notes cover vertically right up to the Section Bar) */}
+            {!isReadMode && (
+              <div className="hidden md:block shrink-0 mt-2.5 mb-2">
+                <div
+                  data-onenote-insert-bar="true"
+                  className={`mx-3 mt-0 rounded-2xl liquid-glass border overflow-hidden shrink-0 relative z-20 shadow-lg ${
+                    darkMode
+                      ? 'border-white/10 bg-slate-900/50 shadow-black/30'
+                      : 'border-slate-200/80 bg-white/80 shadow-slate-200/40'
+                  }`}
                 >
-                  <div
-                    data-onenote-insert-bar="true"
-                    className={`mx-3 mt-0 rounded-2xl liquid-glass border overflow-hidden shrink-0 relative z-20 shadow-xl ${
-                      darkMode
-                        ? 'border-white/10 bg-slate-900/50 shadow-black/30'
-                        : 'border-slate-200/80 bg-white/80 shadow-slate-200/40'
-                    }`}
-                  >
               <div
                 ref={insertBlockBarRef}
                 data-lenis-prevent
@@ -14228,10 +14369,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <ChevronDown className={`w-3 h-3 opacity-65 transition-transform ${isMarginMenuOpen ? 'rotate-180' : ''}`} />
               </button>
               </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+                </div>
+              </div>
+            )}
 
             {/* Portaled Page Margin Dropdown */}
             {!isReadMode &&
@@ -14693,38 +14833,36 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     </div>
                   ) : currentPage ? (
                     <>
-                      {/* Page Title */}
-                      {isReadMode ? (
-                        <h1
-                          data-onenote-page-title="true"
-                          className={`w-full text-2xl sm:text-4xl font-extrabold pb-1 md:pb-2 select-text break-words ${
-                            highlightedSearchBlockId === '__PAGE_TITLE__' ? 'onenote-search-hit-active px-2 -mx-2' : ''
-                          } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
-                        >
-                          {currentPage.title || 'Untitled Page'}
-                        </h1>
-                      ) : (
-                        <input
-                          type="text"
-                          data-onenote-page-title="true"
-                          value={currentPage.title}
-                          onChange={(e) => handleUpdatePageTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                              e.preventDefault();
-                              handleAddBlock('table', 'PAGE_TITLE');
-                            }
-                          }}
-                          className={`w-full text-2xl sm:text-4xl font-extrabold bg-transparent border-b border-transparent focus:outline-none pb-1 md:pb-2 transition ${
-                            highlightedSearchBlockId === '__PAGE_TITLE__' ? 'onenote-search-hit-active px-2 -mx-2' : ''
-                          } ${
-                            darkMode
-                              ? 'text-slate-100 hover:border-white/20 focus:border-amber-500'
-                              : 'text-slate-900 hover:border-slate-300 focus:border-amber-500'
-                          }`}
-                          placeholder="Page Title..."
-                        />
-                      )}
+                      {/* Page Title — invariant input with readOnly in Read Mode for 0px shift */}
+                      <input
+                        type="text"
+                        readOnly={isReadMode}
+                        data-onenote-page-title="true"
+                        value={currentPage.title}
+                        onChange={isReadMode ? undefined : (e) => handleUpdatePageTitle(e.target.value)}
+                        onKeyDown={
+                          isReadMode
+                            ? undefined
+                            : (e) => {
+                                if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                                  e.preventDefault();
+                                  handleAddBlock('table', 'PAGE_TITLE');
+                                }
+                              }
+                        }
+                        className={`w-full text-2xl sm:text-4xl font-extrabold bg-transparent border-b border-transparent focus:outline-none pb-1 md:pb-2 transition ${
+                          highlightedSearchBlockId === '__PAGE_TITLE__' ? 'onenote-search-hit-active px-2 -mx-2' : ''
+                        } ${
+                          isReadMode
+                            ? darkMode
+                              ? 'text-slate-100 caret-transparent cursor-text select-text'
+                              : 'text-slate-900 caret-transparent cursor-text select-text'
+                            : darkMode
+                            ? 'text-slate-100 hover:border-white/20 focus:border-amber-500'
+                            : 'text-slate-900 hover:border-slate-300 focus:border-amber-500'
+                        }`}
+                        placeholder={isReadMode ? '' : 'Page Title...'}
+                      />
 
                       <div
                         className={`text-[11px] md:text-xs font-mono pb-2 md:pb-4 border-b md:border-b-0 flex items-center gap-2 ${
@@ -14736,8 +14874,10 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         <span>{currentPage.blocks.length} blocks</span>
                       </div>
 
-                  {/* Top In-Between + Block Inserter Line (or Hover Paste Bar in Select Mode) */}
-                  {!isReadMode && (
+                  {/* Top In-Between + Block Inserter Line (inert spacer in Read Mode keeps 0px scroll jump) */}
+                  {canvasReadMode ? (
+                    <div aria-hidden="true" className="hidden md:block h-[14px] shrink-0 pointer-events-none" />
+                  ) : (
                     <BlockInserterLine
                       inserterId={`top-${currentPage.id}`}
                       darkMode={darkMode}
@@ -14832,7 +14972,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                   isNewlyAdded={block.id === newlyAddedBlockId}
                                   isSearchHit={highlightedSearchBlockId === block.id}
                                   canVirtualizeOffscreen={canVirtualize}
-                                  isReadMode={isReadMode}
+                                  isReadMode={canvasReadMode}
                                   isAnyBlockDragging={isAnyBlockDragging}
                                   onBlockDragStart={handleBlockDragStart}
                                   onBlockDragEnd={handleBlockDragEnd}
@@ -14949,65 +15089,72 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               )}
             </div>
 
-            {/* MOBILE THUMB-ZONE BOTTOM INSERT BLOCK DOCK (< 768px ONLY) */}
+            {/* MOBILE THUMB-ZONE BOTTOM INSERT BLOCK DOCK (< 768px ONLY; hidden in Read Mode for full-height reading) */}
             {!isReadMode && currentNotebook && currentPage && (
-              <div
-                className={`md:hidden shrink-0 border-t backdrop-blur-md px-2.5 pt-2 flex items-center gap-1.5 z-30 ${
-                  darkMode
-                    ? 'bg-slate-950/92 border-white/10'
-                    : 'bg-white/95 border-slate-200/80'
-                }`}
-                style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
-              >
-                <button
-                  type="button"
-                  data-onenote-highlighter-ui="true"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleHighlighterToggleClick}
-                  className={`h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1 shrink-0 transition active:scale-95 ${
-                    highlighterMode !== 'off'
-                      ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
-                      : darkMode
-                      ? 'bg-white/[0.04] border-white/10 text-slate-200'
-                      : 'bg-slate-50 border-slate-200 text-slate-800'
-                  }`}
-                  title="Toggle Highlighter Pen"
-                >
-                  <Highlighter className="w-3.5 h-3.5" style={{ color: highlighterColor }} />
-                </button>
-                <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                  {INLINE_BLOCK_OPTIONS.map((opt) => (
+              <div className="block md:hidden shrink-0 z-30">
+                <div>
+                  <div
+                    className={`border-t backdrop-blur-md px-2.5 pt-2 flex items-center gap-1.5 ${
+                      darkMode
+                        ? 'bg-slate-950/92 border-white/10'
+                        : 'bg-white/95 border-slate-200/80'
+                    }`}
+                    style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
+                  >
                     <button
-                      key={opt.type}
                       type="button"
-                      onClick={() => handleAddBlock(opt.type)}
-                      className={`h-9 px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition active:scale-95 ${
-                        darkMode
-                          ? 'bg-white/[0.04] border-white/10 text-slate-200 active:bg-white/12'
-                          : 'bg-slate-50 border-slate-200 text-slate-800 active:bg-slate-200'
+                      data-onenote-highlighter-ui="true"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleHighlighterToggleClick}
+                      tabIndex={isReadMode ? -1 : undefined}
+                      className={`h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1 shrink-0 transition active:scale-95 ${
+                        highlighterMode !== 'off'
+                          ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
+                          : darkMode
+                          ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                          : 'bg-slate-50 border-slate-200 text-slate-800'
                       }`}
+                      title="Toggle Highlighter Pen"
                     >
-                      <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
-                        {opt.renderIcon()}
-                      </span>
-                      <span>{opt.label}</span>
+                      <Highlighter className="w-3.5 h-3.5" style={{ color: highlighterColor }} />
                     </button>
-                  ))}
-                </div>
+                    <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                      {INLINE_BLOCK_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.type}
+                          type="button"
+                          onClick={() => handleAddBlock(opt.type)}
+                          tabIndex={isReadMode ? -1 : undefined}
+                          className={`h-9 px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition active:scale-95 ${
+                            darkMode
+                              ? 'bg-white/[0.04] border-white/10 text-slate-200 active:bg-white/12'
+                              : 'bg-slate-50 border-slate-200 text-slate-800 active:bg-slate-200'
+                          }`}
+                        >
+                          <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
+                            {opt.renderIcon()}
+                          </span>
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => setMobileInsertSheetOpen(true)}
-                  className="h-9 px-3 rounded-xl shrink-0 flex items-center gap-1 text-xs font-bold text-white shadow-md transition active:scale-95"
-                  style={{
-                    backgroundColor: activePalette.primary,
-                    boxShadow: `0 4px 14px -2px ${activePalette.primary}70`,
-                  }}
-                  aria-label="Open all insert block options"
-                >
-                  <Plus className="w-4 h-4 stroke-[2.5]" />
-                  <span>Add</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setMobileInsertSheetOpen(true)}
+                      tabIndex={isReadMode ? -1 : undefined}
+                      className="h-9 px-3 rounded-xl shrink-0 flex items-center gap-1 text-xs font-bold text-white shadow-md transition active:scale-95"
+                      style={{
+                        backgroundColor: activePalette.primary,
+                        boxShadow: `0 4px 14px -2px ${activePalette.primary}70`,
+                      }}
+                      aria-label="Open all insert block options"
+                    >
+                      <Plus className="w-4 h-4 stroke-[2.5]" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -15833,6 +15980,39 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           />
         );
       })()}
+
+      {/* Seamless Edit <-> Read Mode Optical Frosted Blur Transition Overlay */}
+      <ReadModeTransitionOverlay
+        transition={readModeTransition}
+        darkMode={darkMode}
+        activePalette={activePalette}
+      />
     </motion.div>
+  );
+}, (prev, next) => {
+  // While hidden/dormant in the background, skip all workspace/notebook/phase re-renders;
+  // as soon as isOpen flips to true, React renders with the exact latest workspace props.
+  if (
+    !prev.isOpen &&
+    !next.isOpen &&
+    !prev.standalone &&
+    !next.standalone &&
+    prev.isDormant === next.isDormant
+  ) {
+    return true;
+  }
+  return (
+    prev.workspaceId === next.workspaceId &&
+    prev.notebooks === next.notebooks &&
+    prev.isOpen === next.isOpen &&
+    prev.standalone === next.standalone &&
+    prev.transitionMode === next.transitionMode &&
+    prev.isDormant === next.isDormant &&
+    prev.windowBlurPhase === next.windowBlurPhase &&
+    prev.darkMode === next.darkMode &&
+    prev.smoothScroll === next.smoothScroll &&
+    prev.activePalette === next.activePalette &&
+    prev.onCloseBack === next.onCloseBack &&
+    prev.onUpdateNotebooks === next.onUpdateNotebooks
   );
 });

@@ -709,6 +709,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   getOneNoteNotebooksRef.current = getOneNoteNotebooks;
 
   const eclipseOneNoteBundle = useMemo(() => {
+    if (!isOpen || hidden) {
+      return null;
+    }
     if (!onUpdateOneNoteNotebooks && (!oneNoteNotebooks || oneNoteNotebooks.length === 0)) {
       return null;
     }
@@ -721,6 +724,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       workspaceId: workspaceId === '__general__' ? undefined : workspaceId,
     });
   }, [
+    isOpen,
+    hidden,
     oneNoteNotebooks,
     oneNoteScope,
     workspaceId,
@@ -789,17 +794,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [showAttachMenu]);
 
-  // Measure live Aether-Note Insert Block bar ceiling so Eclipse docks dynamically underneath it
+  // Measure live Aether-Note Insert Block bar (or Section Bar in Read Mode) ceiling so Eclipse docks dynamically underneath it
   const measureDockedMetrics = useCallback(() => {
     if (typeof window === 'undefined') return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     let topCeiling = 128;
     const insertBar = document.querySelector<HTMLElement>('[data-onenote-insert-bar="true"]');
-    if (insertBar) {
-      const barRect = insertBar.getBoundingClientRect();
+    const sectionBar = document.querySelector<HTMLElement>('[data-onenote-section-bar="true"]');
+    const ceilingEl =
+      insertBar && insertBar.getBoundingClientRect().bottom > 40 ? insertBar : sectionBar;
+    if (ceilingEl) {
+      const barRect = ceilingEl.getBoundingClientRect();
       if (barRect.bottom > 40) {
-        topCeiling = Math.max(88, Math.round(barRect.bottom + 10));
+        topCeiling = Math.max(72, Math.round(barRect.bottom + 10));
       }
     }
     const availableH = Math.max(420, vh - topCeiling - DOCKED_EDGE_GAP);
@@ -825,10 +833,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const raf = requestAnimationFrame(measureDockedMetrics);
     const t = window.setTimeout(measureDockedMetrics, 220);
     window.addEventListener('resize', measureDockedMetrics);
+    window.addEventListener('aether-onenote-layout-change', measureDockedMetrics);
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(t);
       window.removeEventListener('resize', measureDockedMetrics);
+      window.removeEventListener('aether-onenote-layout-change', measureDockedMetrics);
     };
   }, [isOpen, hidden, isDesktop, isOneNoteVisible, isDockedInOneNote, measureDockedMetrics]);
 
@@ -854,10 +864,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     if (isOneNoteVisible) {
       const insertBar = document.querySelector<HTMLElement>('[data-onenote-insert-bar="true"]');
-      if (insertBar) {
-        const barRect = insertBar.getBoundingClientRect();
+      const sectionBar = document.querySelector<HTMLElement>('[data-onenote-section-bar="true"]');
+      const ceilingEl =
+        insertBar && insertBar.getBoundingClientRect().bottom > 0 ? insertBar : sectionBar;
+      if (ceilingEl) {
+        const barRect = ceilingEl.getBoundingClientRect();
         if (barRect.bottom > 0) {
-          const topCeiling = Math.max(88, Math.round(barRect.bottom + 10));
+          const topCeiling = Math.max(72, Math.round(barRect.bottom + 10));
           maxHeight = Math.max(420, vh - DOCKED_EDGE_GAP - topCeiling);
         }
       }
