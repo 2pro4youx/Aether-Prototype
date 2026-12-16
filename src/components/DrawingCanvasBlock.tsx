@@ -110,6 +110,12 @@ const QUICK_HIGHLIGHT_COLORS = [
   '#f472b6',
   '#fb923c',
   '#c084fc',
+  '#fb7185',
+  '#a3e635',
+  '#2dd4bf',
+  '#818cf8',
+  '#fbbf24',
+  '#e879f9',
 ];
 
 const SIZE_PRESETS_PEN = [2, 4, 8];
@@ -1881,6 +1887,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
 
   // Embedded bottom vertical resize handle
   const startVerticalResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) return;
     e.preventDefault();
     const startY = e.clientY;
     const startH = safeData.height || 440;
@@ -1953,6 +1960,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
       data-drawing-block={blockId}
       data-lenis-prevent={fullscreen ? 'true' : undefined}
       data-lenis-prevent-touch={fullscreen ? 'true' : undefined}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
       {/* Top Notewise Studio Header & Tool Dock */}
       <div
@@ -2535,7 +2546,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
       <div
         ref={stageRef}
         onWheel={handleWheel}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         className={`relative w-full overflow-hidden touch-none select-none ${
           fullscreen ? 'flex-1 min-h-0' : ''
         }`}
@@ -2554,7 +2568,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
               setPan(panRef.current);
             }
           }}
-          onContextMenu={(e) => e.preventDefault()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           className={`block w-full h-full touch-none ${cursorClass}`}
         />
 

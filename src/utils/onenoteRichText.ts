@@ -31,6 +31,13 @@ export const ONENOTE_TEXT_COLORS: OneNoteColorSwatch[] = [
   { id: 'violet', label: 'Violet', value: '#a78bfa', dotBg: '#a78bfa' },
   { id: 'orange', label: 'Orange', value: '#fb923c', dotBg: '#fb923c' },
   { id: 'muted', label: 'Muted', value: '#94a3b8', dotBg: '#94a3b8' },
+  { id: 'coral', label: 'Coral Red', value: '#f87171', dotBg: '#f87171' },
+  { id: 'lime', label: 'Lime', value: '#a3e635', dotBg: '#a3e635' },
+  { id: 'teal', label: 'Teal', value: '#2dd4bf', dotBg: '#2dd4bf' },
+  { id: 'indigo', label: 'Indigo', value: '#818cf8', dotBg: '#818cf8' },
+  { id: 'fuchsia', label: 'Fuchsia', value: '#e879f9', dotBg: '#e879f9' },
+  { id: 'pink', label: 'Pink', value: '#f472b6', dotBg: '#f472b6' },
+  { id: 'gold', label: 'Gold', value: '#fde047', dotBg: '#fde047' },
 ];
 
 export const ONENOTE_HIGHLIGHT_COLORS: OneNoteColorSwatch[] = [
@@ -40,6 +47,12 @@ export const ONENOTE_HIGHLIGHT_COLORS: OneNoteColorSwatch[] = [
   { id: 'cyan', label: 'Cyan', value: '#38bdf8', dotBg: '#38bdf8' },
   { id: 'orange', label: 'Orange', value: '#fb923c', dotBg: '#fb923c' },
   { id: 'purple', label: 'Purple', value: '#c084fc', dotBg: '#c084fc' },
+  { id: 'rose', label: 'Rose', value: '#fb7185', dotBg: '#fb7185' },
+  { id: 'lime', label: 'Lime', value: '#a3e635', dotBg: '#a3e635' },
+  { id: 'teal', label: 'Teal', value: '#2dd4bf', dotBg: '#2dd4bf' },
+  { id: 'indigo', label: 'Indigo', value: '#818cf8', dotBg: '#818cf8' },
+  { id: 'amber', label: 'Amber', value: '#fbbf24', dotBg: '#fbbf24' },
+  { id: 'magenta', label: 'Magenta', value: '#e879f9', dotBg: '#e879f9' },
 ];
 
 export type InlineFormatAction =

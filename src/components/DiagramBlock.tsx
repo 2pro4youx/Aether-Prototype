@@ -649,6 +649,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   // Resize node corner handle drag
   const handleResizeNodeDown = (e: React.PointerEvent, node: DiagramNode) => {
+    if (e.button === 2) return;
     e.stopPropagation();
     e.preventDefault();
     const startX = e.clientX;
@@ -712,6 +713,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     node: DiagramNode,
     side: DiagramPortSide
   ) => {
+    if (e.button === 2) return;
     e.stopPropagation();
     e.preventDefault();
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -809,6 +811,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   // Resize canvas height drag handle
   const handleCanvasHeightDrag = (e: React.PointerEvent) => {
+    if (e.button === 2) return;
     e.stopPropagation();
     e.preventDefault();
     const startY = e.clientY;
@@ -1033,6 +1036,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       data-diagram-block={blockId}
       data-lenis-prevent={isFullscreen ? 'true' : undefined}
       data-lenis-prevent-touch={isFullscreen ? 'true' : undefined}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       className={`border relative flex flex-col overflow-hidden select-none ${
         isFullscreen ? 'rounded-2xl w-full h-full' : 'rounded-2xl'
       } ${
@@ -1284,7 +1291,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         data-lenis-prevent-touch="true"
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onWheel={(e) => {
           if (!e.ctrlKey && !e.metaKey && !isFullscreen) return;
           e.preventDefault();
@@ -1547,6 +1557,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                     if (!rightPanActiveRef.current) setHoveredEdgeId(null);
                   }}
                   onPointerDown={(ev) => {
+                    if (ev.button === 2) return;
                     ev.stopPropagation();
                     setSelectedEdgeId(edge.id);
                     setSelectedNodeId(null);

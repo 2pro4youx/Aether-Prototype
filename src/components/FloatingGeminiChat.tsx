@@ -945,10 +945,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isWideLayout = isDesktop && activeWidth >= 460;
 
   // Sync live CSS variable & docked attribute ONLY when Eclipse is extended (width-resized or
-  // vertically maximized) in Aether-Note; at default size Eclipse overlays without shifting text.
-  useEffect(() => {
+  // vertically maximized) in Aether-Note; dispatch synchronous before/after hooks so Aether-Note
+  // performs a single layout pass and glides smoothly on the GPU alongside Eclipse's spring.
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
+    window.dispatchEvent(new CustomEvent('aether-eclip5e-before-dock'));
     if (isDockedInOneNote) {
       const insetPx = Math.round(activeWidth + DOCKED_EDGE_GAP + 14);
       root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
@@ -957,12 +959,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       root.style.setProperty('--aether-eclip5e-inset', '0px');
       root.removeAttribute('data-eclip5e-docked');
     }
+    window.dispatchEvent(new CustomEvent('aether-eclip5e-after-dock'));
+  }, [isDockedInOneNote, activeWidth]);
+
+  useEffect(() => {
     return () => {
+      if (typeof document === 'undefined') return;
+      const root = document.documentElement;
       root.style.setProperty('--aether-eclip5e-inset', '0px');
       root.removeAttribute('data-eclip5e-docked');
       root.removeAttribute('data-eclip5e-resizing');
     };
-  }, [isDockedInOneNote, activeWidth]);
+  }, []);
 
   const [blurTransitionSpeed] = useBlurTransitionSpeed();
   const blurTimings = useMemo(
@@ -970,57 +978,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     [blurTransitionSpeed]
   );
 
-  const [isModeBlurring, setIsModeBlurring] = useState(false);
-  const modeBlurTimerRef = useRef<number | null>(null);
-
-  const triggerModeBlur = useCallback(() => {
-    if (modeBlurTimerRef.current !== null) {
-      window.clearTimeout(modeBlurTimerRef.current);
-      modeBlurTimerRef.current = null;
-    }
-    setIsModeBlurring(true);
-    const holdMs = Math.max(120, Math.min(200, Math.round(blurTimings.eclipseOutSec * 850)));
-    modeBlurTimerRef.current = window.setTimeout(() => {
-      modeBlurTimerRef.current = null;
-      setIsModeBlurring(false);
-    }, holdMs);
-  }, [blurTimings.eclipseOutSec]);
-
-  useEffect(() => {
-    return () => {
-      if (modeBlurTimerRef.current !== null) {
-        window.clearTimeout(modeBlurTimerRef.current);
-        modeBlurTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen || hidden) {
-      if (modeBlurTimerRef.current !== null) {
-        window.clearTimeout(modeBlurTimerRef.current);
-        modeBlurTimerRef.current = null;
-      }
-      setIsModeBlurring(false);
-    }
-  }, [isOpen, hidden]);
-
-  const handleResetResize = () => {
+  const handleResetResize = useCallback(() => {
     if (viewMode === 'default') return;
-    triggerModeBlur();
     setViewMode('default');
-  };
+  }, [viewMode]);
 
   const handleCycleViewMode = useCallback(() => {
     if (isOneNoteVisible) {
       measureDockedMetrics();
     }
-    triggerModeBlur();
-    setViewportTick((t) => t + 1);
     setViewMode((prev) =>
       prev === 'default' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'default'
     );
-  }, [isOneNoteVisible, measureDockedMetrics, triggerModeBlur]);
+  }, [isOneNoteVisible, measureDockedMetrics]);
 
   const firstName = extractFirstName(userName);
   const welcomeGreetingText = firstName
@@ -2065,7 +2035,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }`
       } z-[60] ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end transition-[right,bottom] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      } flex-col items-end transition-[right,bottom] duration-300 ease-[cubic-bezier(0.22,1.2,0.36,1)] ${
         hidden ? 'select-none' : ''
       }`}
     >
@@ -2200,7 +2170,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </button>
           </motion.div>
         ) : (
-          /* Floating / Split-Docked Chat Window (smooth blur-out & blur-in + spring maximize/dock) */
+          /* Floating / Split-Docked Chat Window (crisp spring bounce resize + smooth entrance/exit) */
           <motion.div
             ref={panelRef}
             key="gemini-chat-window"
@@ -2218,39 +2188,22 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }
             animate={
               isDesktop
-                ? isModeBlurring
-                  ? {
-                      opacity: 0.94,
-                      filter: 'blur(9px)',
-                      scale: 0.988,
-                      x: 0,
-                      y: 0,
-                      width: activeWidth,
-                      height: activeHeight,
-                      transition: {
-                        opacity: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
-                        filter: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
-                        scale: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
-                        width: { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
-                        height: { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
-                      },
-                    }
-                  : {
-                      opacity: 1,
-                      filter: 'blur(0px)',
-                      scale: 1,
-                      x: 0,
-                      y: 0,
-                      width: activeWidth,
-                      height: activeHeight,
-                      transitionEnd: { filter: 'none' },
-                      transition: {
-                        duration: blurTimings.eclipseInSec,
-                        ease: [0.22, 1, 0.36, 1],
-                        width: { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
-                        height: { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
-                      },
-                    }
+                ? {
+                    opacity: 1,
+                    filter: 'blur(0px)',
+                    scale: 1,
+                    x: 0,
+                    y: 0,
+                    width: activeWidth,
+                    height: activeHeight,
+                    transitionEnd: { filter: 'none' },
+                    transition: {
+                      duration: blurTimings.eclipseInSec,
+                      ease: [0.22, 1, 0.36, 1],
+                      width: { type: 'spring', stiffness: 360, damping: 28, mass: 0.78 },
+                      height: { type: 'spring', stiffness: 330, damping: 27, mass: 0.82 },
+                    },
+                  }
                 : {
                     scale: 1,
                     opacity: 1,
@@ -2278,6 +2231,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
                   }
             }
+            onAnimationStart={() => {
+              if (panelRef.current) panelRef.current.dataset.sizeAnimating = 'true';
+            }}
+            onAnimationComplete={() => {
+              if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
+            }}
             onDragOver={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -2296,7 +2255,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               }
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`eclipse-motion-surface group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[box-shadow,border-color,border-radius,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
+            className={`eclipse-motion-surface group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[border-color,background-color] duration-200 acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{

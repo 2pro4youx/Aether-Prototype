@@ -2627,6 +2627,17 @@ html:not(.lenis) {
   contain: layout style;
 }
 
+/* During active size springs, pause hover glow/shadow transitions so Framer Motion width/height stays crisp */
+.floating-gemini-tile[data-size-animating="true"],
+.floating-gemini-tile[data-size-animating="true"]:hover {
+  contain: layout style;
+}
+.floating-gemini-tile[data-size-animating="true"]::before,
+.floating-gemini-tile[data-size-animating="true"]::after {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
 /* Ensure all text and interactable content inside liquid-glass and floating-gemini-tile always sits crisp above glass/spotlight layers without overriding Tailwind z-* utilities */
 .floating-gemini-tile > *:not(.liquidglass):not(.absolute):not(.fixed):not(.sticky),
 .liquid-glass > *:not(.liquidglass):not(.absolute):not(.fixed):not(.sticky),
@@ -3095,9 +3106,6 @@ html:not(.lenis) {
       var(--onenote-edge-pad, 2.5rem),
       calc((100% - var(--onenote-content-width, 68rem)) / 2)
     );
-    transition:
-      padding-left 380ms cubic-bezier(0.22, 1, 0.36, 1),
-      padding-right 380ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   html[data-eclip5e-docked="true"] .onenote-eclip5e-reactive {

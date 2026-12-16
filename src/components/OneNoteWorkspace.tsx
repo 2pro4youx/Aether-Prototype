@@ -2054,7 +2054,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
     setTableSelectionAnchor({ row: -1, col: 0 });
   };
 
-  // 4 Assorted colors for table cell highlighting (Color 1 is the primary Theme Tint matching the top header row)
+  // 12 Assorted colors for table cell highlighting (Color 1 is the primary Theme Tint matching the top header row)
   const TABLE_CELL_PALETTE = [
     {
       id: 'theme',
@@ -2094,6 +2094,86 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         backgroundColor: darkMode ? 'rgba(244, 63, 94, 0.22)' : 'rgba(244, 63, 94, 0.16)',
         borderColor: 'rgba(244, 63, 94, 0.5)',
         color: darkMode ? '#fecdd3' : '#9f1239',
+      },
+    },
+    {
+      id: 'emerald',
+      name: 'Mint Emerald',
+      dotColor: '#10b981',
+      style: {
+        backgroundColor: darkMode ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.16)',
+        borderColor: 'rgba(16, 185, 129, 0.5)',
+        color: darkMode ? '#a7f3d0' : '#065f46',
+      },
+    },
+    {
+      id: 'violet',
+      name: 'Soft Violet',
+      dotColor: '#8b5cf6',
+      style: {
+        backgroundColor: darkMode ? 'rgba(139, 92, 246, 0.22)' : 'rgba(139, 92, 246, 0.16)',
+        borderColor: 'rgba(139, 92, 246, 0.5)',
+        color: darkMode ? '#ddd6fe' : '#5b21b6',
+      },
+    },
+    {
+      id: 'blue',
+      name: 'Cobalt Blue',
+      dotColor: '#3b82f6',
+      style: {
+        backgroundColor: darkMode ? 'rgba(59, 130, 246, 0.22)' : 'rgba(59, 130, 246, 0.16)',
+        borderColor: 'rgba(59, 130, 246, 0.5)',
+        color: darkMode ? '#bfdbfe' : '#1e40af',
+      },
+    },
+    {
+      id: 'orange',
+      name: 'Sunset Orange',
+      dotColor: '#f97316',
+      style: {
+        backgroundColor: darkMode ? 'rgba(249, 115, 22, 0.22)' : 'rgba(249, 115, 22, 0.16)',
+        borderColor: 'rgba(249, 115, 22, 0.5)',
+        color: darkMode ? '#fed7aa' : '#9a3412',
+      },
+    },
+    {
+      id: 'teal',
+      name: 'Lagoon Teal',
+      dotColor: '#14b8a6',
+      style: {
+        backgroundColor: darkMode ? 'rgba(20, 184, 166, 0.22)' : 'rgba(20, 184, 166, 0.16)',
+        borderColor: 'rgba(20, 184, 166, 0.5)',
+        color: darkMode ? '#99f6e4' : '#115e59',
+      },
+    },
+    {
+      id: 'lime',
+      name: 'Fresh Lime',
+      dotColor: '#84cc16',
+      style: {
+        backgroundColor: darkMode ? 'rgba(132, 204, 22, 0.22)' : 'rgba(132, 204, 22, 0.16)',
+        borderColor: 'rgba(132, 204, 22, 0.5)',
+        color: darkMode ? '#d9f99d' : '#3f6212',
+      },
+    },
+    {
+      id: 'fuchsia',
+      name: 'Electric Orchid',
+      dotColor: '#d946ef',
+      style: {
+        backgroundColor: darkMode ? 'rgba(217, 70, 239, 0.22)' : 'rgba(217, 70, 239, 0.16)',
+        borderColor: 'rgba(217, 70, 239, 0.5)',
+        color: darkMode ? '#f5d0fe' : '#86198f',
+      },
+    },
+    {
+      id: 'slate',
+      name: 'Cool Slate',
+      dotColor: '#64748b',
+      style: {
+        backgroundColor: darkMode ? 'rgba(148, 163, 184, 0.20)' : 'rgba(100, 116, 139, 0.16)',
+        borderColor: 'rgba(148, 163, 184, 0.48)',
+        color: darkMode ? '#e2e8f0' : '#334155',
       },
     },
   ];
@@ -4861,7 +4941,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           ? '0 14px 36px rgba(0, 0, 0, 0.55)'
           : '0 14px 32px rgba(15, 23, 42, 0.16)',
       }}
-      onContextMenu={isReadMode ? undefined : (e) => onContextMenu?.(e, block)}
+      onContextMenu={
+        isReadMode || block.type === 'diagram' || block.type === 'drawing'
+          ? undefined
+          : (e) => onContextMenu?.(e, block)
+      }
       initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 8 } : false}
       animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0 } : undefined}
       exit={{
@@ -8109,10 +8193,24 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                       </div>
 
                       {/* Highlight cell color palette */}
-                      <div className="px-2 pt-1 text-[10px] font-semibold opacity-50 uppercase tracking-wider">
-                        {isMultiTarget ? `Highlight ${targetKeys.length} Cells` : 'Highlight Color'}
+                      <div className="px-2 pt-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider">
+                        <span className="opacity-50">
+                          {isMultiTarget ? `Highlight ${targetKeys.length} Cells` : 'Highlight Color'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleApplyColorToCells(targetKeys, null);
+                            setCellContextMenu(null);
+                          }}
+                          className="text-[9.5px] text-amber-400 hover:underline cursor-pointer normal-case"
+                          title="Clear highlight color"
+                        >
+                          Clear
+                        </button>
                       </div>
-                      <div className="grid grid-cols-5 gap-1 px-1.5 py-1">
+                      <div className="grid grid-cols-6 gap-1 px-1.5 py-1">
                         {TABLE_CELL_PALETTE.map((pal) => (
                           <button
                             key={pal.id}
@@ -8122,7 +8220,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                               handleApplyColorToCells(targetKeys, pal.id);
                               setCellContextMenu(null);
                             }}
-                            className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10"
+                            className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10 cursor-pointer"
                             title={pal.name}
                           >
                             <span
@@ -8131,18 +8229,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                             />
                           </button>
                         ))}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleApplyColorToCells(targetKeys, null);
-                            setCellContextMenu(null);
-                          }}
-                          className="p-1.5 rounded-lg flex items-center justify-center hover:scale-110 active:scale-95 transition hover:bg-white/10 text-slate-400 hover:text-red-400"
-                          title="Clear highlight color"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                     </>
                   );
@@ -8741,6 +8827,95 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const contentInnerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let beforeCenterX: number | null = null;
+    let glideTimer: number | null = null;
+    let currentCleanup: (() => void) | null = null;
+
+    const getColumnEl = () => {
+      const inner = contentInnerRef.current;
+      if (!inner) return null;
+      return (inner.firstElementChild as HTMLElement | null) || inner;
+    };
+
+    const handleBeforeDock = () => {
+      const inner = contentInnerRef.current;
+      const col = getColumnEl();
+      if (!inner || !col) {
+        beforeCenterX = null;
+        return;
+      }
+      const rect = col.getBoundingClientRect();
+      beforeCenterX = rect.width > 0 ? rect.left + rect.width / 2 : null;
+      if (glideTimer !== null) {
+        window.clearTimeout(glideTimer);
+        glideTimer = null;
+      }
+      if (currentCleanup) {
+        currentCleanup();
+        currentCleanup = null;
+      }
+    };
+
+    const handleAfterDock = () => {
+      const inner = contentInnerRef.current;
+      const col = getColumnEl();
+      if (beforeCenterX === null || !inner || !col) {
+        beforeCenterX = null;
+        return;
+      }
+      inner.style.transition = 'none';
+      inner.style.transform = 'none';
+      const afterRect = col.getBoundingClientRect();
+      const afterCenterX = afterRect.left + afterRect.width / 2;
+      const dx = Math.round(beforeCenterX - afterCenterX);
+      beforeCenterX = null;
+
+      if (Math.abs(dx) < 2) {
+        inner.style.transition = '';
+        inner.style.transform = '';
+        inner.style.willChange = '';
+        return;
+      }
+
+      inner.style.willChange = 'transform';
+      inner.style.transform = `translate3d(${dx}px, 0, 0)`;
+      void inner.offsetWidth;
+      inner.style.transition = 'transform 420ms cubic-bezier(0.22, 1.24, 0.36, 1)';
+      inner.style.transform = 'translate3d(0px, 0, 0)';
+
+      const clearGlide = () => {
+        if (glideTimer !== null) {
+          window.clearTimeout(glideTimer);
+          glideTimer = null;
+        }
+        inner.style.transition = '';
+        inner.style.transform = '';
+        inner.style.willChange = '';
+        inner.removeEventListener('transitionend', onTransitionEnd);
+        if (currentCleanup === clearGlide) currentCleanup = null;
+      };
+      const onTransitionEnd = (ev: TransitionEvent) => {
+        if (ev.target === inner && ev.propertyName === 'transform') {
+          clearGlide();
+        }
+      };
+      currentCleanup = clearGlide;
+      inner.addEventListener('transitionend', onTransitionEnd);
+      glideTimer = window.setTimeout(clearGlide, 450);
+    };
+
+    window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
+    window.addEventListener('aether-eclip5e-after-dock', handleAfterDock);
+    return () => {
+      window.removeEventListener('aether-eclip5e-before-dock', handleBeforeDock);
+      window.removeEventListener('aether-eclip5e-after-dock', handleAfterDock);
+      if (glideTimer !== null) window.clearTimeout(glideTimer);
+      if (currentCleanup) currentCleanup();
+    };
+  }, [isOpen]);
   const pagesScrollRef = useRef<HTMLDivElement>(null);
   const pagesInnerRef = useRef<HTMLDivElement>(null);
   const insertBlockBarRef = useRef<HTMLDivElement>(null);
@@ -11669,6 +11844,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleBlockContextMenu = useCallback((e: React.MouseEvent, block: NoteBlock) => {
     if (isReadModeRef.current) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      block.type === 'diagram' ||
+      block.type === 'drawing' ||
+      targetEl?.closest?.('[data-diagram-block], [data-drawing-block]')
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
 
@@ -14544,7 +14729,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 </button>
                 {highlighterMode !== 'off' && (
                   <div
-                    className={`flex items-center gap-1 px-1.5 py-1 rounded-xl border ${
+                    className={`flex items-center flex-wrap gap-1 px-1.5 py-1 rounded-xl border max-w-full ${
                       darkMode ? 'bg-slate-900/80 border-white/10' : 'bg-white/90 border-slate-200'
                     }`}
                   >
@@ -15309,7 +15494,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div
                   data-onenote-highlighter-ui="true"
                   onMouseDown={(e) => e.preventDefault()}
-                  className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full border backdrop-blur-md shadow-2xl text-xs select-none ${
+                  className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center flex-wrap justify-center gap-2 px-3 py-1.5 rounded-full border backdrop-blur-md shadow-2xl text-xs select-none max-w-[calc(100vw-2rem)] ${
                     darkMode
                       ? 'bg-slate-950/90 border-white/15 text-slate-200 shadow-black/70'
                       : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/30'
@@ -15571,39 +15756,43 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
             <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
 
             {/* Selected Text Color Swatches */}
-            <div className="flex items-center gap-1 px-0.5" title="Selected Text Color">
+            <div className="flex items-center gap-1.5 px-0.5" title="Selected Text Color">
               <span className="text-[10px] font-mono opacity-60 pr-0.5">A</span>
-              {ONENOTE_TEXT_COLORS.slice(0, 5).map((sw) => (
-                <button
-                  key={sw.id}
-                  type="button"
-                  title={`Text ${sw.label}`}
-                  onClick={() =>
-                    applyFormatToSelection(activeSelection, { type: 'color', value: sw.value })
-                  }
-                  className="w-3.5 h-3.5 rounded-full border border-white/20 hover:scale-120 active:scale-95 transition cursor-pointer"
-                  style={{ backgroundColor: sw.dotBg }}
-                />
-              ))}
+              <div className="grid grid-cols-7 gap-1">
+                {ONENOTE_TEXT_COLORS.map((sw) => (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    title={`Text ${sw.label}`}
+                    onClick={() =>
+                      applyFormatToSelection(activeSelection, { type: 'color', value: sw.value })
+                    }
+                    className="w-3.5 h-3.5 rounded-full border border-white/20 hover:scale-120 active:scale-95 transition cursor-pointer"
+                    style={{ backgroundColor: sw.dotBg }}
+                  />
+                ))}
+              </div>
             </div>
 
-            <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
+            <div className={`w-px h-6 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
 
             {/* Selected Text Highlight Swatches */}
-            <div className="flex items-center gap-1 px-0.5" title="Highlight Selection">
-              <Highlighter className="w-3 h-3 opacity-70 mr-0.5" />
-              {ONENOTE_HIGHLIGHT_COLORS.slice(0, 5).map((sw) => (
-                <button
-                  key={sw.id}
-                  type="button"
-                  title={`Highlight ${sw.label}`}
-                  onClick={() =>
-                    applyFormatToSelection(activeSelection, { type: 'highlight', value: sw.value })
-                  }
-                  className="w-3.5 h-3.5 rounded-sm border border-black/20 hover:scale-120 active:scale-95 transition cursor-pointer"
-                  style={{ backgroundColor: sw.dotBg }}
-                />
-              ))}
+            <div className="flex items-center gap-1.5 px-0.5" title="Highlight Selection">
+              <Highlighter className="w-3 h-3 opacity-70" />
+              <div className="grid grid-cols-6 gap-1">
+                {ONENOTE_HIGHLIGHT_COLORS.map((sw) => (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    title={`Highlight ${sw.label}`}
+                    onClick={() =>
+                      applyFormatToSelection(activeSelection, { type: 'highlight', value: sw.value })
+                    }
+                    className="w-3.5 h-3.5 rounded-sm border border-black/20 hover:scale-120 active:scale-95 transition cursor-pointer"
+                    style={{ backgroundColor: sw.dotBg }}
+                  />
+                ))}
+              </div>
             </div>
 
             <div className={`w-px h-4 mx-0.5 ${darkMode ? 'bg-white/15' : 'bg-slate-200'}`} />
@@ -15630,7 +15819,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               : 'bg-white/95 border-slate-200 text-slate-800 shadow-slate-400/40'
           }`}
           style={{
-            top: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.y, window.innerHeight - 450)) : blockContextMenu.y}px`,
+            top: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.y, window.innerHeight - 490)) : blockContextMenu.y}px`,
             left: `${typeof window !== 'undefined' ? Math.max(8, Math.min(blockContextMenu.x, window.innerWidth - 268)) : blockContextMenu.x}px`,
           }}
           onMouseDown={(e) => e.preventDefault()}
@@ -15725,7 +15914,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               </button>
             )}
           </div>
-          <div className="flex items-center gap-1.5 px-2.5 py-1">
+          <div className="grid grid-cols-7 gap-1.5 px-2.5 py-1 justify-items-center">
             {ONENOTE_TEXT_COLORS.map((swatch) => (
               <button
                 key={swatch.id}
@@ -15769,7 +15958,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               Clear
             </button>
           </div>
-          <div className="flex items-center gap-1.5 px-2.5 py-1">
+          <div className="grid grid-cols-6 gap-1.5 px-2.5 py-1 justify-items-center">
             {ONENOTE_HIGHLIGHT_COLORS.map((swatch) => (
               <button
                 key={swatch.id}
