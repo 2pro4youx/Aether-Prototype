@@ -17,6 +17,7 @@ import {
   NotebookPen,
   ExternalLink,
   RotateCcw,
+  RefreshCw,
   Check,
   Plus,
   Image as ImageIcon,
@@ -963,7 +964,50 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
   }, [isDockedInOneNote, activeWidth]);
 
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+
+  const [isModeBlurring, setIsModeBlurring] = useState(false);
+  const modeBlurTimerRef = useRef<number | null>(null);
+
+  const triggerModeBlur = useCallback(() => {
+    if (modeBlurTimerRef.current !== null) {
+      window.clearTimeout(modeBlurTimerRef.current);
+      modeBlurTimerRef.current = null;
+    }
+    setIsModeBlurring(true);
+    const holdMs = Math.max(120, Math.min(200, Math.round(blurTimings.eclipseOutSec * 850)));
+    modeBlurTimerRef.current = window.setTimeout(() => {
+      modeBlurTimerRef.current = null;
+      setIsModeBlurring(false);
+    }, holdMs);
+  }, [blurTimings.eclipseOutSec]);
+
+  useEffect(() => {
+    return () => {
+      if (modeBlurTimerRef.current !== null) {
+        window.clearTimeout(modeBlurTimerRef.current);
+        modeBlurTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || hidden) {
+      if (modeBlurTimerRef.current !== null) {
+        window.clearTimeout(modeBlurTimerRef.current);
+        modeBlurTimerRef.current = null;
+      }
+      setIsModeBlurring(false);
+    }
+  }, [isOpen, hidden]);
+
   const handleResetResize = () => {
+    if (viewMode === 'default') return;
+    triggerModeBlur();
     setViewMode('default');
   };
 
@@ -971,11 +1015,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     if (isOneNoteVisible) {
       measureDockedMetrics();
     }
+    triggerModeBlur();
     setViewportTick((t) => t + 1);
     setViewMode((prev) =>
       prev === 'default' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'default'
     );
-  }, [isOneNoteVisible, measureDockedMetrics]);
+  }, [isOneNoteVisible, measureDockedMetrics, triggerModeBlur]);
 
   const firstName = extractFirstName(userName);
   const welcomeGreetingText = firstName
@@ -1082,6 +1127,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     [chatScrollRef, chatLenisRef]
   );
 
+  const [confirmReloadChat, setConfirmReloadChat] = useState(false);
+  const [reloadSpinCount, setReloadSpinCount] = useState(0);
+  const [chatResetNonceByWs, setChatResetNonceByWs] = useState<Record<string, number>>({});
+
   // Reset transient composer state when switching workspaces so each workspace's Eclipse agent stays cleanly isolated
   useEffect(() => {
     setInput('');
@@ -1090,9 +1139,67 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     setShowAttachMenu(false);
     setViewingAttachment(null);
     setSavedManualIds({});
+    setConfirmReloadChat(false);
     wasLoadingRef.current = false;
     pendingPromptIdRef.current = null;
   }, [activeWsKey]);
+
+  useEffect(() => {
+    if (!isOpen || hidden) {
+      setConfirmReloadChat(false);
+    }
+  }, [isOpen, hidden]);
+
+  useEffect(() => {
+    if (!confirmReloadChat) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setConfirmReloadChat(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [confirmReloadChat]);
+
+  const handleConfirmReloadChat = useCallback(() => {
+    const controller = abortControllersByWsRef.current[activeWsKey];
+    if (controller) {
+      controller.abort();
+      delete abortControllersByWsRef.current[activeWsKey];
+    }
+    setLoadingByWorkspace((prev) => ({ ...prev, [activeWsKey]: false }));
+    setInput('');
+    setReplyingTo(null);
+    setAttachments([]);
+    setShowAttachMenu(false);
+    setViewingAttachment(null);
+    setSavedManualIds({});
+    wasLoadingRef.current = false;
+    pendingPromptIdRef.current = null;
+    setConfirmReloadChat(false);
+    setReloadSpinCount((c) => c + 1);
+    setChatResetNonceByWs((prev) => ({
+      ...prev,
+      [activeWsKey]: (prev[activeWsKey] || 0) + 1,
+    }));
+    patchEclipseViewMemory(activeWsKey, { chatScrollTop: 0 });
+    flushWorkspaceViewMemoryNow();
+    setMessages(
+      [
+        {
+          id: 'm-0',
+          role: 'assistant',
+          text: welcomeGreetingText,
+          timestamp: 'Just now',
+        },
+      ],
+      workspaceId
+    );
+    requestAnimationFrame(() => {
+      scrollToPosition(0);
+    });
+  }, [activeWsKey, workspaceId, welcomeGreetingText, scrollToPosition]);
 
   // Hide the Eclipse agent panel cleanly whenever the user switches windows (tabs, studio surfaces, or workspaces)
   const prevWindowKeyRef = useRef<string | undefined>(windowKey);
@@ -1913,12 +2020,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  const [blurTransitionSpeed] = useBlurTransitionSpeed();
-  const blurTimings = useMemo(
-    () => getBlurTransitionTimings(blurTransitionSpeed),
-    [blurTransitionSpeed]
-  );
-
   // Track whether the whole widget has ever been hidden so we never stick `filter: blur(0px)`
   // on the outer <aside> at rest (any non-`none` filter establishes a Chromium Backdrop Root and
   // disables live backdrop-filter glass refraction on every child inside Eclipse).
@@ -2117,22 +2218,39 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }
             animate={
               isDesktop
-                ? {
-                    opacity: 1,
-                    filter: 'blur(0px)',
-                    scale: 1,
-                    x: 0,
-                    y: 0,
-                    width: activeWidth,
-                    height: activeHeight,
-                    transitionEnd: { filter: 'none' },
-                    transition: {
-                      duration: blurTimings.eclipseInSec,
-                      ease: [0.22, 1, 0.36, 1],
-                      width: { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
-                      height: { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
-                    },
-                  }
+                ? isModeBlurring
+                  ? {
+                      opacity: 0.94,
+                      filter: 'blur(9px)',
+                      scale: 0.988,
+                      x: 0,
+                      y: 0,
+                      width: activeWidth,
+                      height: activeHeight,
+                      transition: {
+                        opacity: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
+                        filter: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
+                        scale: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                        width: { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
+                        height: { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
+                      },
+                    }
+                  : {
+                      opacity: 1,
+                      filter: 'blur(0px)',
+                      scale: 1,
+                      x: 0,
+                      y: 0,
+                      width: activeWidth,
+                      height: activeHeight,
+                      transitionEnd: { filter: 'none' },
+                      transition: {
+                        duration: blurTimings.eclipseInSec,
+                        ease: [0.22, 1, 0.36, 1],
+                        width: { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
+                        height: { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
+                      },
+                    }
                 : {
                     scale: 1,
                     opacity: 1,
@@ -2253,7 +2371,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </div>
                 </div>
 
-                {/* Window Controls: Reset Width (when widened), View Mode (Default / Vertical / Horizontal 38%), Hide-to-Edge (>), Close (X) */}
+                {/* Window Controls: Reset Width (when widened), Reload Chat, View Mode, Hide-to-Edge (>), Close (X) */}
                 <div className="flex items-center gap-1 shrink-0">
                   {isDesktop && isResized && (
                     <motion.button
@@ -2279,6 +2397,50 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       <span>Reset</span>
                     </motion.button>
                   )}
+                  <motion.button
+                    whileHover={messages.length > 1 || isLoading ? { scale: 1.08 } : undefined}
+                    whileTap={messages.length > 1 || isLoading ? { scale: 0.9 } : undefined}
+                    type="button"
+                    disabled={messages.length <= 1 && !isLoading}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (messages.length <= 1 && !isLoading) return;
+                      setReloadSpinCount((c) => c + 1);
+                      setConfirmReloadChat((prev) => !prev);
+                    }}
+                    className={`p-1.5 rounded-lg transition-colors ${
+                      messages.length <= 1 && !isLoading
+                        ? 'opacity-35 cursor-not-allowed'
+                        : confirmReloadChat
+                        ? 'cursor-pointer'
+                        : darkMode
+                        ? 'hover:bg-white/10 hover:text-white text-slate-300 cursor-pointer'
+                        : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600 cursor-pointer'
+                    }`}
+                    style={
+                      confirmReloadChat
+                        ? {
+                            backgroundColor: `${activePalette.primary}22`,
+                            color: activePalette.primary,
+                          }
+                        : undefined
+                    }
+                    title={
+                      messages.length <= 1 && !isLoading
+                        ? `No previous chats to clear for ${eclipseName}`
+                        : `Reload ${eclipseName}${workspaceName ? ` (${workspaceName})` : ''} & clear previous chats`
+                    }
+                    aria-label={`Reload ${eclipseName} chat`}
+                    aria-expanded={confirmReloadChat}
+                  >
+                    <motion.span
+                      animate={{ rotate: reloadSpinCount * 360 }}
+                      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                      className="flex items-center justify-center"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </motion.span>
+                  </motion.button>
                   {isDesktop && (
                     <motion.button
                       whileHover={{ scale: 1.08 }}
@@ -2501,15 +2663,104 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
             {/* Chat Body: Messages + Floating Illuminated Prompt Dock */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
+              {/* Animated Confirmation Overlay for Reloading / Clearing Specific Agent Chats */}
+              <AnimatePresence>
+                {confirmReloadChat && (
+                  <motion.div
+                    key={`reload-confirm-${activeWsKey}`}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                    onClick={() => setConfirmReloadChat(false)}
+                    className={`absolute inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-md ${
+                      darkMode ? 'bg-slate-950/75' : 'bg-slate-900/35'
+                    }`}
+                  >
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.9, y: 12 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.92, y: 8 }}
+                      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`w-full max-w-[290px] rounded-2xl border p-4 shadow-2xl ${
+                        darkMode
+                          ? 'bg-slate-900/95 border-white/15 text-slate-100'
+                          : 'bg-white/95 border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <motion.div
+                          initial={{ rotate: -90, scale: 0.8 }}
+                          animate={{ rotate: 0, scale: 1 }}
+                          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                          className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: `${activePalette.primary}20`,
+                            color: activePalette.primary,
+                          }}
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </motion.div>
+                        <div className="min-w-0">
+                          <h5 className="text-xs font-bold leading-snug">
+                            Reload {eclipseName} chat?
+                          </h5>
+                          <p
+                            className={`text-[11px] mt-1 leading-relaxed ${
+                              darkMode ? 'text-slate-400' : 'text-slate-600'
+                            }`}
+                          >
+                            Previous messages for{' '}
+                            <span className="font-semibold">
+                              {workspaceName ? `${eclipseName} · ${workspaceName}` : eclipseName}
+                            </span>{' '}
+                            will be cleared. Other workspaces stay untouched.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-3.5 flex items-center justify-end gap-2">
+                        <motion.button
+                          whileHover={{ scale: 1.03 }}
+                          whileTap={{ scale: 0.96 }}
+                          type="button"
+                          onClick={() => setConfirmReloadChat(false)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition cursor-pointer ${
+                            darkMode
+                              ? 'border-white/12 bg-white/[0.05] hover:bg-white/12 text-slate-200'
+                              : 'border-slate-200 bg-slate-100/80 hover:bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          Cancel
+                        </motion.button>
+                        <motion.button
+                          whileHover={{ scale: 1.03 }}
+                          whileTap={{ scale: 0.95 }}
+                          type="button"
+                          onClick={handleConfirmReloadChat}
+                          className="px-3 py-1.5 rounded-xl text-[11px] font-semibold text-white bg-rose-500 hover:bg-rose-400 shadow-sm flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          <span>Reload & Clear</span>
+                        </motion.button>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
               {/* Message List (glides smoothly beneath the floating prompt dock with dynamic dissolve) */}
               <div
                 ref={handleChatScrollRef}
                 style={{ '--gemini-dock-h': `${dockHeight}px` } as React.CSSProperties}
                 className="flex-1 overflow-y-auto px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel gemini-chat-backdrop-mask"
               >
-                <div
+                <motion.div
                   ref={chatContentRef}
-                  key={activeWsKey}
+                  key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}`}
+                  initial={(chatResetNonceByWs[activeWsKey] || 0) > 0 ? { opacity: 0, y: 10, scale: 0.98 } : false}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                   style={{ paddingBottom: `${dockHeight + 22}px` }}
                   className="space-y-3"
                 >
@@ -2559,7 +2810,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </motion.div>
                 )}
                 <div ref={messagesEndRef} />
-                </div>
+                </motion.div>
               </div>
 
               {/* Hidden File Inputs for Eclipse Attachment Dropdown */}
