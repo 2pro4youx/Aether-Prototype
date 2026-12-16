@@ -1054,7 +1054,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     [onUpdatePersonalization]
   );
 
-  // Personalization draft state for responsive typing and smooth slider dragging
+  // Personalization draft state for responsive typing and instant auto-apply
   const [draftCustomName, setDraftCustomName] = useState(activePersonalization.customName);
   const [nameSavedBadge, setNameSavedBadge] = useState(false);
   const [draftGeminiName, setDraftGeminiName] = useState(activePersonalization.geminiName || DEFAULT_GEMINI_AGENT_NAME);
@@ -1064,6 +1064,21 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const [sliderMemoryLevel, setSliderMemoryLevel] = useState(activePersonalization.memoryLevel);
   const [sliderEclipseMemoryLevel, setSliderEclipseMemoryLevel] = useState(activePersonalization.eclipseMemoryLevel);
   const memoryCommitTimerRef = useRef<number | null>(null);
+  const pendingMemoryPatchRef = useRef<Partial<GeminiPersonalizationConfig> | null>(null);
+  const nameCommitTimerRef = useRef<number | null>(null);
+  const agentNamesCommitTimerRef = useRef<number | null>(null);
+  const instructionsCommitTimerRef = useRef<number | null>(null);
+  const latestDraftsRef = useRef({
+    customName: activePersonalization.customName,
+    geminiName: activePersonalization.geminiName || DEFAULT_GEMINI_AGENT_NAME,
+    eclipseName: activePersonalization.eclipseName || DEFAULT_ECLIPSE_AGENT_NAME,
+    customInstructions: activePersonalization.customInstructions,
+    eclipseCustomInstructions: activePersonalization.eclipseCustomInstructions,
+  });
+  const updatePersonalizationRef = useRef(updatePersonalization);
+  updatePersonalizationRef.current = updatePersonalization;
+  const activePersonalizationRef = useRef(activePersonalization);
+  activePersonalizationRef.current = activePersonalization;
   const [newMemoryInput, setNewMemoryInput] = useState('');
   const [newMemoryCategory, setNewMemoryCategory] = useState<MemoryCategory>('trait');
   const [confirmClearMemories, setConfirmClearMemories] = useState(false);
@@ -1071,16 +1086,32 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const [draftEclipseInstructions, setDraftEclipseInstructions] = useState(activePersonalization.eclipseCustomInstructions);
   const [instructionsSavedBadge, setInstructionsSavedBadge] = useState(false);
 
+  latestDraftsRef.current = {
+    customName: draftCustomName,
+    geminiName: draftGeminiName,
+    eclipseName: draftEclipseName,
+    customInstructions: draftInstructions,
+    eclipseCustomInstructions: draftEclipseInstructions,
+  };
+
   useEffect(() => {
-    setDraftCustomName(activePersonalization.customName);
+    if (draftCustomName.trim() !== activePersonalization.customName.trim()) {
+      setDraftCustomName(activePersonalization.customName);
+    }
   }, [activePersonalization.customName]);
 
   useEffect(() => {
-    setDraftGeminiName(activePersonalization.geminiName || DEFAULT_GEMINI_AGENT_NAME);
+    const target = activePersonalization.geminiName || DEFAULT_GEMINI_AGENT_NAME;
+    if ((draftGeminiName.trim() || DEFAULT_GEMINI_AGENT_NAME) !== target) {
+      setDraftGeminiName(target);
+    }
   }, [activePersonalization.geminiName]);
 
   useEffect(() => {
-    setDraftEclipseName(activePersonalization.eclipseName || DEFAULT_ECLIPSE_AGENT_NAME);
+    const target = activePersonalization.eclipseName || DEFAULT_ECLIPSE_AGENT_NAME;
+    if ((draftEclipseName.trim() || DEFAULT_ECLIPSE_AGENT_NAME) !== target) {
+      setDraftEclipseName(target);
+    }
   }, [activePersonalization.eclipseName]);
 
   useEffect(() => {
@@ -1092,17 +1123,53 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   }, [activePersonalization.eclipseMemoryLevel]);
 
   useEffect(() => {
-    setDraftInstructions(activePersonalization.customInstructions);
+    if (draftInstructions !== activePersonalization.customInstructions) {
+      setDraftInstructions(activePersonalization.customInstructions);
+    }
   }, [activePersonalization.customInstructions]);
 
   useEffect(() => {
-    setDraftEclipseInstructions(activePersonalization.eclipseCustomInstructions);
+    if (draftEclipseInstructions !== activePersonalization.eclipseCustomInstructions) {
+      setDraftEclipseInstructions(activePersonalization.eclipseCustomInstructions);
+    }
   }, [activePersonalization.eclipseCustomInstructions]);
 
+  // Flush any pending personalization edits on unmount so changes take effect immediately even without clicking Save
   useEffect(() => {
     return () => {
+      const patch: Partial<GeminiPersonalizationConfig> = {};
+      let hasPending = false;
       if (memoryCommitTimerRef.current !== null) {
         window.clearTimeout(memoryCommitTimerRef.current);
+        memoryCommitTimerRef.current = null;
+        if (pendingMemoryPatchRef.current) {
+          Object.assign(patch, pendingMemoryPatchRef.current);
+          pendingMemoryPatchRef.current = null;
+          hasPending = true;
+        }
+      }
+      if (nameCommitTimerRef.current !== null) {
+        window.clearTimeout(nameCommitTimerRef.current);
+        nameCommitTimerRef.current = null;
+        patch.customName = latestDraftsRef.current.customName.trim().slice(0, 80);
+        hasPending = true;
+      }
+      if (agentNamesCommitTimerRef.current !== null) {
+        window.clearTimeout(agentNamesCommitTimerRef.current);
+        agentNamesCommitTimerRef.current = null;
+        patch.geminiName = latestDraftsRef.current.geminiName.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
+        patch.eclipseName = latestDraftsRef.current.eclipseName.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
+        hasPending = true;
+      }
+      if (instructionsCommitTimerRef.current !== null) {
+        window.clearTimeout(instructionsCommitTimerRef.current);
+        instructionsCommitTimerRef.current = null;
+        patch.customInstructions = latestDraftsRef.current.customInstructions.slice(0, 4000);
+        patch.eclipseCustomInstructions = latestDraftsRef.current.eclipseCustomInstructions.slice(0, 4000);
+        hasPending = true;
+      }
+      if (hasPending) {
+        updatePersonalizationRef.current(patch);
       }
     };
   }, []);
@@ -2272,25 +2339,47 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
         const handleCommitMemoryLevel = (level: number) => {
           const clamped = Math.max(0, Math.min(100, Math.round(level)));
+          const memPatch: Partial<GeminiPersonalizationConfig> =
+            activeAgentTarget === 'eclipse'
+              ? { eclipseMemoryLevel: clamped }
+              : { memoryLevel: clamped };
           if (activeAgentTarget === 'eclipse') {
             setSliderEclipseMemoryLevel(clamped);
           } else {
             setSliderMemoryLevel(clamped);
           }
+          pendingMemoryPatchRef.current = memPatch;
           if (memoryCommitTimerRef.current !== null) {
             window.clearTimeout(memoryCommitTimerRef.current);
           }
           memoryCommitTimerRef.current = window.setTimeout(() => {
-            if (activeAgentTarget === 'eclipse') {
-              updatePersonalization({ eclipseMemoryLevel: clamped });
-            } else {
-              updatePersonalization({ memoryLevel: clamped });
-            }
+            memoryCommitTimerRef.current = null;
+            pendingMemoryPatchRef.current = null;
+            updatePersonalization(memPatch);
           }, 90);
+        };
+
+        const handleChangeCustomName = (nextVal: string) => {
+          setDraftCustomName(nextVal);
+          latestDraftsRef.current.customName = nextVal;
+          if (nameCommitTimerRef.current !== null) {
+            window.clearTimeout(nameCommitTimerRef.current);
+          }
+          nameCommitTimerRef.current = window.setTimeout(() => {
+            nameCommitTimerRef.current = null;
+            const cleaned = nextVal.trim().slice(0, 80);
+            if (cleaned !== activePersonalizationRef.current.customName.trim()) {
+              updatePersonalization({ customName: cleaned });
+            }
+          }, 180);
         };
 
         const handleSaveCustomName = (e?: React.FormEvent) => {
           if (e) e.preventDefault();
+          if (nameCommitTimerRef.current !== null) {
+            window.clearTimeout(nameCommitTimerRef.current);
+            nameCommitTimerRef.current = null;
+          }
           const cleaned = draftCustomName.trim().slice(0, 80);
           setDraftCustomName(cleaned);
           updatePersonalization({ customName: cleaned });
@@ -2298,8 +2387,29 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           window.setTimeout(() => setNameSavedBadge(false), 1800);
         };
 
+        const scheduleAgentNamesCommit = (nextGVal: string, nextEVal: string) => {
+          if (agentNamesCommitTimerRef.current !== null) {
+            window.clearTimeout(agentNamesCommitTimerRef.current);
+          }
+          agentNamesCommitTimerRef.current = window.setTimeout(() => {
+            agentNamesCommitTimerRef.current = null;
+            const nextG = nextGVal.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
+            const nextE = nextEVal.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
+            if (
+              nextG !== activePersonalizationRef.current.geminiName ||
+              nextE !== activePersonalizationRef.current.eclipseName
+            ) {
+              updatePersonalization({ geminiName: nextG, eclipseName: nextE });
+            }
+          }, 180);
+        };
+
         const handleSaveAgentNames = (e?: React.FormEvent) => {
           if (e) e.preventDefault();
+          if (agentNamesCommitTimerRef.current !== null) {
+            window.clearTimeout(agentNamesCommitTimerRef.current);
+            agentNamesCommitTimerRef.current = null;
+          }
           const nextG = draftGeminiName.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
           const nextE = draftEclipseName.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
           setDraftGeminiName(nextG);
@@ -2355,7 +2465,34 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           }));
         };
 
+        const handleChangeInstructions = (nextVal: string) => {
+          const clipped = nextVal.slice(0, 4000);
+          if (activeAgentTarget === 'eclipse') {
+            setDraftEclipseInstructions(clipped);
+            latestDraftsRef.current.eclipseCustomInstructions = clipped;
+          } else {
+            setDraftInstructions(clipped);
+            latestDraftsRef.current.customInstructions = clipped;
+          }
+          if (instructionsCommitTimerRef.current !== null) {
+            window.clearTimeout(instructionsCommitTimerRef.current);
+          }
+          const target = activeAgentTarget;
+          instructionsCommitTimerRef.current = window.setTimeout(() => {
+            instructionsCommitTimerRef.current = null;
+            if (target === 'eclipse') {
+              updatePersonalization({ eclipseCustomInstructions: clipped });
+            } else {
+              updatePersonalization({ customInstructions: clipped });
+            }
+          }, 220);
+        };
+
         const handleSaveInstructions = () => {
+          if (instructionsCommitTimerRef.current !== null) {
+            window.clearTimeout(instructionsCommitTimerRef.current);
+            instructionsCommitTimerRef.current = null;
+          }
           const trimmed = currentDraftInstructions.slice(0, 4000);
           if (activeAgentTarget === 'eclipse') {
             setDraftEclipseInstructions(trimmed);
@@ -2369,14 +2506,20 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         };
 
         const handleAppendStarter = (starterText: string) => {
-          const setter =
-            activeAgentTarget === 'eclipse' ? setDraftEclipseInstructions : setDraftInstructions;
-          setter((prev) => {
-            const current = prev.trim();
-            if (current.toLowerCase().includes(starterText.toLowerCase())) return prev;
-            const next = current ? `${current}\n- ${starterText}` : `- ${starterText}`;
-            return next.slice(0, 4000);
-          });
+          const current = currentDraftInstructions.trim();
+          if (current.toLowerCase().includes(starterText.toLowerCase())) return;
+          const next = (current ? `${current}\n- ${starterText}` : `- ${starterText}`).slice(0, 4000);
+          if (instructionsCommitTimerRef.current !== null) {
+            window.clearTimeout(instructionsCommitTimerRef.current);
+            instructionsCommitTimerRef.current = null;
+          }
+          if (activeAgentTarget === 'eclipse') {
+            setDraftEclipseInstructions(next);
+            updatePersonalization({ eclipseCustomInstructions: next });
+          } else {
+            setDraftInstructions(next);
+            updatePersonalization({ customInstructions: next });
+          }
         };
 
         return (
@@ -2422,7 +2565,17 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     type="text"
                     maxLength={80}
                     value={draftCustomName}
-                    onChange={(e) => setDraftCustomName(e.target.value)}
+                    onChange={(e) => handleChangeCustomName(e.target.value)}
+                    onBlur={() => {
+                      if (nameCommitTimerRef.current !== null) {
+                        window.clearTimeout(nameCommitTimerRef.current);
+                        nameCommitTimerRef.current = null;
+                      }
+                      const cleaned = draftCustomName.trim().slice(0, 80);
+                      if (cleaned !== activePersonalization.customName.trim()) {
+                        updatePersonalization({ customName: cleaned });
+                      }
+                    }}
                     placeholder={
                       accountBaseName
                         ? `Account name: ${accountBaseName} (enter custom name to override)`
@@ -2451,6 +2604,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => {
+                          if (nameCommitTimerRef.current !== null) {
+                            window.clearTimeout(nameCommitTimerRef.current);
+                            nameCommitTimerRef.current = null;
+                          }
                           setDraftCustomName('');
                           updatePersonalization({ customName: '' });
                         }}
@@ -2526,7 +2683,22 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       type="text"
                       maxLength={40}
                       value={draftGeminiName}
-                      onChange={(e) => setDraftGeminiName(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftGeminiName(val);
+                        latestDraftsRef.current.geminiName = val;
+                        scheduleAgentNamesCommit(val, draftEclipseName);
+                      }}
+                      onBlur={() => {
+                        if (agentNamesCommitTimerRef.current !== null) {
+                          window.clearTimeout(agentNamesCommitTimerRef.current);
+                          agentNamesCommitTimerRef.current = null;
+                        }
+                        const nextG = draftGeminiName.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
+                        if (nextG !== savedGeminiName) {
+                          updatePersonalization({ geminiName: nextG });
+                        }
+                      }}
                       placeholder={DEFAULT_GEMINI_AGENT_NAME}
                       className={`w-full px-3 py-2 rounded-xl border text-xs md:text-sm font-medium focus:outline-none transition ${
                         darkMode
@@ -2556,7 +2728,22 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       type="text"
                       maxLength={40}
                       value={draftEclipseName}
-                      onChange={(e) => setDraftEclipseName(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftEclipseName(val);
+                        latestDraftsRef.current.eclipseName = val;
+                        scheduleAgentNamesCommit(draftGeminiName, val);
+                      }}
+                      onBlur={() => {
+                        if (agentNamesCommitTimerRef.current !== null) {
+                          window.clearTimeout(agentNamesCommitTimerRef.current);
+                          agentNamesCommitTimerRef.current = null;
+                        }
+                        const nextE = draftEclipseName.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
+                        if (nextE !== savedEclipseName) {
+                          updatePersonalization({ eclipseName: nextE });
+                        }
+                      }}
                       placeholder={DEFAULT_ECLIPSE_AGENT_NAME}
                       className={`w-full px-3 py-2 rounded-xl border text-xs md:text-sm font-medium focus:outline-none transition ${
                         darkMode
@@ -3008,11 +3195,21 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   rows={4}
                   maxLength={4000}
                   value={currentDraftInstructions}
-                  onChange={(e) =>
-                    activeAgentTarget === 'eclipse'
-                      ? setDraftEclipseInstructions(e.target.value)
-                      : setDraftInstructions(e.target.value)
-                  }
+                  onChange={(e) => handleChangeInstructions(e.target.value)}
+                  onBlur={() => {
+                    if (instructionsCommitTimerRef.current !== null) {
+                      window.clearTimeout(instructionsCommitTimerRef.current);
+                      instructionsCommitTimerRef.current = null;
+                    }
+                    const clipped = currentDraftInstructions.slice(0, 4000);
+                    if (clipped !== currentSavedInstructions) {
+                      if (activeAgentTarget === 'eclipse') {
+                        updatePersonalization({ eclipseCustomInstructions: clipped });
+                      } else {
+                        updatePersonalization({ customInstructions: clipped });
+                      }
+                    }
+                  }}
                   placeholder={`Examples for ${activeTargetLabel}:\n- Always explain math step-by-step using LaTeX equations.\n- Keep summaries concise unless I ask for an exhaustive deep dive.\n- Use Python and TypeScript for coding examples.`}
                   className={`w-full p-3 md:p-4 rounded-xl border text-xs sm:text-sm leading-relaxed focus:outline-none transition resize-y min-h-[100px] md:min-h-[140px] ${
                     darkMode
@@ -3031,6 +3228,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => {
+                          if (instructionsCommitTimerRef.current !== null) {
+                            window.clearTimeout(instructionsCommitTimerRef.current);
+                            instructionsCommitTimerRef.current = null;
+                          }
                           if (activeAgentTarget === 'eclipse') {
                             setDraftEclipseInstructions('');
                             updatePersonalization({ eclipseCustomInstructions: '' });

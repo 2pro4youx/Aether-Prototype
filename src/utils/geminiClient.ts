@@ -2,6 +2,7 @@ import { ChatAttachment, NotebookSource } from '../types';
 import {
   appendPersonalizationToSystemInstruction,
   buildActiveGeminiPersonalizationPayload,
+  buildLivePersonalizationTurnOverride,
   extractDeterministicLocalSignals,
   getAgentDisplayNames,
   getGeminiPersonalization,
@@ -1364,7 +1365,11 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       }
     }
 
-    const promptText = sourcesContext ? `${sourcesContext}\n\nUser Question:\n${fullMessage}` : fullMessage;
+    const liveTurnOverride =
+      history.length > 0 ? buildLivePersonalizationTurnOverride(personalization) : '';
+    const promptText = sourcesContext
+      ? `${liveTurnOverride}${sourcesContext}\n\nUser Question:\n${fullMessage}`
+      : `${liveTurnOverride}${fullMessage}`;
     const parts: any[] = [{ text: promptText }];
 
     for (const att of attachments) {
@@ -1742,7 +1747,8 @@ export async function streamGeminiChat(
     return { success: false, fullText: '', error: 'Gemini API key is missing.' };
   }
 
-  const personalization = buildActiveGeminiPersonalizationPayload();
+  const streamSurface = agentContext?.surface || 'gemini-workspace';
+  const personalization = buildActiveGeminiPersonalizationPayload(undefined, streamSurface);
   const effectiveTimeContext = clientTimeContext || buildClientTimeContext();
 
   if (backendApiStatus !== 'static-host') {

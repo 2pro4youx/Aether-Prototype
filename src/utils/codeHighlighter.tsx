@@ -156,6 +156,9 @@ const SQL_KEYWORDS = new Set([
 export function tokenizeCode(code: string, language: string = 'python'): Token[] {
   if (!code) return [];
   const rawLang = (language || 'python').toLowerCase().trim();
+  if (rawLang === 'plaintext' || rawLang === 'text' || rawLang === 'txt' || rawLang === 'plain') {
+    return [{ type: 'plain', text: code }];
+  }
   const lang =
     rawLang === 'py'
       ? 'python'
@@ -165,6 +168,10 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
       ? 'typescript'
       : rawLang === 'c++' || rawLang === 'cc' || rawLang === 'cxx'
       ? 'cpp'
+      : rawLang === 'cs' || rawLang === 'c#'
+      ? 'csharp'
+      : rawLang === 'rb'
+      ? 'ruby'
       : rawLang === 'sh' || rawLang === 'shell' || rawLang === 'zsh'
       ? 'bash'
       : rawLang === 'md'
@@ -173,10 +180,12 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
 
   const supportsSlashComments =
     lang !== 'python' &&
+    lang !== 'ruby' &&
     lang !== 'bash' &&
     lang !== 'sql' &&
     lang !== 'html' &&
     lang !== 'markdown' &&
+    lang !== 'yaml' &&
     lang !== 'json';
 
   const tokens: Token[] = [];
@@ -201,8 +210,8 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
     }
 
     // 2. Comments
-    // Python / Bash / Shell line comment (#)
-    if ((lang === 'python' || lang === 'bash') && ch === '#') {
+    // Python / Bash / Ruby / PHP / YAML line comment (#)
+    if ((lang === 'python' || lang === 'bash' || lang === 'ruby' || lang === 'php' || lang === 'yaml') && ch === '#') {
       let end = pos;
       while (end < len && code[end] !== '\n') end++;
       tokens.push({ type: 'comment', text: code.slice(pos, end) });
@@ -403,10 +412,10 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
         } else if (isCall) {
           type = 'function';
         }
-      } else if (lang === 'python') {
-        if (PYTHON_CONTROL.has(word)) type = 'keywordControl';
-        else if (PYTHON_DECL.has(word)) type = 'keywordDecl';
-        else if (PYTHON_CONST.has(word)) type = 'boolean';
+      } else if (lang === 'python' || lang === 'ruby') {
+        if (PYTHON_CONTROL.has(word) || (lang === 'ruby' && (word === 'end' || word === 'do' || word === 'puts'))) type = 'keywordControl';
+        else if (PYTHON_DECL.has(word) || (lang === 'ruby' && (word === 'module' || word === 'attr_accessor'))) type = 'keywordDecl';
+        else if (PYTHON_CONST.has(word) || (lang === 'ruby' && (word === 'true' || word === 'false' || word === 'nil'))) type = 'boolean';
         else if (PYTHON_BUILTIN.has(word)) type = 'type';
         else if (isCall) type = 'function';
         else if (/^[A-Z][a-zA-Z0-9_]*$/.test(word)) type = 'type';
@@ -419,11 +428,11 @@ export function tokenizeCode(code: string, language: string = 'python'): Token[]
         else if (isCall) type = 'function';
         else if (/^[A-Z][a-zA-Z0-9_]*$/.test(word)) type = 'type';
         else type = 'variable';
-      } else if (lang === 'cpp' || lang === 'c' || lang === 'cuda') {
+      } else if (lang === 'cpp' || lang === 'c' || lang === 'cuda' || lang === 'java' || lang === 'csharp') {
         if (CPP_CONTROL.has(word)) type = 'keywordControl';
-        else if (CPP_DECL.has(word)) type = 'keywordDecl';
-        else if (CPP_CONST.has(word)) type = 'boolean';
-        else if (CPP_TYPES.has(word)) type = 'type';
+        else if (CPP_DECL.has(word) || (lang === 'java' && (word === 'import' || word === 'package' || word === 'extends' || word === 'implements' || word === 'interface')) || (lang === 'csharp' && (word === 'async' || word === 'await' || word === 'var'))) type = 'keywordDecl';
+        else if (CPP_CONST.has(word) || word === 'null') type = 'boolean';
+        else if (CPP_TYPES.has(word) || (lang === 'java' && (word === 'String' || word === 'System' || word === 'boolean')) || (lang === 'csharp' && (word === 'Console' || word === 'Task'))) type = 'type';
         else if (isCall) type = 'function';
         else if (/^[A-Z][a-zA-Z0-9_]*$/.test(word)) type = 'type';
         else type = 'variable';

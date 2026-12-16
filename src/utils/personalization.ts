@@ -443,10 +443,18 @@ export function buildActiveGeminiPersonalizationPayload(
   const baseName = fallbackAccountName || activeAccountBaseName;
   const { firstName } = resolvePreferredNames(baseName, cfg.customName);
 
-  // Filter out any legacy auto-learned "doings" so only enduring characteristics are recalled
-  const traitMemories = cfg.memories.filter(
-    (m) => m.source === 'manual' || !isUserDoingNotCharacteristic(m.text)
-  );
+  // Filter out any legacy auto-learned "doings" and any stale auto-learned name claims that could conflict with live identity
+  const conflictingAutoNameRe =
+    /\b(?:user(?:'s)?\s+name\s+is|named\s+[a-z]|goes\s+by\s+|prefers?\s+to\s+be\s+called|call(?:ed)?\s+(?:him|her|them|the\s+user)\s+)\b/i;
+  const traitMemories = cfg.memories.filter((m) => {
+    if (m.source === 'manual') return true;
+    if (isUserDoingNotCharacteristic(m.text)) return false;
+    if (firstName && conflictingAutoNameRe.test(m.text)) {
+      const lowerMem = m.text.toLowerCase();
+      if (!lowerMem.includes(firstName.toLowerCase())) return false;
+    }
+    return true;
+  });
   const activeMemories =
     tier.maxRecallCount > 0
       ? traitMemories.slice(0, tier.maxRecallCount).map((m) => m.text)
@@ -482,7 +490,9 @@ export function appendPersonalizationToSystemInstruction(
   const firstName = typeof personalization.firstName === 'string' ? personalization.firstName.trim() : '';
   if (firstName) {
     sections.push(
-      `[User Identity]: The user's first name is "${firstName}". Always address them naturally by their first name ("${firstName}") rather than their full name or surname whenever greeting or referring to them.`
+      `[User Identity — Live & Authoritative]: The user's current preferred first name is "${firstName}". ` +
+        `This live personalization setting STRICTLY SUPERSEDES any different or previous name used earlier in this conversation history, prior replies, or stored memories. ` +
+        `Starting immediately on this response, address the user ONLY as "${firstName}" whenever greeting or referring to them—never repeat any older name from earlier turns.`
     );
   }
 
@@ -492,7 +502,7 @@ export function appendPersonalizationToSystemInstruction(
       : '';
   if (instructions) {
     sections.push(
-      `[Custom Instructions for ${agentName} from User]:\nFollow these user-defined preferences and instructions consistently:\n${instructions}`
+      `[Custom Instructions for ${agentName} from User — Live & Immediate]:\nFollow these current user-defined preferences and instructions immediately, overriding any conflicting style from earlier turns:\n${instructions}`
     );
   }
 
@@ -514,6 +524,38 @@ export function appendPersonalizationToSystemInstruction(
 
   if (sections.length === 0) return baseInstruction;
   return `${baseInstruction}\n\n${sections.join('\n\n')}`;
+}
+
+/**
+ * Compact current-turn recency reminder injected ONLY when multi-turn history is present,
+ * ensuring live personalization updates (name, agent name, custom instructions) immediately
+ * override older names/styles that appeared in earlier assistant turns.
+ */
+export function buildLivePersonalizationTurnOverride(
+  personalization?: Partial<ActiveGeminiPersonalizationPayload> | null
+): string {
+  if (!personalization) return '';
+  const parts: string[] = [];
+  const firstName = typeof personalization.firstName === 'string' ? personalization.firstName.trim() : '';
+  const agentName = typeof personalization.agentName === 'string' ? personalization.agentName.trim() : '';
+  const instructions =
+    typeof personalization.customInstructions === 'string'
+      ? personalization.customInstructions.trim()
+      : '';
+
+  if (firstName) {
+    parts.push(
+      `User's current preferred first name is "${firstName}" (strictly overrides any previous name used earlier in this chat—never use an older name).`
+    );
+  }
+  if (agentName) {
+    parts.push(`Your current live name is "${agentName}".`);
+  }
+  if (instructions) {
+    parts.push(`Current live custom instructions are active and take immediate effect.`);
+  }
+  if (parts.length === 0) return '';
+  return `[Live Personalization — Immediate Current-Turn Authority]: ${parts.join(' ')}\n\n`;
 }
 
 /**

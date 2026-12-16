@@ -886,7 +886,9 @@ function appendServerPersonalization(
   const firstName = typeof personalization.firstName === 'string' ? personalization.firstName.trim() : '';
   if (firstName) {
     sections.push(
-      `[User Identity]: The user's first name is "${firstName}". Always address them naturally by their first name ("${firstName}") rather than their full name or surname whenever greeting or referring to them.`
+      `[User Identity — Live & Authoritative]: The user's current preferred first name is "${firstName}". ` +
+        `This live personalization setting STRICTLY SUPERSEDES any different or previous name used earlier in this conversation history, prior replies, or stored memories. ` +
+        `Starting immediately on this response, address the user ONLY as "${firstName}" whenever greeting or referring to them—never repeat any older name from earlier turns.`
     );
   }
 
@@ -896,7 +898,7 @@ function appendServerPersonalization(
       : '';
   if (instructions) {
     sections.push(
-      `[Custom Instructions for ${agentName} from User]:\nFollow these user-defined preferences and instructions consistently:\n${instructions}`
+      `[Custom Instructions for ${agentName} from User — Live & Immediate]:\nFollow these current user-defined preferences and instructions immediately, overriding any conflicting style from earlier turns:\n${instructions}`
     );
   }
 
@@ -920,6 +922,37 @@ function appendServerPersonalization(
 
   if (sections.length === 0) return baseInstruction;
   return `${baseInstruction}\n\n${sections.join('\n\n')}`;
+}
+
+function buildServerLivePersonalizationTurnOverride(personalization?: {
+  firstName?: string;
+  agentName?: string;
+  customInstructions?: string;
+}): string {
+  if (!personalization || typeof personalization !== 'object') return '';
+  const parts: string[] = [];
+  const firstName =
+    typeof personalization.firstName === 'string' ? personalization.firstName.trim().slice(0, 60) : '';
+  const agentName =
+    typeof personalization.agentName === 'string' ? personalization.agentName.trim().slice(0, 60) : '';
+  const instructions =
+    typeof personalization.customInstructions === 'string'
+      ? personalization.customInstructions.trim()
+      : '';
+
+  if (firstName) {
+    parts.push(
+      `User's current preferred first name is "${firstName}" (strictly overrides any previous name used earlier in this chat—never use an older name).`
+    );
+  }
+  if (agentName) {
+    parts.push(`Your current live name is "${agentName}".`);
+  }
+  if (instructions) {
+    parts.push(`Current live custom instructions are active and take immediate effect.`);
+  }
+  if (parts.length === 0) return '';
+  return `[Live Personalization — Immediate Current-Turn Authority]: ${parts.join(' ')}\n\n`;
 }
 
 // Grounded and Thinking Chat Endpoint
@@ -1055,9 +1088,13 @@ app.post('/api/gemini/chat', async (req, res) => {
     }
 
     // Construct prompt with history & grounding
+    const liveTurnOverride =
+      Array.isArray(history) && history.length > 0
+        ? buildServerLivePersonalizationTurnOverride(personalization)
+        : '';
     let promptWithContext = sourcesContext
-      ? `${sourcesContext}\n\nUser Question:\n${message}`
-      : message;
+      ? `${liveTurnOverride}${sourcesContext}\n\nUser Question:\n${message}`
+      : `${liveTurnOverride}${message}`;
 
     if (hasImages && (!promptWithContext || promptWithContext.startsWith('Uploaded '))) {
       promptWithContext = 'Please examine the attached image in detail. Read any text, transcribe words/phrases, analyze visual elements, colors, and layout.';
@@ -1871,7 +1908,13 @@ app.post('/api/gemini/stream', async (req, res) => {
       config.thinkingConfig = streamThinkingConfig;
     }
 
-    const promptWithContext = sourcesContext ? `${sourcesContext}\n\nUser Question:\n${message}` : message;
+    const streamLiveTurnOverride =
+      Array.isArray(history) && history.length > 0
+        ? buildServerLivePersonalizationTurnOverride(personalization)
+        : '';
+    const promptWithContext = sourcesContext
+      ? `${streamLiveTurnOverride}${sourcesContext}\n\nUser Question:\n${message}`
+      : `${streamLiveTurnOverride}${message}`;
 
     const contentsParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
     contentsParts.push({ text: promptWithContext });

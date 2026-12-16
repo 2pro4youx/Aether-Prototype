@@ -219,6 +219,28 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
     return () => window.removeEventListener('aether-canvas-quality-changed', onQualitySync);
   }, []);
 
+  const glContextRef = useRef<WebGLRenderingContext | null>(null);
+
+  // Release WebGL context & GPU framebuffer VRAM when PolygonCanvas unmounts
+  useEffect(() => {
+    return () => {
+      const activeGl = glContextRef.current;
+      glContextRef.current = null;
+      if (activeGl) {
+        try {
+          activeGl.getExtension('WEBGL_lose_context')?.loseContext();
+        } catch {
+          // ignore
+        }
+      }
+      const c = canvasRef.current;
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -235,6 +257,7 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
     const gl =
       (canvas.getContext('webgl2', glOpts) as WebGLRenderingContext | null) ||
       (canvas.getContext('webgl', glOpts) as WebGLRenderingContext | null);
+    glContextRef.current = gl;
 
     let ctx2d: CanvasRenderingContext2D | null = null;
     let glProgram: WebGLProgram | null = null;

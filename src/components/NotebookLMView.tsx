@@ -702,14 +702,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   });
 
   useEffect(() => {
+    const nextWelcome = buildWelcomeText(firstName);
     if (chatMessages && chatMessages.length > 0) {
-      setMessages(chatMessages);
+      setMessages(
+        chatMessages.map((msg, idx) =>
+          idx === 0 && msg.id === 'm-welcome' ? { ...msg, content: nextWelcome } : msg
+        )
+      );
     } else {
       setMessages([
         {
           id: 'm-welcome',
           role: 'assistant',
-          content: buildWelcomeText(firstName),
+          content: nextWelcome,
           timestamp: 'Just now',
           model: selectedModel,
         },

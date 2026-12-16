@@ -62,12 +62,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
   ({ pdfDoc, pageNumber, scale, darkMode }) => {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const measuredSizeRef = useRef<{ width: number; height: number } | null>(null);
     const [isVisible, setIsVisible] = useState(pageNumber <= 2);
     const [rendering, setRendering] = useState(true);
 
-    // Lazy-activate pages only as they enter the scroll viewport (huge iGPU memory savings)
+    // Continuously observe viewport proximity so offscreen PDF pages release GPU canvas backing stores
     useEffect(() => {
-      if (isVisible) return;
       const node = wrapperRef.current;
       if (!node || typeof IntersectionObserver === 'undefined') {
         setIsVisible(true);
@@ -75,19 +75,38 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
       }
       const observer = new IntersectionObserver(
         (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            setIsVisible(true);
-            observer.disconnect();
-          }
+          const intersecting = entries.some((entry) => entry.isIntersecting);
+          setIsVisible((prev) => (prev === intersecting ? prev : intersecting));
         },
-        { rootMargin: '420px 0px' }
+        { rootMargin: '850px 0px' }
       );
       observer.observe(node);
       return () => observer.disconnect();
-    }, [isVisible]);
+    }, []);
+
+    // Release canvas backing store immediately on unmount
+    useEffect(() => {
+      return () => {
+        const canvas = canvasRef.current;
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      };
+    }, []);
 
     useEffect(() => {
-      if (!isVisible) return;
+      if (!isVisible) {
+        const canvas = canvasRef.current;
+        if (canvas && (canvas.width > 0 || canvas.height > 0)) {
+          canvas.width = 0;
+          canvas.height = 0;
+          canvas.style.width = '0px';
+          canvas.style.height = '0px';
+        }
+        setRendering(true);
+        return;
+      }
       let cancelled = false;
       let renderTask: any = null;
 
@@ -105,10 +124,14 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           const ctx = canvas.getContext('2d', { alpha: false });
           if (!ctx) return;
 
+          const cssW = Math.floor(viewport.width);
+          const cssH = Math.floor(viewport.height);
+          measuredSizeRef.current = { width: cssW, height: cssH };
+
           canvas.width = Math.floor(viewport.width * dpr);
           canvas.height = Math.floor(viewport.height * dpr);
-          canvas.style.width = `${Math.floor(viewport.width)}px`;
-          canvas.style.height = `${Math.floor(viewport.height)}px`;
+          canvas.style.width = `${cssW}px`;
+          canvas.style.height = `${cssH}px`;
 
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.fillStyle = '#ffffff';
@@ -135,8 +158,8 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
       };
     }, [pdfDoc, pageNumber, scale, isVisible]);
 
-    const estWidth = Math.round(595 * scale);
-    const estHeight = Math.round(842 * scale);
+    const estWidth = measuredSizeRef.current?.width ?? Math.round(595 * scale);
+    const estHeight = measuredSizeRef.current?.height ?? Math.round(842 * scale);
 
     return (
       <div ref={wrapperRef} className="flex flex-col items-center gap-1.5">
@@ -146,7 +169,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = React.memo(
           }`}
           style={
             !isVisible || rendering
-              ? { minWidth: `${Math.min(estWidth, 680)}px`, minHeight: `${Math.min(estHeight, 760)}px` }
+              ? { minWidth: `${Math.min(estWidth, 680)}px`, minHeight: `${Math.min(estHeight, 880)}px` }
               : undefined
           }
         >
@@ -181,13 +204,18 @@ const PdfDocumentViewer: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
 
+  // Only allocate a Blob URL when native browser embed mode is active (avoids duplicating full PDF bytes in memory)
   useEffect(() => {
+    if (viewMode !== 'native') {
+      setBlobUrl(null);
+      return;
+    }
     const url = dataUrlToBlobUrl(dataUrl, 'application/pdf');
     setBlobUrl(url);
     return () => {
       if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
     };
-  }, [dataUrl]);
+  }, [dataUrl, viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -202,7 +230,7 @@ const PdfDocumentViewer: React.FC<{
           throw new Error('Could not decode PDF data.');
         }
         const task = pdfjsLib.getDocument({
-          data: bytes.slice(),
+          data: bytes,
           useSystemFonts: true,
         });
         loadedPdf = await task.promise;
@@ -329,7 +357,7 @@ const PdfDocumentViewer: React.FC<{
               </button>
             </>
           )}
-          {blobUrl && (
+          {Boolean(dataUrl) && (
             <button
               type="button"
               onClick={() => setViewMode((m) => (m === 'native' ? 'scroll' : 'native'))}
@@ -361,7 +389,7 @@ const PdfDocumentViewer: React.FC<{
         <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
           <AlertCircle className="w-8 h-8 text-amber-400" />
           <p className="text-xs max-w-md opacity-80">{error}</p>
-          {blobUrl && (
+          {Boolean(dataUrl) && (
             <button
               type="button"
               onClick={() => setViewMode('native')}

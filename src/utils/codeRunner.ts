@@ -88,15 +88,20 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
     add('cpp', 9);
   }
   if (/\busing\s+namespace\s+std\s*;/.test(trimmed)) add('cpp', 11);
-  if (/\b(cout\s*<<|cin\s*>>|template\s*<|nullptr\b|constexpr\b)/.test(trimmed)) add('cpp', 8);
+  if (/\b(cout\s*<<|cin\s*>>|template\s*<|nullptr\b|constexpr\b|cin\.tie\s*\(|ios(?:_base)?::sync_with_stdio)/.test(trimmed)) {
+    add('cpp', 8);
+  }
+  if (/\b(vector|unordered_map|unordered_set|priority_queue|deque|queue|stack|pair|tuple|map|set)\s*<[^>\n]+>/.test(trimmed)) {
+    add('cpp', 7);
+  }
 
   const hasExclusiveCpp =
-    /\bstd::|\busing\s+namespace\s+std\b|\bcout\s*<<|\bcin\s*>>|#include\s*<(iostream|vector|algorithm|bits\/stdc\+\+\.h)>/.test(
+    /\bstd::|\busing\s+namespace\s+std\b|\bcout\s*<<|\bcin\s*>>|#include\s*<(iostream|vector|algorithm|bits\/stdc\+\+\.h)>|\b(?:vector|unordered_map|priority_queue)\s*</.test(
       trimmed
     );
 
   // --- C ---
-  if (/#include\s*<(stdio\.h|stdlib\.h|string\.h|math\.h|stdint\.h|stdbool\.h|ctype\.h|limits\.h)>/.test(trimmed)) {
+  if (/#include\s*<(stdio\.h|stdlib\.h|string\.h|math\.h|stdint\.h|stdbool\.h|ctype\.h|limits\.h|time\.h)>/.test(trimmed)) {
     add('c', hasExclusiveCpp ? 2 : 10);
   }
   if (/\b(printf|scanf|fprintf|sprintf|fgets|malloc|calloc|realloc|free|sizeof)\s*\(/.test(trimmed)) {
@@ -110,6 +115,18 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
     add('c', 2);
     add('cpp', 2);
   }
+  if (/\bstruct\s+[a-zA-Z_]\w*\s*\{/.test(trimmed)) {
+    add('c', hasExclusiveCpp ? 1 : 5);
+    add('cpp', 3);
+  }
+  if (/\b(?:for|while)\s*\(\s*(?:int|size_t|char|long)\s+[a-zA-Z_]\w*\s*=/.test(trimmed)) {
+    add('c', hasExclusiveCpp ? 1 : 4);
+    add('cpp', 3);
+  }
+  if (/^\s*(?:int|void|char|float|double|long|bool)\s+[a-zA-Z_]\w*\s*\([^)]*\)\s*\{/m.test(trimmed)) {
+    add('c', hasExclusiveCpp ? 1 : 4);
+    add('cpp', 3);
+  }
 
   // --- Python ---
   if (/^\s*(async\s+)?def\s+[a-zA-Z_]\w*\s*\([^)]*\)\s*(->\s*[^:]+)?:/m.test(trimmed)) add('python', 8);
@@ -121,6 +138,12 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
   if (/\bprint\s*\(/.test(trimmed) && !/\bconsole\.log\b/.test(trimmed) && !/\bfmt\.Print/.test(trimmed)) add('python', 4);
   if (/\b(True|False|None)\b/.test(trimmed)) add('python', 3);
   if (/\b(range|enumerate|len|isinstance|zip)\s*\(/.test(trimmed)) add('python', 3);
+  if (/^\s*(?:for\s+[\w,\s()]+\s+in\s+\S.*|while\s+\S.*|with\s+\S.*\s+as\s+\w+|try|except\b.*|finally|else)\s*:\s*$/m.test(trimmed)) {
+    add('python', 5);
+  }
+  if (/\[[^\]\n]+\s+for\s+\w+\s+in\s+[^\]\n]+\]/.test(trimmed)) add('python', 6);
+  if (/\blambda\s+[\w,\s*]+:/.test(trimmed)) add('python', 5);
+  if (/\b(sys\.argv|os\.path|np\.|pd\.|plt\.|torch\.|tf\.|asyncio\.)/.test(trimmed)) add('python', 4);
   if (/\bself\.\w+/.test(trimmed)) add('python', 4);
   if (/(^|\W)f["'][^"']*\{[^}]+\}[^"']*["']/.test(trimmed)) add('python', 4);
   if (/^\s*#\s+\S/m.test(trimmed) && !/^\s*#include\b/m.test(trimmed) && !/^\s*#{1,6}\s+/.test(trimmed)) {
@@ -139,38 +162,54 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
     add('javascript', 6);
     add('typescript', 2);
   }
-  if (/\b(const|let|var)\s+[a-zA-Z_$]\w*\s*=/.test(trimmed)) {
-    add('javascript', 4);
-    add('typescript', 2);
+  if (/\b(const|let|var)\s+(?:\{[^}]+\}|\[[^\]]+\]|[a-zA-Z_$]\w*)\s*=/.test(trimmed)) {
+    add('javascript', 5);
+    add('typescript', 3);
   }
-  if (/\bfunction\s+[a-zA-Z_$]\w*\s*\(/.test(trimmed)) {
+  if (/\b(?:async\s+)?function\s*\*?\s+[a-zA-Z_$]\w*\s*\(/.test(trimmed)) {
     add('javascript', 5);
     add('typescript', 2);
   }
-  if (/=>\s*(\{|[\w(\['"`])/.test(trimmed)) {
-    add('javascript', 4);
-    add('typescript', 2);
+  if (/=>\s*(\{|[\w(\['"`<])/.test(trimmed)) {
+    add('javascript', 5);
+    add('typescript', 3);
   }
-  if (/\b(document\.|window\.|addEventListener|querySelector|JSON\.stringify|JSON\.parse|Math\.|Promise\.|setTimeout|fetch\()/.test(trimmed)) {
+  if (/\b(useState|useEffect|useMemo|useCallback|useRef|className=|onClick=\{|onChange=\{)\b/.test(trimmed)) {
+    add('javascript', 6);
+    add('typescript', 5);
+  }
+  if (/\b(document\.|window\.|addEventListener|querySelector|JSON\.stringify|JSON\.parse|Math\.|Promise\.|setTimeout|fetch\(|module\.exports|require\s*\()/.test(trimmed)) {
     add('javascript', 4);
     add('typescript', 2);
   }
   if (/\b(export\s+(default|const|function|class)|import\s+.*from\s+['"])/.test(trimmed)) {
-    add('javascript', 4);
+    add('javascript', 5);
     add('typescript', 3);
   }
 
   // --- SQL ---
   if (/\bSELECT\b[\s\S]+\bFROM\b/i.test(trimmed)) add('sql', 9);
-  if (/\b(CREATE\s+TABLE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|ALTER\s+TABLE|DROP\s+TABLE)\b/i.test(trimmed)) add('sql', 9);
+  if (/\b(CREATE\s+TABLE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|ALTER\s+TABLE|DROP\s+TABLE|WITH\s+\w+\s+AS\s*\()/i.test(trimmed)) add('sql', 9);
   if (/\b(INNER\s+JOIN|LEFT\s+JOIN|GROUP\s+BY|ORDER\s+BY|HAVING|PRIMARY\s+KEY|FOREIGN\s+KEY)\b/i.test(trimmed)) add('sql', 5);
 
   // --- HTML ---
+  const looksLikeJsxOrComponent =
+    /\b(className=|onClick=\{|onChange=\{|useState\(|useEffect\(|export\s+default\s+function|const\s+[A-Z]\w*\s*=)/.test(
+      trimmed
+    );
   if (/<!DOCTYPE\s+html>/i.test(trimmed)) add('html', 10);
-  if (/<(html|head|body|div|section|main|header|footer|nav|ul|li|table|form|button|input|script|style|h[1-6]|p|span|a)\b[^>]*>/i.test(trimmed)) {
+  if (
+    !looksLikeJsxOrComponent &&
+    /<(html|head|body|div|section|main|header|footer|nav|ul|li|table|form|button|input|script|style|h[1-6]|p|span|a)\b[^>]*>/i.test(
+      trimmed
+    )
+  ) {
     add('html', 5);
   }
-  if (/<\/(html|head|body|div|section|main|ul|li|table|form|button|script|style|h[1-6]|p|span|a)>/i.test(trimmed)) {
+  if (
+    !looksLikeJsxOrComponent &&
+    /<\/(html|head|body|div|section|main|ul|li|table|form|button|script|style|h[1-6]|p|span|a)>/i.test(trimmed)
+  ) {
     add('html', 5);
   }
 
@@ -181,7 +220,10 @@ export function detectCodeLanguage(code: string): LanguageDetectionResult | null
   }
 
   // --- Bash / Shell ---
-  if (/^\s*(echo|export|sudo|apt|brew|npm|yarn|pnpm|pip|pip3|git|docker|kubectl|curl|wget|chmod|chown|mkdir|rm\s+-rf|grep|awk|sed|cat|ls|cd)\s+/m.test(trimmed)) {
+  if (/^\s*(echo|export|sudo|apt|brew|npm|yarn|pnpm|pip|pip3|git|docker|kubectl|curl|wget|chmod|chown|mkdir|rm\s+-rf|grep|awk|sed)\s+/m.test(trimmed)) {
+    add('bash', 5);
+  }
+  if (/^\s*(?:cat|ls|cd)\s+(?:-|\/|~|\.\.|\S+\|)/m.test(trimmed)) {
     add('bash', 5);
   }
   if (/\b(fi|esac|done)\b/.test(trimmed) && /\b(if\s+\[|for\s+\w+\s+in|while\s+\[|case\s+)/.test(trimmed)) {
@@ -479,13 +521,37 @@ function runJavaScriptInWorker(
   });
 }
 
-// Persistent Pyodide Web Worker so Python boots once and runs instantaneously afterward
+// Persistent Pyodide Web Worker with idle memory reclamation (~150-280MB Wasm heap)
+const PYODIDE_IDLE_TTL_MS = 180_000; // 3 minutes idle
+const PYODIDE_HIDDEN_TTL_MS = 30_000; // 30s when browser tab is hidden
 let pyodideWorker: Worker | null = null;
 let pyodideWorkerUrl: string | null = null;
 let pyodideReady = false;
 let pyodideReqCounter = 0;
+let pyodideActiveRuns = 0;
+let pyodideIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let pyodideVisListenerAttached = false;
+
+function cancelPyodideIdleReclaim() {
+  if (pyodideIdleTimer !== null) {
+    clearTimeout(pyodideIdleTimer);
+    pyodideIdleTimer = null;
+  }
+}
+
+function schedulePyodideIdleReclaim(delayMs = PYODIDE_IDLE_TTL_MS) {
+  cancelPyodideIdleReclaim();
+  if (!pyodideWorker || pyodideActiveRuns > 0) return;
+  pyodideIdleTimer = setTimeout(() => {
+    pyodideIdleTimer = null;
+    if (pyodideActiveRuns === 0) {
+      resetPyodideWorker();
+    }
+  }, delayMs);
+}
 
 function resetPyodideWorker() {
+  cancelPyodideIdleReclaim();
   if (pyodideWorker) {
     pyodideWorker.terminate();
     pyodideWorker = null;
@@ -497,7 +563,23 @@ function resetPyodideWorker() {
   pyodideReady = false;
 }
 
+function ensurePyodideVisibilityReclaim() {
+  if (pyodideVisListenerAttached || typeof document === 'undefined') return;
+  pyodideVisListenerAttached = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!pyodideWorker) return;
+    if (document.visibilityState === 'hidden') {
+      if (pyodideActiveRuns === 0) {
+        schedulePyodideIdleReclaim(PYODIDE_HIDDEN_TTL_MS);
+      }
+    } else if (pyodideActiveRuns === 0) {
+      schedulePyodideIdleReclaim(PYODIDE_IDLE_TTL_MS);
+    }
+  });
+}
+
 function getOrCreatePyodideWorker(): Worker {
+  ensurePyodideVisibilityReclaim();
   if (pyodideWorker) return pyodideWorker;
 
   const workerCode = `
@@ -616,18 +698,27 @@ function runPythonInWorker(code: string, options?: RunCodeOptions): Promise<Code
   const timeoutMs = pyodideReady ? 10000 : 35000;
 
   return new Promise((resolve) => {
+    cancelPyodideIdleReclaim();
+    pyodideActiveRuns += 1;
     const worker = getOrCreatePyodideWorker();
     let settled = false;
 
     const finish = (res: CodeRunResult, shouldResetWorker = false) => {
       if (settled) return;
       settled = true;
+      pyodideActiveRuns = Math.max(0, pyodideActiveRuns - 1);
       clearTimeout(timer);
       worker.removeEventListener('message', onMessage);
       worker.removeEventListener('error', onError);
       options?.signal?.removeEventListener('abort', onAbort);
       if (shouldResetWorker) {
         resetPyodideWorker();
+      } else if (pyodideActiveRuns === 0) {
+        const delay =
+          typeof document !== 'undefined' && document.visibilityState === 'hidden'
+            ? PYODIDE_HIDDEN_TTL_MS
+            : PYODIDE_IDLE_TTL_MS;
+        schedulePyodideIdleReclaim(delay);
       }
       resolve(res);
     };

@@ -961,7 +961,6 @@ body.glow-tuning-active .liquid-glass-tile::after {
   border-radius: 50%;
   background-color: color-mix(in srgb, var(--button-glow-start) calc((1 - var(--pointer-ratio, 0.5)) * 100%), var(--button-glow-end));
   opacity: 0;
-  will-change: opacity, transform;
   transition: opacity 0.25s ease;
   filter: blur(18px);
   pointer-events: none;
@@ -969,6 +968,7 @@ body.glow-tuning-active .liquid-glass-tile::after {
 
 .glow-button:hover > span::before {
   opacity: 1;
+  will-change: opacity, transform;
 }
 
 .glow-button:hover {
@@ -1204,35 +1204,36 @@ body.glow-tuning-active .liquid-glass-tile::after {
   color: #0f172a;
 }
 
-/* User message bubble - Crystal-clear pure white readability across all palettes */
+/* User message bubble - Crystal-clear pure white readability across all palettes (never override syntax-highlighted code blocks) */
 .user-bubble,
-.user-bubble *,
-.user-bubble p,
-.user-bubble span,
-.user-bubble div,
-.user-bubble li,
-.user-bubble strong,
-.user-bubble em,
+.user-bubble > p,
+.user-bubble > ul,
+.user-bubble > ol,
+.user-bubble > blockquote,
+.user-bubble > h1,
+.user-bubble > h2,
+.user-bubble > h3,
+.user-bubble > h4,
+.user-bubble > h5,
+.user-bubble > h6,
+.user-bubble *:not(.code-block-container):not(.code-block-container *),
 .dark .user-bubble,
-.dark .user-bubble *,
-.dark .user-bubble p,
-.dark .user-bubble span,
-.dark .user-bubble div {
+.dark .user-bubble *:not(.code-block-container):not(.code-block-container *) {
   color: #ffffff !important;
 }
-.user-bubble code {
+.user-bubble code:not(.code-block-container code) {
   background: rgba(255, 255, 255, 0.18) !important;
   color: #ffffff !important;
 }
-.dark .user-bubble code {
+.dark .user-bubble code:not(.code-block-container code) {
   background: rgba(255, 255, 255, 0.22) !important;
   color: #ffffff !important;
 }
-.user-bubble pre {
+.user-bubble pre:not(.code-block-container pre) {
   background: rgba(0, 0, 0, 0.4) !important;
   color: #ffffff !important;
 }
-.dark .user-bubble pre {
+.dark .user-bubble pre:not(.code-block-container pre) {
   background: rgba(0, 0, 0, 0.5) !important;
   color: #ffffff !important;
 }
@@ -1850,8 +1851,6 @@ html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"] 
 .creation-frost-panel {
   position: relative;
   isolation: isolate;
-  transform: translateZ(0);
-  will-change: transform, opacity;
   background-color: rgba(255, 255, 255, 0.65) !important;
   background-image: 
     radial-gradient(ellipse at 15% 0%, rgba(255, 255, 255, 0.45) 0%, transparent 60%),
@@ -2857,7 +2856,6 @@ html:not(.lenis) {
   );
   opacity: 0;
   transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, opacity;
   contain: strict;
 }
 

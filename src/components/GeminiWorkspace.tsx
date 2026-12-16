@@ -272,6 +272,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   }, [workspaceId]);
 
   const geminiOneNoteBundle = useMemo(() => {
+    if (!isOpen) return null;
     const latest = readLatestNotebooks();
     if (latest.length === 0) return null;
     return extractOneNoteGroundingSources(latest, {
@@ -1712,9 +1713,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           ? !isOpen
             ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
             : windowBlurPhase === 'out'
-            ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+            ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
             : windowBlurPhase === 'hold'
-            ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+            ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
             : windowBlurPhase === 'in'
             ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
             : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -3366,6 +3367,35 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           document.body
         )}
     </motion.div>
+  );
+}, (prev, next) => {
+  // While hidden/dormant in the background, skip all workspace/conversation/phase re-renders;
+  // as soon as isOpen flips to true, React renders with the exact latest workspace props.
+  if (!prev.isOpen && !next.isOpen && prev.isDormant === next.isDormant) {
+    return true;
+  }
+  return (
+    prev.workspaceId === next.workspaceId &&
+    prev.isOpen === next.isOpen &&
+    prev.transitionMode === next.transitionMode &&
+    prev.isDormant === next.isDormant &&
+    prev.windowBlurPhase === next.windowBlurPhase &&
+    prev.darkMode === next.darkMode &&
+    prev.smoothScroll === next.smoothScroll &&
+    prev.activePalette === next.activePalette &&
+    prev.conversations === next.conversations &&
+    prev.oneNoteNotebooks === next.oneNoteNotebooks &&
+    prev.workspaceSources === next.workspaceSources &&
+    prev.selectedModel === next.selectedModel &&
+    prev.userName === next.userName &&
+    prev.hasGeminiApiKey === next.hasGeminiApiKey &&
+    prev.onCloseBack === next.onCloseBack &&
+    prev.onUpdateConversations === next.onUpdateConversations &&
+    prev.onChangeModel === next.onChangeModel &&
+    prev.onOpenSettings === next.onOpenSettings &&
+    prev.getOneNoteNotebooks === next.getOneNoteNotebooks &&
+    prev.onUpdateOneNoteNotebooks === next.onUpdateOneNoteNotebooks &&
+    prev.onOpenOneNoteNotes === next.onOpenOneNoteNotes
   );
 });
 

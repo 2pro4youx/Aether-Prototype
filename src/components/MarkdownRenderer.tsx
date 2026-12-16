@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { marked } from 'marked';
 import { getLanguageTheme } from '../utils/languageThemes';
 import { renderHighlightedCodeToHtml } from '../utils/codeHighlighter';
-import { detectCodeLanguage, runCodeSnippet, CodeRunResult } from '../utils/codeRunner';
+import { runCodeSnippet, CodeRunResult } from '../utils/codeRunner';
+import { autoFenceUserCode, resolveCodeBlockMeta } from '../utils/chatCodeDetector';
 import { renderKatex, normalizeMathExpression } from '../utils/mathRenderer';
 import { cleanGeminiReply } from '../utils/geminiClient';
 
@@ -298,18 +299,23 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
 
   const rawHtml = useMemo(() => {
     try {
-      // Step 0: Pre-process and intercept any raw JSON action or image generation responses
-      const sanitizedContent = cleanGeminiReply(content);
+      // Step 0: Pre-process and intercept raw AI JSON tool calls ONLY for assistant messages
+      // (so user-pasted JSON snippets containing "action"/"thought" are never hijacked)
+      const sanitizedContent = isUser ? content : cleanGeminiReply(content);
+
+      // Step 0.5: Normalize newlines and automatically detect unfenced code blocks in user messages
+      let textToParse = (sanitizedContent || '').replace(/\r\n?/g, '\n');
+      if (isUser) {
+        textToParse = autoFenceUserCode(textToParse);
+      }
 
       // Step 1: Protect fenced code blocks & inline code BEFORE extracting math so $ inside code never turns into KaTeX
       const protectedCodeChunks: string[] = [];
       const mathBlocks: string[] = [];
       const mathInlines: string[] = [];
 
-      let textToParse = sanitizedContent;
-
-      // Protect fenced code blocks (```...``` or ~~~...~~~)
-      textToParse = textToParse.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2\3[ \t]*(?=\n|$)/g, (match) => {
+      // Protect fenced code blocks (```...``` or ~~~...~~~) with flexible closing indentation
+      textToParse = textToParse.replace(/(^|\n)([ \t]*)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)?[ \t]*\3[ \t]*(?=\n|$)/g, (match) => {
         const idx = protectedCodeChunks.length;
         protectedCodeChunks.push(match);
         return `AETHERCODECHUNKPLACEHOLDER${idx}TOKEN`;
@@ -378,22 +384,25 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
       // Custom code block renderer with auto language identification, Run + Copy buttons, and VS Code syntax highlighting
       renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
         const escapedCode = escapeHtml(encodeURIComponent(text));
-        const detected = !lang || !lang.trim() ? detectCodeLanguage(text) : null;
-        const resolvedLang = (lang && lang.trim()) || detected?.language || 'python';
-        const langTheme = getLanguageTheme(resolvedLang);
-        const languageLabel = escapeHtml((lang?.trim() || detected ? langTheme.name : 'CODE').toUpperCase());
-        const highlightedHtml = renderHighlightedCodeToHtml(text, resolvedLang, darkMode);
+        const meta = resolveCodeBlockMeta(text, lang);
+        const languageLabel = escapeHtml(meta.displayName);
+        const highlightedHtml = renderHighlightedCodeToHtml(text, meta.highlightLang, darkMode);
+        const runBtnHtml = meta.isRunnable
+          ? `<button type="button" data-run-code="${escapedCode}" data-run-lang="${escapeHtml(meta.runLang)}" class="run-code-btn px-2 py-0.5 rounded text-[10px] font-sans font-bold ${
+              darkMode
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35'
+                : 'bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-600/30'
+            } transition cursor-pointer flex items-center gap-1"><span>▶ Run</span></button>`
+          : '';
         return `<div class="code-block-container my-2.5 rounded-xl overflow-hidden border ${
           darkMode
             ? 'bg-[#141722] border-slate-700/80 shadow-lg shadow-black/40'
             : 'bg-white border-slate-300 shadow-md shadow-slate-200/60'
         }"><div class="code-block-header px-3 py-1.5 flex items-center justify-between text-[11px] font-mono border-b ${
           darkMode ? 'border-white/5 bg-[#181d2a] text-slate-300' : 'border-slate-200 bg-slate-100/90 text-slate-700'
-        }"><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full inline-block" style="background-color: ${langTheme.dotColor}; box-shadow: 0 0 6px ${langTheme.dotColor};"></span><span class="font-bold tracking-wider text-[10px]" style="color: ${langTheme.dotColor};">${languageLabel}</span>${
-          detected ? `<span class="text-[9px] px-1 py-0.2 rounded opacity-70 ${darkMode ? 'bg-white/5 text-cyan-300' : 'bg-sky-50 text-sky-700'}">AUTO</span>` : ''
-        }</div><div class="flex items-center gap-1.5"><button type="button" data-run-code="${escapedCode}" data-run-lang="${escapeHtml(langTheme.id)}" class="run-code-btn px-2 py-0.5 rounded text-[10px] font-sans font-bold ${
-          darkMode ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35' : 'bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-600/30'
-        } transition cursor-pointer flex items-center gap-1"><span>▶ Run</span></button><button type="button" data-copy-code="${escapedCode}" class="copy-code-btn px-2 py-0.5 rounded text-[10px] ${
+        }"><div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full inline-block" style="background-color: ${meta.dotColor}; box-shadow: 0 0 6px ${meta.dotColor};"></span><span class="font-bold tracking-wider text-[10px]" style="color: ${meta.dotColor};">${languageLabel}</span>${
+          meta.autoDetected ? `<span class="text-[9px] px-1 py-0.2 rounded opacity-70 ${darkMode ? 'bg-white/5 text-cyan-300' : 'bg-sky-50 text-sky-700'}">AUTO</span>` : ''
+        }</div><div class="flex items-center gap-1.5">${runBtnHtml}<button type="button" data-copy-code="${escapedCode}" class="copy-code-btn px-2 py-0.5 rounded text-[10px] ${
           darkMode ? 'bg-white/5 hover:bg-white/15 text-slate-300' : 'bg-black/5 hover:bg-black/10 text-slate-700'
         } transition cursor-pointer flex items-center gap-1 font-mono"><span>Copy</span></button></div></div><pre class="code-block-pre p-3.5 text-xs font-mono overflow-x-auto leading-relaxed m-0" style="tab-size: 4;"><code>${highlightedHtml}</code></pre></div>`;
       };
@@ -426,7 +435,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
     } catch {
       return escapeHtml(content).replace(/\n/g, '<br />');
     }
-  }, [content, darkMode]);
+  }, [content, darkMode, isUser]);
 
   // Attach CSP-safe image error fallback handlers without inline JS attributes
   useEffect(() => {
@@ -670,7 +679,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
         <div
           ref={containerRef}
           onClick={handleClick}
-          className="markdown-body user-bubble text-xs sm:text-sm leading-relaxed text-white !text-white"
+          className={`markdown-body user-bubble ${
+            darkMode ? 'markdown-dark' : 'markdown-light'
+          } text-xs sm:text-sm leading-relaxed text-white !text-white`}
           style={{ color: '#ffffff' }}
           dangerouslySetInnerHTML={{ __html: rawHtml }}
         />

@@ -1,16 +1,67 @@
 /**
- * Local IndexedDB + In-Memory Binary Store for Uploaded Source Documents
+ * Local IndexedDB + Bounded LRU In-Memory Binary Store for Uploaded Source Documents
  * Preserves full PDF / DOCX / PPTX / XLSX / image / media dataUrls locally across reloads
- * and prevents Firebase document-size stripping or localStorage 5MB quota limits from
- * ever removing viewable uploaded files from the Sources tab.
+ * while capping JS heap usage so multi-MB binaries never pile up in RAM.
  */
 
 const DB_NAME = 'aether_local_files_v1';
 const STORE_NAME = 'source_binaries';
 const DB_VERSION = 1;
 
+// Strict in-memory LRU bounds (~16MB chars max across at most 12 entries; larger blobs stream directly from IndexedDB)
+const MAX_CACHE_ENTRIES = 12;
+const MAX_CACHE_CHARS = 16_000_000;
+const MAX_SINGLE_CACHED_CHARS = 6_000_000;
+
 const memoryCache = new Map<string, string>();
+let memoryCacheChars = 0;
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+function setMemoryCacheEntry(key: string, value: string): void {
+  const existing = memoryCache.get(key);
+  if (existing !== undefined) {
+    memoryCacheChars -= existing.length;
+    memoryCache.delete(key);
+  }
+  // Very large binaries (>6MB) stay in IndexedDB only instead of pinning JS heap
+  if (value.length > MAX_SINGLE_CACHED_CHARS) return;
+
+  memoryCache.set(key, value);
+  memoryCacheChars += value.length;
+
+  while (
+    memoryCache.size > MAX_CACHE_ENTRIES ||
+    (memoryCacheChars > MAX_CACHE_CHARS && memoryCache.size > 1)
+  ) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = memoryCache.get(oldestKey);
+    memoryCache.delete(oldestKey);
+    if (oldestVal) memoryCacheChars = Math.max(0, memoryCacheChars - oldestVal.length);
+  }
+}
+
+function getMemoryCacheEntry(key: string): string | undefined {
+  const val = memoryCache.get(key);
+  if (val === undefined) return undefined;
+  // Refresh LRU recency
+  memoryCache.delete(key);
+  memoryCache.set(key, val);
+  return val;
+}
+
+function deleteMemoryCacheEntry(key: string): void {
+  const existing = memoryCache.get(key);
+  if (existing !== undefined) {
+    memoryCacheChars = Math.max(0, memoryCacheChars - existing.length);
+    memoryCache.delete(key);
+  }
+}
+
+export function clearSourceBinaryMemoryCache(): void {
+  memoryCache.clear();
+  memoryCacheChars = 0;
+}
 
 function openFileDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -36,12 +87,12 @@ function openFileDb(): Promise<IDBDatabase | null> {
 }
 
 export function getCachedSourceBinarySync(sourceId: string): string | undefined {
-  return memoryCache.get(sourceId);
+  return getMemoryCacheEntry(sourceId);
 }
 
 export async function putSourceBinary(sourceId: string, dataUrl?: string): Promise<void> {
   if (!sourceId || !dataUrl) return;
-  memoryCache.set(sourceId, dataUrl);
+  setMemoryCacheEntry(sourceId, dataUrl);
   const db = await openFileDb();
   if (!db) return;
 
@@ -60,7 +111,7 @@ export async function putSourceBinary(sourceId: string, dataUrl?: string): Promi
 
 export async function getSourceBinary(sourceId: string): Promise<string | undefined> {
   if (!sourceId) return undefined;
-  const cached = memoryCache.get(sourceId);
+  const cached = getMemoryCacheEntry(sourceId);
   if (cached) return cached;
 
   const db = await openFileDb();
@@ -72,7 +123,7 @@ export async function getSourceBinary(sourceId: string): Promise<string | undefi
       const req = tx.objectStore(STORE_NAME).get(sourceId);
       req.onsuccess = () => {
         const val = typeof req.result === 'string' ? req.result : undefined;
-        if (val) memoryCache.set(sourceId, val);
+        if (val) setMemoryCacheEntry(sourceId, val);
         resolve(val);
       };
       req.onerror = () => resolve(undefined);
@@ -89,7 +140,7 @@ export async function getMultipleSourceBinaries(
   const missing: string[] = [];
 
   for (const id of sourceIds) {
-    const cached = memoryCache.get(id);
+    const cached = getMemoryCacheEntry(id);
     if (cached) {
       result.set(id, cached);
     } else if (id) {
@@ -111,7 +162,7 @@ export async function getMultipleSourceBinaries(
             const req = tx.objectStore(STORE_NAME).get(id);
             req.onsuccess = () => {
               if (typeof req.result === 'string' && req.result) {
-                memoryCache.set(id, req.result);
+                setMemoryCacheEntry(id, req.result);
                 result.set(id, req.result);
               }
               resolve();
@@ -129,7 +180,7 @@ export async function getMultipleSourceBinaries(
 
 export async function deleteSourceBinary(sourceId: string): Promise<void> {
   if (!sourceId) return;
-  memoryCache.delete(sourceId);
+  deleteMemoryCacheEntry(sourceId);
   const db = await openFileDb();
   if (!db) return;
 

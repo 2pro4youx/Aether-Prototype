@@ -249,7 +249,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
       className={`perf-virtual-msg flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
     >
       <div
-        className={`${isWideLayout ? 'max-w-[92%] p-4' : 'max-w-[88%] p-3.5'} rounded-2xl shadow-sm ${
+        className={`${isWideLayout ? 'max-w-[92%] p-4' : 'max-w-[88%] p-3.5'} min-w-0 overflow-hidden rounded-2xl shadow-sm ${
           m.role === 'user'
             ? 'text-slate-950 font-semibold rounded-tr-none shadow-md'
             : darkMode
@@ -709,6 +709,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   getOneNoteNotebooksRef.current = getOneNoteNotebooks;
 
   const eclipseOneNoteBundle = useMemo(() => {
+    if (!isOpen || hidden) {
+      return null;
+    }
     if (!onUpdateOneNoteNotebooks && (!oneNoteNotebooks || oneNoteNotebooks.length === 0)) {
       return null;
     }
@@ -721,6 +724,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       workspaceId: workspaceId === '__general__' ? undefined : workspaceId,
     });
   }, [
+    isOpen,
+    hidden,
     oneNoteNotebooks,
     oneNoteScope,
     workspaceId,

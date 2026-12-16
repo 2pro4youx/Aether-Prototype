@@ -1445,11 +1445,16 @@ export default function App() {
   const [geminiPersonalization, setGeminiPersonalizationState] = useState<GeminiPersonalizationConfig>(() =>
     getGeminiPersonalization()
   );
+  const geminiPersonalizationRef = useRef<GeminiPersonalizationConfig>(geminiPersonalization);
+  geminiPersonalizationRef.current = geminiPersonalization;
+  const lastLocalPersonalizationChangeAtRef = useRef<number>(0);
 
   useEffect(() => {
     const handlePersonalizationUpdated = (e: Event) => {
       const custom = e as CustomEvent<GeminiPersonalizationConfig>;
       const next = custom.detail || getGeminiPersonalization();
+      if (stableStringify(next) === stableStringify(geminiPersonalizationRef.current)) return;
+      geminiPersonalizationRef.current = next;
       setGeminiPersonalizationState(next);
     };
     window.addEventListener(PERSONALIZATION_EVENT, handlePersonalizationUpdated);
@@ -1462,10 +1467,12 @@ export default function App() {
         | Partial<GeminiPersonalizationConfig>
         | ((prev: GeminiPersonalizationConfig) => GeminiPersonalizationConfig)
     ) => {
-      setGeminiPersonalizationState((prev) => {
-        const rawNext = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
-        return setGeminiPersonalization(rawNext, { silent: true });
-      });
+      const prev = geminiPersonalizationRef.current;
+      const rawNext = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+      lastLocalPersonalizationChangeAtRef.current = Date.now();
+      const saved = setGeminiPersonalization(rawNext);
+      geminiPersonalizationRef.current = saved;
+      setGeminiPersonalizationState(saved);
     },
     []
   );
@@ -3341,7 +3348,11 @@ export default function App() {
       typeof p.geminiCustomInstructions === 'string' ||
       typeof p.eclipseMemoryLevel === 'number' ||
       typeof p.eclipseCustomInstructions === 'string';
+    const hasRecentLocalPersonalizationEdit =
+      Boolean(pendingSyncTimersRef.current.preferences) ||
+      Date.now() - lastLocalPersonalizationChangeAtRef.current < 15000;
     const personalizationChanged =
+      !hasRecentLocalPersonalizationEdit &&
       hasIncomingPersonalization &&
       ((typeof p.customUserName === 'string' && p.customUserName !== cur.customUserName) ||
         (typeof p.geminiName === 'string' && p.geminiName !== cur.geminiName) ||
@@ -3419,33 +3430,30 @@ export default function App() {
       setActiveGeminiApiKey(p.geminiApiKey.trim());
     }
     if (personalizationChanged) {
-      setGeminiPersonalizationState((prev) => {
-        const merged = setGeminiPersonalization(
-          {
-            customName: typeof p.customUserName === 'string' ? p.customUserName : prev.customName,
-            geminiName: typeof p.geminiName === 'string' ? p.geminiName : prev.geminiName,
-            eclipseName: typeof p.eclipseName === 'string' ? p.eclipseName : prev.eclipseName,
-            sharePersonalizationSettings:
-              typeof p.sharePersonalizationSettings === 'boolean'
-                ? p.sharePersonalizationSettings
-                : prev.sharePersonalizationSettings,
-            memoryLevel: typeof p.geminiMemoryLevel === 'number' ? p.geminiMemoryLevel : prev.memoryLevel,
-            memories: Array.isArray(p.geminiLearnedMemories) ? p.geminiLearnedMemories : prev.memories,
-            customInstructions:
-              typeof p.geminiCustomInstructions === 'string'
-                ? p.geminiCustomInstructions
-                : prev.customInstructions,
-            eclipseMemoryLevel:
-              typeof p.eclipseMemoryLevel === 'number' ? p.eclipseMemoryLevel : prev.eclipseMemoryLevel,
-            eclipseCustomInstructions:
-              typeof p.eclipseCustomInstructions === 'string'
-                ? p.eclipseCustomInstructions
-                : prev.eclipseCustomInstructions,
-          },
-          { silent: true }
-        );
-        return merged;
+      const prev = geminiPersonalizationRef.current;
+      const merged = setGeminiPersonalization({
+        customName: typeof p.customUserName === 'string' ? p.customUserName : prev.customName,
+        geminiName: typeof p.geminiName === 'string' ? p.geminiName : prev.geminiName,
+        eclipseName: typeof p.eclipseName === 'string' ? p.eclipseName : prev.eclipseName,
+        sharePersonalizationSettings:
+          typeof p.sharePersonalizationSettings === 'boolean'
+            ? p.sharePersonalizationSettings
+            : prev.sharePersonalizationSettings,
+        memoryLevel: typeof p.geminiMemoryLevel === 'number' ? p.geminiMemoryLevel : prev.memoryLevel,
+        memories: Array.isArray(p.geminiLearnedMemories) ? p.geminiLearnedMemories : prev.memories,
+        customInstructions:
+          typeof p.geminiCustomInstructions === 'string'
+            ? p.geminiCustomInstructions
+            : prev.customInstructions,
+        eclipseMemoryLevel:
+          typeof p.eclipseMemoryLevel === 'number' ? p.eclipseMemoryLevel : prev.eclipseMemoryLevel,
+        eclipseCustomInstructions:
+          typeof p.eclipseCustomInstructions === 'string'
+            ? p.eclipseCustomInstructions
+            : prev.eclipseCustomInstructions,
       });
+      geminiPersonalizationRef.current = merged;
+      setGeminiPersonalizationState(merged);
     }
   }, []);
 
@@ -5489,9 +5497,44 @@ export default function App() {
       if (hasValidWorkspaceId) {
         targetWs = workspacesRef.current.find((w) => w.id === log.workspaceId) || targetWs;
       }
-      const ctx = log.targetContext || 'notebooklm';
+      const wasNotOpenInStudio = Boolean(hasValidWorkspaceId && targetWs?.isClosed);
+      const rawCtx = log.targetContext || 'notebooklm';
+      const ctx =
+        wasNotOpenInStudio &&
+        targetWs?.mode !== 'onenote-only' &&
+        (rawCtx === 'onenote' || rawCtx === 'gemini')
+          ? 'notebooklm'
+          : rawCtx;
       const isOpeningWorkspace =
         hasValidWorkspaceId || ctx === 'notebooklm' || ctx === 'onenote' || ctx === 'gemini';
+
+      const outgoingId = activeWorkspaceIdRef.current;
+      const outgoingWs = outgoingId
+        ? workspacesRef.current.find((w) => w.id === outgoingId)
+        : undefined;
+      if (
+        hasValidWorkspaceId &&
+        log.workspaceId &&
+        outgoingId &&
+        outgoingId !== log.workspaceId &&
+        outgoingWs &&
+        !outgoingWs.isClosed
+      ) {
+        const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
+          ? 'onenote'
+          : isGeminiOpenRef.current
+          ? 'gemini'
+          : 'notebooklm';
+        patchWorkspaceViewMemory(outgoingId, { activeSurface: outgoingSurface });
+      }
+      if (
+        hasValidWorkspaceId &&
+        log.workspaceId &&
+        wasNotOpenInStudio &&
+        targetWs?.mode !== 'onenote-only'
+      ) {
+        patchWorkspaceViewMemory(log.workspaceId, { activeSurface: 'notebooklm' });
+      }
 
       setSurfaceTransitionMode('frost');
       scheduleWindowBlurCommit(
@@ -6019,16 +6062,33 @@ export default function App() {
 
   // Close workspace tab (saved in Library, not deleted)
   const handleCloseWorkspace = useCallback((workspaceId: string) => {
-    setWorkspaces((prev) => {
-      const next = prev.map((w) => (w.id === workspaceId ? { ...w, isClosed: true } : w));
-      const stillOpen = next.filter((w) => !w.isClosed);
-      if (activeWorkspaceId === workspaceId) {
-        setActiveWorkspaceId(stillOpen[0]?.id || next[0]?.id || '');
+    const currentList = workspacesRef.current;
+    const closingWs = currentList.find((w) => w.id === workspaceId);
+    if (closingWs?.mode !== 'onenote-only') {
+      patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
+    }
+    const nextList = currentList.map((w) => (w.id === workspaceId ? { ...w, isClosed: true } : w));
+    const stillOpen = nextList.filter((w) => !w.isClosed);
+
+    setWorkspaces((prev) =>
+      prev.map((w) => (w.id === workspaceId ? { ...w, isClosed: true } : w))
+    );
+
+    if (activeWorkspaceIdRef.current === workspaceId) {
+      const nextActive = stillOpen[0];
+      const nextId = nextActive?.id || nextList[0]?.id || '';
+      setActiveWorkspaceId(nextId);
+      if (nextActive && nextActive.mode !== 'onenote-only') {
+        const nextSurface = getWorkspaceViewMemory(nextActive.id).activeSurface || 'notebooklm';
+        setIsOneNoteOpen(nextSurface === 'onenote');
+        setIsGeminiWorkspaceOpen(nextSurface === 'gemini');
+      } else {
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
       }
-      return next;
-    });
+    }
     logAudit('Workspace Closed', `Closed workspace tab (saved in Library)`, 'system');
-  }, [activeWorkspaceId]);
+  }, [logAudit]);
 
   const handleReorderWorkspaces = useCallback((reorderedOpen: Workspace[]) => {
     setWorkspaces((prev) => {
@@ -6206,10 +6266,14 @@ export default function App() {
     []
   );
 
-  // Workspace management & switching (preserves each workspace's active surface, page, and scroll state)
+  // Workspace management & switching (preserves each workspace's active surface when already open in Studio;
+  // workspaces not open in Studio always launch cleanly from the main Aether-Workspace view)
   const handleSelectWorkspace = useCallback((workspaceId: string) => {
     const outgoingId = activeWorkspaceIdRef.current;
-    if (outgoingId && outgoingId !== workspaceId) {
+    const outgoingWs = outgoingId
+      ? workspacesRef.current.find((w) => w.id === outgoingId)
+      : undefined;
+    if (outgoingId && outgoingId !== workspaceId && outgoingWs && !outgoingWs.isClosed) {
       const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
         ? 'onenote'
         : isGeminiOpenRef.current
@@ -6221,10 +6285,17 @@ export default function App() {
     // Only mutate workspace document in Firestore when reopening a closed workspace;
     // switching between already-open workspaces is session-local navigation and must not overwrite cloud state across sessions.
     const targetWs = workspacesRef.current.find((w) => w.id === workspaceId);
-    const savedSurface =
+    const wasNotOpenInStudio = !targetWs || Boolean(targetWs.isClosed);
+    const savedSurface: 'notebooklm' | 'onenote' | 'gemini' =
       targetWs?.mode === 'onenote-only'
         ? 'onenote'
-        : getWorkspaceViewMemory(workspaceId).activeSurface;
+        : wasNotOpenInStudio
+        ? 'notebooklm'
+        : getWorkspaceViewMemory(workspaceId).activeSurface || 'notebooklm';
+
+    if (wasNotOpenInStudio && targetWs?.mode !== 'onenote-only') {
+      patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
+    }
 
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
@@ -6336,6 +6407,22 @@ export default function App() {
         ],
         conversations: [],
       };
+
+      const outgoingId = activeWorkspaceIdRef.current;
+      const outgoingWs = outgoingId
+        ? workspacesRef.current.find((w) => w.id === outgoingId)
+        : undefined;
+      if (outgoingId && outgoingWs && !outgoingWs.isClosed) {
+        const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
+          ? 'onenote'
+          : isGeminiOpenRef.current
+          ? 'gemini'
+          : 'notebooklm';
+        patchWorkspaceViewMemory(outgoingId, { activeSurface: outgoingSurface });
+      }
+      if (!isOneNoteOnly) {
+        patchWorkspaceViewMemory(newId, { activeSurface: 'notebooklm' });
+      }
 
       setSurfaceTransitionMode('frost');
       scheduleWindowBlurCommit(
@@ -7626,6 +7713,7 @@ export default function App() {
     geminiPersonalization.customName
   );
   const activeUserName = activeFirstName || undefined;
+  setActiveAccountBaseName(accountBaseName);
   useEffect(() => {
     setActiveAccountBaseName(accountBaseName);
   }, [accountBaseName]);

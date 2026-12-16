@@ -960,8 +960,8 @@ interface NoteBlockItemProps {
   pasteCount?: number;
   onToggleBlockSelect?: (blockId: string, shiftKey?: boolean) => void;
   onPasteAfterBlock?: (afterBlockId: string | 'PAGE_TITLE') => void;
-  blockIndex?: number;
-  totalBlocks?: number;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   onMoveBlock?: (id: string, direction: 'up' | 'down') => void;
   onUpdateContent: (id: string, content: string) => void;
   onUpdateBlock: (id: string, patch: Partial<NoteBlock>) => void;
@@ -1015,8 +1015,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   pasteCount = 0,
   onToggleBlockSelect,
   onPasteAfterBlock,
-  blockIndex = 0,
-  totalBlocks = 1,
+  canMoveUp = false,
+  canMoveDown = false,
   onMoveBlock,
   onUpdateContent,
   onUpdateBlock,
@@ -4855,13 +4855,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0 } : undefined}
       exit={{
         opacity: 0,
-        height: 0,
-        marginTop: 0,
-        marginBottom: 0,
-        paddingTop: 0,
-        paddingBottom: 0,
-        overflow: 'hidden',
-        transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
+        scale: 0.96,
+        y: -4,
+        pointerEvents: 'none',
+        transition: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
       }}
       className={`relative flex flex-col ${
         isDragging
@@ -5013,7 +5010,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             darkMode ? 'bg-white/[0.03]' : 'bg-slate-900/[0.03]'
           }`}
         >
-          {onMoveBlock && blockIndex > 0 && (
+          {onMoveBlock && canMoveUp && (
             <button
               type="button"
               onClick={() => onMoveBlock(block.id, 'up')}
@@ -5028,7 +5025,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               <ArrowUp className="w-3.5 h-3.5" />
             </button>
           )}
-          {onMoveBlock && blockIndex < totalBlocks - 1 && (
+          {onMoveBlock && canMoveDown && (
             <button
               type="button"
               onClick={() => onMoveBlock(block.id, 'down')}
@@ -8685,9 +8682,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (pending) {
         pendingUpstreamNotebooksRef.current = null;
         lastCommittedNotebooksRef.current = pending;
-        onUpdateNotebooksRef.current(pending);
+        startTransition(() => {
+          onUpdateNotebooksRef.current(pending);
+        });
       }
-    }, 220);
+    }, 240);
   }, []);
 
   // Adopt external notebook changes (AI note writes, cloud sync, workspace switch, backup restore) immediately
@@ -8832,16 +8831,55 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const lastGroupSwapAtRef = useRef<number>(0);
   const lastGroupDragDirRef = useRef<'up' | 'down' | null>(null);
   const blockListRef = useRef<HTMLDivElement | null>(null);
+  const pendingBlockFlipRef = useRef<Map<string, number> | null>(null);
+  const activeBlockFlipAnimsRef = useRef<Map<string, Animation>>(new Map());
   const isBlockSelectModeRef = useRef(false);
   isBlockSelectModeRef.current = isBlockSelectMode;
   const selectedBlockIdsRef = useRef<string[]>([]);
   selectedBlockIdsRef.current = selectedBlockIds;
 
+  const cancelActiveBlockFlipAnims = useCallback(() => {
+    activeBlockFlipAnimsRef.current.forEach((anim) => {
+      try {
+        anim.cancel();
+      } catch {
+        // ignore
+      }
+    });
+    activeBlockFlipAnimsRef.current.clear();
+  }, []);
+
+  // Snapshot live visual Y positions of visible blocks right before a delete/cut/move
+  // so remaining blocks glide smoothly into their new positions on the GPU compositor thread (zero reflow)
+  const captureBlockFlipPositions = useCallback((excludeIds?: Set<string>) => {
+    const listEl = blockListRef.current;
+    if (!listEl) return;
+    const scrollEl = contentScrollRef.current;
+    const viewportRect = scrollEl
+      ? scrollEl.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight };
+    const minTop = viewportRect.top - 450;
+    const maxBottom = viewportRect.bottom + 650;
+
+    const map = new Map<string, number>();
+    const children = listEl.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i] as HTMLElement;
+      const id = child.dataset?.blockId;
+      if (!id || (excludeIds && excludeIds.has(id))) continue;
+      const rect = child.getBoundingClientRect();
+      if (rect.bottom < minTop || rect.top > maxBottom) continue;
+      map.set(id, rect.top);
+    }
+    pendingBlockFlipRef.current = map.size > 0 ? map : null;
+  }, []);
+
   useEffect(() => {
     return () => {
       if (selectCopiedTimerRef.current) clearTimeout(selectCopiedTimerRef.current);
+      cancelActiveBlockFlipAnims();
     };
-  }, []);
+  }, [cancelActiveBlockFlipAnims]);
 
   // Renaming state for notebooks and sections
   const [editingNotebookId, setEditingNotebookId] = useState<string | null>(null);
@@ -9283,6 +9321,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     targetReadModeRef.current = savedReadMode;
     setIsReadMode(savedReadMode);
     setCanvasReadMode(savedReadMode);
+    // Release prior workspace undo/redo history to keep JS heap lean
+    undoStacksRef.current = {};
+    redoStacksRef.current = {};
+    historyPageOrderRef.current = [];
+    lastHistorySnapRef.current = null;
+    setHistoryState({ canUndo: false, canRedo: false });
   }, [workspaceId, notebooks]);
 
   // Persist active notebook / section / page / sidebar collapse / read mode state per workspace
@@ -9364,32 +9408,70 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     letterSpacingEm?: number;
     wordSpacingEm?: number;
   };
-  const MAX_HISTORY_ENTRIES = 80;
+  const MAX_HISTORY_ENTRIES = 35;
+  const MAX_HISTORY_PAGES = 6;
   const undoStacksRef = useRef<Record<string, PageHistorySnapshot[]>>({});
   const redoStacksRef = useRef<Record<string, PageHistorySnapshot[]>>({});
+  const historyPageOrderRef = useRef<string[]>([]);
   const lastHistorySnapRef = useRef<{ pageId: string; ts: number; kind: 'typing' | 'structural' } | null>(null);
   const [historyState, setHistoryState] = useState<{ canUndo: boolean; canRedo: boolean }>({
     canUndo: false,
     canRedo: false,
   });
 
-  const clonePageSnapshot = (page: OneNotePage): PageHistorySnapshot => {
-    const raw: PageHistorySnapshot = {
-      title: page.title,
-      blocks: page.blocks,
-      fontFamily: page.fontFamily,
-      fontSizeScale: page.fontSizeScale,
-      letterSpacingEm: page.letterSpacingEm,
-      wordSpacingEm: page.wordSpacingEm,
-    };
-    try {
-      return typeof structuredClone === 'function'
-        ? structuredClone(raw)
-        : (JSON.parse(JSON.stringify(raw)) as PageHistorySnapshot);
-    } catch {
-      return JSON.parse(JSON.stringify(raw)) as PageHistorySnapshot;
+  const touchHistoryPageLru = useCallback((pageId: string) => {
+    const order = historyPageOrderRef.current;
+    const existingIdx = order.indexOf(pageId);
+    if (existingIdx !== -1) order.splice(existingIdx, 1);
+    order.push(pageId);
+    while (order.length > MAX_HISTORY_PAGES) {
+      const evicted = order.shift();
+      if (evicted && evicted !== pageId) {
+        delete undoStacksRef.current[evicted];
+        delete redoStacksRef.current[evicted];
+      }
     }
+  }, []);
+
+  // Structural-sharing snapshot cloner: preserves shared immutable string pointers (e.g. multi-MB imageUrl/sideImageUrl)
+  // while safely copying block objects and small nested arrays/tables/diagrams/drawings
+  const cloneNoteBlockShallow = (b: NoteBlock): NoteBlock => {
+    const copy: NoteBlock = { ...b };
+    if (b.tableHeaders) copy.tableHeaders = b.tableHeaders.slice();
+    if (b.tableRows) copy.tableRows = b.tableRows.map((row) => row.slice());
+    if (b.tableCellColors) copy.tableCellColors = { ...b.tableCellColors };
+    if (b.tableColWidths) copy.tableColWidths = b.tableColWidths.slice();
+    if (b.tableRowHeights) copy.tableRowHeights = b.tableRowHeights.slice();
+    if (b.todoItems) copy.todoItems = b.todoItems.map((item) => ({ ...item }));
+    if (b.bulletItems) copy.bulletItems = b.bulletItems.map((item) => ({ ...item }));
+    if (b.numberedItems) copy.numberedItems = b.numberedItems.map((item) => ({ ...item }));
+    if (b.sideBulletItems) copy.sideBulletItems = b.sideBulletItems.map((item) => ({ ...item }));
+    if (b.diagramData) {
+      copy.diagramData = {
+        ...b.diagramData,
+        nodes: b.diagramData.nodes.map((n) => ({ ...n })),
+        edges: b.diagramData.edges.map((e) => ({ ...e })),
+      };
+    }
+    if (b.drawingData) {
+      copy.drawingData = {
+        ...b.drawingData,
+        strokes: b.drawingData.strokes.slice(),
+        shapes: b.drawingData.shapes ? b.drawingData.shapes.slice() : undefined,
+        texts: b.drawingData.texts ? b.drawingData.texts.slice() : undefined,
+      };
+    }
+    return copy;
   };
+
+  const clonePageSnapshot = (page: OneNotePage): PageHistorySnapshot => ({
+    title: page.title,
+    blocks: page.blocks.map(cloneNoteBlockShallow),
+    fontFamily: page.fontFamily,
+    fontSizeScale: page.fontSizeScale,
+    letterSpacingEm: page.letterSpacingEm,
+    wordSpacingEm: page.wordSpacingEm,
+  });
 
   const syncHistoryUi = useCallback((pageId?: string) => {
     const pid = pageId ?? activeIdsRef.current.pageId;
@@ -9414,7 +9496,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const updateCurrentPage = React.useCallback(
     (
       updater: (page: OneNotePage) => OneNotePage,
-      options?: { historyKind?: 'typing' | 'structural' | 'skip' }
+      options?: { historyKind?: 'typing' | 'structural' | 'skip'; deferUpstream?: boolean }
     ) => {
       if (isReadModeRef.current) return;
       const { notebookId, sectionId, pageId } = activeIdsRef.current;
@@ -9456,6 +9538,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       stack.splice(0, stack.length - MAX_HISTORY_ENTRIES);
                     }
                     undoStacksRef.current[pageId] = stack;
+                    touchHistoryPageLru(pageId);
                   }
                   lastHistorySnapRef.current = { pageId, ts: now, kind: effectiveKind };
                   redoStacksRef.current[pageId] = [];
@@ -9468,7 +9551,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       });
       if (!didMutate) return;
       notebooksRef.current = nextNotebooks;
-      if (resolvedKind === 'typing') {
+      if (resolvedKind === 'typing' || options?.deferUpstream) {
         commitNotebooksDebounced(nextNotebooks);
       } else {
         commitNotebooksImmediate(nextNotebooks);
@@ -9477,7 +9560,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         syncHistoryUi(pageId);
       }
     },
-    [commitNotebooksDebounced, commitNotebooksImmediate, syncHistoryUi]
+    [commitNotebooksDebounced, commitNotebooksImmediate, syncHistoryUi, touchHistoryPageLru]
   );
 
   const handleUndo = useCallback(() => {
@@ -10306,6 +10389,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       selectCopiedTimerRef.current = null;
       setSelectCopiedFeedback(null);
     }, 1400);
+    captureBlockFlipPositions(selSet);
     preserveContentScroll(() => {
       updateCurrentPage(
         (page) => ({
@@ -10313,7 +10397,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           blocks: page.blocks.filter((b) => !selSet.has(b.id)),
           updatedAt: 'Just now',
         }),
-        { historyKind: 'structural' }
+        { historyKind: 'structural', deferUpstream: true }
       );
     });
     setSelectedBlockIds([]);
@@ -10321,7 +10405,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     requestAnimationFrame(() => {
       contentLenisRef.current?.resize();
     });
-  }, [preserveContentScroll, updateCurrentPage]);
+  }, [captureBlockFlipPositions, preserveContentScroll, updateCurrentPage]);
 
   const handlePasteBlocksAt = React.useCallback(
     (afterBlockId: string | 'PAGE_TITLE') => {
@@ -10388,6 +10472,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleDeleteSelectedBlocks = React.useCallback(() => {
     const selSet = new Set(selectedBlockIdsRef.current);
     if (selSet.size === 0) return;
+    captureBlockFlipPositions(selSet);
     preserveContentScroll(() => {
       updateCurrentPage(
         (page) => ({
@@ -10395,7 +10480,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           blocks: page.blocks.filter((b) => !selSet.has(b.id)),
           updatedAt: 'Just now',
         }),
-        { historyKind: 'structural' }
+        { historyKind: 'structural', deferUpstream: true }
       );
     });
     setSelectedBlockIds([]);
@@ -10403,7 +10488,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     requestAnimationFrame(() => {
       contentLenisRef.current?.resize();
     });
-  }, [preserveContentScroll, updateCurrentPage]);
+  }, [captureBlockFlipPositions, preserveContentScroll, updateCurrentPage]);
 
   // Keyboard shortcuts while Select Mode is active (Esc to exit, Ctrl/Cmd+C copy, Ctrl/Cmd+X cut, Delete/Backspace remove)
   useEffect(() => {
@@ -10442,6 +10527,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   // (calling lenis.stop() adds .lenis-stopped { overflow: clip } which immediately resets scrollTop to 0!)
   const handleBlockDragStart = React.useCallback((blockId?: string, phase: 'pointer' | 'drag' = 'drag') => {
     if (isReadModeRef.current) return;
+    cancelActiveBlockFlipAnims();
+    pendingBlockFlipRef.current = null;
     if (blockDragSettleTimerRef.current) {
       clearTimeout(blockDragSettleTimerRef.current);
       blockDragSettleTimerRef.current = null;
@@ -10506,7 +10593,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         setDraftReorderBlocks(gathered);
       }
     }
-  }, [groupDragY]);
+  }, [cancelActiveBlockFlipAnims, groupDragY]);
 
   const handleGroupBlockDragMove = React.useCallback(
     (leadBlockId: string, velocityY: number) => {
@@ -10646,6 +10733,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleMoveBlock = React.useCallback(
     (blockId: string, direction: 'up' | 'down') => {
+      captureBlockFlipPositions();
       preserveContentScroll(() => {
         updateCurrentPage(
           (page) => {
@@ -10662,11 +10750,11 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
               updatedAt: 'Just now',
             };
           },
-          { historyKind: 'structural' }
+          { historyKind: 'structural', deferUpstream: true }
         );
       });
     },
-    [updateCurrentPage, preserveContentScroll]
+    [captureBlockFlipPositions, updateCurrentPage, preserveContentScroll]
   );
 
   const handleUpdateBlockContent = React.useCallback(
@@ -10691,7 +10779,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           blocks: page.blocks.map((b) => (b.id === blockId ? { ...b, checked: !b.checked } : b)),
           updatedAt: 'Just now',
         }),
-        { historyKind: 'structural' }
+        { historyKind: 'structural', deferUpstream: true }
       );
     },
     [updateCurrentPage]
@@ -10699,17 +10787,86 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleDeleteBlock = React.useCallback(
     (blockId: string) => {
+      captureBlockFlipPositions(new Set([blockId]));
       updateCurrentPage(
         (page) => ({
           ...page,
           blocks: page.blocks.filter((b) => b.id !== blockId),
           updatedAt: 'Just now',
         }),
-        { historyKind: 'structural' }
+        { historyKind: 'structural', deferUpstream: true }
       );
+      requestAnimationFrame(() => {
+        contentLenisRef.current?.resize();
+      });
     },
-    [updateCurrentPage]
+    [captureBlockFlipPositions, updateCurrentPage]
   );
+
+  // Execute GPU-composited FLIP glide for visible blocks that shifted after a delete/cut/move
+  useLayoutEffect(() => {
+    const beforeTops = pendingBlockFlipRef.current;
+    if (!beforeTops) return;
+    pendingBlockFlipRef.current = null;
+
+    const listEl = blockListRef.current;
+    if (!listEl || typeof listEl.animate !== 'function') return;
+
+    // 1. Cancel any prior in-flight FLIP animations before reading true target layout positions
+    const children = listEl.children;
+    const movedTargets: Array<{ el: HTMLElement; id: string; oldTop: number }> = [];
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i] as HTMLElement;
+      const id = child.dataset?.blockId;
+      if (!id) continue;
+      const oldTop = beforeTops.get(id);
+      if (oldTop === undefined) continue;
+      const prevAnim = activeBlockFlipAnimsRef.current.get(id);
+      if (prevAnim) {
+        try {
+          prevAnim.cancel();
+        } catch {
+          // ignore
+        }
+        activeBlockFlipAnimsRef.current.delete(id);
+      }
+      movedTargets.push({ el: child, id, oldTop });
+    }
+
+    // 2. Batch-read all new layout positions (single reflow)
+    const deltas: Array<{ el: HTMLElement; id: string; dy: number }> = [];
+    for (let i = 0; i < movedTargets.length; i++) {
+      const t = movedTargets[i];
+      const newTop = t.el.getBoundingClientRect().top;
+      const dy = t.oldTop - newTop;
+      if (Math.abs(dy) > 0.5 && Math.abs(dy) < 2400) {
+        deltas.push({ el: t.el, id: t.id, dy });
+      }
+    }
+
+    // 3. Kick off pure GPU compositor translate animations (separate from Framer Motion's transform)
+    for (let i = 0; i < deltas.length; i++) {
+      const { el, id, dy } = deltas[i];
+      const anim = el.animate(
+        [
+          { translate: `0px ${dy}px` },
+          { translate: '0px 0px' },
+        ],
+        {
+          duration: 240,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        }
+      );
+      activeBlockFlipAnimsRef.current.set(id, anim);
+      const cleanup = () => {
+        if (activeBlockFlipAnimsRef.current.get(id) === anim) {
+          activeBlockFlipAnimsRef.current.delete(id);
+        }
+      };
+      anim.onfinish = cleanup;
+      anim.oncancel = cleanup;
+    }
+  }, [currentPage?.blocks]);
 
   const handleUpdatePageTitle = React.useCallback(
     (newTitle: string) => {
@@ -12377,9 +12534,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ? !isOpen
             ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
             : windowBlurPhase === 'out'
-            ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+            ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
             : windowBlurPhase === 'hold'
-            ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+            ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
             : windowBlurPhase === 'in'
             ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
             : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -14929,9 +15086,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         data-onenote-block-list="true"
                         className="relative space-y-2.5 md:space-y-0"
                       >
-                        <AnimatePresence initial={false}>
+                        <AnimatePresence initial={false} mode="popLayout">
                           {(() => {
                             let runningTopLevelNumbers = 0;
+                            const selectedSet =
+                              isBlockSelectMode && selectedBlockIds.length > 0
+                                ? new Set(selectedBlockIds)
+                                : null;
+                            const lastBlockIdx = activeBlocks.length - 1;
                             return activeBlocks.map((block, idx) => {
                               let startOffset = 0;
                               if (block.type === 'numbered') {
@@ -14953,14 +15115,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                               } else {
                                 runningTopLevelNumbers = 0;
                               }
-                              const isLargePage = activeBlocks.length >= 28;
-                              const isNearBottom = idx >= activeBlocks.length - 4;
-                              const canVirtualize =
-                                !draftReorderBlocks &&
-                                isLargePage &&
-                                !isNearBottom &&
-                                block.id !== newlyAddedBlockId &&
-                                highlightedSearchBlockId !== block.id;
+                              const isSelected = Boolean(selectedSet?.has(block.id));
                               return (
                                 <NoteBlockItem
                                   key={block.id}
@@ -14971,7 +15126,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                   isWorkspaceEntering={isWorkspaceEntering}
                                   isNewlyAdded={block.id === newlyAddedBlockId}
                                   isSearchHit={highlightedSearchBlockId === block.id}
-                                  canVirtualizeOffscreen={canVirtualize}
+                                  canVirtualizeOffscreen={false}
                                   isReadMode={canvasReadMode}
                                   isAnyBlockDragging={isAnyBlockDragging}
                                   onBlockDragStart={handleBlockDragStart}
@@ -14980,14 +15135,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                   groupDragLeadId={activeGroupDragLeadId}
                                   groupDragY={groupDragY}
                                   isSelectMode={isBlockSelectMode}
-                                  isBlockSelected={selectedBlockIds.includes(block.id)}
-                                  selectedBlockCount={selectedBlockIds.length}
+                                  isBlockSelected={isSelected}
+                                  selectedBlockCount={isSelected ? selectedBlockIds.length : 0}
                                   pasteMode={isBlockSelectMode && copiedBlocksClipboard.length > 0}
                                   pasteCount={copiedBlocksClipboard.length}
                                   onToggleBlockSelect={handleToggleBlockSelect}
                                   onPasteAfterBlock={handlePasteBlocksAt}
-                                  blockIndex={idx}
-                                  totalBlocks={activeBlocks.length}
+                                  canMoveUp={idx > 0}
+                                  canMoveDown={idx < lastBlockIdx}
                                   numberedStartOffset={startOffset}
                                   highlighterMode={highlighterMode}
                                   highlighterColor={highlighterColor}
@@ -15988,5 +16143,31 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         activePalette={activePalette}
       />
     </motion.div>
+  );
+}, (prev, next) => {
+  // While hidden/dormant in the background, skip all workspace/notebook/phase re-renders;
+  // as soon as isOpen flips to true, React renders with the exact latest workspace props.
+  if (
+    !prev.isOpen &&
+    !next.isOpen &&
+    !prev.standalone &&
+    !next.standalone &&
+    prev.isDormant === next.isDormant
+  ) {
+    return true;
+  }
+  return (
+    prev.workspaceId === next.workspaceId &&
+    prev.notebooks === next.notebooks &&
+    prev.isOpen === next.isOpen &&
+    prev.standalone === next.standalone &&
+    prev.transitionMode === next.transitionMode &&
+    prev.isDormant === next.isDormant &&
+    prev.windowBlurPhase === next.windowBlurPhase &&
+    prev.darkMode === next.darkMode &&
+    prev.smoothScroll === next.smoothScroll &&
+    prev.activePalette === next.activePalette &&
+    prev.onCloseBack === next.onCloseBack &&
+    prev.onUpdateNotebooks === next.onUpdateNotebooks
   );
 });

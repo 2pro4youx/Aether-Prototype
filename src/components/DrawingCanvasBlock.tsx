@@ -664,7 +664,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
 
   const pushSnapshot = useCallback((src: DrawingData) => {
     setUndoStack((prev) => [
-      ...prev.slice(-39),
+      ...prev.slice(-24),
       {
         strokes: src.strokes,
         shapes: src.shapes || [],
@@ -691,7 +691,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       const last = prev[prev.length - 1];
       const cur = dataRef.current;
       setRedoStack((r) => [
-        ...r.slice(-39),
+        ...r.slice(-24),
         { strokes: cur.strokes, shapes: cur.shapes || [], texts: cur.texts || [] },
       ]);
       onChange({ ...cur, strokes: last.strokes, shapes: last.shapes, texts: last.texts });
@@ -706,7 +706,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       const next = prev[prev.length - 1];
       const cur = dataRef.current;
       setUndoStack((u) => [
-        ...u.slice(-39),
+        ...u.slice(-24),
         { strokes: cur.strokes, shapes: cur.shapes || [], texts: cur.texts || [] },
       ]);
       onChange({ ...cur, strokes: next.strokes, shapes: next.shapes, texts: next.texts });
@@ -802,6 +802,17 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     };
   }, [isFullscreen]);
 
+  // Release canvas GPU backing store immediately on unmount
+  useEffect(() => {
+    return () => {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, []);
+
   // Main render function
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -810,7 +821,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
 
     const rect = stage.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const targetW = Math.round(rect.width * dpr);
     const targetH = Math.round(rect.height * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
