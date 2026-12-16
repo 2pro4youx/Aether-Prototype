@@ -437,6 +437,9 @@ function renderStroke(
     );
 
     if (stroke.pen === 'fountain' || hasPressureVariation) {
+      let batchLw = -1;
+      let batchAlpha = -1;
+      let pathOpen = false;
       for (let i = 1; i < pts.length; i++) {
         const p0 = pts[i - 1];
         const p1 = pts[i];
@@ -446,21 +449,33 @@ function renderStroke(
         const midY = (p0.y + p1.y) / 2;
         const pressure = Math.max(0.05, Math.min(1.5, ((p0.p ?? 0.65) + (p1.p ?? 0.65)) / 2));
 
+        let rawLw: number;
+        let rawAlpha = baseAlpha;
         if (stroke.pen === 'fountain') {
-          ctx.lineWidth = Math.max(0.7, stroke.size * (0.34 + pressure * 1.12));
+          rawLw = Math.max(0.7, stroke.size * (0.34 + pressure * 1.12));
         } else if (stroke.pen === 'pencil') {
-          ctx.lineWidth = Math.max(0.75, stroke.size * (0.52 + pressure * 0.78));
-          ctx.globalAlpha = Math.max(0.18, Math.min(1, baseAlpha * (0.48 + pressure * 0.68)));
+          rawLw = Math.max(0.75, stroke.size * (0.52 + pressure * 0.78));
+          rawAlpha = Math.max(0.18, Math.min(1, baseAlpha * (0.48 + pressure * 0.68)));
         } else {
           // Ballpoint with subtle realistic stylus nib flex
-          ctx.lineWidth = Math.max(0.8, stroke.size * (0.68 + pressure * 0.56));
+          rawLw = Math.max(0.8, stroke.size * (0.68 + pressure * 0.56));
         }
 
-        ctx.beginPath();
-        ctx.moveTo(prevMidX, prevMidY);
+        const qLw = Math.round(rawLw * 4) / 4;
+        const qAlpha = Math.round(rawAlpha * 40) / 40;
+        if (!pathOpen || qLw !== batchLw || qAlpha !== batchAlpha) {
+          if (pathOpen) ctx.stroke();
+          batchLw = qLw;
+          batchAlpha = qAlpha;
+          ctx.lineWidth = qLw;
+          ctx.globalAlpha = qAlpha;
+          ctx.beginPath();
+          ctx.moveTo(prevMidX, prevMidY);
+          pathOpen = true;
+        }
         ctx.quadraticCurveTo(p0.x, p0.y, midX, midY);
-        ctx.stroke();
       }
+      if (pathOpen) ctx.stroke();
     } else {
       // Smooth constant-width quadratic-bezier midpoint interpolation
       ctx.lineWidth = stroke.size;
@@ -677,7 +692,6 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     }
     return 1.0;
   });
-  const [isRightPanning, setIsRightPanning] = useState(false);
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [openPopover, setOpenPopover] = useState<'style' | 'shape' | 'paper' | 'eraser' | null>(null);
@@ -717,15 +731,30 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
   // Mutable live refs for 60fps pointer drawing
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const stageSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const staticCacheRef = useRef<{
     key: string;
     strokes: DrawingStroke[];
     shapes: DrawingShape[];
     texts: DrawingTextItem[];
+    originPanX: number;
+    originPanY: number;
+    padX: number;
+    padY: number;
+    rectW: number;
+    rectH: number;
+    inkDpr: number;
   } | null>(null);
   const redrawRafRef = useRef<number | null>(null);
   const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
+  const isRightPanActiveRef = useRef(false);
+  const setRightPanActive = useCallback((active: boolean) => {
+    isRightPanActiveRef.current = active;
+    if (canvasRef.current) {
+      canvasRef.current.style.cursor = active ? 'grabbing' : '';
+    }
+  }, []);
   const panRef = useRef(pan);
   if (!panDragRef.current) {
     panRef.current = pan;
@@ -925,17 +954,24 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     };
   }, []);
 
-  // Main render function (blits cached static layer in 1 draw call during live strokes/shapes/lasso/laser)
+  // Main render function (blits overscanned offscreen ink buffer in 1 GPU draw call during live pan/strokes/shapes)
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!canvas || !stage) return;
 
-    const rect = stage.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) return;
+    let rectW = stageSizeRef.current.width;
+    let rectH = stageSizeRef.current.height;
+    if (rectW < 2 || rectH < 2) {
+      const rect = stage.getBoundingClientRect();
+      rectW = rect.width;
+      rectH = rect.height;
+      if (rectW < 2 || rectH < 2) return;
+      stageSizeRef.current = { width: rectW, height: rectH };
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const targetW = Math.round(rect.width * dpr);
-    const targetH = Math.round(rect.height * dpr);
+    const targetW = Math.round(rectW * dpr);
+    const targetH = Math.round(rectH * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -956,49 +992,56 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     const dragDelta = lassoDragDeltaRef.current;
     const isMovingSelection = Boolean(lassoDragStartRef.current) && (dragDelta.dx !== 0 || dragDelta.dy !== 0);
 
-    const vMinX = -curPan.x / curZoom - 64;
-    const vMinY = -curPan.y / curZoom - 64;
-    const vMaxX = (rect.width - curPan.x) / curZoom + 64;
-    const vMaxY = (rect.height - curPan.y) / curZoom + 64;
+    // Overscan transparent ink layer so right-click pan shifts pre-rendered strokes/shapes/texts via a single GPU blit
+    const MAX_TEX_DIM = 4096;
+    const MIN_OVERSCAN = 240;
+    const inkDpr = Math.min(
+      dpr,
+      MAX_TEX_DIM / (rectW + MIN_OVERSCAN * 2),
+      MAX_TEX_DIM / (rectH + MIN_OVERSCAN * 2)
+    );
+    const padX = Math.max(MIN_OVERSCAN, Math.min(480, Math.floor((MAX_TEX_DIM / inkDpr - rectW) / 2)));
+    const padY = Math.max(MIN_OVERSCAN, Math.min(420, Math.floor((MAX_TEX_DIM / inkDpr - rectH) / 2)));
+    const inkW = Math.round((rectW + padX * 2) * inkDpr);
+    const inkH = Math.round((rectH + padY * 2) * inkDpr);
 
     if (!staticCanvasRef.current) {
       staticCanvasRef.current = document.createElement('canvas');
     }
     const staticCanvas = staticCanvasRef.current;
-    const cacheKey = `${targetW}|${targetH}|${dpr}|${curPan.x}|${curPan.y}|${curZoom}|${curData.template || 'dots'}|${surfacePalette.bg}|${surfacePalette.isDark}|${isMovingSelection ? 1 : 0}|${selectedIds.strokes.join(',')}|${selectedIds.shapes.join(',')}|${selectedIds.texts.join(',')}`;
+    const cacheKey = `${rectW}|${rectH}|${inkW}|${inkH}|${inkDpr}|${curZoom}|${surfacePalette.isDark}|${isMovingSelection ? 1 : 0}|${selectedIds.strokes.join(',')}|${selectedIds.shapes.join(',')}|${selectedIds.texts.join(',')}`;
 
     const cache = staticCacheRef.current;
+    const shiftX = cache ? curPan.x - cache.originPanX : Infinity;
+    const shiftY = cache ? curPan.y - cache.originPanY : Infinity;
     const cacheValid =
       cache !== null &&
       cache.key === cacheKey &&
       cache.strokes === strokes &&
       cache.shapes === shapes &&
       cache.texts === texts &&
-      staticCanvas.width === targetW &&
-      staticCanvas.height === targetH;
+      staticCanvas.width === inkW &&
+      staticCanvas.height === inkH &&
+      Math.abs(shiftX) <= cache.padX - 2 &&
+      Math.abs(shiftY) <= cache.padY - 2;
 
     if (!cacheValid) {
-      if (staticCanvas.width !== targetW || staticCanvas.height !== targetH) {
-        staticCanvas.width = targetW;
-        staticCanvas.height = targetH;
+      if (staticCanvas.width !== inkW || staticCanvas.height !== inkH) {
+        staticCanvas.width = inkW;
+        staticCanvas.height = inkH;
       }
       const sctx = staticCanvas.getContext('2d');
       if (sctx) {
-        sctx.save();
-        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-        drawPaperTemplate(
-          sctx,
-          rect.width,
-          rect.height,
-          curData.template || 'dots',
-          surfacePalette,
-          curPan,
-          curZoom
-        );
+        const vMinX = (-curPan.x - padX) / curZoom - 64;
+        const vMinY = (-curPan.y - padY) / curZoom - 64;
+        const vMaxX = (rectW - curPan.x + padX) / curZoom + 64;
+        const vMaxY = (rectH - curPan.y + padY) / curZoom + 64;
 
         sctx.save();
-        sctx.translate(curPan.x, curPan.y);
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.clearRect(0, 0, inkW, inkH);
+        sctx.setTransform(inkDpr, 0, 0, inkDpr, 0, 0);
+        sctx.translate(curPan.x + padX, curPan.y + padY);
         sctx.scale(curZoom, curZoom);
 
         for (const s of strokes) {
@@ -1040,20 +1083,48 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
         }
 
         sctx.restore();
-        sctx.restore();
 
         staticCacheRef.current = {
           key: cacheKey,
           strokes,
           shapes,
           texts,
+          originPanX: curPan.x,
+          originPanY: curPan.y,
+          padX,
+          padY,
+          rectW,
+          rectH,
+          inkDpr,
         };
       }
     }
 
+    const activeCache = staticCacheRef.current;
     ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(staticCanvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // 1. Fast cached-tile paper template background
+    drawPaperTemplate(
+      ctx,
+      rectW,
+      rectH,
+      curData.template || 'dots',
+      surfacePalette,
+      curPan,
+      curZoom
+    );
+
+    // 2. Single GPU viewport crop blit of pre-rendered ink layer
+    if (activeCache) {
+      const curShiftX = curPan.x - activeCache.originPanX;
+      const curShiftY = curPan.y - activeCache.originPanY;
+      const sx = (activeCache.padX - curShiftX) * activeCache.inkDpr;
+      const sy = (activeCache.padY - curShiftY) * activeCache.inkDpr;
+      const sw = rectW * activeCache.inkDpr;
+      const sh = rectH * activeCache.inkDpr;
+      ctx.drawImage(staticCanvas, sx, sy, sw, sh, 0, 0, rectW, rectH);
+    }
 
     // 2. Dynamic overlay layer (active stroke/shape, dragged selection, lasso, laser)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1148,14 +1219,28 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
 
   // Redraw when data, viewport, pan, zoom, or fullscreen changes
   useEffect(() => {
+    const stage = stageRef.current;
+    if (stage) {
+      const rect = stage.getBoundingClientRect();
+      stageSizeRef.current = { width: rect.width, height: rect.height };
+    }
     redraw();
   }, [safeData, pan, zoom, redraw, isFullscreen]);
 
-  // Observe container resize
+  // Observe container resize & keep stageSizeRef synced without triggering getBoundingClientRect inside pan rAF
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => scheduleRedraw());
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) {
+        stageSizeRef.current = {
+          width: entry.contentRect.width,
+          height: entry.contentRect.height,
+        };
+      }
+      scheduleRedraw();
+    });
     ro.observe(stage);
     return () => ro.disconnect();
   }, [scheduleRedraw, isFullscreen]);
@@ -1374,7 +1459,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
       } catch {
         // ignore
       }
-      setIsRightPanning(true);
+      setRightPanActive(true);
       panDragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
@@ -1513,7 +1598,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     // Allow hovering into canvas while already holding right mouse button to seamlessly pan/explore
     if (!panDragRef.current && (e.buttons & 2) !== 0 && !activeStrokeRef.current && !activeShapeRef.current) {
-      setIsRightPanning(true);
+      setRightPanActive(true);
       panDragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
@@ -1524,9 +1609,9 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     }
 
     if (panDragRef.current) {
-      if (isRightPanning && (e.buttons & 2) === 0) {
+      if (isRightPanActiveRef.current && (e.buttons & 2) === 0) {
         panDragRef.current = null;
-        setIsRightPanning(false);
+        setRightPanActive(false);
         setPan(panRef.current);
         return;
       }
@@ -1635,7 +1720,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
 
     if (panDragRef.current) {
       panDragRef.current = null;
-      setIsRightPanning(false);
+      setRightPanActive(false);
       setPan(panRef.current);
       return;
     }
@@ -1812,15 +1897,14 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
   const isPenOrHl =
     tool === 'fountain' || tool === 'ballpoint' || tool === 'pencil' || tool === 'highlighter';
 
-  const cursorClass = isRightPanning
-    ? 'cursor-grabbing'
-    : spacePressed || tool === 'pan'
-    ? 'cursor-grab active:cursor-grabbing'
-    : tool === 'text'
-    ? 'cursor-text'
-    : tool === 'eraser'
-    ? 'cursor-cell'
-    : 'cursor-crosshair';
+  const cursorClass =
+    spacePressed || tool === 'pan'
+      ? 'cursor-grab active:cursor-grabbing'
+      : tool === 'text'
+      ? 'cursor-text'
+      : tool === 'eraser'
+      ? 'cursor-cell'
+      : 'cursor-crosshair';
 
   const toolbarChrome = darkMode
     ? 'bg-slate-900/95 border-white/12 text-slate-200'
@@ -1846,8 +1930,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
                 : 'border-slate-200/90 bg-white shadow-sm'
             }`
       }
-      style={fullscreen ? undefined : { contain: 'layout style paint' }}
+      style={fullscreen ? { contain: 'strict' } : { contain: 'layout style paint' }}
       data-drawing-block={blockId}
+      data-lenis-prevent={fullscreen ? 'true' : undefined}
+      data-lenis-prevent-touch={fullscreen ? 'true' : undefined}
     >
       {/* Top Notewise Studio Header & Tool Dock */}
       <div
@@ -2427,10 +2513,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onPointerLeave={() => {
-            if (isRightPanning) {
+          onPointerLeave={(e) => {
+            if (panDragRef.current && !e.currentTarget.hasPointerCapture?.(e.pointerId)) {
               panDragRef.current = null;
-              setIsRightPanning(false);
+              setRightPanActive(false);
               setPan(panRef.current);
             }
           }}

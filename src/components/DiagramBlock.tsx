@@ -337,7 +337,6 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [isRightPanning, setIsRightPanning] = useState(false);
   const [historyPast, setHistoryPast] = useState<DiagramData[]>([]);
   const [historyFuture, setHistoryFuture] = useState<DiagramData[]>([]);
   const [draftData, setDraftData] = useState<DiagramData | null>(null);
@@ -361,6 +360,19 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     origPanX: number;
     origPanY: number;
   } | null>(null);
+  const rightPanActiveRef = useRef(false);
+  const setRightPanActive = useCallback((active: boolean) => {
+    rightPanActiveRef.current = active;
+    const el = canvasRef.current;
+    if (!el) return;
+    if (active) {
+      el.dataset.panning = 'true';
+      el.style.cursor = 'grabbing';
+    } else {
+      delete el.dataset.panning;
+      el.style.cursor = '';
+    }
+  }, []);
   const panRef = useRef(pan);
   if (!rightPanDragRef.current) {
     panRef.current = pan;
@@ -393,12 +405,14 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   const applyLivePanTransform = useCallback((next: { x: number; y: number }) => {
     panRef.current = next;
+    const rx = Math.round(next.x);
+    const ry = Math.round(next.y);
     if (worldLayerRef.current) {
-      worldLayerRef.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
+      worldLayerRef.current.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
     }
     if (gridLayerRef.current) {
-      const modX = ((next.x % 18) + 18) % 18;
-      const modY = ((next.y % 18) + 18) % 18;
+      const modX = ((rx % 18) + 18) % 18;
+      const modY = ((ry % 18) + 18) % 18;
       gridLayerRef.current.style.transform = `translate3d(${modX}px, ${modY}px, 0)`;
     }
   }, []);
@@ -982,6 +996,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
   const diagramCard = (
     <div
+      data-diagram-block={blockId}
+      data-lenis-prevent={isFullscreen ? 'true' : undefined}
+      data-lenis-prevent-touch={isFullscreen ? 'true' : undefined}
       className={`border relative flex flex-col overflow-hidden select-none ${
         isFullscreen ? 'rounded-2xl w-full h-full' : 'rounded-2xl'
       } ${
@@ -990,7 +1007,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           : 'bg-white border-slate-200/90 shadow-lg shadow-slate-200/50'
       }`}
       style={{
-        contain: isFullscreen ? 'layout style' : 'layout style paint',
+        contain: isFullscreen ? 'strict' : 'layout style paint',
         boxShadow: darkMode
           ? `inset 0 0 2px 1px rgba(255,255,255,0.14), 0 12px 30px -10px rgba(0,0,0,0.5)`
           : `inset 0 0 2px 1px rgba(255,255,255,0.7), 0 10px 26px -10px rgba(15,23,42,0.10)`,
@@ -1195,7 +1212,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             } catch {
               // ignore
             }
-            setIsRightPanning(true);
+            setRightPanActive(true);
             rightPanDragRef.current = {
               startX: e.clientX,
               startY: e.clientY,
@@ -1211,7 +1228,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         }}
         onPointerMove={(e) => {
           if (!rightPanDragRef.current && (e.buttons & 2) !== 0) {
-            setIsRightPanning(true);
+            setRightPanActive(true);
             rightPanDragRef.current = {
               startX: e.clientX,
               startY: e.clientY,
@@ -1223,7 +1240,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           if (rightPanDragRef.current) {
             if ((e.buttons & 2) === 0) {
               rightPanDragRef.current = null;
-              setIsRightPanning(false);
+              setRightPanActive(false);
               setPan(panRef.current);
               return;
             }
@@ -1255,7 +1272,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               applyLivePanTransform(panRef.current);
             }
             rightPanDragRef.current = null;
-            setIsRightPanning(false);
+            setRightPanActive(false);
             setPan(panRef.current);
           }
         }}
@@ -1267,29 +1284,30 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               applyLivePanTransform(panRef.current);
             }
             rightPanDragRef.current = null;
-            setIsRightPanning(false);
+            setRightPanActive(false);
             setPan(panRef.current);
           }
         }}
-        onPointerLeave={() => {
-          if (rightPanDragRef.current) {
+        onPointerLeave={(e) => {
+          if (rightPanDragRef.current && !e.currentTarget.hasPointerCapture?.(e.pointerId)) {
             if (panRafRef.current !== null) {
               cancelAnimationFrame(panRafRef.current);
               panRafRef.current = null;
               applyLivePanTransform(panRef.current);
             }
             rightPanDragRef.current = null;
-            setIsRightPanning(false);
+            setRightPanActive(false);
             setPan(panRef.current);
           }
         }}
-        className={`relative w-full overflow-hidden outline-none touch-none ${
-          isRightPanning ? 'cursor-grabbing' : arrowMode ? 'cursor-crosshair' : 'cursor-default'
+        className={`group/canvas relative w-full overflow-hidden outline-none touch-none ${
+          arrowMode ? 'cursor-crosshair' : 'cursor-default'
         }`}
         style={{
           height: isFullscreen ? 'calc(100vh - 96px)' : `${canvasHeight}px`,
           flex: isFullscreen ? '1 1 auto' : undefined,
           backgroundColor: darkMode ? '#070b16' : '#f8fafc',
+          contain: 'layout style paint',
         }}
       >
         {/* GPU-composited tiling dot-grid layer (shifts via translate3d during pan, zero backgroundPosition repaints) */}
@@ -1303,8 +1321,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                 ? 'radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px)'
                 : 'radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px)',
               backgroundSize: '18px 18px',
-              transform: `translate3d(${((pan.x % 18) + 18) % 18}px, ${((pan.y % 18) + 18) % 18}px, 0)`,
-              willChange: isRightPanning ? 'transform' : 'auto',
+              transform: `translate3d(${((Math.round(pan.x) % 18) + 18) % 18}px, ${((Math.round(pan.y) % 18) + 18) % 18}px, 0)`,
+              willChange: 'transform',
+              backfaceVisibility: 'hidden',
             }}
           />
         )}
@@ -1346,14 +1365,17 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         {/* World Pan Container (Moves SVG edges and Diagram nodes together smoothly on GPU) */}
         <div
           ref={worldLayerRef}
-          className="absolute inset-0 pointer-events-none"
+          className="absolute left-0 top-0 pointer-events-none group-data-[panning=true]/canvas:[&_*]:!pointer-events-none"
           style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
-            willChange: isRightPanning ? 'transform' : 'auto',
+            width: 1,
+            height: 1,
+            transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`,
+            willChange: 'transform',
+            backfaceVisibility: 'hidden',
           }}
         >
         {/* SVG Layer: Curved Arrows + Live Connector Preview */}
-        <svg className="absolute inset-0 w-full h-full pointer-events-none z-10 overflow-visible">
+        <svg width="1" height="1" className="absolute left-0 top-0 pointer-events-none z-10 overflow-visible">
           <defs>
             <marker
               id={`${markerIdBase}-end`}
@@ -1429,8 +1451,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                   stroke="transparent"
                   strokeWidth={14}
                   className="pointer-events-auto cursor-pointer"
-                  onMouseEnter={() => setHoveredEdgeId(edge.id)}
-                  onMouseLeave={() => setHoveredEdgeId(null)}
+                  onMouseEnter={() => {
+                    if (!rightPanActiveRef.current) setHoveredEdgeId(edge.id);
+                  }}
+                  onMouseLeave={() => {
+                    if (!rightPanActiveRef.current) setHoveredEdgeId(null);
+                  }}
                   onPointerDown={(ev) => {
                     ev.stopPropagation();
                     setSelectedEdgeId(edge.id);
@@ -1539,8 +1565,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           return (
             <div
               key={node.id}
-              onMouseEnter={() => setHoveredNodeId(node.id)}
-              onMouseLeave={() => setHoveredNodeId(null)}
+              onMouseEnter={() => {
+                if (!rightPanActiveRef.current) setHoveredNodeId(node.id);
+              }}
+              onMouseLeave={() => {
+                if (!rightPanActiveRef.current) setHoveredNodeId(null);
+              }}
               onPointerDown={(e) => handleNodePointerDown(e, node)}
               onDoubleClick={(e) => {
                 e.stopPropagation();
@@ -1667,8 +1697,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                   )}
                 </div>
 
-                {/* 4 Magnetic Connection Ports (drag any dot to draw an arrow!) */}
-                {(['top', 'right', 'bottom', 'left'] as DiagramPortSide[]).map((side) => {
+                {/* 4 Magnetic Connection Ports (mounted only while hovered, selected, or connecting to keep pan DOM lean) */}
+                {(showPorts || isArrowSource) && (['top', 'right', 'bottom', 'left'] as DiagramPortSide[]).map((side) => {
                   const posClass =
                     side === 'top'
                       ? 'left-1/2 -top-1.5 -translate-x-1/2'
@@ -1684,9 +1714,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                       type="button"
                       onPointerDown={(e) => handlePortPointerDown(e, node, side)}
                       title="Drag to connect arrow"
-                      className={`absolute ${posClass} w-3 h-3 rounded-full border-2 z-30 cursor-crosshair transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-125 ${
-                        showPorts ? 'opacity-100 scale-100' : 'opacity-0 scale-50 pointer-events-none'
-                      }`}
+                      className={`absolute ${posClass} w-3 h-3 rounded-full border-2 z-30 cursor-crosshair transition-transform duration-150 hover:scale-125`}
                       style={{
                         backgroundColor: darkMode ? '#0f172a' : '#ffffff',
                         borderColor: accentColor,
@@ -1745,10 +1773,10 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-40 max-w-[95%]"
             >
               <div
-                className={`liquid-glass no-lift rounded-2xl border px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar shadow-xl ${
+                className={`rounded-2xl border px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto no-scrollbar shadow-xl ${
                   darkMode
-                    ? 'border-white/15 bg-slate-900/80 text-slate-200'
-                    : 'border-slate-200/90 bg-white/95 text-slate-700'
+                    ? 'border-white/15 bg-slate-900/95 text-slate-200'
+                    : 'border-slate-200/95 bg-white/95 text-slate-700'
                 }`}
               >
                 {selectedNode && (
@@ -1965,7 +1993,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         {createPortal(
           <div
             className={`fixed inset-0 z-[240] p-3 sm:p-5 flex flex-col ${
-              darkMode ? 'bg-slate-950/92' : 'bg-slate-900/55'
+              darkMode ? 'bg-slate-950' : 'bg-slate-900/85'
             }`}
             onPointerDown={(e) => e.stopPropagation()}
           >

@@ -115,6 +115,7 @@ import {
   patchOneNoteViewMemory,
   setOneNotePageScroll,
   setOneNoteSectionLastPage,
+  flushWorkspaceViewMemoryNow,
 } from '../utils/workspaceViewMemory';
 import { ONENOTE_FOCUS_PAGE_EVENT } from '../utils/onenoteNoteWriter';
 import {
@@ -8801,10 +8802,38 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   });
   useSmoothHoverHorizontalScroll(sectionTabsRef, { enabled: isOpen && !isMobileViewport });
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  const [syncedWorkspaceId, setSyncedWorkspaceId] = useState<string | undefined>(workspaceId);
+  const syncedWorkspaceIdRef = useRef<string | undefined>(syncedWorkspaceId);
+  syncedWorkspaceIdRef.current = syncedWorkspaceId;
   const isRestoringScrollRef = useRef(false);
   const activePageIdRef = useRef<string>(selectedPageId);
   const activeWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   activeWorkspaceIdRef.current = workspaceId;
+
+  const flushCurrentOneNoteScrollToMemory = useCallback(
+    (targetWsId?: string, targetPageId?: string) => {
+      if (isRestoringScrollRef.current) return;
+      const ws = targetWsId ?? activeWorkspaceIdRef.current;
+      const pg = targetPageId ?? activePageIdRef.current;
+      if (!ws) return;
+      const contentTop = contentLenisRef.current
+        ? contentLenisRef.current.scroll
+        : contentScrollRef.current?.scrollTop;
+      if (typeof contentTop === 'number' && Number.isFinite(contentTop) && pg) {
+        setOneNotePageScroll(ws, pg, contentTop);
+      }
+      const pagesTop = pagesLenisRef.current
+        ? pagesLenisRef.current.scroll
+        : pagesScrollRef.current?.scrollTop;
+      if (typeof pagesTop === 'number' && Number.isFinite(pagesTop)) {
+        patchOneNoteViewMemory(ws, {
+          pagesSidebarScrollTop: Math.max(0, Math.round(pagesTop)),
+        });
+      }
+      flushWorkspaceViewMemoryNow();
+    },
+    []
+  );
 
   // Per-section remembered last opened page map (hydrated from persistent workspace view memory)
   const sectionLastPageMapRef = useRef<Record<string, string>>({
@@ -9097,6 +9126,8 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (targetEl?.closest?.('[data-drawing-block], [data-diagram-block]')) return;
       lastEvent = { clientX: e.clientX, clientY: e.clientY, target: e.target };
       if (rafId === null) {
         rafId = requestAnimationFrame(flush);
@@ -9292,22 +9323,36 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   // Keep per-section remembered page map synced with current active section & page
   useEffect(() => {
+    if (!workspaceId || syncedWorkspaceId !== workspaceId) return;
     const secId = currentSection?.id;
     const pgId = currentPage?.id;
     if (secId && pgId) {
       sectionLastPageMapRef.current[secId] = pgId;
       setOneNoteSectionLastPage(workspaceId, secId, pgId);
     }
-  }, [workspaceId, currentSection?.id, currentPage?.id]);
+  }, [workspaceId, syncedWorkspaceId, currentSection?.id, currentPage?.id]);
 
   // Restore saved notebook/section/page & sidebar state whenever switching to another workspace
   useEffect(() => {
-    if (prevWorkspaceIdRef.current === workspaceId) return;
+    if (prevWorkspaceIdRef.current === workspaceId) {
+      if (syncedWorkspaceId !== workspaceId) {
+        setSyncedWorkspaceId(workspaceId);
+      }
+      return;
+    }
+    const outgoingWsId = prevWorkspaceIdRef.current;
+    const outgoingPageId = activePageIdRef.current;
+    flushCurrentOneNoteScrollToMemory(outgoingWsId, outgoingPageId);
     prevWorkspaceIdRef.current = workspaceId;
+
+    const targetNotebooks = propNotebooks;
+    lastCommittedNotebooksRef.current = targetNotebooks;
+    setLocalNotebooks(targetNotebooks);
+
     sectionLastPageMapRef.current = {
       ...(getWorkspaceViewMemory(workspaceId).oneNote?.sectionLastPageById || {}),
     };
-    const restored = resolveInitialOneNoteSelection(workspaceId, notebooks);
+    const restored = resolveInitialOneNoteSelection(workspaceId, targetNotebooks);
     clearCanvasTransitionTimers();
     setCanvasPhase('idle');
     setLastTransition('none');
@@ -9337,11 +9382,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     historyPageOrderRef.current = [];
     lastHistorySnapRef.current = null;
     setHistoryState({ canUndo: false, canRedo: false });
-  }, [workspaceId, notebooks]);
+    setSyncedWorkspaceId(workspaceId);
+  }, [workspaceId, propNotebooks, syncedWorkspaceId, flushCurrentOneNoteScrollToMemory, clearCanvasTransitionTimers]);
 
   // Persist active notebook / section / page / sidebar collapse / read mode state per workspace
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaceId || syncedWorkspaceId !== workspaceId) return;
     patchOneNoteViewMemory(workspaceId, {
       selectedNotebookId: currentNotebook?.id || selectedNotebookId,
       selectedSectionId: currentSection?.id || selectedSectionId,
@@ -9351,6 +9397,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     });
   }, [
     workspaceId,
+    syncedWorkspaceId,
     currentNotebook?.id,
     currentSection?.id,
     currentPage?.id,
@@ -9363,6 +9410,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   // Sync selected IDs if current selections don't exist in notebooks
   useEffect(() => {
+    if (syncedWorkspaceId !== workspaceId) return;
     if (notebooks.length > 0) {
       const nbExists = notebooks.some((nb) => nb.id === selectedNotebookId);
       if (!nbExists) {
@@ -9372,7 +9420,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         setSelectedPageId(restored.pageId);
       }
     }
-  }, [notebooks, selectedNotebookId, workspaceId]);
+  }, [notebooks, selectedNotebookId, workspaceId, syncedWorkspaceId]);
 
   // Jump immediately to an AI-generated note page created from NotebookLM
   useEffect(() => {
@@ -10895,6 +10943,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleSelectPage = React.useCallback(
     (pageId: string) => {
       if (!pageId || pageId === activeIdsRef.current.pageId) return;
+      flushCurrentOneNoteScrollToMemory();
       scheduleBlurOutCommit('page', () => {
         const secId = activeIdsRef.current.sectionId;
         if (secId) {
@@ -10905,12 +10954,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         setSelectedPageId(pageId);
       });
     },
-    [scheduleBlurOutCommit]
+    [scheduleBlurOutCommit, flushCurrentOneNoteScrollToMemory]
   );
 
   const handleSelectSection = React.useCallback(
     (section: OneNoteSection) => {
       if (section.id === activeIdsRef.current.sectionId) return;
+      flushCurrentOneNoteScrollToMemory();
 
       scheduleBlurOutCommit('section', () => {
         triggerPagesSidebarBlur('section');
@@ -10935,13 +10985,14 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
       });
     },
-    [scheduleBlurOutCommit, triggerPagesSidebarBlur]
+    [scheduleBlurOutCommit, triggerPagesSidebarBlur, flushCurrentOneNoteScrollToMemory]
   );
 
   const handleSelectNotebook = React.useCallback(
     (nb: OneNoteNotebook) => {
       setIsNotebookDropdownOpen(false);
       if (nb.id === activeIdsRef.current.notebookId) return;
+      flushCurrentOneNoteScrollToMemory();
 
       scheduleBlurOutCommit('notebook', () => {
         triggerPagesSidebarBlur('notebook');
@@ -10978,7 +11029,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
       });
     },
-    [scheduleBlurOutCommit, triggerPagesSidebarBlur, triggerSectionsBarBlur]
+    [scheduleBlurOutCommit, triggerPagesSidebarBlur, triggerSectionsBarBlur, flushCurrentOneNoteScrollToMemory]
   );
 
   // Trigger animated spotlight pulse & smooth glide to a matched search block/title
@@ -12117,20 +12168,27 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     notebookToDelete,
   ]);
 
-  // Helper to apply saved scroll positions synchronously before paint (zero page-switch scroll jump)
+  // Helper to apply saved scroll positions synchronously before paint and settle asynchronously (zero page/workspace scroll jump)
   const restoreOneNoteScrollPositions = useCallback((includePagesSidebar = true) => {
     const wsId = activeWorkspaceIdRef.current;
     const pageId = activePageIdRef.current;
-    if (!wsId) return;
+    if (!wsId || syncedWorkspaceIdRef.current !== wsId) return;
     const saved = getWorkspaceViewMemory(wsId).oneNote;
     const targetContentTop = (pageId && saved?.pageScrollById?.[pageId]) || 0;
     const targetPagesTop = saved?.pagesSidebarScrollTop || 0;
 
     isRestoringScrollRef.current = true;
     let userInterrupted = false;
+    let raf2 = 0;
+    const cleanupListeners = () => {
+      contentEl?.removeEventListener('wheel', markInterrupted);
+      contentEl?.removeEventListener('touchstart', markInterrupted);
+      contentEl?.removeEventListener('pointerdown', markInterrupted);
+    };
     const markInterrupted = () => {
       userInterrupted = true;
       isRestoringScrollRef.current = false;
+      cleanupListeners();
     };
 
     const contentEl = contentScrollRef.current;
@@ -12139,10 +12197,16 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     contentEl?.addEventListener('pointerdown', markInterrupted, { passive: true, once: true });
 
     const applyScroll = (onlyIfDrifted = false) => {
-      if (userInterrupted) return;
+      if (userInterrupted || activeWorkspaceIdRef.current !== wsId) return;
       if (contentLenisRef.current) {
         contentLenisRef.current.resize();
-        const clamped = Math.min(targetContentTop, Math.max(0, contentLenisRef.current.limit));
+        const domMax = contentScrollRef.current
+          ? Math.max(0, contentScrollRef.current.scrollHeight - contentScrollRef.current.clientHeight)
+          : 0;
+        const clamped = Math.min(
+          targetContentTop,
+          Math.max(domMax, contentLenisRef.current.limit, 0)
+        );
         const current = contentScrollRef.current?.scrollTop ?? contentLenisRef.current.scroll;
         if (!onlyIfDrifted || Math.abs(current - clamped) > 2) {
           contentLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
@@ -12159,7 +12223,13 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (includePagesSidebar) {
         if (pagesLenisRef.current) {
           pagesLenisRef.current.resize();
-          const clamped = Math.min(targetPagesTop, Math.max(0, pagesLenisRef.current.limit));
+          const domMax = pagesScrollRef.current
+            ? Math.max(0, pagesScrollRef.current.scrollHeight - pagesScrollRef.current.clientHeight)
+            : 0;
+          const clamped = Math.min(
+            targetPagesTop,
+            Math.max(domMax, pagesLenisRef.current.limit, 0)
+          );
           const current = pagesScrollRef.current?.scrollTop ?? pagesLenisRef.current.scroll;
           if (!onlyIfDrifted || Math.abs(current - clamped) > 2) {
             pagesLenisRef.current.scrollTo(clamped, { immediate: true, force: true });
@@ -12177,24 +12247,26 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
     applyScroll(false);
     const raf1 = requestAnimationFrame(() => {
+      if (!userInterrupted) applyScroll(true);
+      raf2 = requestAnimationFrame(() => {
+        if (!userInterrupted) applyScroll(true);
+      });
+    });
+    const settleTimer = window.setTimeout(() => {
       if (!userInterrupted) {
-        if (targetContentTop > 0) {
-          applyScroll(true);
-        } else if (contentLenisRef.current) {
-          contentLenisRef.current.resize();
-        }
+        applyScroll(true);
       }
       isRestoringScrollRef.current = false;
-      contentEl?.removeEventListener('wheel', markInterrupted);
-      contentEl?.removeEventListener('touchstart', markInterrupted);
-      contentEl?.removeEventListener('pointerdown', markInterrupted);
-    });
+      cleanupListeners();
+    }, 140);
+
     return () => {
+      userInterrupted = true;
       cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(settleTimer);
       isRestoringScrollRef.current = false;
-      contentEl?.removeEventListener('wheel', markInterrupted);
-      contentEl?.removeEventListener('touchstart', markInterrupted);
-      contentEl?.removeEventListener('pointerdown', markInterrupted);
+      cleanupListeners();
     };
   }, []);
 
@@ -12265,11 +12337,25 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
     const onContentScroll = () => {
       lastOneNoteCanvasScrollAt = performance.now();
-      if (isRestoringScrollRef.current || !contentEl || contentLenisRef.current) return;
+      if (
+        isRestoringScrollRef.current ||
+        syncedWorkspaceIdRef.current !== activeWorkspaceIdRef.current ||
+        !contentEl ||
+        contentLenisRef.current
+      ) {
+        return;
+      }
       setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, contentEl.scrollTop);
     };
     const onPagesScroll = () => {
-      if (isRestoringScrollRef.current || !pagesEl || pagesLenisRef.current) return;
+      if (
+        isRestoringScrollRef.current ||
+        syncedWorkspaceIdRef.current !== activeWorkspaceIdRef.current ||
+        !pagesEl ||
+        pagesLenisRef.current
+      ) {
+        return;
+      }
       patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
         pagesSidebarScrollTop: Math.max(0, Math.round(pagesEl.scrollTop)),
       });
@@ -12367,16 +12453,31 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         },
       });
       let contentScrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
-      let latestContentScroll = wrapper.scrollTop;
+      let latestContentScrollSnapshot: { wsId?: string; pageId: string; scrollTop: number } | null = null;
       lenis.on('scroll', (e: { scroll: number }) => {
         lastOneNoteCanvasScrollAt = performance.now();
-        if (isRestoringScrollRef.current) return;
-        latestContentScroll = e.scroll;
+        if (
+          isRestoringScrollRef.current ||
+          syncedWorkspaceIdRef.current !== activeWorkspaceIdRef.current
+        ) {
+          return;
+        }
+        latestContentScrollSnapshot = {
+          wsId: activeWorkspaceIdRef.current,
+          pageId: activePageIdRef.current,
+          scrollTop: e.scroll,
+        };
         if (contentScrollSaveTimer === null) {
           contentScrollSaveTimer = setTimeout(() => {
             contentScrollSaveTimer = null;
-            setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, latestContentScroll);
-          }, 160);
+            if (latestContentScrollSnapshot) {
+              setOneNotePageScroll(
+                latestContentScrollSnapshot.wsId,
+                latestContentScrollSnapshot.pageId,
+                latestContentScrollSnapshot.scrollTop
+              );
+            }
+          }, 120);
         }
       });
       const rafController = attachOnDemandLenisRaf(lenis, wrapper);
@@ -12411,8 +12512,12 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         if (contentScrollSaveTimer !== null) {
           clearTimeout(contentScrollSaveTimer);
           contentScrollSaveTimer = null;
-          if (!isRestoringScrollRef.current) {
-            setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, latestContentScroll);
+          if (!isRestoringScrollRef.current && latestContentScrollSnapshot) {
+            setOneNotePageScroll(
+              latestContentScrollSnapshot.wsId,
+              latestContentScrollSnapshot.pageId,
+              latestContentScrollSnapshot.scrollTop
+            );
           }
         }
         if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
@@ -12443,17 +12548,27 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         respectReducedMotion: false,
       });
       let pagesScrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
-      let latestPagesScroll = wrapper.scrollTop;
+      let latestPagesScrollSnapshot: { wsId?: string; scrollTop: number } | null = null;
       pLenis.on('scroll', (e: { scroll: number }) => {
-        if (isRestoringScrollRef.current) return;
-        latestPagesScroll = e.scroll;
+        if (
+          isRestoringScrollRef.current ||
+          syncedWorkspaceIdRef.current !== activeWorkspaceIdRef.current
+        ) {
+          return;
+        }
+        latestPagesScrollSnapshot = {
+          wsId: activeWorkspaceIdRef.current,
+          scrollTop: e.scroll,
+        };
         if (pagesScrollSaveTimer === null) {
           pagesScrollSaveTimer = setTimeout(() => {
             pagesScrollSaveTimer = null;
-            patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
-              pagesSidebarScrollTop: Math.max(0, Math.round(latestPagesScroll)),
-            });
-          }, 160);
+            if (latestPagesScrollSnapshot) {
+              patchOneNoteViewMemory(latestPagesScrollSnapshot.wsId, {
+                pagesSidebarScrollTop: Math.max(0, Math.round(latestPagesScrollSnapshot.scrollTop)),
+              });
+            }
+          }, 120);
         }
       });
       const pRafController = attachOnDemandLenisRaf(pLenis, wrapper);
@@ -12486,9 +12601,9 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
         if (pagesScrollSaveTimer !== null) {
           clearTimeout(pagesScrollSaveTimer);
           pagesScrollSaveTimer = null;
-          if (!isRestoringScrollRef.current) {
-            patchOneNoteViewMemory(activeWorkspaceIdRef.current, {
-              pagesSidebarScrollTop: Math.max(0, Math.round(latestPagesScroll)),
+          if (!isRestoringScrollRef.current && latestPagesScrollSnapshot) {
+            patchOneNoteViewMemory(latestPagesScrollSnapshot.wsId, {
+              pagesSidebarScrollTop: Math.max(0, Math.round(latestPagesScrollSnapshot.scrollTop)),
             });
           }
         }
@@ -12508,17 +12623,17 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     };
   }, [isOpen, smoothScroll, isMobileViewport, restoreOneNoteScrollPositions]);
 
-  // Restore each page's remembered scroll position BEFORE first paint (or execute pending search jump smoothly)
+  // Restore each page's and workspace's remembered scroll position cleanly (or execute pending search jump smoothly)
   useLayoutEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !workspaceId || syncedWorkspaceId !== workspaceId) return;
     const pendingJump = pendingSearchJumpRef.current;
     if (pendingJump && (!pendingJump.pageId || pendingJump.pageId === activePageIdRef.current)) {
       pendingSearchJumpRef.current = null;
       scrollAndHighlightSearchTarget(pendingJump.blockId);
       return;
     }
-    return restoreOneNoteScrollPositions(false);
-  }, [isOpen, workspaceId, selectedPageId, selectedSectionId, restoreOneNoteScrollPositions, scrollAndHighlightSearchTarget]);
+    return restoreOneNoteScrollPositions(true);
+  }, [isOpen, workspaceId, syncedWorkspaceId, selectedPageId, selectedSectionId, restoreOneNoteScrollPositions, scrollAndHighlightSearchTarget]);
 
   // Keep Lenis scroll limits synchronized with dynamic block content growth without cancelling smooth glides
   useEffect(() => {

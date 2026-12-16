@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import {
@@ -75,6 +75,7 @@ import {
   getWorkspaceViewMemory,
   patchGeminiViewMemory,
   setGeminiConvScroll,
+  flushWorkspaceViewMemoryNow,
 } from '../utils/workspaceViewMemory';
 import {
   extractOneNoteGroundingSources,
@@ -300,6 +301,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   const abortControllerRef = useRef<AbortController | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  const [syncedWorkspaceId, setSyncedWorkspaceId] = useState<string | undefined>(workspaceId);
+  const syncedWorkspaceIdRef = useRef<string | undefined>(syncedWorkspaceId);
+  syncedWorkspaceIdRef.current = syncedWorkspaceId;
   const isRestoringScrollRef = useRef(false);
 
   useEffect(() => {
@@ -336,7 +340,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       conversations.find((c) => c.id === selectedConvId)?.messages.length ?? 0,
       isLoading,
     ],
-    resetKey: selectedConvId || 'empty-stage',
+    resetKey: `${workspaceId || 'none'}:${selectedConvId || 'empty-stage'}`,
   });
 
   const formatFileSize = (bytes: number): string => {
@@ -447,10 +451,11 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   // Sync active conversation when conversations update
   useEffect(() => {
+    if (syncedWorkspaceId !== workspaceId) return;
     if (conversations.length > 0 && !conversations.some((c) => c.id === selectedConvId)) {
       setSelectedConvId(conversations[0].id);
     }
-  }, [conversations, selectedConvId]);
+  }, [conversations, selectedConvId, syncedWorkspaceId, workspaceId]);
 
   // Handle Esc key to close workspace & modals
   useEffect(() => {
@@ -557,8 +562,31 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   // Restore saved Gemini view state when switching workspaces
   useEffect(() => {
-    if (prevWorkspaceIdRef.current === workspaceId) return;
+    if (prevWorkspaceIdRef.current === workspaceId) {
+      if (syncedWorkspaceId !== workspaceId) {
+        setSyncedWorkspaceId(workspaceId);
+      }
+      return;
+    }
+    const outgoingWsId = prevWorkspaceIdRef.current;
+    const outgoingConvId = activeConvIdRef.current;
+    if (outgoingWsId && !isRestoringScrollRef.current) {
+      const chatTop = chatLenisRef.current
+        ? chatLenisRef.current.scroll
+        : chatScrollContainerRef.current?.scrollTop;
+      if (typeof chatTop === 'number' && Number.isFinite(chatTop) && outgoingConvId) {
+        setGeminiConvScroll(outgoingWsId, outgoingConvId, chatTop);
+      }
+      const sideTop = sidebarScrollRef.current?.scrollTop;
+      if (typeof sideTop === 'number' && Number.isFinite(sideTop)) {
+        patchGeminiViewMemory(outgoingWsId, {
+          sidebarScrollTop: Math.max(0, Math.round(sideTop)),
+        });
+      }
+      flushWorkspaceViewMemoryNow();
+    }
     prevWorkspaceIdRef.current = workspaceId;
+
     const saved = getWorkspaceViewMemory(workspaceId).gemini;
     const nextConvId =
       saved?.selectedConvId && conversations.some((c) => c.id === saved.selectedConvId)
@@ -580,11 +608,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     setIsSidebarCollapsed(
       typeof saved?.isSidebarCollapsed === 'boolean' ? saved.isSidebarCollapsed : true
     );
-  }, [workspaceId, conversations]);
+    setSyncedWorkspaceId(workspaceId);
+  }, [workspaceId, conversations, syncedWorkspaceId, chatLenisRef, chatScrollContainerRef]);
 
   // Persist active conversation, sidebar state, toggles, and prompt draft per workspace
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaceId || syncedWorkspaceId !== workspaceId) return;
     patchGeminiViewMemory(workspaceId, {
       selectedConvId: currentConversation?.id || selectedConvId,
       isSidebarCollapsed,
@@ -602,6 +631,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     }
   }, [
     workspaceId,
+    syncedWorkspaceId,
     currentConversation?.id,
     selectedConvId,
     isSidebarCollapsed,
@@ -615,12 +645,13 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   // Restore saved chat & sidebar scroll positions on open / workspace switch / conversation switch;
   // when no scroll state is stored for the active conversation, scroll all the way down to the latest response.
-  useEffect(() => {
-    if (!isOpen || !workspaceId) return;
+  useLayoutEffect(() => {
+    if (!isOpen || !workspaceId || syncedWorkspaceId !== workspaceId) return;
     const saved = getWorkspaceViewMemory(workspaceId).gemini;
     const convId = currentConversation?.id || selectedConvId;
     const savedChatTop = convId ? saved?.convScrollById?.[convId] : undefined;
-    const hasSavedChatScroll = typeof savedChatTop === 'number' && savedChatTop > 0;
+    const hasSavedChatScroll =
+      typeof savedChatTop === 'number' && Number.isFinite(savedChatTop) && savedChatTop >= 0;
     const targetSidebarTop = saved?.sidebarScrollTop || 0;
     const chatEl = chatScrollContainerRef.current;
 
@@ -631,11 +662,13 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     const apply = () => {
       if (cancelled) return;
       if (hasSavedChatScroll) {
+        if (chatEl) chatEl.scrollTop = savedChatTop;
         scrollToPosition(savedChatTop, true);
       } else {
+        if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
         scrollToBottom(true);
       }
-      if (sidebarScrollRef.current && targetSidebarTop > 0) {
+      if (sidebarScrollRef.current) {
         sidebarScrollRef.current.scrollTop = targetSidebarTop;
       }
     };
@@ -659,7 +692,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     const settleTimer = window.setTimeout(() => {
       apply();
       isRestoringScrollRef.current = false;
-    }, 140);
+    }, 150);
 
     return () => {
       cancelled = true;
@@ -671,7 +704,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, workspaceId, currentConversation?.id, selectedConvId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollContainerRef]);
+  }, [isOpen, workspaceId, syncedWorkspaceId, currentConversation?.id, selectedConvId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollContainerRef]);
 
   // Track whether the user is scrolled above the bottom of the conversation
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
@@ -679,6 +712,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   // Passively record chat & sidebar scroll positions per workspace/conversation
   useEffect(() => {
     if (!isOpen || !workspaceId) return;
+    const wsSnapshot = workspaceId;
+    const convSnapshot = activeConvIdRef.current;
     const chatEl = chatScrollContainerRef.current;
     const sideEl = sidebarScrollRef.current;
 
@@ -701,12 +736,12 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
       syncAwayFromBottom(top);
-      if (isRestoringScrollRef.current) return;
-      setGeminiConvScroll(workspaceId, activeConvIdRef.current, top);
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot) return;
+      setGeminiConvScroll(wsSnapshot, convSnapshot, top);
     };
     const onSideScroll = () => {
-      if (isRestoringScrollRef.current || !sideEl) return;
-      patchGeminiViewMemory(workspaceId, { sidebarScrollTop: Math.max(0, Math.round(sideEl.scrollTop)) });
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !sideEl) return;
+      patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: Math.max(0, Math.round(sideEl.scrollTop)) });
     };
 
     chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
@@ -716,8 +751,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
-          if (!isRestoringScrollRef.current) {
-            setGeminiConvScroll(workspaceId, activeConvIdRef.current, e.scroll);
+          if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
+            setGeminiConvScroll(wsSnapshot, convSnapshot, e.scroll);
           }
         })
       : undefined;

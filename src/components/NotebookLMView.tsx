@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookOpen,
@@ -96,6 +96,7 @@ import { getSourceBinary } from '../utils/localFileStore';
 import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
+  flushWorkspaceViewMemoryNow,
 } from '../utils/workspaceViewMemory';
 
 interface NotebookLMViewProps {
@@ -701,6 +702,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         ];
   });
 
+  const [syncedMessagesWorkspaceId, setSyncedMessagesWorkspaceId] = useState<string | undefined>(workspaceId);
+
   useEffect(() => {
     const nextWelcome = buildWelcomeText(firstName);
     if (chatMessages && chatMessages.length > 0) {
@@ -720,6 +723,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         },
       ]);
     }
+    setSyncedMessagesWorkspaceId(workspaceId);
   }, [workspaceId, firstName]);
 
   const [inputQuery, setInputQuery] = useState<string>(() => initialWsMem?.inputDraft || '');
@@ -745,6 +749,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
     enabled: smoothScroll && !isMobileViewport,
     deps: [messages.length, isLoading],
+    resetKey: workspaceId || 'ws-default',
   });
 
   // Smooth momentum scroll: glide to bottom while waiting, then align top of answered prompt when response arrives
@@ -827,6 +832,26 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   // Synchronize all workspace-scoped view states cleanly when switching workspaces without remounting
   useEffect(() => {
     if (syncedWorkspaceIdRef.current === workspaceId) return;
+    const outgoingWsId = syncedWorkspaceIdRef.current;
+    if (outgoingWsId && !isRestoringScrollRef.current) {
+      const chatTop = chatLenisRef.current
+        ? chatLenisRef.current.scroll
+        : chatScrollRef.current?.scrollTop;
+      const srcTop = sourcesScrollRef.current?.scrollTop;
+      const stuTop = studioScrollRef.current?.scrollTop;
+      patchNotebookLMViewMemory(outgoingWsId, {
+        ...(typeof chatTop === 'number' && Number.isFinite(chatTop)
+          ? { chatScrollTop: Math.max(0, Math.round(chatTop)) }
+          : {}),
+        ...(typeof srcTop === 'number' && Number.isFinite(srcTop)
+          ? { sourcesScrollTop: Math.max(0, Math.round(srcTop)) }
+          : {}),
+        ...(typeof stuTop === 'number' && Number.isFinite(stuTop)
+          ? { studioScrollTop: Math.max(0, Math.round(stuTop)) }
+          : {}),
+      });
+      flushWorkspaceViewMemoryNow();
+    }
     syncedWorkspaceIdRef.current = workspaceId;
 
     if (abortControllerRef.current) {
@@ -893,13 +918,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     setShowAddSourceModal(false);
     setIsModelDropdownOpen(false);
     setIsAwayFromBottom(false);
-  }, [workspaceId]);
+  }, [workspaceId, chatScrollRef, chatLenisRef]);
 
-  // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces;
-  // when no chat scroll state is stored, default to the bottom (latest response).
-  useEffect(() => {
+  // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces
+  // after the workspace's own messages have committed; when no chat scroll state is stored, default to bottom.
+  useLayoutEffect(() => {
+    if (!workspaceId || syncedMessagesWorkspaceId !== workspaceId || syncedWorkspaceIdRef.current !== workspaceId) {
+      return;
+    }
     const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
-    const hasSavedChatScroll = typeof saved?.chatScrollTop === 'number' && saved.chatScrollTop > 0;
+    const hasSavedChatScroll =
+      typeof saved?.chatScrollTop === 'number' &&
+      Number.isFinite(saved.chatScrollTop) &&
+      saved.chatScrollTop >= 0;
     const chatEl = chatScrollRef.current;
 
     isRestoringScrollRef.current = true;
@@ -909,15 +940,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const apply = () => {
       if (cancelled) return;
       if (hasSavedChatScroll) {
+        if (chatEl) chatEl.scrollTop = saved!.chatScrollTop!;
         scrollToPosition(saved!.chatScrollTop!, true);
       } else {
+        if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
         scrollToBottom(true);
       }
-      if (sourcesScrollRef.current && typeof saved?.sourcesScrollTop === 'number') {
-        sourcesScrollRef.current.scrollTop = saved.sourcesScrollTop;
+      if (sourcesScrollRef.current) {
+        sourcesScrollRef.current.scrollTop = typeof saved?.sourcesScrollTop === 'number' ? saved.sourcesScrollTop : 0;
       }
-      if (studioScrollRef.current && typeof saved?.studioScrollTop === 'number') {
-        studioScrollRef.current.scrollTop = saved.studioScrollTop;
+      if (studioScrollRef.current) {
+        studioScrollRef.current.scrollTop = typeof saved?.studioScrollTop === 'number' ? saved.studioScrollTop : 0;
       }
     };
 
@@ -940,7 +973,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const settleTimer = window.setTimeout(() => {
       apply();
       isRestoringScrollRef.current = false;
-    }, 140);
+    }, 150);
 
     return () => {
       cancelled = true;
@@ -952,13 +985,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [workspaceId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
+  }, [workspaceId, syncedMessagesWorkspaceId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
   // Passively record scroll positions for chat, sources, and studio panes
   useEffect(() => {
     if (!workspaceId) return;
+    const wsSnapshot = workspaceId;
     const chatEl = chatScrollRef.current;
     const srcEl = sourcesScrollRef.current;
     const stuEl = studioScrollRef.current;
@@ -971,9 +1005,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           : chatLenisRef.current
           ? chatLenisRef.current.scroll
           : chatEl.scrollTop;
+      const domMax = Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
       const maxScroll = chatLenisRef.current
-        ? Math.max(0, chatLenisRef.current.limit)
-        : Math.max(0, chatEl.scrollHeight - chatEl.clientHeight);
+        ? Math.max(domMax, chatLenisRef.current.limit)
+        : domMax;
       setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
     };
 
@@ -981,16 +1016,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       if (!chatEl) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
       syncAwayFromBottom(top);
-      if (isRestoringScrollRef.current) return;
-      patchNotebookLMViewMemory(workspaceId, { chatScrollTop: Math.max(0, Math.round(top)) });
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot) return;
+      patchNotebookLMViewMemory(wsSnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
     };
     const onSourcesScroll = () => {
-      if (isRestoringScrollRef.current || !srcEl) return;
-      patchNotebookLMViewMemory(workspaceId, { sourcesScrollTop: Math.max(0, Math.round(srcEl.scrollTop)) });
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !srcEl) return;
+      patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: Math.max(0, Math.round(srcEl.scrollTop)) });
     };
     const onStudioScroll = () => {
-      if (isRestoringScrollRef.current || !stuEl) return;
-      patchNotebookLMViewMemory(workspaceId, { studioScrollTop: Math.max(0, Math.round(stuEl.scrollTop)) });
+      if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !stuEl) return;
+      patchNotebookLMViewMemory(wsSnapshot, { studioScrollTop: Math.max(0, Math.round(stuEl.scrollTop)) });
     };
 
     chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
@@ -1001,8 +1036,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
-          if (!isRestoringScrollRef.current) {
-            patchNotebookLMViewMemory(workspaceId, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
+          if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
+            patchNotebookLMViewMemory(wsSnapshot, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
           }
         })
       : undefined;

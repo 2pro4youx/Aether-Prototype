@@ -107,6 +107,7 @@ interface FloatingGeminiChatProps {
   activePalette: ColorPalette;
   darkMode: boolean;
   hidden?: boolean;
+  windowKey?: string;
   smoothScroll?: boolean;
   messages?: FloatingChatMessage[];
   onUpdateMessages?: (
@@ -551,6 +552,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   activePalette,
   darkMode,
   hidden = false,
+  windowKey,
   smoothScroll = true,
   messages: controlledMessages,
   onUpdateMessages,
@@ -609,10 +611,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
-  const [panelSize, setPanelSize] = useState<{ width: number; height: number } | null>(null);
-  const [isVerticallyMaximized, setIsVerticallyMaximized] = useState(false);
+  const [viewMode, setViewMode] = useState<'default' | 'vertical' | 'horizontal'>('default');
+  const isHorizontallyExpanded = viewMode === 'horizontal';
+  const isVerticallyMaximized = viewMode === 'vertical';
   const [viewportTick, setViewportTick] = useState(0);
-  const [isResizing, setIsResizing] = useState(false);
   const [dockedMetrics, setDockedMetrics] = useState<{ top: number; height: number; defaultWidth: number }>({
     top: 128,
     height: 600,
@@ -747,7 +749,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   // Default size (384x520) overlays cleanly over Aether-Note without shifting text;
   // extended/enlarged versions (width-resized or vertically maximized) dock and shift the canvas as before.
-  const isWidthResized = panelSize !== null && panelSize.width > DEFAULT_PANEL_WIDTH + 4;
+  const isWidthResized = isHorizontallyExpanded;
   const isEnlarged = isVerticallyMaximized || isWidthResized;
   const isOpenInOneNote = isOpen && !hidden && isDesktop && isOneNoteVisible;
   const isDockedInOneNote = isOpenInOneNote && isEnlarged;
@@ -903,36 +905,35 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
   }, [isOneNoteVisible]);
 
-  // Keep desktop breakpoint and clamped panel size synced with viewport resizing
+  // Keep desktop breakpoint and bounds synced with viewport resizing
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleViewportResize = () => {
       const desktopNow = window.innerWidth >= 768;
       setIsDesktop(desktopNow);
       setViewportTick((t) => t + 1);
-      if (!desktopNow) return;
-      setPanelSize((prev) => {
-        if (!prev) return null;
-        const bounds = getResizeBounds();
-        const clampedW = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, prev.width));
-        if (clampedW <= DEFAULT_PANEL_WIDTH + 4) {
-          return null;
-        }
-        return { width: clampedW, height: DEFAULT_PANEL_HEIGHT };
-      });
     };
     window.addEventListener('resize', handleViewportResize);
     return () => window.removeEventListener('resize', handleViewportResize);
-  }, [getResizeBounds]);
+  }, []);
 
   const halfViewportMaxWidth =
     typeof window !== 'undefined' && isDesktop
       ? Math.max(DEFAULT_PANEL_WIDTH, Math.floor(window.innerWidth * 0.5) - (isOneNoteVisible ? DOCKED_EDGE_GAP : PANEL_EDGE_GAP))
       : 960;
-  const activeWidth = Math.min(
-    halfViewportMaxWidth,
-    panelSize ? panelSize.width : DEFAULT_PANEL_WIDTH
-  );
+  const horizontalExpandedWidth = useMemo(() => {
+    void viewportTick;
+    if (typeof window === 'undefined') return 540;
+    const bounds = getResizeBounds();
+    const targetWidth = Math.round(window.innerWidth * 0.38);
+    return Math.max(
+      bounds.minWidth,
+      Math.min(bounds.maxWidth, Math.max(DEFAULT_PANEL_WIDTH, targetWidth))
+    );
+  }, [viewportTick, getResizeBounds]);
+  const activeWidth = isHorizontallyExpanded
+    ? Math.min(halfViewportMaxWidth, horizontalExpandedWidth)
+    : DEFAULT_PANEL_WIDTH;
   const maximizedHeight = useMemo(() => {
     void viewportTick;
     const bounds = getResizeBounds();
@@ -962,123 +963,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
   }, [isDockedInOneNote, activeWidth]);
 
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if (isResizing) {
-      document.documentElement.setAttribute('data-eclip5e-resizing', 'true');
-    } else {
-      document.documentElement.removeAttribute('data-eclip5e-resizing');
-    }
-  }, [isResizing]);
-
-  const startResize = (axis: 'both' | 'x' | 'y', e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDesktop) return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    const handleEl = e.currentTarget;
-    const pointerId = e.pointerId;
-    try {
-      handleEl.setPointerCapture(pointerId);
-    } catch {
-      // Ignore synthetic pointer capture errors
-    }
-
-    const startClientX = e.clientX;
-    const startClientY = e.clientY;
-    const startW = activeWidth;
-    const startH = activeHeight;
-    const bounds = getResizeBounds();
-
-    setIsResizing(true);
-    const prevUserSelect = document.body.style.userSelect;
-    const prevCursor = document.body.style.cursor;
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor =
-      axis === 'x' ? 'ew-resize' : axis === 'y' ? 'ns-resize' : 'nwse-resize';
-
-    let rafId: number | null = null;
-    let latestW = startW;
-    let latestH = startH;
-
-    const flush = () => {
-      rafId = null;
-      if (panelRef.current) {
-        panelRef.current.style.width = `${latestW}px`;
-        panelRef.current.style.height = `${latestH}px`;
-      } else {
-        setPanelSize({ width: latestW, height: latestH });
-      }
-      if (isOneNoteVisible) {
-        const enlargedNow =
-          latestW > DEFAULT_PANEL_WIDTH + 4 ||
-          latestH > DEFAULT_PANEL_HEIGHT + 4 ||
-          isVerticallyMaximized;
-        if (enlargedNow) {
-          document.documentElement.setAttribute('data-eclip5e-docked', 'true');
-          document.documentElement.style.setProperty(
-            '--aether-eclip5e-inset',
-            `${Math.round(latestW + DOCKED_EDGE_GAP + 14)}px`
-          );
-        } else {
-          document.documentElement.removeAttribute('data-eclip5e-docked');
-          document.documentElement.style.setProperty('--aether-eclip5e-inset', '0px');
-        }
-      }
-    };
-
-    const handleMove = (ev: PointerEvent) => {
-      // Anchored bottom-right: dragging left expands width, dragging up expands height
-      const dx = axis === 'y' ? 0 : startClientX - ev.clientX;
-      const dy = axis === 'x' ? 0 : startClientY - ev.clientY;
-      latestW = Math.round(Math.max(bounds.minWidth, Math.min(bounds.maxWidth, startW + dx)));
-      latestH = Math.round(Math.max(bounds.minHeight, Math.min(bounds.maxHeight, startH + dy)));
-      if (rafId === null) {
-        rafId = requestAnimationFrame(flush);
-      }
-    };
-
-    const handleUp = () => {
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleUp);
-      try {
-        if (handleEl.hasPointerCapture(pointerId)) {
-          handleEl.releasePointerCapture(pointerId);
-        }
-      } catch {
-        // Ignore
-      }
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      document.body.style.userSelect = prevUserSelect;
-      document.body.style.cursor = prevCursor;
-      setIsResizing(false);
-      if (latestW <= DEFAULT_PANEL_WIDTH + 4) {
-        setPanelSize(null);
-      } else {
-        setPanelSize({ width: latestW, height: DEFAULT_PANEL_HEIGHT });
-      }
-    };
-
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleUp);
-  };
-
   const handleResetResize = () => {
-    setPanelSize(null);
-    setIsVerticallyMaximized(false);
+    setViewMode('default');
   };
 
-  const handleToggleVerticalMaximize = useCallback(() => {
+  const handleCycleViewMode = useCallback(() => {
     if (isOneNoteVisible) {
       measureDockedMetrics();
     }
     setViewportTick((t) => t + 1);
-    setIsVerticallyMaximized((prev) => !prev);
+    setViewMode((prev) =>
+      prev === 'default' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'default'
+    );
   }, [isOneNoteVisible, measureDockedMetrics]);
 
   const firstName = extractFirstName(userName);
@@ -1197,6 +1093,29 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     wasLoadingRef.current = false;
     pendingPromptIdRef.current = null;
   }, [activeWsKey]);
+
+  // Hide the Eclipse agent panel cleanly whenever the user switches windows (tabs, studio surfaces, or workspaces)
+  const prevWindowKeyRef = useRef<string | undefined>(windowKey);
+  const prevWsKeyForWindowRef = useRef<string>(activeWsKey);
+  const isOpenRef = useRef<boolean>(isOpen);
+  isOpenRef.current = isOpen;
+  useEffect(() => {
+    if (windowKey === undefined) return;
+    if (prevWindowKeyRef.current !== windowKey) {
+      prevWindowKeyRef.current = windowKey;
+      if (isOpenRef.current) {
+        saveCurrentEclipseScrollNow(prevWsKeyForWindowRef.current);
+        setIsOpen(false);
+      }
+      setWasOpenBeforeTuck(false);
+      try {
+        localStorage.setItem('aether_assistant_was_open_v1', 'false');
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    prevWsKeyForWindowRef.current = activeWsKey;
+  }, [windowKey, activeWsKey, saveCurrentEclipseScrollNow]);
 
   const handleStop = () => {
     const controller = abortControllersByWsRef.current[activeWsKey];
@@ -1601,7 +1520,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const nextHeight = Math.min(132, Math.max(28, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > 132 ? 'auto' : 'hidden';
-  }, [input, isOpen, isVerticallyMaximized, panelSize?.width]);
+  }, [input, isOpen, isVerticallyMaximized, activeWidth]);
 
   const handleSend = async (e?: React.FormEvent, overridePrompt?: string) => {
     if (e) e.preventDefault();
@@ -2210,12 +2129,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     transition: {
                       duration: blurTimings.eclipseInSec,
                       ease: [0.22, 1, 0.36, 1],
-                      width: isResizing
-                        ? { duration: 0 }
-                        : { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
-                      height: isResizing
-                        ? { duration: 0 }
-                        : { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
+                      width: { type: 'spring', stiffness: 360, damping: 34, mass: 0.76 },
+                      height: { type: 'spring', stiffness: 310, damping: 30, mass: 0.84 },
                     },
                   }
                 : {
@@ -2263,16 +2178,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               }
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`eclipse-motion-surface group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative ${
-              isResizing
-                ? 'select-none'
-                : 'transition-[box-shadow,border-color,border-radius,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]'
-            } acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
+            className={`eclipse-motion-surface group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[box-shadow,border-color,border-radius,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
               pointerEvents: hidden ? 'none' : 'auto',
-              borderColor: isDragOver || isResizing ? activePalette.primary : `${activePalette.primary}50`,
+              borderColor: isDragOver ? activePalette.primary : `${activePalette.primary}50`,
             }}
           >
             {/* Liquid Glass Chromatic Filter Layer */}
@@ -2342,7 +2253,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </div>
                 </div>
 
-                {/* Window Controls: Reset Width (when widened), Vertical Maximize Fullscreen, Hide-to-Edge (>), Close (X) */}
+                {/* Window Controls: Reset Width (when widened), View Mode (Default / Vertical / Horizontal 38%), Hide-to-Edge (>), Close (X) */}
                 <div className="flex items-center gap-1 shrink-0">
                   {isDesktop && isResized && (
                     <motion.button
@@ -2375,17 +2286,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleToggleVerticalMaximize();
+                        handleCycleViewMode();
                       }}
                       className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                        isVerticallyMaximized
+                        viewMode !== 'default'
                           ? ''
                           : darkMode
                           ? 'hover:bg-white/10 hover:text-white text-slate-300'
                           : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
                       }`}
                       style={
-                        isVerticallyMaximized
+                        viewMode !== 'default'
                           ? {
                               backgroundColor: `${activePalette.primary}22`,
                               color: activePalette.primary,
@@ -2393,35 +2304,71 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           : undefined
                       }
                       title={
-                        isVerticallyMaximized
-                          ? `Restore ${eclipseName} height`
-                          : `Maximize ${eclipseName} vertically`
+                        viewMode === 'default'
+                          ? 'View mode: Default (click for Vertical)'
+                          : viewMode === 'vertical'
+                          ? 'View mode: Vertical (click for Horizontal 38%)'
+                          : 'View mode: Horizontal 38% (click for Default)'
                       }
-                      aria-label={
-                        isVerticallyMaximized
-                          ? `Restore ${eclipseName} height`
-                          : `Maximize ${eclipseName} vertically`
-                      }
-                      aria-pressed={isVerticallyMaximized}
+                      aria-label="View mode"
+                      aria-pressed={viewMode !== 'default'}
                     >
                       <AnimatePresence mode="wait" initial={false}>
-                        {isVerticallyMaximized ? (
+                        {viewMode === 'vertical' ? (
                           <motion.span
-                            key="eclipse-restore-icon"
-                            initial={{ opacity: 0, scale: 0.72, rotate: -20 }}
-                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                            exit={{ opacity: 0, scale: 0.72, rotate: 20 }}
+                            key="eclipse-view-vertical"
+                            initial={{ opacity: 0, scale: 0.72 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.72 }}
                             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                             className="flex items-center justify-center"
                           >
-                            <Minimize2 className="w-3.5 h-3.5" />
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth={2}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className="w-3.5 h-3.5"
+                              aria-hidden="true"
+                            >
+                              <path d="M7 7L12 2L17 7" />
+                              <path d="M7 17L12 22L17 17" />
+                              <path d="M12 3V21" />
+                            </svg>
+                          </motion.span>
+                        ) : viewMode === 'horizontal' ? (
+                          <motion.span
+                            key="eclipse-view-horizontal"
+                            initial={{ opacity: 0, scale: 0.72 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.72 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="flex items-center justify-center"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth={2}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              className="w-3.5 h-3.5"
+                              aria-hidden="true"
+                            >
+                              <path d="M7 7L2 12L7 17" />
+                              <path d="M17 7L22 12L17 17" />
+                              <path d="M4 10H20" />
+                              <path d="M4 14H20" />
+                            </svg>
                           </motion.span>
                         ) : (
                           <motion.span
-                            key="eclipse-maximize-icon"
-                            initial={{ opacity: 0, scale: 0.72, rotate: 20 }}
-                            animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                            exit={{ opacity: 0, scale: 0.72, rotate: -20 }}
+                            key="eclipse-view-default"
+                            initial={{ opacity: 0, scale: 0.72 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.72 }}
                             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                             className="flex items-center justify-center"
                           >
@@ -3117,26 +3064,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
             </div>
 
-            {/* Left Edge Horizontal Drag-to-Widen Handle (vertical height is controlled by the Maximize button in the header) */}
-            <div
-              data-resize-edge="true"
-              data-lenis-prevent="true"
-              onPointerDown={(e) => startResize('x', e)}
-              onTouchStart={(e) => e.stopPropagation()}
-              style={{ zIndex: 45 }}
-              title="Drag left edge horizontally"
-              aria-label="Drag left edge to widen Eclipse assistant"
-              className="hidden md:flex group/edge absolute left-0 top-8 bottom-6 w-3 cursor-ew-resize touch-none select-none items-center justify-start"
-            >
-              <span
-                className={`ml-0.5 h-10 w-1 rounded-full transition-opacity ${
-                  isResizing
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover/eclipse:opacity-65 group-hover/edge:opacity-100'
-                }`}
-                style={{ backgroundColor: activePalette.primary }}
-              />
-            </div>
           </motion.div>
         )}
       </AnimatePresence>

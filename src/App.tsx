@@ -135,6 +135,7 @@ import {
   getAllWorkspaceViewMemory,
   restoreWorkspaceViewMemory,
   clearAllWorkspaceViewMemory,
+  flushWorkspaceViewMemoryNow,
 } from './utils/workspaceViewMemory';
 import { loadSavedCustomFonts, saveCustomFonts } from './utils/onenoteFonts';
 import {
@@ -2463,11 +2464,13 @@ export default function App() {
       }
 
       if (e.button === 2) {
-        // Do not trigger right-click glow ripple or calibrator when interacting with table blocks
-        const isTable = Boolean(
-          (e.target as HTMLElement | null)?.closest?.('.onenote-table-block, [data-table-block]')
+        // Do not trigger right-click glow ripple or calibrator when interacting with table, drawing, or diagram blocks
+        const isInteractiveBlock = Boolean(
+          (e.target as HTMLElement | null)?.closest?.(
+            '.onenote-table-block, [data-table-block], [data-drawing-block], [data-diagram-block]'
+          )
         );
-        if (isTable) {
+        if (isInteractiveBlock) {
           return;
         }
 
@@ -2528,6 +2531,11 @@ export default function App() {
 
       const isLander = activeTabRef.current === 'lander';
       const targetElem = resolveTargetElement(e.target);
+
+      // Zero global spotlight/tilt DOM queries or style mutations while panning/drawing inside Drawing or Diagram blocks
+      if (!isLander && !isRightClickHeldRef.current && targetElem?.closest?.('[data-drawing-block], [data-diagram-block]')) {
+        return;
+      }
 
       // Windows Start Menu hit animation: maintain & transfer pressed state as user hovers while holding left click
       if (!isLander && (e.buttons & 1) && !isRightClickHeldRef.current) {
@@ -2981,11 +2989,13 @@ export default function App() {
         return;
       }
 
-      const isTable = Boolean(
-        targetEl?.closest?.('.onenote-table-block, [data-table-block]')
+      const isInteractiveBlock = Boolean(
+        targetEl?.closest?.(
+          '.onenote-table-block, [data-table-block], [data-drawing-block], [data-diagram-block]'
+        )
       );
-      if (isTable) {
-        // Prevent browser native menu so custom OneNote cell highlight context menu displays cleanly
+      if (isInteractiveBlock) {
+        // Prevent browser native menu so custom context menus / right-click canvas panning work cleanly
         e.preventDefault();
         return;
       }
@@ -5516,7 +5526,9 @@ export default function App() {
         outgoingId &&
         outgoingId !== log.workspaceId &&
         outgoingWs &&
-        !outgoingWs.isClosed
+        !outgoingWs.isClosed &&
+        outgoingWs.mode !== 'onenote-only' &&
+        activeTabRef.current === 'notebooklm'
       ) {
         const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
           ? 'onenote'
@@ -5533,6 +5545,7 @@ export default function App() {
       ) {
         patchWorkspaceViewMemory(log.workspaceId, { activeSurface: 'notebooklm' });
       }
+      flushWorkspaceViewMemoryNow();
 
       setSurfaceTransitionMode('frost');
       scheduleWindowBlurCommit(
@@ -6271,7 +6284,14 @@ export default function App() {
     const outgoingWs = outgoingId
       ? workspacesRef.current.find((w) => w.id === outgoingId)
       : undefined;
-    if (outgoingId && outgoingId !== workspaceId && outgoingWs && !outgoingWs.isClosed) {
+    if (
+      outgoingId &&
+      outgoingId !== workspaceId &&
+      outgoingWs &&
+      !outgoingWs.isClosed &&
+      outgoingWs.mode !== 'onenote-only' &&
+      activeTabRef.current === 'notebooklm'
+    ) {
       const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
         ? 'onenote'
         : isGeminiOpenRef.current
@@ -6294,6 +6314,7 @@ export default function App() {
     if (wasNotOpenInStudio && targetWs?.mode !== 'onenote-only') {
       patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
     }
+    flushWorkspaceViewMemoryNow();
 
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
@@ -6411,7 +6432,13 @@ export default function App() {
       const outgoingWs = outgoingId
         ? workspacesRef.current.find((w) => w.id === outgoingId)
         : undefined;
-      if (outgoingId && outgoingWs && !outgoingWs.isClosed) {
+      if (
+        outgoingId &&
+        outgoingWs &&
+        !outgoingWs.isClosed &&
+        outgoingWs.mode !== 'onenote-only' &&
+        activeTabRef.current === 'notebooklm'
+      ) {
         const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
           ? 'onenote'
           : isGeminiOpenRef.current
@@ -6422,6 +6449,7 @@ export default function App() {
       if (!isOneNoteOnly) {
         patchWorkspaceViewMemory(newId, { activeSurface: 'notebooklm' });
       }
+      flushWorkspaceViewMemoryNow();
 
       setSurfaceTransitionMode('frost');
       setIsWorkspaceSelectorOpen(false);
@@ -7922,6 +7950,30 @@ export default function App() {
       ) {
         return;
       }
+      const activeWs = workspacesRef.current.find((w) => w.id === activeWorkspaceIdRef.current);
+      if (
+        cur === 'notebooklm' &&
+        tab !== 'notebooklm' &&
+        activeWs &&
+        !activeWs.isClosed &&
+        activeWs.mode !== 'onenote-only'
+      ) {
+        const leavingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
+          ? 'onenote'
+          : isGeminiOpenRef.current
+          ? 'gemini'
+          : 'notebooklm';
+        patchWorkspaceViewMemory(activeWs.id, { activeSurface: leavingSurface });
+        flushWorkspaceViewMemoryNow();
+      }
+      const resumeSurface: 'notebooklm' | 'onenote' | 'gemini' =
+        tab === 'notebooklm' && activeWs
+          ? activeWs.mode === 'onenote-only'
+            ? 'onenote'
+            : activeWs.isClosed
+            ? 'notebooklm'
+            : getWorkspaceViewMemory(activeWs.id).activeSurface || 'notebooklm'
+          : 'notebooklm';
       if (tab === 'settings' && cur !== 'settings') {
         previousTabBeforeSettingsRef.current = cur === 'lander' ? 'dashboard' : cur;
       }
@@ -7937,8 +7989,18 @@ export default function App() {
             setLibraryFolderSignal(null);
           }
           setActiveTab(tab);
-          if (tab !== 'onenote') setIsOneNoteOpen(false);
-          if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
+          if (tab === 'notebooklm') {
+            if (activeWs?.mode === 'onenote-only') {
+              setIsOneNoteOpen(false);
+              setIsGeminiWorkspaceOpen(false);
+            } else {
+              setIsOneNoteOpen(resumeSurface === 'onenote');
+              setIsGeminiWorkspaceOpen(resumeSurface === 'gemini');
+            }
+          } else {
+            if (tab !== 'onenote') setIsOneNoteOpen(false);
+            if (tab !== 'gemini') setIsGeminiWorkspaceOpen(false);
+          }
           if (typeof window !== 'undefined' && tab !== 'notebooklm' && tab !== 'library') {
             window.scrollTo({ top: 0, behavior: 'auto' });
           }
@@ -7946,7 +8008,7 @@ export default function App() {
         {
           mode: 'full',
           nextTab: tab,
-          nextStudioSurface: tab === 'notebooklm' ? 'notebooklm' : null,
+          nextStudioSurface: tab === 'notebooklm' ? resumeSurface : null,
         }
       );
     },
@@ -8622,6 +8684,9 @@ export default function App() {
           activePalette={activePalette}
           darkMode={darkMode}
           hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSelectorOpen}
+          windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
+            isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
+          }`}
           settingsHiddenOnMobile={activeTab === 'notebooklm' || isOneNoteOpen}
           messages={activeFloatingChatMessages}
           onUpdateMessages={handleUpdateActiveFloatingMessages}
