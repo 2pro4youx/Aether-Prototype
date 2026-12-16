@@ -5505,8 +5505,6 @@ export default function App() {
         (rawCtx === 'onenote' || rawCtx === 'gemini')
           ? 'notebooklm'
           : rawCtx;
-      const isOpeningWorkspace =
-        hasValidWorkspaceId || ctx === 'notebooklm' || ctx === 'onenote' || ctx === 'gemini';
 
       const outgoingId = activeWorkspaceIdRef.current;
       const outgoingWs = outgoingId
@@ -5572,7 +5570,7 @@ export default function App() {
           }
         },
         {
-          mode: isOpeningWorkspace ? 'reveal-only' : 'full',
+          mode: 'full',
           nextTab: ctx === 'onenote' || ctx === 'gemini' ? 'notebooklm' : ctx,
           nextStudioSurface:
             ctx === 'onenote' || ctx === 'gemini' || ctx === 'notebooklm' ? ctx : null,
@@ -6299,7 +6297,8 @@ export default function App() {
 
     setSurfaceTransitionMode('frost');
     setTransitionNonce((c) => c + 1);
-    // Opening a workspace starts from the mid part (blurred -> crisp blur-in) on the container below the Workspaces Studio window tile
+    setIsWorkspaceSelectorOpen(false);
+    // Smoothly fade out the outgoing stage first, commit heavy workspace switch invisibly behind hold, then glide in cleanly
     scheduleWindowBlurCommit(
       () => {
         setWorkspaces((prev) => {
@@ -6324,7 +6323,7 @@ export default function App() {
         }
       },
       {
-        mode: 'reveal-only',
+        mode: 'full',
         nextTab: 'notebooklm',
         nextStudioSurface: savedSurface,
       }
@@ -6425,6 +6424,7 @@ export default function App() {
       }
 
       setSurfaceTransitionMode('frost');
+      setIsWorkspaceSelectorOpen(false);
       scheduleWindowBlurCommit(
         () => {
           setWorkspaces((prev) => [newWs, ...prev]);
@@ -6435,7 +6435,7 @@ export default function App() {
           setIsWorkspaceSelectorOpen(false);
         },
         {
-          mode: 'reveal-only',
+          mode: 'full',
           nextTab: 'notebooklm',
           nextStudioSurface: isOneNoteOnly ? 'onenote' : 'notebooklm',
         }
@@ -6901,7 +6901,7 @@ export default function App() {
           setIsGeminiWorkspaceOpen(false);
           setActiveTab('notebooklm');
         },
-        { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+        { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
       );
     } else if (item.type === 'onenote') {
       setSurfaceTransitionMode('frost');
@@ -6911,7 +6911,7 @@ export default function App() {
           setIsGeminiWorkspaceOpen(false);
           setIsOneNoteOpen(true);
         },
-        { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
+        { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
       );
     } else {
       setSurfaceTransitionMode('frost');
@@ -7744,7 +7744,7 @@ export default function App() {
         setIsGeminiWorkspaceOpen(false);
         setActiveTab('notebooklm');
       },
-      { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
     );
   }, [scheduleWindowBlurCommit]);
   const handleOpenOneNoteModal = useCallback(() => {
@@ -7944,7 +7944,7 @@ export default function App() {
           }
         },
         {
-          mode: tab === 'notebooklm' ? 'reveal-only' : 'full',
+          mode: 'full',
           nextTab: tab,
           nextStudioSurface: tab === 'notebooklm' ? 'notebooklm' : null,
         }
@@ -7994,7 +7994,7 @@ export default function App() {
           setIsOneNoteOpen(true);
         }
       },
-      { mode: 'reveal-only', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
+      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
     );
   }, [activeWorkspace?.mode, scheduleWindowBlurCommit]);
   const handleDismissActiveExpiredNotice = useCallback(
@@ -8327,9 +8327,9 @@ export default function App() {
           initial={false}
           animate={
             windowBlurPhase === 'out'
-              ? { opacity: 0, filter: 'blur(16px)', y: -6, scale: 0.992 }
+              ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.994 }
               : windowBlurPhase === 'hold'
-              ? { opacity: 0, filter: 'blur(16px)', y: 8, scale: 0.992 }
+              ? { opacity: 0, filter: 'blur(7px)', y: 6, scale: 0.994 }
               : windowBlurPhase === 'in'
               ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
               : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -8411,7 +8411,6 @@ export default function App() {
               {activeTab === 'notebooklm' &&
                 (activeWorkspace?.mode === 'onenote-only' ? (
                   <OneNoteWorkspace
-                    key={activeWorkspace.id}
                     workspaceId={activeWorkspace.id}
                     standalone={true}
                     isOpen={true}
@@ -8424,7 +8423,6 @@ export default function App() {
                   />
                 ) : (
                   <NotebookLMView
-                    key={activeWorkspace?.id || 'ws-default'}
                     workspaceId={activeWorkspace?.id}
                     chatMessages={activeWorkspace?.chatMessages}
                     onUpdateChatMessages={handleUpdateActiveChatMessages}

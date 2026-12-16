@@ -206,6 +206,57 @@ function resolveSurfacePalette(surface: DrawingSurfaceTheme, darkMode: boolean) 
   };
 }
 
+interface StrokeBBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+const strokeBBoxCache = new WeakMap<DrawingStroke, StrokeBBox>();
+
+function getStrokeBBox(stroke: DrawingStroke): StrokeBBox {
+  const cached = strokeBBoxCache.get(stroke);
+  if (cached) return cached;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of stroke.points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const pad = Math.max(8, stroke.size * 0.75);
+  const box = {
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
+  };
+  strokeBBoxCache.set(stroke, box);
+  return box;
+}
+
+const paperTileCache = new Map<string, HTMLCanvasElement>();
+
+function getPaperTileCanvas(key: string, drawFn: (tctx: CanvasRenderingContext2D) => void, size: number): HTMLCanvasElement {
+  const existing = paperTileCache.get(key);
+  if (existing) return existing;
+  if (paperTileCache.size > 24) {
+    const firstKey = paperTileCache.keys().next().value;
+    if (firstKey) paperTileCache.delete(firstKey);
+  }
+  const tile = document.createElement('canvas');
+  tile.width = size;
+  tile.height = size;
+  const tctx = tile.getContext('2d');
+  if (tctx) drawFn(tctx);
+  paperTileCache.set(key, tile);
+  return tile;
+}
+
 function drawPaperTemplate(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -227,40 +278,70 @@ function drawPaperTemplate(
 
   ctx.save();
   if (template === 'dots') {
-    ctx.fillStyle = palette.dot;
-    const radius = Math.max(1, 1.3 * Math.min(1.4, zoom));
-    for (let x = offsetX; x < width; x += spacing) {
-      for (let y = offsetY; y < height; y += spacing) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    const tileSize = 56;
+    const tile = getPaperTileCanvas(
+      `dots|${palette.dot}`,
+      (tctx) => {
+        tctx.fillStyle = palette.dot;
+        tctx.beginPath();
+        tctx.arc(28, 28, 2.6, 0, Math.PI * 2);
+        tctx.fill();
+      },
+      tileSize
+    );
+    const pattern = ctx.createPattern(tile, 'repeat');
+    if (pattern && typeof DOMMatrix !== 'undefined' && typeof pattern.setTransform === 'function') {
+      const scale = spacing / tileSize;
+      pattern.setTransform(
+        new DOMMatrix().translate(offsetX - spacing / 2, offsetY - spacing / 2).scale(scale)
+      );
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
     }
   } else if (template === 'grid') {
-    ctx.strokeStyle = palette.grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = offsetX; x < width; x += spacing) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+    const tileSize = 28;
+    const tile = getPaperTileCanvas(
+      `grid|${palette.grid}`,
+      (tctx) => {
+        tctx.strokeStyle = palette.grid;
+        tctx.lineWidth = 1;
+        tctx.beginPath();
+        tctx.moveTo(0.5, 0);
+        tctx.lineTo(0.5, tileSize);
+        tctx.moveTo(0, 0.5);
+        tctx.lineTo(tileSize, 0.5);
+        tctx.stroke();
+      },
+      tileSize
+    );
+    const pattern = ctx.createPattern(tile, 'repeat');
+    if (pattern && typeof DOMMatrix !== 'undefined' && typeof pattern.setTransform === 'function') {
+      pattern.setTransform(new DOMMatrix().translate(offsetX, offsetY).scale(zoom));
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
     }
-    for (let y = offsetY; y < height; y += spacing) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-    }
-    ctx.stroke();
   } else if (template === 'ruled') {
     const lineStep = 32 * zoom;
     const y0 = ((pan.y % lineStep) + lineStep) % lineStep;
-    ctx.strokeStyle = palette.grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let y = y0; y < height; y += lineStep) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+    const tileSize = 32;
+    const tile = getPaperTileCanvas(
+      `ruled|${palette.grid}`,
+      (tctx) => {
+        tctx.strokeStyle = palette.grid;
+        tctx.lineWidth = 1;
+        tctx.beginPath();
+        tctx.moveTo(0, 0.5);
+        tctx.lineTo(tileSize, 0.5);
+        tctx.stroke();
+      },
+      tileSize
+    );
+    const pattern = ctx.createPattern(tile, 'repeat');
+    if (pattern && typeof DOMMatrix !== 'undefined' && typeof pattern.setTransform === 'function') {
+      pattern.setTransform(new DOMMatrix().translate(0, y0).scale(1, zoom));
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
     }
-    ctx.stroke();
-    // Subtle vertical margin rule
     const marginX = 68 * zoom + pan.x;
     if (marginX > 0 && marginX < width) {
       ctx.strokeStyle = palette.margin;
@@ -275,16 +356,28 @@ function drawPaperTemplate(
     const y0 = ((pan.y % lineStep) + lineStep) % lineStep;
     const headerY = 64 * zoom + pan.y;
     const cueX = 180 * zoom + pan.x;
-    ctx.strokeStyle = palette.grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let y = y0; y < height; y += lineStep) {
-      if (y > headerY) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
+    const tileSize = 30;
+    const tile = getPaperTileCanvas(
+      `cornell|${palette.grid}`,
+      (tctx) => {
+        tctx.strokeStyle = palette.grid;
+        tctx.lineWidth = 1;
+        tctx.beginPath();
+        tctx.moveTo(0, 0.5);
+        tctx.lineTo(tileSize, 0.5);
+        tctx.stroke();
+      },
+      tileSize
+    );
+    const pattern = ctx.createPattern(tile, 'repeat');
+    if (pattern && typeof DOMMatrix !== 'undefined' && typeof pattern.setTransform === 'function') {
+      const startY = Math.max(0, headerY);
+      if (startY < height) {
+        pattern.setTransform(new DOMMatrix().translate(0, y0).scale(1, zoom));
+        ctx.fillStyle = pattern;
+        ctx.fillRect(0, startY, width, height - startY);
       }
     }
-    ctx.stroke();
     ctx.strokeStyle = palette.margin;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -344,10 +437,6 @@ function renderStroke(
     );
 
     if (stroke.pen === 'fountain' || hasPressureVariation) {
-      if (stroke.pen === 'pencil') {
-        ctx.shadowColor = stroke.color;
-        ctx.shadowBlur = 0.8;
-      }
       for (let i = 1; i < pts.length; i++) {
         const p0 = pts[i - 1];
         const p1 = pts[i];
@@ -375,10 +464,6 @@ function renderStroke(
     } else {
       // Smooth constant-width quadratic-bezier midpoint interpolation
       ctx.lineWidth = stroke.size;
-      if (stroke.pen === 'pencil') {
-        ctx.shadowColor = stroke.color;
-        ctx.shadowBlur = 0.8;
-      }
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length - 1; i++) {
@@ -531,7 +616,7 @@ function renderTextItem(
   ctx.restore();
 }
 
-export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
+export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(({
   blockId,
   data,
   darkMode,
@@ -632,12 +717,27 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
   // Mutable live refs for 60fps pointer drawing
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const staticCacheRef = useRef<{
+    key: string;
+    strokes: DrawingStroke[];
+    shapes: DrawingShape[];
+    texts: DrawingTextItem[];
+  } | null>(null);
+  const redrawRafRef = useRef<number | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
+  const panRef = useRef(pan);
+  if (!panDragRef.current) {
+    panRef.current = pan;
+  }
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const heightRef = useRef<number | null>(null);
   const activeStrokeRef = useRef<DrawingStroke | null>(null);
   const activeShapeRef = useRef<DrawingShape | null>(null);
   const lassoPolyRef = useRef<DrawingPoint[] | null>(null);
   const lassoDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const lassoDragDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
-  const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
   const isErasingRef = useRef(false);
   const eraseChangedRef = useRef(false);
   const eraseSnapshotPushedRef = useRef(false);
@@ -647,7 +747,9 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
 
   // Keep latest data in ref for pointer handlers
   const dataRef = useRef(safeData);
-  dataRef.current = safeData;
+  if (!isErasingRef.current) {
+    dataRef.current = safeData;
+  }
 
   const activeColor = tool === 'highlighter' ? hlColor : penColor;
   const activeSize = tool === 'highlighter' ? hlSize : penSize;
@@ -805,15 +907,25 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
   // Release canvas GPU backing store immediately on unmount
   useEffect(() => {
     return () => {
+      if (redrawRafRef.current !== null) {
+        cancelAnimationFrame(redrawRafRef.current);
+        redrawRafRef.current = null;
+      }
       const canvas = canvasRef.current;
       if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
       }
+      const sCanvas = staticCanvasRef.current;
+      if (sCanvas) {
+        sCanvas.width = 0;
+        sCanvas.height = 0;
+      }
+      staticCacheRef.current = null;
     };
   }, []);
 
-  // Main render function
+  // Main render function (blits cached static layer in 1 draw call during live strokes/shapes/lasso/laser)
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
@@ -832,96 +944,154 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    // 1. Paper surface + template
-    drawPaperTemplate(
-      ctx,
-      rect.width,
-      rect.height,
-      dataRef.current.template || 'dots',
-      surfacePalette,
-      pan,
-      zoom
-    );
-
-    // 2. World transform
-    ctx.save();
-    ctx.translate(pan.x, pan.y);
-    ctx.scale(zoom, zoom);
-
+    const curPan = panRef.current;
+    const curZoom = zoomRef.current;
+    const curData = dataRef.current;
+    const strokes = curData.strokes;
+    const shapes = curData.shapes || [];
+    const texts = curData.texts || [];
     const selS = new Set(selectedIds.strokes);
     const selSh = new Set(selectedIds.shapes);
     const selT = new Set(selectedIds.texts);
     const dragDelta = lassoDragDeltaRef.current;
+    const isMovingSelection = Boolean(lassoDragStartRef.current) && (dragDelta.dx !== 0 || dragDelta.dy !== 0);
 
-    // Render highlighters first (underneath ink, just like Notewise!)
-    const strokes = dataRef.current.strokes;
-    for (const s of strokes) {
-      if (s.pen !== 'highlighter') continue;
-      const isSel = selS.has(s.id);
-      if (isSel && (dragDelta.dx !== 0 || dragDelta.dy !== 0)) {
-        ctx.save();
-        ctx.translate(dragDelta.dx, dragDelta.dy);
-        renderStroke(ctx, s, surfacePalette.isDark, true);
-        ctx.restore();
-      } else {
-        renderStroke(ctx, s, surfacePalette.isDark, isSel);
+    const vMinX = -curPan.x / curZoom - 64;
+    const vMinY = -curPan.y / curZoom - 64;
+    const vMaxX = (rect.width - curPan.x) / curZoom + 64;
+    const vMaxY = (rect.height - curPan.y) / curZoom + 64;
+
+    if (!staticCanvasRef.current) {
+      staticCanvasRef.current = document.createElement('canvas');
+    }
+    const staticCanvas = staticCanvasRef.current;
+    const cacheKey = `${targetW}|${targetH}|${dpr}|${curPan.x}|${curPan.y}|${curZoom}|${curData.template || 'dots'}|${surfacePalette.bg}|${surfacePalette.isDark}|${isMovingSelection ? 1 : 0}|${selectedIds.strokes.join(',')}|${selectedIds.shapes.join(',')}|${selectedIds.texts.join(',')}`;
+
+    const cache = staticCacheRef.current;
+    const cacheValid =
+      cache !== null &&
+      cache.key === cacheKey &&
+      cache.strokes === strokes &&
+      cache.shapes === shapes &&
+      cache.texts === texts &&
+      staticCanvas.width === targetW &&
+      staticCanvas.height === targetH;
+
+    if (!cacheValid) {
+      if (staticCanvas.width !== targetW || staticCanvas.height !== targetH) {
+        staticCanvas.width = targetW;
+        staticCanvas.height = targetH;
+      }
+      const sctx = staticCanvas.getContext('2d');
+      if (sctx) {
+        sctx.save();
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        drawPaperTemplate(
+          sctx,
+          rect.width,
+          rect.height,
+          curData.template || 'dots',
+          surfacePalette,
+          curPan,
+          curZoom
+        );
+
+        sctx.save();
+        sctx.translate(curPan.x, curPan.y);
+        sctx.scale(curZoom, curZoom);
+
+        for (const s of strokes) {
+          if (s.pen !== 'highlighter') continue;
+          const isSel = selS.has(s.id);
+          if (isMovingSelection && isSel) continue;
+          const box = getStrokeBBox(s);
+          if (box.maxX < vMinX || box.minX > vMaxX || box.maxY < vMinY || box.minY > vMaxY) continue;
+          renderStroke(sctx, s, surfacePalette.isDark, isSel);
+        }
+
+        for (const s of strokes) {
+          if (s.pen === 'highlighter') continue;
+          const isSel = selS.has(s.id);
+          if (isMovingSelection && isSel) continue;
+          const box = getStrokeBBox(s);
+          if (box.maxX < vMinX || box.minX > vMaxX || box.maxY < vMinY || box.minY > vMaxY) continue;
+          renderStroke(sctx, s, surfacePalette.isDark, isSel);
+        }
+
+        for (const sh of shapes) {
+          const isSel = selSh.has(sh.id);
+          if (isMovingSelection && isSel) continue;
+          const minX = Math.min(sh.x1, sh.x2) - sh.size - 12;
+          const maxX = Math.max(sh.x1, sh.x2) + sh.size + 12;
+          const minY = Math.min(sh.y1, sh.y2) - sh.size - 12;
+          const maxY = Math.max(sh.y1, sh.y2) + sh.size + 12;
+          if (maxX < vMinX || minX > vMaxX || maxY < vMinY || minY > vMaxY) continue;
+          renderShape(sctx, sh, isSel);
+        }
+
+        for (const t of texts) {
+          const isSel = selT.has(t.id);
+          if (isMovingSelection && isSel) continue;
+          const estW = Math.max(120, t.text.length * t.fontSize * 0.75);
+          const estH = t.fontSize * 2.5;
+          if (t.x + estW < vMinX || t.x > vMaxX || t.y + estH < vMinY || t.y > vMaxY) continue;
+          renderTextItem(sctx, t, isSel);
+        }
+
+        sctx.restore();
+        sctx.restore();
+
+        staticCacheRef.current = {
+          key: cacheKey,
+          strokes,
+          shapes,
+          texts,
+        };
       }
     }
 
-    // Active highlighter stroke
-    if (activeStrokeRef.current && activeStrokeRef.current.pen === 'highlighter') {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(staticCanvas, 0, 0);
+
+    // 2. Dynamic overlay layer (active stroke/shape, dragged selection, lasso, laser)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.translate(curPan.x, curPan.y);
+    ctx.scale(curZoom, curZoom);
+
+    if (isMovingSelection) {
+      ctx.save();
+      ctx.translate(dragDelta.dx, dragDelta.dy);
+      for (const s of strokes) {
+        if (s.pen === 'highlighter' && selS.has(s.id)) {
+          renderStroke(ctx, s, surfacePalette.isDark, true);
+        }
+      }
+      for (const s of strokes) {
+        if (s.pen !== 'highlighter' && selS.has(s.id)) {
+          renderStroke(ctx, s, surfacePalette.isDark, true);
+        }
+      }
+      for (const sh of shapes) {
+        if (selSh.has(sh.id)) {
+          renderShape(ctx, sh, true);
+        }
+      }
+      for (const t of texts) {
+        if (selT.has(t.id)) {
+          renderTextItem(ctx, t, true);
+        }
+      }
+      ctx.restore();
+    }
+
+    if (activeStrokeRef.current) {
       renderStroke(ctx, activeStrokeRef.current, surfacePalette.isDark, false);
     }
 
-    // Render regular strokes
-    for (const s of strokes) {
-      if (s.pen === 'highlighter') continue;
-      const isSel = selS.has(s.id);
-      if (isSel && (dragDelta.dx !== 0 || dragDelta.dy !== 0)) {
-        ctx.save();
-        ctx.translate(dragDelta.dx, dragDelta.dy);
-        renderStroke(ctx, s, surfacePalette.isDark, true);
-        ctx.restore();
-      } else {
-        renderStroke(ctx, s, surfacePalette.isDark, isSel);
-      }
-    }
-
-    // Active pen stroke
-    if (activeStrokeRef.current && activeStrokeRef.current.pen !== 'highlighter') {
-      renderStroke(ctx, activeStrokeRef.current, surfacePalette.isDark, false);
-    }
-
-    // Shapes
-    for (const sh of dataRef.current.shapes || []) {
-      const isSel = selSh.has(sh.id);
-      if (isSel && (dragDelta.dx !== 0 || dragDelta.dy !== 0)) {
-        ctx.save();
-        ctx.translate(dragDelta.dx, dragDelta.dy);
-        renderShape(ctx, sh, true);
-        ctx.restore();
-      } else {
-        renderShape(ctx, sh, isSel);
-      }
-    }
     if (activeShapeRef.current) {
       renderShape(ctx, activeShapeRef.current, false);
-    }
-
-    // Text annotations
-    for (const t of dataRef.current.texts || []) {
-      const isSel = selT.has(t.id);
-      if (isSel && (dragDelta.dx !== 0 || dragDelta.dy !== 0)) {
-        ctx.save();
-        ctx.translate(dragDelta.dx, dragDelta.dy);
-        renderTextItem(ctx, t, true);
-        ctx.restore();
-      } else {
-        renderTextItem(ctx, t, isSel);
-      }
     }
 
     // Lasso polygon
@@ -929,8 +1099,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       ctx.save();
       ctx.strokeStyle = '#38bdf8';
       ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
-      ctx.lineWidth = 1.5 / zoom;
-      ctx.setLineDash([5 / zoom, 4 / zoom]);
+      ctx.lineWidth = 1.5 / curZoom;
+      ctx.setLineDash([5 / curZoom, 4 / curZoom]);
       ctx.beginPath();
       ctx.moveTo(lassoPolyRef.current[0].x, lassoPolyRef.current[0].y);
       for (let i = 1; i < lassoPolyRef.current.length; i++) {
@@ -956,9 +1126,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         const age = (now - p1.t) / 900;
         const alpha = Math.max(0, 1 - age);
         ctx.strokeStyle = `rgba(244, 63, 94, ${alpha})`;
-        ctx.shadowColor = '#f43f5e';
-        ctx.shadowBlur = 10 * alpha;
-        ctx.lineWidth = (4.5 * alpha + 1) / zoom;
+        ctx.lineWidth = (5 * alpha + 1.2) / curZoom;
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(p1.x, p1.y);
@@ -968,22 +1136,29 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     }
 
     ctx.restore();
-    ctx.restore();
-  }, [pan, zoom, surfacePalette, selectedIds]);
+  }, [surfacePalette, selectedIds]);
 
-  // Redraw when data, viewport, or fullscreen changes
+  const scheduleRedraw = useCallback(() => {
+    if (redrawRafRef.current !== null) return;
+    redrawRafRef.current = requestAnimationFrame(() => {
+      redrawRafRef.current = null;
+      redraw();
+    });
+  }, [redraw]);
+
+  // Redraw when data, viewport, pan, zoom, or fullscreen changes
   useEffect(() => {
     redraw();
-  }, [safeData, redraw, isFullscreen]);
+  }, [safeData, pan, zoom, redraw, isFullscreen]);
 
   // Observe container resize
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => redraw());
+    const ro = new ResizeObserver(() => scheduleRedraw());
     ro.observe(stage);
     return () => ro.disconnect();
-  }, [redraw, isFullscreen]);
+  }, [scheduleRedraw, isFullscreen]);
 
   // Laser animation loop
   const kickLaserLoop = useCallback(() => {
@@ -1009,13 +1184,15 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     (clientX: number, clientY: number, pressure = 0.6): DrawingPoint => {
       const rect = stageRef.current?.getBoundingClientRect();
       if (!rect) return { x: 0, y: 0, p: pressure };
+      const curPan = panRef.current;
+      const curZoom = zoomRef.current;
       return {
-        x: (clientX - rect.left - pan.x) / zoom,
-        y: (clientY - rect.top - pan.y) / zoom,
+        x: (clientX - rect.left - curPan.x) / curZoom,
+        y: (clientY - rect.top - curPan.y) / curZoom,
         p: pressure,
       };
     },
-    [pan, zoom]
+    []
   );
 
   // Erase hit-test helper (stroke eraser vs area/precision eraser)
@@ -1108,10 +1285,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
           texts: nextTexts,
         };
         dataRef.current = updated;
-        onChange(updated);
+        scheduleRedraw();
       }
     },
-    [eraserMode, onChange, penSize, pushSnapshot, zoom]
+    [eraserMode, penSize, pushSnapshot, scheduleRedraw, zoom]
   );
 
   // Check if point hits currently selected bounding box (for dragging lassoed objects)
@@ -1201,8 +1378,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       panDragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
-        origPanX: pan.x,
-        origPanY: pan.y,
+        origPanX: panRef.current.x,
+        origPanY: panRef.current.y,
       };
       return;
     }
@@ -1228,8 +1405,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       panDragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
-        origPanX: pan.x,
-        origPanY: pan.y,
+        origPanX: panRef.current.x,
+        origPanY: panRef.current.y,
       };
       return;
     }
@@ -1340,8 +1517,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       panDragRef.current = {
         startX: e.clientX,
         startY: e.clientY,
-        origPanX: pan.x,
-        origPanY: pan.y,
+        origPanX: panRef.current.x,
+        origPanY: panRef.current.y,
       };
       return;
     }
@@ -1350,11 +1527,16 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       if (isRightPanning && (e.buttons & 2) === 0) {
         panDragRef.current = null;
         setIsRightPanning(false);
+        setPan(panRef.current);
         return;
       }
       const dx = e.clientX - panDragRef.current.startX;
       const dy = e.clientY - panDragRef.current.startY;
-      setPan({ x: panDragRef.current.origPanX + dx, y: panDragRef.current.origPanY + dy });
+      panRef.current = {
+        x: panDragRef.current.origPanX + dx,
+        y: panDragRef.current.origPanY + dy,
+      };
+      scheduleRedraw();
       return;
     }
 
@@ -1377,7 +1559,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         dx: pt.x - lassoDragStartRef.current.x,
         dy: pt.y - lassoDragStartRef.current.y,
       };
-      redraw();
+      scheduleRedraw();
       return;
     }
 
@@ -1386,7 +1568,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
       const last = lassoPolyRef.current[lassoPolyRef.current.length - 1];
       if ((pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 9) {
         lassoPolyRef.current.push(pt);
-        redraw();
+        scheduleRedraw();
       }
       return;
     }
@@ -1403,7 +1585,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         y2 = activeShapeRef.current.y1 + Math.sign(dy || 1) * side;
       }
       activeShapeRef.current = { ...activeShapeRef.current, x2, y2 };
-      redraw();
+      scheduleRedraw();
       return;
     }
 
@@ -1437,7 +1619,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         appended = true;
       }
       if (appended) {
-        redraw();
+        scheduleRedraw();
       }
     }
   };
@@ -1454,13 +1636,18 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     if (panDragRef.current) {
       panDragRef.current = null;
       setIsRightPanning(false);
+      setPan(panRef.current);
       return;
     }
 
     if (isErasingRef.current) {
+      const hadErase = eraseChangedRef.current;
       isErasingRef.current = false;
       eraseChangedRef.current = false;
       eraseSnapshotPushedRef.current = false;
+      if (hadErase) {
+        onChange(dataRef.current);
+      }
       return;
     }
 
@@ -1593,16 +1780,28 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
     e.preventDefault();
     const startY = e.clientY;
     const startH = safeData.height || 440;
+    heightRef.current = startH;
     const onMove = (ev: PointerEvent) => {
-      const nextH = Math.max(260, Math.min(920, startH + (ev.clientY - startY)));
-      onChange({ ...dataRef.current, height: Math.round(nextH) });
+      const nextH = Math.round(Math.max(260, Math.min(920, startH + (ev.clientY - startY))));
+      heightRef.current = nextH;
+      if (stageRef.current) {
+        stageRef.current.style.height = `${nextH}px`;
+      }
+      scheduleRedraw();
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      const finalH = heightRef.current;
+      heightRef.current = null;
+      if (finalH !== null && finalH !== startH) {
+        onChange({ ...dataRef.current, height: finalH });
+      }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const hasSelection =
@@ -1643,16 +1842,17 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
           ? `fixed inset-0 z-[260] flex flex-col ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'}`
           : `relative rounded-2xl border overflow-hidden transition-shadow ${
               darkMode
-                ? 'border-white/12 bg-slate-950/80 shadow-lg shadow-black/30'
+                ? 'border-white/12 bg-slate-950 shadow-lg shadow-black/30'
                 : 'border-slate-200/90 bg-white shadow-sm'
             }`
       }
+      style={fullscreen ? undefined : { contain: 'layout style paint' }}
       data-drawing-block={blockId}
     >
       {/* Top Notewise Studio Header & Tool Dock */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b backdrop-blur-xl ${
-          darkMode ? 'border-white/10 bg-slate-900/90' : 'border-slate-200 bg-slate-50/95'
+        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b ${
+          darkMode ? 'border-white/10 bg-slate-900' : 'border-slate-200 bg-slate-50'
         }`}
       >
         {/* Title & Undo/Redo */}
@@ -2231,6 +2431,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
             if (isRightPanning) {
               panDragRef.current = null;
               setIsRightPanning(false);
+              setPan(panRef.current);
             }
           }}
           onContextMenu={(e) => e.preventDefault()}
@@ -2240,10 +2441,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         {/* Selection Action Bar (when Lasso has selected items) */}
         {hasSelection && (
           <div
-            className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-xl text-xs backdrop-blur-xl ${
+            className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-xl text-xs ${
               darkMode
-                ? 'bg-slate-900/95 border-sky-400/40 text-slate-100'
-                : 'bg-white/95 border-sky-500/40 text-slate-900'
+                ? 'bg-slate-900 border-sky-400/40 text-slate-100'
+                : 'bg-white border-sky-500/40 text-slate-900'
             }`}
           >
             <span className="font-medium text-sky-400">
@@ -2293,7 +2494,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
                 }
               }}
               placeholder="Type label..."
-              className="min-w-[140px] px-2 py-1 rounded-lg border border-sky-400 bg-slate-950/75 text-white text-sm font-semibold outline-none shadow-lg resize-none"
+              className="min-w-[140px] px-2 py-1 rounded-lg border border-sky-400 bg-slate-950/90 text-white text-sm font-semibold outline-none shadow-lg resize-none"
               style={{ color: penColor }}
             />
             <button
@@ -2309,8 +2510,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
 
         {/* Quick Floating Color Dots in Bottom-Left (Notewise signature fast ink switch) */}
         <div
-          className={`absolute bottom-3 left-3 z-10 flex items-center gap-1.5 px-2 py-1.5 rounded-xl border backdrop-blur-xl shadow-md ${
-            darkMode ? 'bg-slate-900/85 border-white/12' : 'bg-white/90 border-slate-200/90'
+          className={`absolute bottom-3 left-3 z-10 flex items-center gap-1.5 px-2 py-1.5 rounded-xl border shadow-md ${
+            darkMode ? 'bg-slate-900/95 border-white/12' : 'bg-white/95 border-slate-200/90'
           }`}
         >
           {(tool === 'highlighter'
@@ -2371,4 +2572,6 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = ({
         createPortal(renderStudio(true), document.body)}
     </>
   );
-};
+});
+
+DrawingCanvasBlock.displayName = 'DrawingCanvasBlock';

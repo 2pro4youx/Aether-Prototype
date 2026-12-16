@@ -612,6 +612,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
   });
 
+  const syncedWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+
   useEffect(() => {
     const onSelectionChange = (evt: Event) => {
       const detail = (evt as CustomEvent<{ workspaceId?: string }>).detail;
@@ -624,11 +626,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [workspaceId]);
 
   useEffect(() => {
-    const savedScope = getWorkspaceViewMemory(workspaceId).notebookLM?.oneNoteReadScope;
-    if (savedScope) setOneNoteScope(savedScope);
-  }, [workspaceId]);
-
-  useEffect(() => {
+    if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { oneNoteReadScope: oneNoteScope });
     try {
       localStorage.setItem('aether_notebook_onenote_scope_v1', oneNoteScope);
@@ -653,6 +651,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   oneNoteNotebooksRef.current = oneNoteNotebooks || [];
 
   useEffect(() => {
+    if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { includeOneNoteNotes });
     try {
       localStorage.setItem(NOTEBOOK_INCLUDE_ONENOTE_KEY, String(includeOneNoteNotes));
@@ -662,6 +661,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [workspaceId, includeOneNoteNotes]);
 
   useEffect(() => {
+    if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { unhingedMode });
     try {
       localStorage.setItem(NOTEBOOK_UNHINGED_MODE_KEY, String(unhingedMode));
@@ -815,6 +815,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   // Persist NotebookLM UI toggles & prompt draft per workspace
   useEffect(() => {
+    if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, {
       isSourcesMinimized,
       isStudioMinimized,
@@ -822,6 +823,77 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       inputDraft: inputQuery,
     });
   }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery]);
+
+  // Synchronize all workspace-scoped view states cleanly when switching workspaces without remounting
+  useEffect(() => {
+    if (syncedWorkspaceIdRef.current === workspaceId) return;
+    syncedWorkspaceIdRef.current = workspaceId;
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+
+    const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
+    if (typeof saved?.includeOneNoteNotes === 'boolean') {
+      setIncludeOneNoteNotes(saved.includeOneNoteNotes);
+    } else {
+      try {
+        const stored = localStorage.getItem(NOTEBOOK_INCLUDE_ONENOTE_KEY);
+        setIncludeOneNoteNotes(stored === null ? true : stored === 'true');
+      } catch {
+        setIncludeOneNoteNotes(true);
+      }
+    }
+
+    if (saved?.oneNoteReadScope) {
+      setOneNoteScope(saved.oneNoteReadScope);
+    } else {
+      try {
+        const stored = localStorage.getItem('aether_notebook_onenote_scope_v1') as OneNoteReadScope | null;
+        setOneNoteScope(
+          stored === 'current_page' ||
+            stored === 'current_section' ||
+            stored === 'current_notebook' ||
+            stored === 'all_notebooks'
+            ? stored
+            : 'all_notebooks'
+        );
+      } catch {
+        setOneNoteScope('all_notebooks');
+      }
+    }
+
+    if (typeof saved?.unhingedMode === 'boolean') {
+      setUnhingedMode(saved.unhingedMode);
+    } else {
+      try {
+        setUnhingedMode(localStorage.getItem(NOTEBOOK_UNHINGED_MODE_KEY) === 'true');
+      } catch {
+        setUnhingedMode(false);
+      }
+    }
+
+    setInputQuery(saved?.inputDraft || '');
+    setIsSourcesMinimized(Boolean(saved?.isSourcesMinimized));
+    setIsStudioMinimized(Boolean(saved?.isStudioMinimized));
+    setMobileActivePane(saved?.mobileActivePane || 'chat');
+    setIsLoading(false);
+    setIsSynthesizing(false);
+    wasLoadingRef.current = false;
+    pendingPromptIdRef.current = null;
+    setStudioOutput(null);
+    setSavedStudioToSources(false);
+    setSavedStudioToOneNote(null);
+    setReplyingTo(null);
+    setAttachments([]);
+    setPreviewSource(null);
+    setResolvedPreviewDataUrl(undefined);
+    setViewingAttachment(null);
+    setShowAddSourceModal(false);
+    setIsModelDropdownOpen(false);
+    setIsAwayFromBottom(false);
+  }, [workspaceId]);
 
   // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces;
   // when no chat scroll state is stored, default to the bottom (latest response).

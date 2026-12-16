@@ -69,7 +69,7 @@ import {
   Folder,
   Eye,
 } from 'lucide-react';
-import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette } from '../types';
+import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette, DiagramData, DrawingData } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
 import { CodeEditor } from '../utils/codeHighlighter';
 import { renderKatex, normalizeMathExpression, MATH_PRESETS } from '../utils/mathRenderer';
@@ -4817,6 +4817,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const hasBlockScale =
     typeof block.fontSizeScale === 'number' && Math.abs(block.fontSizeScale - 1) > 0.001;
 
+  const handleDiagramChange = useCallback(
+    (nextDiagram: DiagramData) => onUpdateBlock(block.id, { diagramData: nextDiagram }),
+    [block.id, onUpdateBlock]
+  );
+
+  const handleDrawingChange = useCallback(
+    (nextDrawing: DrawingData) => onUpdateBlock(block.id, { drawingData: nextDrawing }),
+    [block.id, onUpdateBlock]
+  );
+
   return (
     <Reorder.Item
       as="div"
@@ -4896,8 +4906,8 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow,transform] duration-200 ease-out ${
           isVisuallyDragged
             ? darkMode
-              ? 'bg-slate-900/90 ring-1 ring-white/20 backdrop-blur-md'
-              : 'bg-white/95 ring-1 ring-slate-300 backdrop-blur-md'
+              ? 'bg-slate-950/95 ring-1 ring-white/25'
+              : 'bg-white ring-1 ring-slate-300'
             : isReadMode || (isSelectMode && isBlockSelected)
             ? ''
             : darkMode
@@ -7040,7 +7050,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             data={block.diagramData}
             darkMode={darkMode}
             accentColor={effectiveThemeColor}
-            onChange={(nextDiagram) => onUpdateBlock(block.id, { diagramData: nextDiagram })}
+            onChange={handleDiagramChange}
           />
         )}
 
@@ -7051,7 +7061,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             data={block.drawingData}
             darkMode={darkMode}
             accentColor={effectiveThemeColor}
-            onChange={(nextDrawing) => onUpdateBlock(block.id, { drawingData: nextDrawing })}
+            onChange={handleDrawingChange}
           />
         )}
 

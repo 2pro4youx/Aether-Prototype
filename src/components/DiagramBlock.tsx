@@ -340,6 +340,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const [isRightPanning, setIsRightPanning] = useState(false);
   const [historyPast, setHistoryPast] = useState<DiagramData[]>([]);
   const [historyFuture, setHistoryFuture] = useState<DiagramData[]>([]);
+  const [draftData, setDraftData] = useState<DiagramData | null>(null);
+  const [draftHeight, setDraftHeight] = useState<number | null>(null);
 
   // Active drag state for moving, resizing, or drawing a live connector
   const [dragConnect, setDragConnect] = useState<{
@@ -351,16 +353,68 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   } | null>(null);
 
   const canvasRef = useRef<HTMLDivElement>(null);
-  const panRef = useRef(pan);
-  panRef.current = pan;
+  const gridLayerRef = useRef<HTMLDivElement>(null);
+  const worldLayerRef = useRef<HTMLDivElement>(null);
   const rightPanDragRef = useRef<{
     startX: number;
     startY: number;
     origPanX: number;
     origPanY: number;
   } | null>(null);
-  const dataRef = useRef<DiagramData>(safeData);
-  dataRef.current = safeData;
+  const panRef = useRef(pan);
+  if (!rightPanDragRef.current) {
+    panRef.current = pan;
+  }
+  const panRafRef = useRef<number | null>(null);
+  const draftRafRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<DiagramData | null>(null);
+  const connectRafRef = useRef<number | null>(null);
+  const pendingConnectRef = useRef<{
+    fromNodeId: string;
+    fromPort: DiagramPortSide;
+    x: number;
+    y: number;
+    hoverTargetId: string | null;
+  } | null>(null);
+  const heightRafRef = useRef<number | null>(null);
+  const pendingHeightRef = useRef<number | null>(null);
+
+  const activeData = draftData || safeData;
+  const dataRef = useRef<DiagramData>(activeData);
+  dataRef.current = activeData;
+
+  const nodeMap = useMemo(() => {
+    const map = new Map<string, DiagramNode>();
+    for (const n of activeData.nodes) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [activeData.nodes]);
+
+  const applyLivePanTransform = useCallback((next: { x: number; y: number }) => {
+    panRef.current = next;
+    if (worldLayerRef.current) {
+      worldLayerRef.current.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
+    }
+    if (gridLayerRef.current) {
+      const modX = ((next.x % 18) + 18) % 18;
+      const modY = ((next.y % 18) + 18) % 18;
+      gridLayerRef.current.style.transform = `translate3d(${modX}px, ${modY}px, 0)`;
+    }
+  }, []);
+
+  useEffect(() => {
+    applyLivePanTransform(pan);
+  }, [pan, applyLivePanTransform, isFullscreen]);
+
+  useEffect(() => {
+    return () => {
+      if (panRafRef.current !== null) cancelAnimationFrame(panRafRef.current);
+      if (draftRafRef.current !== null) cancelAnimationFrame(draftRafRef.current);
+      if (connectRafRef.current !== null) cancelAnimationFrame(connectRafRef.current);
+      if (heightRafRef.current !== null) cancelAnimationFrame(heightRafRef.current);
+    };
+  }, []);
 
   const snap = useCallback(
     (v: number) => (snapToGrid ? Math.round(v / GRID_SIZE) * GRID_SIZE : Math.round(v)),
@@ -497,6 +551,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     const startY = node.y;
     const initialSnapshot = dataRef.current;
     let moved = false;
+    let latestData: DiagramData | null = null;
 
     const handleMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startClientX;
@@ -507,25 +562,44 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       const nextX = snap(Math.max(-4000, Math.min(4000, startX + dx)));
       const nextY = snap(Math.max(-4000, Math.min(4000, startY + dy)));
 
-      onChange({
+      latestData = {
         ...dataRef.current,
         nodes: dataRef.current.nodes.map((n) =>
           n.id === node.id ? { ...n, x: nextX, y: nextY } : n
         ),
-      });
+      };
+      pendingDraftRef.current = latestData;
+      if (draftRafRef.current === null) {
+        draftRafRef.current = requestAnimationFrame(() => {
+          draftRafRef.current = null;
+          if (pendingDraftRef.current) {
+            setDraftData(pendingDraftRef.current);
+          }
+        });
+      }
     };
 
     const handleUp = () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
-      if (moved) {
+      window.removeEventListener('pointercancel', handleUp);
+      if (draftRafRef.current !== null) {
+        cancelAnimationFrame(draftRafRef.current);
+        draftRafRef.current = null;
+      }
+      const committed = pendingDraftRef.current || latestData;
+      pendingDraftRef.current = null;
+      setDraftData(null);
+      if (moved && committed) {
         setHistoryPast((prev) => [...prev.slice(-24), initialSnapshot]);
         setHistoryFuture([]);
+        onChange(committed);
       }
     };
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   // Resize node corner handle drag
@@ -538,6 +612,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     const startH = node.h;
     const initialSnapshot = dataRef.current;
     let changed = false;
+    let latestData: DiagramData | null = null;
 
     const handleMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
@@ -545,25 +620,44 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       const nextW = snap(Math.max(76, Math.min(340, startW + dx)));
       const nextH = snap(Math.max(40, Math.min(200, startH + dy)));
       changed = true;
-      onChange({
+      latestData = {
         ...dataRef.current,
         nodes: dataRef.current.nodes.map((n) =>
           n.id === node.id ? { ...n, w: nextW, h: nextH } : n
         ),
-      });
+      };
+      pendingDraftRef.current = latestData;
+      if (draftRafRef.current === null) {
+        draftRafRef.current = requestAnimationFrame(() => {
+          draftRafRef.current = null;
+          if (pendingDraftRef.current) {
+            setDraftData(pendingDraftRef.current);
+          }
+        });
+      }
     };
 
     const handleUp = () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
-      if (changed) {
+      window.removeEventListener('pointercancel', handleUp);
+      if (draftRafRef.current !== null) {
+        cancelAnimationFrame(draftRafRef.current);
+        draftRafRef.current = null;
+      }
+      const committed = pendingDraftRef.current || latestData;
+      pendingDraftRef.current = null;
+      setDraftData(null);
+      if (changed && committed) {
         setHistoryPast((prev) => [...prev.slice(-24), initialSnapshot]);
         setHistoryFuture([]);
+        onChange(committed);
       }
     };
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   // Drag-from-port connector creation
@@ -602,18 +696,32 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           py <= n.y + n.h + 10
       );
 
-      setDragConnect({
+      pendingConnectRef.current = {
         fromNodeId: node.id,
         fromPort: side,
         x: px,
         y: py,
         hoverTargetId: target ? target.id : null,
-      });
+      };
+      if (connectRafRef.current === null) {
+        connectRafRef.current = requestAnimationFrame(() => {
+          connectRafRef.current = null;
+          if (pendingConnectRef.current) {
+            setDragConnect(pendingConnectRef.current);
+          }
+        });
+      }
     };
 
     const handleUp = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      if (connectRafRef.current !== null) {
+        cancelAnimationFrame(connectRafRef.current);
+        connectRafRef.current = null;
+      }
+      pendingConnectRef.current = null;
 
       const r = canvasRef.current?.getBoundingClientRect();
       if (r) {
@@ -648,6 +756,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   // Resize canvas height drag handle
@@ -655,18 +764,39 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     e.stopPropagation();
     e.preventDefault();
     const startY = e.clientY;
-    const startH = safeData.height || 360;
+    const startH = dataRef.current.height || 360;
+    let latestH = startH;
 
     const handleMove = (ev: PointerEvent) => {
-      const nextH = Math.max(240, Math.min(680, Math.round(startH + (ev.clientY - startY))));
-      onChange({ ...dataRef.current, height: nextH });
+      latestH = Math.max(240, Math.min(680, Math.round(startH + (ev.clientY - startY))));
+      pendingHeightRef.current = latestH;
+      if (heightRafRef.current === null) {
+        heightRafRef.current = requestAnimationFrame(() => {
+          heightRafRef.current = null;
+          if (pendingHeightRef.current !== null) {
+            setDraftHeight(pendingHeightRef.current);
+          }
+        });
+      }
     };
     const handleUp = () => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      if (heightRafRef.current !== null) {
+        cancelAnimationFrame(heightRafRef.current);
+        heightRafRef.current = null;
+      }
+      const committedH = pendingHeightRef.current ?? latestH;
+      pendingHeightRef.current = null;
+      setDraftHeight(null);
+      if (committedH !== startH) {
+        onChange({ ...dataRef.current, height: committedH });
+      }
     };
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   const handleDeleteSelected = useCallback(() => {
@@ -824,21 +954,21 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   }, [isFullscreen, editingNodeId]);
 
   const selectedNode = useMemo(
-    () => safeData.nodes.find((n) => n.id === selectedNodeId) || null,
-    [safeData.nodes, selectedNodeId]
+    () => activeData.nodes.find((n) => n.id === selectedNodeId) || null,
+    [activeData.nodes, selectedNodeId]
   );
   const selectedEdge = useMemo(
-    () => safeData.edges.find((e) => e.id === selectedEdgeId) || null,
-    [safeData.edges, selectedEdgeId]
+    () => activeData.edges.find((e) => e.id === selectedEdgeId) || null,
+    [activeData.edges, selectedEdgeId]
   );
 
   const markerIdBase = `diag-mk-${blockId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const canvasHeight = safeData.height || 360;
+  const canvasHeight = draftHeight ?? activeData.height ?? 360;
 
   // Live preview path while dragging from a port
   const dragPreview = useMemo(() => {
     if (!dragConnect) return null;
-    const fromNode = safeData.nodes.find((n) => n.id === dragConnect.fromNodeId);
+    const fromNode = nodeMap.get(dragConnect.fromNodeId);
     if (!fromNode) return null;
     const p1 = getPortPoint(fromNode, dragConnect.fromPort);
     const dx = dragConnect.x - p1.x;
@@ -846,25 +976,23 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     const inferredTo: DiagramPortSide =
       Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'left' : 'right') : dy >= 0 ? 'top' : 'bottom';
     return buildEdgePath(p1, { x: dragConnect.x, y: dragConnect.y }, dragConnect.fromPort, inferredTo);
-  }, [dragConnect, safeData.nodes]);
+  }, [dragConnect, nodeMap]);
 
   const defaultEdgeStroke = darkMode ? 'rgba(203, 213, 225, 0.72)' : 'rgba(51, 65, 85, 0.75)';
 
   const diagramCard = (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.34, ease: FLOW_EASE }}
-      className={`liquid-glass-tile border backdrop-blur-md relative flex flex-col overflow-hidden select-none transition-colors ${
+    <div
+      className={`border relative flex flex-col overflow-hidden select-none ${
         isFullscreen ? 'rounded-2xl w-full h-full' : 'rounded-2xl'
       } ${
         darkMode
-          ? 'bg-slate-950/90 border-white/12 shadow-xl shadow-black/40'
-          : 'bg-white/95 border-slate-200/90 shadow-lg shadow-slate-200/50'
+          ? 'bg-slate-950 border-white/12 shadow-xl shadow-black/40'
+          : 'bg-white border-slate-200/90 shadow-lg shadow-slate-200/50'
       }`}
       style={{
+        contain: isFullscreen ? 'layout style' : 'layout style paint',
         boxShadow: darkMode
-          ? `inset 0 0 2px 1px rgba(255,255,255,0.16), 0 12px 30px -10px rgba(0,0,0,0.5)`
+          ? `inset 0 0 2px 1px rgba(255,255,255,0.14), 0 12px 30px -10px rgba(0,0,0,0.5)`
           : `inset 0 0 2px 1px rgba(255,255,255,0.7), 0 10px 26px -10px rgba(15,23,42,0.10)`,
       }}
     >
@@ -1096,14 +1224,20 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             if ((e.buttons & 2) === 0) {
               rightPanDragRef.current = null;
               setIsRightPanning(false);
+              setPan(panRef.current);
               return;
             }
-            const dx = e.clientX - rightPanDragRef.current.startX;
-            const dy = e.clientY - rightPanDragRef.current.startY;
-            setPan({
-              x: rightPanDragRef.current.origPanX + dx,
-              y: rightPanDragRef.current.origPanY + dy,
-            });
+            const nextPan = {
+              x: rightPanDragRef.current.origPanX + (e.clientX - rightPanDragRef.current.startX),
+              y: rightPanDragRef.current.origPanY + (e.clientY - rightPanDragRef.current.startY),
+            };
+            panRef.current = nextPan;
+            if (panRafRef.current === null) {
+              panRafRef.current = requestAnimationFrame(() => {
+                panRafRef.current = null;
+                applyLivePanTransform(panRef.current);
+              });
+            }
           }
         }}
         onPointerUp={(e) => {
@@ -1115,18 +1249,38 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             } catch {
               // ignore
             }
+            if (panRafRef.current !== null) {
+              cancelAnimationFrame(panRafRef.current);
+              panRafRef.current = null;
+              applyLivePanTransform(panRef.current);
+            }
             rightPanDragRef.current = null;
             setIsRightPanning(false);
+            setPan(panRef.current);
           }
         }}
         onPointerCancel={() => {
-          rightPanDragRef.current = null;
-          setIsRightPanning(false);
+          if (rightPanDragRef.current) {
+            if (panRafRef.current !== null) {
+              cancelAnimationFrame(panRafRef.current);
+              panRafRef.current = null;
+              applyLivePanTransform(panRef.current);
+            }
+            rightPanDragRef.current = null;
+            setIsRightPanning(false);
+            setPan(panRef.current);
+          }
         }}
         onPointerLeave={() => {
           if (rightPanDragRef.current) {
+            if (panRafRef.current !== null) {
+              cancelAnimationFrame(panRafRef.current);
+              panRafRef.current = null;
+              applyLivePanTransform(panRef.current);
+            }
             rightPanDragRef.current = null;
             setIsRightPanning(false);
+            setPan(panRef.current);
           }
         }}
         className={`relative w-full overflow-hidden outline-none touch-none ${
@@ -1135,16 +1289,26 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         style={{
           height: isFullscreen ? 'calc(100vh - 96px)' : `${canvasHeight}px`,
           flex: isFullscreen ? '1 1 auto' : undefined,
-          backgroundColor: darkMode ? 'rgba(7, 11, 22, 0.62)' : 'rgba(248, 250, 252, 0.85)',
-          backgroundImage: snapToGrid
-            ? darkMode
-              ? 'radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px)'
-              : 'radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px)'
-            : undefined,
-          backgroundSize: '18px 18px',
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          backgroundColor: darkMode ? '#070b16' : '#f8fafc',
         }}
       >
+        {/* GPU-composited tiling dot-grid layer (shifts via translate3d during pan, zero backgroundPosition repaints) */}
+        {snapToGrid && (
+          <div
+            ref={gridLayerRef}
+            aria-hidden="true"
+            className="absolute -inset-[36px] pointer-events-none"
+            style={{
+              backgroundImage: darkMode
+                ? 'radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px)'
+                : 'radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px)',
+              backgroundSize: '18px 18px',
+              transform: `translate3d(${((pan.x % 18) + 18) % 18}px, ${((pan.y % 18) + 18) % 18}px, 0)`,
+              willChange: isRightPanning ? 'transform' : 'auto',
+            }}
+          />
+        )}
+
         {/* Arrow Mode Subtle Inline Guidance */}
         <AnimatePresence>
           {arrowMode && (
@@ -1153,9 +1317,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22, ease: FLOW_EASE }}
-              className={`absolute top-2.5 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full text-[11px] font-medium border backdrop-blur-xl pointer-events-none whitespace-nowrap ${
+              className={`absolute top-2.5 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full text-[11px] font-medium border pointer-events-none whitespace-nowrap ${
                 darkMode
-                  ? 'bg-slate-900/85 border-white/15 text-slate-200 shadow-lg'
+                  ? 'bg-slate-900/95 border-white/15 text-slate-200 shadow-lg'
                   : 'bg-white/95 border-slate-200 text-slate-700 shadow-md'
               }`}
             >
@@ -1167,7 +1331,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         </AnimatePresence>
 
         {/* Empty State */}
-        {safeData.nodes.length === 0 && (
+        {activeData.nodes.length === 0 && (
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-6">
             <Workflow
               className="w-7 h-7 mb-2 opacity-40"
@@ -1179,10 +1343,14 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           </div>
         )}
 
-        {/* World Pan Container (Moves SVG edges and Diagram nodes together smoothly) */}
+        {/* World Pan Container (Moves SVG edges and Diagram nodes together smoothly on GPU) */}
         <div
+          ref={worldLayerRef}
           className="absolute inset-0 pointer-events-none"
-          style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0)` }}
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+            willChange: isRightPanning ? 'transform' : 'auto',
+          }}
         >
         {/* SVG Layer: Curved Arrows + Live Connector Preview */}
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-10 overflow-visible">
@@ -1233,9 +1401,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             </marker>
           </defs>
 
-          {safeData.edges.map((edge) => {
-            const fromNode = safeData.nodes.find((n) => n.id === edge.from);
-            const toNode = safeData.nodes.find((n) => n.id === edge.to);
+          {activeData.edges.map((edge) => {
+            const fromNode = nodeMap.get(edge.from);
+            const toNode = nodeMap.get(edge.to);
             if (!fromNode || !toNode) return null;
 
             const best = chooseBestPorts(fromNode, toNode);
@@ -1282,10 +1450,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                   />
                 )}
                 {/* Crisp Bezier connector */}
-                <motion.path
-                  initial={{ pathLength: 0, opacity: 0 }}
-                  animate={{ pathLength: 1, opacity: 1 }}
-                  transition={{ duration: 0.34, ease: FLOW_EASE }}
+                <path
                   d={d}
                   fill="none"
                   stroke={strokeColor}
@@ -1348,59 +1513,67 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         </svg>
 
         {/* Nodes Layer */}
-        <AnimatePresence initial={false}>
-          {safeData.nodes.map((node) => {
-            const tok = getToken(node.color);
-            const isSelected = selectedNodeId === node.id;
-            const isHovered = hoveredNodeId === node.id;
-            const isEditing = editingNodeId === node.id;
-            const isArrowSource = arrowFromId === node.id;
-            const isDropTarget = dragConnect?.hoverTargetId === node.id;
-            const showPorts = (isHovered || isSelected || Boolean(dragConnect)) && !isEditing;
+        {activeData.nodes.map((node) => {
+          const tok = getToken(node.color);
+          const isSelected = selectedNodeId === node.id;
+          const isHovered = hoveredNodeId === node.id;
+          const isEditing = editingNodeId === node.id;
+          const isArrowSource = arrowFromId === node.id;
+          const isDropTarget = dragConnect?.hoverTargetId === node.id;
+          const showPorts = (isHovered || isSelected || Boolean(dragConnect)) && !isEditing;
 
-            const fill = darkMode ? tok.darkFill : tok.lightFill;
-            const stroke = isSelected || isArrowSource || isDropTarget ? accentColor : darkMode ? tok.darkStroke : tok.lightStroke;
-            const textColor = darkMode ? tok.darkText : tok.lightText;
+          const fill = darkMode ? tok.darkFill : tok.lightFill;
+          const stroke = isSelected || isArrowSource || isDropTarget ? accentColor : darkMode ? tok.darkStroke : tok.lightStroke;
+          const textColor = darkMode ? tok.darkText : tok.lightText;
+          const nodeRadius =
+            node.shape === 'rect'
+              ? 5
+              : node.shape === 'rounded'
+              ? 14
+              : node.shape === 'pill'
+              ? node.h / 2
+              : node.shape === 'ellipse'
+              ? '50%'
+              : undefined;
 
-            return (
-              <motion.div
-                key={node.id}
-                initial={{ opacity: 0, scale: 0.86 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.86 }}
-                transition={{ duration: 0.28, ease: FLOW_EASE }}
-                onMouseEnter={() => setHoveredNodeId(node.id)}
-                onMouseLeave={() => setHoveredNodeId(null)}
-                onPointerDown={(e) => handleNodePointerDown(e, node)}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedNodeId(node.id);
-                  setEditingNodeId(node.id);
-                }}
-                style={{
-                  position: 'absolute',
-                  left: node.x,
-                  top: node.y,
-                  width: node.w,
-                  height: node.h,
-                  zIndex: isSelected || isEditing ? 25 : isHovered ? 22 : 20,
-                }}
-                className={`group/node pointer-events-auto ${arrowMode ? 'cursor-crosshair' : isEditing ? 'cursor-text' : 'cursor-grab active:cursor-grabbing'}`}
-              >
-                {/* Vector Shape Backdrop */}
-                <svg
-                  width={node.w}
-                  height={node.h}
-                  viewBox={`0 0 ${node.w} ${node.h}`}
-                  className="absolute inset-0 overflow-visible pointer-events-none"
-                  style={{
-                    filter: isSelected || isDropTarget
-                      ? `drop-shadow(0 0 12px ${accentColor}55)`
+          return (
+            <div
+              key={node.id}
+              onMouseEnter={() => setHoveredNodeId(node.id)}
+              onMouseLeave={() => setHoveredNodeId(null)}
+              onPointerDown={(e) => handleNodePointerDown(e, node)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setSelectedNodeId(node.id);
+                setEditingNodeId(node.id);
+              }}
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                transform: `translate3d(${node.x}px, ${node.y}px, 0)`,
+                width: node.w,
+                height: node.h,
+                zIndex: isSelected || isEditing ? 25 : isHovered ? 22 : 20,
+                borderRadius: nodeRadius,
+                boxShadow:
+                  nodeRadius !== undefined
+                    ? isSelected || isDropTarget
+                      ? `0 0 12px ${accentColor}55`
                       : darkMode
-                      ? 'drop-shadow(0 6px 14px rgba(0,0,0,0.42))'
-                      : 'drop-shadow(0 4px 10px rgba(15,23,42,0.08))',
-                  }}
-                >
+                      ? '0 6px 14px rgba(0,0,0,0.42)'
+                      : '0 4px 10px rgba(15,23,42,0.08)'
+                    : undefined,
+              }}
+              className={`group/node pointer-events-auto ${arrowMode ? 'cursor-crosshair' : isEditing ? 'cursor-text' : 'cursor-grab active:cursor-grabbing'}`}
+            >
+              {/* Vector Shape Backdrop */}
+              <svg
+                width={node.w}
+                height={node.h}
+                viewBox={`0 0 ${node.w} ${node.h}`}
+                className="absolute inset-0 overflow-visible pointer-events-none"
+              >
                   {node.shape === 'rect' && (
                     <rect
                       x={1}
@@ -1536,10 +1709,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                     }}
                   />
                 )}
-              </motion.div>
+              </div>
             );
           })}
-        </AnimatePresence>
         </div>
 
         {/* Reset Pan View Button when explored away from origin */}
@@ -1548,9 +1720,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => setPan({ x: 0, y: 0 })}
-            className={`absolute bottom-2.5 left-2.5 z-30 px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 backdrop-blur-xl shadow-md transition cursor-pointer ${
+            className={`absolute bottom-2.5 left-2.5 z-30 px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 shadow-md transition cursor-pointer ${
               darkMode
-                ? 'bg-slate-900/85 border-white/15 text-slate-200 hover:bg-slate-800'
+                ? 'bg-slate-900/95 border-white/15 text-slate-200 hover:bg-slate-800'
                 : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
             title="Reset diagram view to center"
@@ -1775,7 +1947,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           />
         </div>
       )}
-    </motion.div>
+    </div>
   );
 
   if (isFullscreen && typeof document !== 'undefined') {
@@ -1788,12 +1960,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               : 'border-slate-300 bg-slate-50/80 text-slate-500'
           }`}
         >
-          Editing "{safeData.title || 'Flow Diagram'}" in Fullscreen Studio…
+          Editing "{activeData.title || 'Flow Diagram'}" in Fullscreen Studio…
         </div>
         {createPortal(
           <div
-            className={`fixed inset-0 z-[240] p-3 sm:p-5 flex flex-col backdrop-blur-md ${
-              darkMode ? 'bg-slate-950/85' : 'bg-slate-900/35'
+            className={`fixed inset-0 z-[240] p-3 sm:p-5 flex flex-col ${
+              darkMode ? 'bg-slate-950/92' : 'bg-slate-900/55'
             }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
