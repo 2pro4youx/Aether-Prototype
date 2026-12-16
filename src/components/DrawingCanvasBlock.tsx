@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   PenTool,
   Pencil,
@@ -1837,11 +1838,29 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     setDraftText(null);
   }, [commitData, draftText, penColor, penSize]);
 
+  const applyZoom = useCallback((nextZoom: number, focalClient?: { x: number; y: number }) => {
+    const clamped = Math.max(0.5, Math.min(3, Math.round(nextZoom * 100) / 100));
+    const prevZ = zoomRef.current;
+    if (clamped === prevZ) return;
+    const rect = stageRef.current?.getBoundingClientRect();
+    const cx = focalClient && rect ? focalClient.x - rect.left : (stageSizeRef.current.width || rect?.width || 720) / 2;
+    const cy = focalClient && rect ? focalClient.y - rect.top : (stageSizeRef.current.height || rect?.height || 440) / 2;
+    const ratio = clamped / prevZ;
+    const nextPan = {
+      x: cx - (cx - panRef.current.x) * ratio,
+      y: cy - (cy - panRef.current.y) * ratio,
+    };
+    panRef.current = nextPan;
+    zoomRef.current = clamped;
+    setPan(nextPan);
+    setZoom(clamped);
+  }, []);
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!e.ctrlKey && !e.metaKey && !isFullscreen) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    setZoom((z) => Math.max(0.5, Math.min(3, Number((z * factor).toFixed(2)))));
+    applyZoom(zoomRef.current * factor, { x: e.clientX, y: e.clientY });
   };
 
   const handleExportPng = () => {
@@ -1923,7 +1942,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     <div
       className={
         fullscreen
-          ? `fixed inset-0 z-[260] flex flex-col ${darkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'}`
+          ? `w-full h-full flex flex-col rounded-2xl border overflow-hidden ${darkMode ? 'border-white/12 bg-slate-950 text-slate-100 shadow-2xl' : 'border-slate-200/90 bg-slate-100 text-slate-900 shadow-2xl'}`
           : `relative rounded-2xl border overflow-hidden transition-shadow ${
               darkMode
                 ? 'border-white/12 bg-slate-950 shadow-lg shadow-black/30'
@@ -2155,37 +2174,52 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
           </button>
         </div>
 
-        {/* Right Controls: Zoom, Export, Clear, Fullscreen */}
-        <div className="flex items-center gap-1 shrink-0">
+        {/* Right Controls: Zoom Slider, Export, Clear, Fullscreen */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
-            className={`hidden sm:flex items-center rounded-lg border px-1 py-0.5 text-[11px] font-mono ${
+            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-mono ${
               darkMode ? 'border-white/10 bg-slate-950/60' : 'border-slate-200 bg-white'
             }`}
           >
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-              className="p-1 rounded hover:bg-white/10 transition"
+              onClick={() => applyZoom(zoomRef.current - 0.15)}
+              className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
               title="Zoom Out"
+              aria-label="Zoom Out"
             >
               <ZoomOut className="w-3 h-3" />
             </button>
+            <input
+              type="range"
+              min={0.5}
+              max={3}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => applyZoom(Number(e.target.value))}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-16 md:w-20 h-1 cursor-pointer rounded-full"
+              style={{ accentColor }}
+              title={`Zoom: ${Math.round(zoom * 100)}%`}
+              aria-label="Drawing zoom level"
+            />
             <button
               type="button"
               onClick={() => {
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
-              className="px-1.5 hover:underline"
+              className="px-1 min-w-[38px] text-center hover:underline cursor-pointer tabular-nums"
               title="Reset Zoom & Pan"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
-              className="p-1 rounded hover:bg-white/10 transition"
+              onClick={() => applyZoom(zoomRef.current + 0.15)}
+              className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
               title="Zoom In"
+              aria-label="Zoom In"
             >
               <ZoomIn className="w-3 h-3" />
             </button>
@@ -2653,9 +2687,48 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
 
   return (
     <>
-      {!isFullscreen && renderStudio(false)}
-      {isFullscreen &&
-        createPortal(renderStudio(true), document.body)}
+      {isFullscreen ? (
+        <div
+          className={`rounded-2xl border border-dashed px-4 py-8 text-center text-xs font-medium ${
+            darkMode
+              ? 'border-white/15 bg-slate-900/40 text-slate-400'
+              : 'border-slate-300 bg-slate-50/80 text-slate-500'
+          }`}
+        >
+          Editing "{safeData.title || 'Handwritten Sketch'}" in Full-Screen Studio…
+        </div>
+      ) : (
+        renderStudio(false)
+      )}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isFullscreen && (
+              <motion.div
+                key={`drawing-fs-backdrop-${blockId}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0, pointerEvents: 'none' }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className={`fixed inset-0 z-[260] p-2 sm:p-4 flex flex-col ${
+                  darkMode ? 'bg-slate-950' : 'bg-slate-900/85'
+                }`}
+              >
+                <motion.div
+                  key={`drawing-fs-panel-${blockId}`}
+                  initial={{ opacity: 0, scale: 0.94, y: 14 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                  transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+                  className="w-full h-full flex flex-col"
+                >
+                  {renderStudio(true)}
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </>
   );
 });

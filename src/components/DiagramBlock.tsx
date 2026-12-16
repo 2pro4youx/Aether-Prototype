@@ -16,6 +16,8 @@ import {
   Maximize2,
   Minimize2,
   RotateCcw,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   DiagramData,
@@ -337,6 +339,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState<number>(1);
   const [historyPast, setHistoryPast] = useState<DiagramData[]>([]);
   const [historyFuture, setHistoryFuture] = useState<DiagramData[]>([]);
   const [draftData, setDraftData] = useState<DiagramData | null>(null);
@@ -377,6 +380,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   if (!rightPanDragRef.current) {
     panRef.current = pan;
   }
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const panRafRef = useRef<number | null>(null);
   const draftRafRef = useRef<number | null>(null);
   const pendingDraftRef = useRef<DiagramData | null>(null);
@@ -403,23 +408,47 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     return map;
   }, [activeData.nodes]);
 
-  const applyLivePanTransform = useCallback((next: { x: number; y: number }) => {
+  const applyLivePanTransform = useCallback((next: { x: number; y: number }, nextZoom?: number) => {
     panRef.current = next;
+    const z = nextZoom ?? zoomRef.current;
     const rx = Math.round(next.x);
     const ry = Math.round(next.y);
     if (worldLayerRef.current) {
-      worldLayerRef.current.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+      worldLayerRef.current.style.transform = `translate3d(${rx}px, ${ry}px, 0) scale(${z})`;
     }
     if (gridLayerRef.current) {
-      const modX = ((rx % 18) + 18) % 18;
-      const modY = ((ry % 18) + 18) % 18;
+      const step = 18 * z;
+      const modX = ((rx % step) + step) % step;
+      const modY = ((ry % step) + step) % step;
+      gridLayerRef.current.style.backgroundSize = `${step}px ${step}px`;
       gridLayerRef.current.style.transform = `translate3d(${modX}px, ${modY}px, 0)`;
     }
   }, []);
 
+  const applyZoom = useCallback(
+    (nextZoom: number, focalClient?: { x: number; y: number }) => {
+      const clamped = Math.max(0.5, Math.min(3, Math.round(nextZoom * 100) / 100));
+      const prevZ = zoomRef.current;
+      if (clamped === prevZ) return;
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const cx = focalClient && rect ? focalClient.x - rect.left : (rect?.width || 720) / 2;
+      const cy = focalClient && rect ? focalClient.y - rect.top : (rect?.height || 360) / 2;
+      const ratio = clamped / prevZ;
+      const nextPan = {
+        x: cx - (cx - panRef.current.x) * ratio,
+        y: cy - (cy - panRef.current.y) * ratio,
+      };
+      zoomRef.current = clamped;
+      applyLivePanTransform(nextPan, clamped);
+      setPan(nextPan);
+      setZoom(clamped);
+    },
+    [applyLivePanTransform]
+  );
+
   useEffect(() => {
-    applyLivePanTransform(pan);
-  }, [pan, applyLivePanTransform, isFullscreen]);
+    applyLivePanTransform(pan, zoom);
+  }, [pan, zoom, applyLivePanTransform, isFullscreen]);
 
   useEffect(() => {
     return () => {
@@ -470,12 +499,13 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const handleAddShape = useCallback(
     (shape: DiagramShapeType) => {
       const def = SHAPE_DEFS.find((s) => s.type === shape) || SHAPE_DEFS[0];
-      const canvasW = canvasRef.current?.clientWidth || 720;
-      const canvasH = canvasRef.current?.clientHeight || safeData.height || 360;
+      const z = zoomRef.current || 1;
+      const canvasW = (canvasRef.current?.clientWidth || 720) / z;
+      const canvasH = (canvasRef.current?.clientHeight || safeData.height || 360) / z;
       const count = safeData.nodes.length;
 
-      let x = -panRef.current.x + 56 + ((count * 44) % Math.max(180, canvasW - def.defaultW - 96));
-      let y = -panRef.current.y + 52 + ((count * 36) % Math.max(120, canvasH - def.defaultH - 96));
+      let x = -panRef.current.x / z + 56 + ((count * 44) % Math.max(180, canvasW - def.defaultW - 96));
+      let y = -panRef.current.y / z + 52 + ((count * 36) % Math.max(120, canvasH - def.defaultH - 96));
       x = snap(x);
       y = snap(y);
 
@@ -568,8 +598,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     let latestData: DiagramData | null = null;
 
     const handleMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startClientX;
-      const dy = ev.clientY - startClientY;
+      const z = zoomRef.current || 1;
+      const dx = (ev.clientX - startClientX) / z;
+      const dy = (ev.clientY - startClientY) / z;
       if (!moved && Math.hypot(dx, dy) < 3) return;
       moved = true;
 
@@ -629,8 +660,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     let latestData: DiagramData | null = null;
 
     const handleMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
+      const z = zoomRef.current || 1;
+      const dx = (ev.clientX - startX) / z;
+      const dy = (ev.clientY - startY) / z;
       const nextW = snap(Math.max(76, Math.min(340, startW + dx)));
       const nextH = snap(Math.max(40, Math.min(200, startH + dy)));
       changed = true;
@@ -697,8 +729,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     const handleMove = (ev: PointerEvent) => {
       const r = canvasRef.current?.getBoundingClientRect();
       if (!r) return;
-      const px = ev.clientX - r.left - panRef.current.x;
-      const py = ev.clientY - r.top - panRef.current.y;
+      const z = zoomRef.current || 1;
+      const px = (ev.clientX - r.left - panRef.current.x) / z;
+      const py = (ev.clientY - r.top - panRef.current.y) / z;
 
       // Hit-test target node under cursor (with 10px magnetic padding)
       const target = dataRef.current.nodes.find(
@@ -739,8 +772,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
       const r = canvasRef.current?.getBoundingClientRect();
       if (r) {
-        const px = ev.clientX - r.left - panRef.current.x;
-        const py = ev.clientY - r.top - panRef.current.y;
+        const z = zoomRef.current || 1;
+        const px = (ev.clientX - r.left - panRef.current.x) / z;
+        const py = (ev.clientY - r.top - panRef.current.y) / z;
         const target = dataRef.current.nodes.find(
           (n) =>
             n.id !== node.id &&
@@ -1095,8 +1129,56 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           </button>
         </div>
 
-        {/* Right: Undo, Redo, Grid Snap, Export SVG, Clear */}
+        {/* Right: Zoom Slider, Undo, Redo, Grid Snap, Export SVG, Clear */}
         <div className="flex items-center gap-1 shrink-0">
+          <div
+            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-mono mr-0.5 ${
+              darkMode ? 'border-white/10 bg-slate-950/60 text-slate-200' : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => applyZoom(zoomRef.current - 0.15)}
+              className="p-0.5 rounded hover:bg-white/10 transition cursor-pointer"
+              title="Zoom Out"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut className="w-3 h-3" />
+            </button>
+            <input
+              type="range"
+              min={0.5}
+              max={3}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => applyZoom(Number(e.target.value))}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="w-16 md:w-20 h-1 cursor-pointer rounded-full"
+              style={{ accentColor }}
+              title={`Zoom: ${Math.round(zoom * 100)}%`}
+              aria-label="Diagram zoom level"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              className="px-1 min-w-[36px] text-center hover:underline cursor-pointer tabular-nums"
+              title="Reset Zoom & Pan"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => applyZoom(zoomRef.current + 0.15)}
+              className="p-0.5 rounded hover:bg-white/10 transition cursor-pointer"
+              title="Zoom In"
+              aria-label="Zoom In"
+            >
+              <ZoomIn className="w-3 h-3" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={handleUndo}
@@ -1203,6 +1285,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
         onContextMenu={(e) => e.preventDefault()}
+        onWheel={(e) => {
+          if (!e.ctrlKey && !e.metaKey && !isFullscreen) return;
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.1 : 0.91;
+          applyZoom(zoomRef.current * factor, { x: e.clientX, y: e.clientY });
+        }}
         onPointerDown={(e) => {
           if (e.button === 2) {
             e.preventDefault();
@@ -1315,13 +1403,13 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           <div
             ref={gridLayerRef}
             aria-hidden="true"
-            className="absolute -inset-[36px] pointer-events-none"
+            className="absolute -inset-[72px] pointer-events-none"
             style={{
               backgroundImage: darkMode
                 ? 'radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px)'
                 : 'radial-gradient(rgba(100, 116, 139, 0.22) 1px, transparent 1px)',
-              backgroundSize: '18px 18px',
-              transform: `translate3d(${((Math.round(pan.x) % 18) + 18) % 18}px, ${((Math.round(pan.y) % 18) + 18) % 18}px, 0)`,
+              backgroundSize: `${18 * zoom}px ${18 * zoom}px`,
+              transform: `translate3d(${((Math.round(pan.x) % (18 * zoom)) + (18 * zoom)) % (18 * zoom)}px, ${((Math.round(pan.y) % (18 * zoom)) + (18 * zoom)) % (18 * zoom)}px, 0)`,
               willChange: 'transform',
               backfaceVisibility: 'hidden',
             }}
@@ -1369,7 +1457,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           style={{
             width: 1,
             height: 1,
-            transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0)`,
+            transformOrigin: '0 0',
+            transform: `translate3d(${Math.round(pan.x)}px, ${Math.round(pan.y)}px, 0) scale(${zoom})`,
             willChange: 'transform',
             backfaceVisibility: 'hidden',
           }}
@@ -1742,18 +1831,21 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           })}
         </div>
 
-        {/* Reset Pan View Button when explored away from origin */}
-        {(pan.x !== 0 || pan.y !== 0) && (
+        {/* Reset Pan & Zoom View Button when explored away from origin */}
+        {(pan.x !== 0 || pan.y !== 0 || zoom !== 1) && (
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setPan({ x: 0, y: 0 })}
+            onClick={() => {
+              setPan({ x: 0, y: 0 });
+              setZoom(1);
+            }}
             className={`absolute bottom-2.5 left-2.5 z-30 px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 shadow-md transition cursor-pointer ${
               darkMode
                 ? 'bg-slate-900/95 border-white/15 text-slate-200 hover:bg-slate-800'
                 : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
-            title="Reset diagram view to center"
+            title="Reset diagram view & zoom to center"
           >
             <RotateCcw className="w-3 h-3" style={{ color: accentColor }} />
             <span>Reset View</span>
@@ -1978,9 +2070,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
     </div>
   );
 
-  if (isFullscreen && typeof document !== 'undefined') {
-    return (
-      <>
+  return (
+    <>
+      {isFullscreen ? (
         <div
           className={`rounded-2xl border border-dashed px-4 py-8 text-center text-xs font-medium ${
             darkMode
@@ -1990,22 +2082,41 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         >
           Editing "{activeData.title || 'Flow Diagram'}" in Fullscreen Studio…
         </div>
-        {createPortal(
-          <div
-            className={`fixed inset-0 z-[240] p-3 sm:p-5 flex flex-col ${
-              darkMode ? 'bg-slate-950' : 'bg-slate-900/85'
-            }`}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {diagramCard}
-          </div>,
+      ) : (
+        diagramCard
+      )}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isFullscreen && (
+              <motion.div
+                key={`diagram-fs-backdrop-${blockId}`}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0, pointerEvents: 'none' }}
+                transition={{ duration: 0.22, ease: FLOW_EASE }}
+                className={`fixed inset-0 z-[240] p-3 sm:p-5 flex flex-col ${
+                  darkMode ? 'bg-slate-950' : 'bg-slate-900/85'
+                }`}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <motion.div
+                  key={`diagram-fs-panel-${blockId}`}
+                  initial={{ opacity: 0, scale: 0.94, y: 14 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                  transition={{ duration: 0.26, ease: FLOW_EASE }}
+                  className="w-full h-full flex flex-col"
+                >
+                  {diagramCard}
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
           document.body
         )}
-      </>
-    );
-  }
-
-  return diagramCard;
+    </>
+  );
 });
 
 DiagramBlock.displayName = 'DiagramBlock';

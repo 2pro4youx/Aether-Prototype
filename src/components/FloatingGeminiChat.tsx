@@ -613,7 +613,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
   const [viewMode, setViewMode] = useState<'default' | 'vertical' | 'horizontal'>('default');
   const isHorizontallyExpanded = viewMode === 'horizontal';
-  const isVerticallyMaximized = viewMode === 'vertical';
+  const isVerticallyMaximized = viewMode === 'vertical' || viewMode === 'horizontal';
   const [viewportTick, setViewportTick] = useState(0);
   const [dockedMetrics, setDockedMetrics] = useState<{ top: number; height: number; defaultWidth: number }>({
     top: 128,
@@ -2307,8 +2307,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         viewMode === 'default'
                           ? 'View mode: Default (click for Vertical)'
                           : viewMode === 'vertical'
-                          ? 'View mode: Vertical (click for Horizontal 38%)'
-                          : 'View mode: Horizontal 38% (click for Default)'
+                          ? 'View mode: Vertical (click for Vertical + Horizontal 38%)'
+                          : 'View mode: Vertical + Horizontal 38% (click for Default)'
                       }
                       aria-label="View mode"
                       aria-pressed={viewMode !== 'default'}
