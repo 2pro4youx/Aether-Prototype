@@ -28,6 +28,7 @@ import {
   Maximize2,
   Minimize2,
   Globe,
+  Layers,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -118,7 +119,10 @@ interface FloatingGeminiChatProps {
   userName?: string;
   settingsHiddenOnMobile?: boolean;
   workspaceId?: string;
+  contextWorkspaceId?: string;
   workspaceName?: string;
+  eclipseSyncMode?: 'local' | 'global';
+  onToggleEclipseSyncMode?: () => void;
   workspaceChatMessages?: GeminiChatMessage[];
   workspaceConversations?: GeminiConversation[];
   workspaceSources?: NotebookSource[];
@@ -560,7 +564,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   userName,
   settingsHiddenOnMobile = false,
   workspaceId,
+  contextWorkspaceId,
   workspaceName,
+  eclipseSyncMode = 'local',
+  onToggleEclipseSyncMode,
   workspaceChatMessages,
   workspaceConversations,
   workspaceSources,
@@ -572,6 +579,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   hasGeminiApiKey = true,
   onOpenSettings,
 }) => {
+  const isGlobalSyncMode = eclipseSyncMode === 'global';
+  const effectiveContextWsId =
+    contextWorkspaceId !== undefined
+      ? contextWorkspaceId
+      : workspaceId && workspaceId !== '__general__' && workspaceId !== '__global__'
+      ? workspaceId
+      : undefined;
   const [isOpen, setIsOpen] = useState(false);
   const [eclipseName, setEclipseName] = useState<string>(
     () => getAgentDisplayNames(getGeminiPersonalization()).eclipseName
@@ -675,13 +689,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   useEffect(() => {
     const onSelectionChange = (evt: Event) => {
       const detail = (evt as CustomEvent<{ workspaceId?: string }>).detail;
-      if (!detail?.workspaceId || !workspaceId || detail.workspaceId === workspaceId) {
+      if (
+        !detail?.workspaceId ||
+        (!effectiveContextWsId && !workspaceId) ||
+        detail.workspaceId === effectiveContextWsId ||
+        detail.workspaceId === workspaceId
+      ) {
         setOneNoteSelectionRev((v) => v + 1);
       }
     };
     window.addEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
     return () => window.removeEventListener(ONENOTE_SELECTION_CHANGE_EVENT, onSelectionChange);
-  }, [workspaceId]);
+  }, [workspaceId, effectiveContextWsId]);
 
   useEffect(() => {
     const savedEclipse = getWorkspaceViewMemory(workspaceId)?.eclipse;
@@ -724,14 +743,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     if (latest.length === 0) return null;
     return extractOneNoteGroundingSources(latest, {
       scope: oneNoteScope,
-      workspaceId: workspaceId === '__general__' ? undefined : workspaceId,
+      workspaceId: effectiveContextWsId,
     });
   }, [
     isOpen,
     hidden,
     oneNoteNotebooks,
     oneNoteScope,
-    workspaceId,
+    effectiveContextWsId,
     oneNoteSelectionRev,
     onUpdateOneNoteNotebooks,
   ]);
@@ -741,6 +760,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   );
   const latestWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   latestWorkspaceIdRef.current = workspaceId;
+  const latestContextWsIdRef = useRef<string | undefined>(effectiveContextWsId);
+  latestContextWsIdRef.current = effectiveContextWsId;
   const workspaceChatMessagesRef = useRef<GeminiChatMessage[] | undefined>(workspaceChatMessages);
   workspaceChatMessagesRef.current = workspaceChatMessages;
   const workspaceConversationsRef = useRef<GeminiConversation[] | undefined>(workspaceConversations);
@@ -1100,6 +1121,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [confirmReloadChat, setConfirmReloadChat] = useState(false);
   const [reloadSpinCount, setReloadSpinCount] = useState(0);
   const [chatResetNonceByWs, setChatResetNonceByWs] = useState<Record<string, number>>({});
+  const [syncSwitchNonce, setSyncSwitchNonce] = useState(0);
+  const prevSyncModeRef = useRef(eclipseSyncMode);
+  useEffect(() => {
+    if (prevSyncModeRef.current !== eclipseSyncMode) {
+      prevSyncModeRef.current = eclipseSyncMode;
+      setSyncSwitchNonce((c) => c + 1);
+    }
+  }, [eclipseSyncMode]);
 
   // Reset transient composer state when switching workspaces so each workspace's Eclipse agent stays cleanly isolated
   useEffect(() => {
@@ -1381,7 +1410,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
       const { updatedNotebooks, savedPages } = appendToActiveOneNotePage(
         readLatestNotebooks(),
-        workspaceId,
+        effectiveContextWsId,
         markdownToSave,
         {
           fallbackTitle: inferredTitle,
@@ -1391,7 +1420,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (savedPages.length === 0) return;
 
       onUpdateOneNoteNotebooks(updatedNotebooks);
-      focusOneNotePage(workspaceId, savedPages[0]);
+      focusOneNotePage(effectiveContextWsId, savedPages[0]);
       setSavedManualIds((prev) => ({ ...prev, [msg.id]: true }));
       setMessages((prev) =>
         prev.map((m) =>
@@ -1404,15 +1433,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         )
       );
     },
-    [onUpdateOneNoteNotebooks, workspaceId, setMessages, readLatestNotebooks]
+    [onUpdateOneNoteNotebooks, effectiveContextWsId, setMessages, readLatestNotebooks]
   );
 
   const handleOpenSavedNote = useCallback(
     (ref: SavedOneNotePageRef) => {
-      focusOneNotePage(workspaceId, ref);
+      focusOneNotePage(effectiveContextWsId, ref);
       onOpenOneNoteNotes?.();
     },
-    [workspaceId, onOpenOneNoteNotes]
+    [effectiveContextWsId, onOpenOneNoteNotes]
   );
 
   const handleApprovePendingNotes = useCallback(
@@ -1434,11 +1463,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         readLatestNotebooks(),
         resolvedSpecs,
-        { workspaceId, scope: oneNoteScope }
+        { workspaceId: effectiveContextWsId, scope: oneNoteScope }
       );
       if (savedPages.length === 0) return;
       onUpdateOneNoteNotebooks(updatedNotebooks);
-      focusOneNotePage(workspaceId, savedPages[0]);
+      focusOneNotePage(effectiveContextWsId, savedPages[0]);
       setMessages((prev) =>
         prev.map((m) =>
           m.id === msgId
@@ -1451,7 +1480,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         )
       );
     },
-    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, setMessages, readLatestNotebooks]
+    [onUpdateOneNoteNotebooks, effectiveContextWsId, oneNoteScope, setMessages, readLatestNotebooks]
   );
 
   const handleDismissPendingNotes = useCallback(
@@ -1648,6 +1677,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     const originWorkspaceId = workspaceId;
     const originWsKey = activeWsKey;
+    const originContextWsId = effectiveContextWsId;
 
     pendingPromptIdRef.current = userMsg.id;
     setMessages((prev) => [...prev, userMsg], originWorkspaceId);
@@ -1665,7 +1695,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
       const isAnnoteAction = detectAnnoteKeywordIntent(userText);
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
-      const effectiveWsId = originWorkspaceId === '__general__' ? undefined : originWorkspaceId;
+      const effectiveWsId = originContextWsId;
 
       // Carry over attachments from replied-to messages (always) or from the immediately preceding turn
       // when using `annote` or explicitly asking to write/append images or documents to Aether-Note.
@@ -1696,7 +1726,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       // Gather active workspace sources (Aether-Notebook sources: images, PDFs, Office docs, text)
       // and hydrate any compacted binaries from IndexedDB so Eclipse AI always sees real source visuals!
       const rawActiveWorkspaceSources: NotebookSource[] =
-        originWsKey === '__general__'
+        !effectiveWsId
           ? []
           : [
               ...(workspaceSourcesRef.current || []).filter((s) => !s.isExpired && s.selected !== false),
@@ -1760,18 +1790,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           } message:\n"""\n${replyMeta.fullContent || replyMeta.excerpt}\n"""]\n\n`
         : '';
 
-      const workspaceConvContext =
-        originWsKey !== '__general__'
-          ? buildWorkspaceConversationContext(
-              workspaceName,
-              workspaceChatMessagesRef.current,
-              workspaceConversationsRef.current
-            )
-          : '';
+      const workspaceConvContext = effectiveWsId
+        ? buildWorkspaceConversationContext(
+            workspaceName,
+            workspaceChatMessagesRef.current,
+            workspaceConversationsRef.current
+          )
+        : '';
 
       const continuityHeader =
-        originWsKey !== '__general__'
-          ? `[${eclipseName} Continuity]: Remember and build seamlessly on all previous messages in this workspace's conversation history${
+        effectiveWsId || originWsKey === '__global__'
+          ? `[${eclipseName} Continuity]: Remember and build seamlessly on all previous messages in this ${
+              originWsKey === '__global__' ? 'global' : "workspace's"
+            } conversation history${
               workspaceConvContext ? ' and the recent workspace activity below' : ''
             }.${workspaceConvContext ? `\n\n${workspaceConvContext}` : ''}\n\n`
           : '';
@@ -1871,7 +1902,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (ac.signal.aborted) return;
       workingReply = mediaResult.cleanedText;
 
-      if (hasNoteWriter && onUpdateOneNoteNotebooks && latestWorkspaceIdRef.current === originWorkspaceId) {
+      if (hasNoteWriter && onUpdateOneNoteNotebooks && latestContextWsIdRef.current === originContextWsId) {
         let extractedSpecs: ParsedOneNoteSpec[] = directiveSpecs.map((spec) => ({
           ...spec,
           includeSourceBanner: false,
@@ -1936,7 +1967,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             );
             if (savedPages.length > 0) {
               onUpdateOneNoteNotebooks(updatedNotebooks);
-              focusOneNotePage(originWorkspaceId, savedPages[0]);
+              focusOneNotePage(effectiveWsId || originWorkspaceId, savedPages[0]);
               savedOneNotePages = savedPages;
             }
 
@@ -2317,15 +2348,56 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     >
                       {eclipseName}
                     </h4>
-                    {workspaceName && (
-                      <span
-                        className={`text-[10.5px] font-medium truncate ${
-                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                    {(workspaceName || onToggleEclipseSyncMode) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleEclipseSyncMode?.();
+                        }}
+                        disabled={!onToggleEclipseSyncMode}
+                        style={
+                          isGlobalSyncMode
+                            ? {
+                                backgroundColor: `${activePalette.primary}18`,
+                                borderColor: `${activePalette.primary}45`,
+                                color: darkMode ? '#f1f5f9' : '#0f172a',
+                              }
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10.5px] font-medium min-w-0 transition-all duration-150 ${
+                          onToggleEclipseSyncMode ? 'cursor-pointer active:scale-95' : ''
+                        } ${
+                          isGlobalSyncMode
+                            ? 'hover:brightness-110'
+                            : darkMode
+                            ? 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.06] hover:border-white/10'
+                            : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-900/[0.05] hover:border-slate-300/60'
                         }`}
-                        title={`${eclipseName} history scoped to ${workspaceName}`}
+                        title={
+                          isGlobalSyncMode
+                            ? `Global Mode · Synced everywhere (click to switch to ${workspaceName || 'Local'} Workspace Mode)`
+                            : `Local Workspace Mode · Isolated to ${workspaceName || 'General'} (click to switch to Global Mode)`
+                        }
+                        aria-label={
+                          isGlobalSyncMode
+                            ? 'Switch Eclipse to Local Workspace Mode'
+                            : 'Switch Eclipse to Global Mode'
+                        }
+                        aria-pressed={isGlobalSyncMode}
                       >
-                        · {workspaceName}
-                      </span>
+                        {isGlobalSyncMode ? (
+                          <Globe
+                            className="w-2.5 h-2.5 shrink-0"
+                            style={{ color: activePalette.primary }}
+                          />
+                        ) : (
+                          <Layers className="w-2.5 h-2.5 shrink-0 opacity-70" />
+                        )}
+                        <span className="truncate">
+                          {isGlobalSyncMode ? 'Global' : workspaceName || 'Local'}
+                        </span>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -2387,7 +2459,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     title={
                       messages.length <= 1 && !isLoading
                         ? `No previous chats to clear for ${eclipseName}`
-                        : `Reload ${eclipseName}${workspaceName ? ` (${workspaceName})` : ''} & clear previous chats`
+                        : `Reload ${eclipseName} (${isGlobalSyncMode ? 'Global' : workspaceName || 'Local'}) & clear previous chats`
                     }
                     aria-label={`Reload ${eclipseName} chat`}
                     aria-expanded={confirmReloadChat}
@@ -2670,11 +2742,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               darkMode ? 'text-slate-400' : 'text-slate-600'
                             }`}
                           >
-                            Previous messages for{' '}
-                            <span className="font-semibold">
-                              {workspaceName ? `${eclipseName} · ${workspaceName}` : eclipseName}
-                            </span>{' '}
-                            will be cleared. Other workspaces stay untouched.
+                            {isGlobalSyncMode ? (
+                              <>
+                                Previous messages in{' '}
+                                <span className="font-semibold">{eclipseName} · Global</span>{' '}
+                                will be cleared across all tabs &amp; workspaces. Local workspace chats stay untouched.
+                              </>
+                            ) : (
+                              <>
+                                Previous messages for{' '}
+                                <span className="font-semibold">
+                                  {workspaceName ? `${eclipseName} · ${workspaceName}` : eclipseName}
+                                </span>{' '}
+                                will be cleared. Other workspaces stay untouched.
+                              </>
+                            )}
                           </p>
                         </div>
                       </div>
@@ -2717,9 +2799,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 <motion.div
                   ref={chatContentRef}
                   key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}`}
-                  initial={(chatResetNonceByWs[activeWsKey] || 0) > 0 ? { opacity: 0, y: 10, scale: 0.98 } : false}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                  initial={
+                    (chatResetNonceByWs[activeWsKey] || 0) > 0 || syncSwitchNonce > 0
+                      ? { opacity: 0, y: 6, scale: 0.985, filter: 'blur(6px)' }
+                      : false
+                  }
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    scale: 1,
+                    filter: 'blur(0px)',
+                    transitionEnd: { filter: 'none' },
+                  }}
+                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
                   style={{ paddingBottom: `${dockHeight + 22}px` }}
                   className="space-y-3"
                 >

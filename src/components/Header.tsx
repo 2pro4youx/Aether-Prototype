@@ -34,6 +34,9 @@ interface HeaderProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   onSlideExitWorkspace?: () => void;
+  onDragBack?: () => void;
+  canDragBack?: boolean;
+  dragBackLabel?: string;
   onOpenCreate: () => void;
   onOpenNotebookLM: () => void;
   darkMode: boolean;
@@ -69,6 +72,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   activeTab,
   onSelectTab,
   onSlideExitWorkspace,
+  onDragBack,
+  canDragBack = false,
+  dragBackLabel,
   onOpenCreate,
   onOpenNotebookLM,
   darkMode,
@@ -186,6 +192,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             dragActivated = true;
             draggingExitRef.current = true;
             suppressNextClickRef.current = true;
+            setIsNotificationOpen(false);
             setIsDraggingExit(true);
           } else {
             return;
@@ -215,7 +222,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         if (didExit) {
           suppressNextClickRef.current = true;
           setShowLegacyBar(false);
-          if (onSlideExitWorkspace) {
+          if (isStudioMode) {
+            if (onSlideExitWorkspace) {
+              onSlideExitWorkspace();
+            } else {
+              onSelectTab('dashboard');
+            }
+          } else if (onDragBack) {
+            onDragBack();
+          } else if (onSlideExitWorkspace) {
             onSlideExitWorkspace();
           } else {
             onSelectTab('dashboard');
@@ -237,7 +252,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       window.addEventListener('pointerup', handlePointerUp);
       window.addEventListener('pointercancel', handlePointerCancel);
     },
-    [onSelectTab, onSlideExitWorkspace]
+    [isStudioMode, onDragBack, onSelectTab, onSlideExitWorkspace]
   );
 
   // Trigger blur spinning animation on '+' icon when theme palette changes via lander/home interactions
@@ -353,6 +368,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, [isHeaderHidden]);
 
   const isWorkspaceHeader = isStudioMode && !showLegacyBar;
+  const canDragHeaderDown = isStudioMode || Boolean(canDragBack && onDragBack);
   // Strictly visible ONLY on the main header bar when no workspace/studio bar is active
   const showNotificationBell = !isStudioMode && activeTab !== 'lander';
   const headerVariantKey = isWorkspaceHeader
@@ -913,7 +929,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   lastNavPointerRef.current = null;
                 }}
                 onPointerDown={
-                  isWorkspaceHeader
+                  canDragHeaderDown
                     ? (e) => {
                         lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
                         startHeaderExitDrag(e);
@@ -935,7 +951,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   }
                 }}
                 style={
-                  isWorkspaceHeader && isDraggingExit
+                  canDragHeaderDown && isDraggingExit
                     ? {
                         borderColor: isDragExitReady
                           ? `${activePalette.primary}95`
@@ -951,7 +967,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 } ${
                   isPoppingOut ? 'header-popping-out' : ''
                 } relative rounded-full px-5 py-2 min-h-[60px] flex items-center justify-center shadow-2xl transition-[border-color,box-shadow,background-color] duration-200 liquid-glass no-lift overflow-hidden ${
-                  isWorkspaceHeader && isDraggingExit ? 'cursor-grabbing' : ''
+                  canDragHeaderDown && isDraggingExit ? 'cursor-grabbing' : ''
                 } ${
                   darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
@@ -1447,9 +1463,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 </AnimatePresence>
               </motion.nav>
 
-              {/* Subtle pull-to-exit frosted hint while dragging Workspace header down */}
+              {/* Subtle pull-to-return frosted hint while dragging header down */}
               <AnimatePresence>
-                {isWorkspaceHeader && isDraggingExit && (
+                {canDragHeaderDown && isDraggingExit && (
                   <motion.div
                     initial={{ opacity: 0, y: -6, scale: 0.95 }}
                     animate={{ opacity: 1, y: 8, scale: 1 }}
@@ -1469,7 +1485,13 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         : undefined
                     }
                   >
-                    {isDragExitReady ? 'Release to return to Dashboard' : 'Drag down to exit workspace'}
+                    {isStudioMode
+                      ? isDragExitReady
+                        ? 'Release to return to Dashboard'
+                        : 'Drag down to exit workspace'
+                      : isDragExitReady
+                      ? `Release to return to ${dragBackLabel || 'previous view'}`
+                      : 'Drag down to go back'}
                   </motion.div>
                 )}
               </AnimatePresence>

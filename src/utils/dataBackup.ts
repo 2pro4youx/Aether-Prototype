@@ -58,6 +58,7 @@ export interface AetherBackupPreferences {
   eclipseIncludeOneNote?: boolean;
   eclipseOneNoteScope?: string;
   eclipseWebSearch?: boolean;
+  eclipseSyncMode?: 'local' | 'global';
   geminiOneNoteScope?: string;
   drawingPressure?: {
     enabled?: boolean;

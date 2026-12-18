@@ -337,6 +337,26 @@ export default function App() {
   const previousTabBeforeSettingsRef = useRef<ActiveTab>('dashboard');
   const previousTabBeforeWorkspaceRef = useRef<ActiveTab>('dashboard');
 
+  type NavHistoryEntry =
+    | {
+        key: string;
+        kind: 'tab';
+        tab: 'lander' | 'dashboard' | 'library' | 'analytics' | 'settings';
+        label: string;
+      }
+    | {
+        key: string;
+        kind: 'workspace';
+        workspaceId: string;
+        surface: 'notebooklm' | 'onenote' | 'gemini';
+        label: string;
+      };
+  const navBackStackRef = useRef<NavHistoryEntry[]>([]);
+  const navCurrentEntryRef = useRef<NavHistoryEntry | null>(null);
+  const hasEnteredAppHistoryRef = useRef(false);
+  const isApplyingNavBackRef = useRef(false);
+  const [backNavTarget, setBackNavTarget] = useState<NavHistoryEntry | null>(null);
+
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
   const [surfaceTransitionMode, setSurfaceTransitionMode] = useState<'slide' | 'frost'>('frost');
@@ -1707,11 +1727,27 @@ export default function App() {
       { mode: 'full', nextTab: 'settings', nextStudioSurface: null }
     );
   }, [scheduleWindowBlurCommit]);
+  const [eclipseSyncMode, setEclipseSyncMode] = useState<'local' | 'global'>(() => {
+    try {
+      return localStorage.getItem('aether_eclipse_sync_mode_v1') === 'global' ? 'global' : 'local';
+    } catch {
+      return 'local';
+    }
+  });
+  useEffect(() => {
+    safeSetLocalStorage('aether_eclipse_sync_mode_v1', eclipseSyncMode);
+  }, [eclipseSyncMode]);
+  const handleToggleEclipseSyncMode = useCallback(() => {
+    setEclipseSyncMode((prev) => (prev === 'local' ? 'global' : 'local'));
+  }, []);
+
   const geminiConversations = activeWorkspace?.conversations || [];
-  // Eclipse is strictly scoped to the active workspace ONLY while inside a workspace view;
-  // on Dashboard / Library / Analytics / Settings it uses an isolated general thread so workspace histories never leak across views.
+  // In Local Workspace Mode, Eclipse is scoped individually to each workspace (and '__general__' outside workspaces).
+  // In Global Mode, Eclipse shares a unified synced conversation thread ('__global__') everywhere while still
+  // grounding against whichever workspace is currently active.
   const isInsideWorkspaceView = activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen;
-  const eclipseScopeKey = isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : '__general__';
+  const localEclipseScopeKey = isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : '__general__';
+  const eclipseScopeKey = eclipseSyncMode === 'global' ? '__global__' : localEclipseScopeKey;
   const eclipseScopeKeyRef = useRef<string>(eclipseScopeKey);
   eclipseScopeKeyRef.current = eclipseScopeKey;
   const activeFloatingChatMessages = useMemo(() => {
@@ -6982,6 +7018,7 @@ export default function App() {
     let eclipseIncludeOneNote: boolean | undefined;
     let eclipseOneNoteScope: string | undefined;
     let eclipseWebSearch: boolean | undefined;
+    let eclipseSyncModePref: 'local' | 'global' | undefined;
     let geminiOneNoteScope: string | undefined;
     let drawingPressure: { enabled?: boolean; sensitivity?: number } | undefined;
     let assistantTucked: boolean | undefined;
@@ -7054,6 +7091,11 @@ export default function App() {
 
       const savedEclipseWeb = localStorage.getItem('aether_eclipse_web_search_v1');
       if (savedEclipseWeb !== null) eclipseWebSearch = savedEclipseWeb === 'true';
+
+      const savedEclipseSyncMode = localStorage.getItem('aether_eclipse_sync_mode_v1');
+      if (savedEclipseSyncMode === 'local' || savedEclipseSyncMode === 'global') {
+        eclipseSyncModePref = savedEclipseSyncMode;
+      }
 
       const savedGeminiScope = localStorage.getItem('aether_gemini_onenote_scope_v1');
       if (savedGeminiScope) geminiOneNoteScope = savedGeminiScope;
@@ -7160,6 +7202,7 @@ export default function App() {
           ...(typeof eclipseIncludeOneNote === 'boolean' ? { eclipseIncludeOneNote } : {}),
           ...(eclipseOneNoteScope ? { eclipseOneNoteScope } : {}),
           ...(typeof eclipseWebSearch === 'boolean' ? { eclipseWebSearch } : {}),
+          ...(eclipseSyncModePref ? { eclipseSyncMode: eclipseSyncModePref } : {}),
           ...(geminiOneNoteScope ? { geminiOneNoteScope } : {}),
           ...(drawingPressure ? { drawingPressure } : {}),
           ...(typeof assistantTucked === 'boolean' ? { assistantTucked } : {}),
@@ -7542,6 +7585,11 @@ export default function App() {
           safeSetLocalStorage('aether_eclipse_web_search_v1', String(p.eclipseWebSearch));
         }
 
+        if (p.eclipseSyncMode === 'local' || p.eclipseSyncMode === 'global') {
+          safeSetLocalStorage('aether_eclipse_sync_mode_v1', p.eclipseSyncMode);
+          setEclipseSyncMode(p.eclipseSyncMode);
+        }
+
         if (typeof p.geminiOneNoteScope === 'string' && p.geminiOneNoteScope) {
           safeSetLocalStorage('aether_gemini_onenote_scope_v1', p.geminiOneNoteScope);
         }
@@ -7893,6 +7941,205 @@ export default function App() {
       { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
     );
   }, [scheduleWindowBlurCommit]);
+
+  const currentNavSurface: 'notebooklm' | 'onenote' | 'gemini' =
+    activeWorkspace?.mode === 'onenote-only'
+      ? 'onenote'
+      : isGeminiWorkspaceOpen
+      ? 'gemini'
+      : isOneNoteOpen
+      ? 'onenote'
+      : 'notebooklm';
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      navBackStackRef.current = [];
+      navCurrentEntryRef.current = null;
+      hasEnteredAppHistoryRef.current = false;
+      isApplyingNavBackRef.current = false;
+      setBackNavTarget(null);
+      return;
+    }
+
+    const resolveTabLabel = (tab: 'lander' | 'dashboard' | 'library' | 'analytics' | 'settings') => {
+      switch (tab) {
+        case 'dashboard':
+          return 'Dashboard';
+        case 'library':
+          return 'Library';
+        case 'analytics':
+          return 'Analytics';
+        case 'settings':
+          return 'Settings';
+        case 'lander':
+          return 'Home';
+      }
+    };
+
+    const currentEntry: NavHistoryEntry | null =
+      isInsideWorkspaceView && activeWorkspace?.id
+        ? {
+            key: `ws:${activeWorkspace.id}`,
+            kind: 'workspace',
+            workspaceId: activeWorkspace.id,
+            surface: currentNavSurface,
+            label: activeWorkspace.name || 'Workspace',
+          }
+        : activeTab === 'lander' ||
+          activeTab === 'dashboard' ||
+          activeTab === 'library' ||
+          activeTab === 'analytics' ||
+          activeTab === 'settings'
+        ? {
+            key: `tab:${activeTab}`,
+            kind: 'tab',
+            tab: activeTab,
+            label: resolveTabLabel(activeTab),
+          }
+        : null;
+
+    if (!currentEntry) return;
+
+    const prev = navCurrentEntryRef.current;
+    if (!prev) {
+      navCurrentEntryRef.current = currentEntry;
+      if (currentEntry.kind !== 'tab' || currentEntry.tab !== 'lander') {
+        hasEnteredAppHistoryRef.current = true;
+      }
+      return;
+    }
+
+    if (prev.key === currentEntry.key) {
+      navCurrentEntryRef.current = currentEntry;
+      return;
+    }
+
+    if (isApplyingNavBackRef.current) {
+      isApplyingNavBackRef.current = false;
+      navCurrentEntryRef.current = currentEntry;
+    } else if (prev.kind === 'tab' && prev.tab === 'lander' && !hasEnteredAppHistoryRef.current) {
+      hasEnteredAppHistoryRef.current = true;
+      navCurrentEntryRef.current = currentEntry;
+    } else {
+      const stack = navBackStackRef.current;
+      if (stack.length === 0 || stack[stack.length - 1].key !== prev.key) {
+        navBackStackRef.current = [...stack.slice(-23), prev];
+      }
+      navCurrentEntryRef.current = currentEntry;
+      if (currentEntry.kind !== 'tab' || currentEntry.tab !== 'lander') {
+        hasEnteredAppHistoryRef.current = true;
+      }
+    }
+
+    const validTop =
+      [...navBackStackRef.current]
+        .reverse()
+        .find(
+          (item) =>
+            item.key !== currentEntry.key &&
+            (item.kind !== 'workspace' ||
+              workspacesRef.current.some((w) => w.id === item.workspaceId))
+        ) || null;
+    setBackNavTarget(validTop);
+  }, [
+    isAuthenticated,
+    isInsideWorkspaceView,
+    activeWorkspace?.id,
+    activeWorkspace?.name,
+    activeTab,
+    currentNavSurface,
+  ]);
+
+  const handleDragHeaderBack = useCallback(() => {
+    // When on a workspace, preserve exiting cleanly back to Dashboard
+    if (
+      activeTabRef.current === 'notebooklm' ||
+      isOneNoteOpenRef.current ||
+      isGeminiOpenRef.current
+    ) {
+      handleSlideExitWorkspace();
+      return;
+    }
+
+    const curKey = navCurrentEntryRef.current?.key;
+    const nextStack = [...navBackStackRef.current];
+    let target: NavHistoryEntry | null = null;
+    while (nextStack.length > 0) {
+      const candidate = nextStack.pop()!;
+      if (candidate.key === curKey) continue;
+      if (
+        candidate.kind === 'workspace' &&
+        !workspacesRef.current.some((w) => w.id === candidate.workspaceId)
+      ) {
+        continue;
+      }
+      target = candidate;
+      break;
+    }
+
+    if (!target) return;
+
+    navBackStackRef.current = nextStack;
+    const remainingTop =
+      [...nextStack]
+        .reverse()
+        .find(
+          (item) =>
+            item.key !== target!.key &&
+            (item.kind !== 'workspace' ||
+              workspacesRef.current.some((w) => w.id === item.workspaceId))
+        ) || null;
+    setBackNavTarget(remainingTop);
+
+    setSurfaceTransitionMode('frost');
+    setTransitionNonce((c) => c + 1);
+    setIsWorkspaceSelectorOpen(false);
+
+    if (target.kind === 'workspace') {
+      const targetWs = workspacesRef.current.find((w) => w.id === target!.workspaceId);
+      const resumeSurface =
+        targetWs?.mode === 'onenote-only'
+          ? 'onenote'
+          : target.surface || getWorkspaceViewMemory(target.workspaceId).activeSurface || 'notebooklm';
+      scheduleWindowBlurCommit(
+        () => {
+          isApplyingNavBackRef.current = true;
+          setActiveWorkspaceId(target!.workspaceId);
+          setActiveTab('notebooklm');
+          if (targetWs?.mode === 'onenote-only') {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(false);
+          } else {
+            setIsOneNoteOpen(resumeSurface === 'onenote');
+            setIsGeminiWorkspaceOpen(resumeSurface === 'gemini');
+          }
+        },
+        {
+          mode: 'full',
+          nextTab: 'notebooklm',
+          nextStudioSurface: resumeSurface,
+        }
+      );
+    } else {
+      const destTab = target.tab;
+      scheduleWindowBlurCommit(
+        () => {
+          isApplyingNavBackRef.current = true;
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          setActiveTab(destTab);
+          if (typeof window !== 'undefined' && destTab !== 'library') {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }
+        },
+        {
+          mode: 'full',
+          nextTab: destTab,
+          nextStudioSurface: null,
+        }
+      );
+    }
+  }, [handleSlideExitWorkspace, scheduleWindowBlurCommit]);
   const handleBackToLibraryFromOneNote = useCallback(() => {
     setSurfaceTransitionMode('frost');
     scheduleWindowBlurCommit(
@@ -8358,6 +8605,9 @@ export default function App() {
           activeTab={pendingHeaderTab ?? activeTab}
           onSelectTab={handleSelectHeaderTab}
           onSlideExitWorkspace={handleSlideExitWorkspace}
+          onDragBack={handleDragHeaderBack}
+          canDragBack={Boolean(backNavTarget)}
+          dragBackLabel={backNavTarget?.label}
           onToggleMobileSettings={handleToggleMobileSettingsTab}
           onOpenCreate={handleOpenCreateModal}
           onOpenNotebookLM={handleToggleWorkspaceSelector}
@@ -8692,23 +8942,26 @@ export default function App() {
           onUpdateMessages={handleUpdateActiveFloatingMessages}
           userName={activeUserName}
           workspaceId={eclipseScopeKey}
+          contextWorkspaceId={isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : undefined}
           workspaceName={
-            eclipseScopeKey === '__general__'
-              ? 'General'
-              : activeWorkspace?.name || 'Workspace'
+            isInsideWorkspaceView && activeWorkspace?.name
+              ? activeWorkspace.name
+              : 'General'
           }
+          eclipseSyncMode={eclipseSyncMode}
+          onToggleEclipseSyncMode={handleToggleEclipseSyncMode}
           workspaceChatMessages={
-            eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.chatMessages
+            !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.chatMessages
           }
           workspaceConversations={
-            eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.conversations
+            !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.conversations
           }
           workspaceSources={
-            eclipseScopeKey === '__general__' ? undefined : activeWorkspace?.sources
+            !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.sources
           }
           getOneNoteNotebooks={getOneNoteNotebooks}
-          onUpdateOneNoteNotebooks={eclipseScopeKey === '__general__' ? undefined : handleUpdateActiveNotebooks}
-          onOpenOneNoteNotes={eclipseScopeKey === '__general__' ? undefined : handleOpenOneNoteModal}
+          onUpdateOneNoteNotebooks={!isInsideWorkspaceView || !activeWorkspace ? undefined : handleUpdateActiveNotebooks}
+          onOpenOneNoteNotes={!isInsideWorkspaceView || !activeWorkspace ? undefined : handleOpenOneNoteModal}
           isOneNoteVisible={
             isOneNoteOpen ||
             (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
