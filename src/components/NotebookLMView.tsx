@@ -660,6 +660,96 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const isRestoringScrollRef = useRef(false);
   const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks || []);
   oneNoteNotebooksRef.current = oneNoteNotebooks || [];
+  const sourcesRef = useRef<NotebookSource[]>(sources);
+  sourcesRef.current = sources;
+
+  // High-performance GPU deck spotlight orbs (moves leaf transform directly — zero parent CSS-var cascade)
+  const sourcesOrbRef = useRef<HTMLDivElement | null>(null);
+  const chatOrbRef = useRef<HTMLDivElement | null>(null);
+  const studioOrbRef = useRef<HTMLDivElement | null>(null);
+  const deckOrbStateRef = useRef<
+    Record<
+      'sources' | 'chat' | 'studio',
+      { rafId: number | null; el: HTMLElement | null; rect: DOMRect | null; lastX: number; lastY: number }
+    >
+  >({
+    sources: { rafId: null, el: null, rect: null, lastX: -9999, lastY: -9999 },
+    chat: { rafId: null, el: null, rect: null, lastX: -9999, lastY: -9999 },
+    studio: { rafId: null, el: null, rect: null, lastX: -9999, lastY: -9999 },
+  });
+
+  const handleDeckPointerMove = useCallback(
+    (
+      key: 'sources' | 'chat' | 'studio',
+      orbRef: React.RefObject<HTMLDivElement | null>,
+      e: React.PointerEvent<HTMLElement>
+    ) => {
+      if (e.pointerType === 'touch') return;
+      const el = e.currentTarget;
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      const st = deckOrbStateRef.current[key];
+      if (st.rafId !== null) return;
+      st.rafId = requestAnimationFrame(() => {
+        st.rafId = null;
+        const orb = orbRef.current;
+        if (!orb) return;
+        if (st.el !== el || !st.rect) {
+          st.el = el;
+          st.rect = el.getBoundingClientRect();
+          st.lastX = -9999;
+          st.lastY = -9999;
+        }
+        const x = Math.round(clientX - st.rect.left);
+        const y = Math.round(clientY - st.rect.top);
+        if (Math.abs(x - st.lastX) >= 3 || Math.abs(y - st.lastY) >= 3) {
+          st.lastX = x;
+          st.lastY = y;
+          orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+          if (orb.style.opacity !== '1') {
+            orb.style.opacity = '1';
+          }
+        }
+      });
+    },
+    []
+  );
+
+  const handleDeckPointerLeave = useCallback(
+    (key: 'sources' | 'chat' | 'studio', orbRef: React.RefObject<HTMLDivElement | null>) => {
+      const st = deckOrbStateRef.current[key];
+      if (st.rafId !== null) {
+        cancelAnimationFrame(st.rafId);
+        st.rafId = null;
+      }
+      st.el = null;
+      st.rect = null;
+      st.lastX = -9999;
+      st.lastY = -9999;
+      const orb = orbRef.current;
+      if (orb) {
+        orb.style.opacity = '0';
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    const invalidateDeckRects = () => {
+      const map = deckOrbStateRef.current;
+      map.sources.rect = null;
+      map.chat.rect = null;
+      map.studio.rect = null;
+    };
+    window.addEventListener('resize', invalidateDeckRects, { passive: true });
+    return () => {
+      window.removeEventListener('resize', invalidateDeckRects);
+      const map = deckOrbStateRef.current;
+      if (map.sources.rafId !== null) cancelAnimationFrame(map.sources.rafId);
+      if (map.chat.rafId !== null) cancelAnimationFrame(map.chat.rafId);
+      if (map.studio.rafId !== null) cancelAnimationFrame(map.studio.rafId);
+    };
+  }, []);
 
   useEffect(() => {
     if (syncedWorkspaceIdRef.current !== workspaceId) return;
@@ -717,6 +807,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           },
         ];
   });
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  messagesRef.current = messages;
 
   const [syncedMessagesWorkspaceId, setSyncedMessagesWorkspaceId] = useState<string | undefined>(workspaceId);
   const prevFirstNameRef = useRef(firstName);
@@ -862,6 +954,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       inputDraft: inputQuery,
     });
   }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery]);
+
+  useEffect(() => {
+    const map = deckOrbStateRef.current;
+    map.sources.rect = null;
+    map.chat.rect = null;
+    map.studio.rect = null;
+  }, [isSourcesMinimized, isStudioMinimized, mobileActivePane]);
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
   const [showAddSourceModal, setShowAddSourceModal] = useState(false);
@@ -1442,6 +1541,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     () => sources.filter((s) => s.selected && !s.isExpired),
     [sources]
   );
+  const selectedSourcesRef = useRef(selectedSources);
+  selectedSourcesRef.current = selectedSources;
 
   const oneNoteBundle = useMemo(
     () =>
@@ -1456,6 +1557,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     () => (includeOneNoteNotes ? oneNoteBundle.packedSources : []),
     [includeOneNoteNotes, oneNoteBundle.packedSources]
   );
+  const activeOneNoteCountRef = useRef(activeOneNoteSources.length);
+  activeOneNoteCountRef.current = activeOneNoteSources.length;
 
   const effectiveGroundingSources = useMemo(() => {
     const fileSources = selectedSources.map((s) => ({
@@ -1511,11 +1614,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const handleSaveMessageToOneNote = useCallback(
     (msg: ChatMessage) => {
       if (!onUpdateOneNoteNotebooks || !msg.content.trim()) return;
-      const sourceNames = selectedSources.map((s) => s.title);
+      const curSelected = selectedSourcesRef.current;
+      const sourceNames = curSelected.map((s) => s.title);
       const title = inferNoteTitleFromMarkdownOrPrompt(msg.content, '', sourceNames);
       const sourceHint = [
-        ...selectedSources.map((s) => s.title),
-        ...(activeOneNoteSources.length > 0 ? ['Aether-Note Notes'] : []),
+        ...curSelected.map((s) => s.title),
+        ...(activeOneNoteCountRef.current > 0 ? ['Aether-Note Notes'] : []),
       ]
         .slice(0, 6)
         .join(', ');
@@ -1543,28 +1647,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         return updated;
       });
     },
-    [
-      onUpdateOneNoteNotebooks,
-      selectedSources,
-      activeOneNoteSources.length,
-      workspaceId,
-      onUpdateChatMessages,
-    ]
+    [onUpdateOneNoteNotebooks, workspaceId, onUpdateChatMessages]
   );
 
   const handleApprovePendingNotes = useCallback(
     async (msgId: string, specs: ParsedOneNoteSpec[]) => {
       if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
-      const msgIdx = messages.findIndex((m) => m.id === msgId);
-      const targetMsg = msgIdx >= 0 ? messages[msgIdx] : undefined;
+      const curMessages = messagesRef.current;
+      const msgIdx = curMessages.findIndex((m) => m.id === msgId);
+      const targetMsg = msgIdx >= 0 ? curMessages[msgIdx] : undefined;
       const priorUserMsg =
         msgIdx > 0
-          ? [...messages.slice(0, msgIdx)].reverse().find((m) => m.role === 'user')
+          ? [...curMessages.slice(0, msgIdx)].reverse().find((m) => m.role === 'user')
           : undefined;
       const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
         referenceAttachments: priorUserMsg?.attachments,
         generatedAttachments: targetMsg?.attachments,
-        workspaceSources: sources,
+        workspaceSources: sourcesRef.current,
         userPrompt: priorUserMsg?.content,
       });
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
@@ -1589,7 +1688,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         return updated;
       });
     },
-    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, onUpdateChatMessages, messages, sources]
+    [onUpdateOneNoteNotebooks, workspaceId, oneNoteScope, onUpdateChatMessages]
   );
 
   const handleDismissPendingNotes = useCallback(
@@ -2365,14 +2464,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             damping: 34,
             mass: 0.65,
           }}
-          className={`relative shrink-0 ${
-            isMobileViewport ? '' : 'liquid-glass'
+          onPointerMove={(e) => handleDeckPointerMove('sources', sourcesOrbRef, e)}
+          onPointerLeave={() => handleDeckPointerLeave('sources', sourcesOrbRef)}
+          className={`relative shrink-0 min-h-0 ${
+            isMobileViewport ? '' : 'liquid-glass notebook-deck-panel'
           } rounded-none md:rounded-2xl border-0 md:border shadow-none md:shadow-xl flex-col overflow-hidden h-full ${
             mobileActivePane === 'sources' ? 'flex flex-1 md:flex-none' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
+          {!isMobileViewport && <div ref={sourcesOrbRef} className="notebook-deck-orb" aria-hidden="true" />}
           {/* Minimized Sources Strip (Animated Crossfade) */}
           <motion.div
             initial={false}
@@ -2499,7 +2601,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* Sources List (Horizontal clearance so card hover glow/borders never clip) */}
-            <div ref={sourcesScrollRef} className="flex-1 overflow-y-auto space-y-2.5 -mx-3 px-3 pt-3 pb-4 no-scrollbar">
+            <div ref={sourcesScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 -mx-3 px-3 pt-3 pb-4 no-scrollbar">
               {expiredSourcesNotice.length > 0 && (
                 <div
                   className={`p-2.5 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
@@ -2652,7 +2754,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     setSourceViewMode('iframe');
                     setPreviewSource(source);
                   }}
-                  className={`p-2.5 md:p-3.5 rounded-xl border transition group liquid-glass-tile cursor-pointer ${
+                  className={`p-2.5 md:p-3.5 rounded-xl border group liquid-glass-tile perf-virtual-card cursor-pointer ${
                     source.isExpired
                       ? darkMode
                         ? 'border-dashed border-amber-500/35 opacity-75 hover:opacity-100'
@@ -2859,14 +2961,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
         {/* ================= CENTER PANEL: Grounded Chat & Synthesizer ================= */}
         <div
-          className={`flex-1 min-w-0 w-full perf-contain-panel ${
-            isMobileViewport ? '' : 'liquid-glass'
-          } rounded-none md:rounded-2xl px-3 pt-2 pb-2 md:p-5 border-0 md:border shadow-none md:shadow-xl flex-col h-full overflow-hidden transition-all duration-300 ${
+          onPointerMove={(e) => handleDeckPointerMove('chat', chatOrbRef, e)}
+          onPointerLeave={() => handleDeckPointerLeave('chat', chatOrbRef)}
+          className={`flex-1 min-w-0 min-h-0 w-full perf-contain-panel ${
+            isMobileViewport ? '' : 'liquid-glass notebook-deck-panel'
+          } rounded-none md:rounded-2xl px-3 pt-2 pb-2 md:p-5 border-0 md:border shadow-none md:shadow-xl flex-col h-full overflow-hidden transition-[border-color,box-shadow,background-color] duration-200 ${
             mobileActivePane === 'chat' ? 'flex' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
+          {!isMobileViewport && <div ref={chatOrbRef} className="notebook-deck-orb" aria-hidden="true" />}
           <div
             className={`flex items-center justify-between gap-2 pb-2 md:pb-3 border-b shrink-0 ${
               darkMode ? 'border-white/10' : 'border-slate-200/80'
@@ -3010,7 +3115,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           {/* Messages Stream */}
           <div
             ref={chatScrollRef}
-            className="flex-1 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
+            data-chat-scroll-container="true"
+            className="flex-1 min-h-0 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
           >
             <div ref={chatContentRef} className="space-y-2 md:space-y-3">
               <AnimatePresence key={workspaceId || 'ws-default'} initial={false}>
@@ -3376,14 +3482,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             damping: 34,
             mass: 0.65,
           }}
-          className={`relative shrink-0 ${
-            isMobileViewport ? '' : 'liquid-glass'
+          onPointerMove={(e) => handleDeckPointerMove('studio', studioOrbRef, e)}
+          onPointerLeave={() => handleDeckPointerLeave('studio', studioOrbRef)}
+          className={`relative shrink-0 min-h-0 ${
+            isMobileViewport ? '' : 'liquid-glass notebook-deck-panel'
           } rounded-none md:rounded-2xl border-0 md:border shadow-none md:shadow-xl flex-col overflow-hidden h-full ${
             mobileActivePane === 'studio' ? 'flex flex-1 md:flex-none' : 'hidden md:flex'
           } ${
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
+          {!isMobileViewport && <div ref={studioOrbRef} className="notebook-deck-orb" aria-hidden="true" />}
           {/* Minimized Studio Strip (Animated Crossfade) */}
           <motion.div
             initial={false}
@@ -3490,7 +3599,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* 5 Studio Generators — 2-column touch grid on mobile, vertical stack on desktop */}
-            <div ref={studioScrollRef} className="grid grid-cols-2 md:flex md:flex-col gap-2.5 md:gap-3 pt-3 pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 overflow-y-auto no-scrollbar content-start">
+            <div ref={studioScrollRef} className="grid grid-cols-2 md:flex md:flex-col gap-2.5 md:gap-3 pt-3 pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar content-start">
               <button
                 disabled={isSynthesizing}
                 onClick={() => handleStudioAction('audio_overview')}

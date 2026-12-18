@@ -481,6 +481,7 @@ export default function App() {
   );
   const [isMetaverseEdit, setIsMetaverseEdit] = useState(false);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createModalTargetFolder, setCreateModalTargetFolder] = useState<string | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const isAuthModalOpenRef = useRef(isAuthModalOpen);
   isAuthModalOpenRef.current = isAuthModalOpen;
@@ -2680,7 +2681,6 @@ export default function App() {
           const targetEl = resolveTargetElement(pos.target);
           if (!targetEl) return;
 
-          if (performance.now() - lastScrollEventAt < 110) return;
           updateSpotlightForTarget(
             targetEl,
             pos.clientX,
@@ -2710,6 +2710,9 @@ export default function App() {
 
         const isDisallowed =
           rawTile.classList.contains('gemini-conv-tile') ||
+          rawTile.classList.contains('notebook-deck-panel') ||
+          rawTile.classList.contains('creation-frost-panel') ||
+          rawTile.classList.contains('creator-studio-tile-disabled') ||
           rawTile.classList.contains('onenote-editor-canvas') ||
           rawTile.classList.contains('gemini-chat-canvas') ||
           (Boolean(rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')) &&
@@ -2736,6 +2739,21 @@ export default function App() {
     ) => {
       const chain = resolveEligibleGlowChain(targetEl);
       const primaryTile = chain[0] ?? null;
+
+      // Keep .glow-hover-active synced even during fast wheel / Lenis scrolls when stationary cursor
+      // doesn't re-trigger native CSS :hover hit-testing immediately.
+      for (let i = 0; i < activeGlowChain.length; i++) {
+        const prevEl = activeGlowChain[i];
+        if (!chain.includes(prevEl)) {
+          prevEl.classList.remove('glow-hover-active');
+        }
+      }
+      for (let i = 0; i < chain.length; i++) {
+        const nextEl = chain[i];
+        if (!nextEl.classList.contains('glow-hover-active')) {
+          nextEl.classList.add('glow-hover-active');
+        }
+      }
 
       // Reset 3D tilt when moving off the previously tilted primary tile
       if (activeHoverTileRef.current && activeHoverTileRef.current !== primaryTile) {
@@ -2884,8 +2902,6 @@ export default function App() {
       }, 370);
     };
 
-    let lastScrollEventAt = 0;
-    let scrollGlowSettleTimer: number | null = null;
     const syncGlowAfterScrollSettle = () => {
       scrollGlowRafRef.current = null;
       if (activeTabRef.current === 'lander') return;
@@ -2895,34 +2911,26 @@ export default function App() {
       const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
       if (hitEl) {
         pos.target = hitEl;
-        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
+        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, false);
       }
     };
 
     const handleScrollGlow = (e: Event) => {
-      // Never run synchronous hit-tests or glass spotlight repaints mid-scroll — wait until scroll settles
-      // so Dashboard, Gemini Workspace, Aether-Note, and Library stay locked at smooth 60–120fps.
+      // Skip purely internal rich-text editor block scrolls; run per-frame coalesced RAF sync for everything else
+      // so cursor glow follows smoothly at 60–120fps through every scroll tick (zero forced layout thrash).
       const scrollTarget = e.target instanceof HTMLElement ? e.target : null;
       if (
         scrollTarget &&
         (scrollTarget.hasAttribute('data-onenote-canvas') ||
-          scrollTarget.closest?.('[data-onenote-canvas="true"], .floating-gemini-tile'))
+          scrollTarget.closest?.('[data-onenote-editor-blocks="true"]'))
       ) {
         return;
       }
       if (activeTabRef.current === 'lander') return;
-      lastScrollEventAt = performance.now();
-      if (scrollGlowSettleTimer !== null) {
-        window.clearTimeout(scrollGlowSettleTimer);
-      }
-      if (scrollGlowRafRef.current !== null) {
-        cancelAnimationFrame(scrollGlowRafRef.current);
-        scrollGlowRafRef.current = null;
-      }
-      scrollGlowSettleTimer = window.setTimeout(() => {
-        scrollGlowSettleTimer = null;
+      if (!lastPointerPosRef.current) return;
+      if (scrollGlowRafRef.current === null) {
         scrollGlowRafRef.current = requestAnimationFrame(syncGlowAfterScrollSettle);
-      }, 120);
+      }
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -3019,6 +3027,10 @@ export default function App() {
         el.style.setProperty('--tilt-x', '0deg');
         el.style.setProperty('--tilt-y', '0deg');
       });
+      for (let i = 0; i < activeGlowChain.length; i++) {
+        activeGlowChain[i].classList.remove('glow-hover-active');
+      }
+      activeGlowChain = [];
     };
 
     const handleContextMenu = (e: MouseEvent) => {
@@ -3086,7 +3098,6 @@ export default function App() {
       if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
       if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
       if (scrollGlowRafRef.current) cancelAnimationFrame(scrollGlowRafRef.current);
-      if (scrollGlowSettleTimer !== null) window.clearTimeout(scrollGlowSettleTimer);
       if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
       if (clickGlowRaf2) cancelAnimationFrame(clickGlowRaf2);
       if (clickGlowSettleTimer) window.clearTimeout(clickGlowSettleTimer);
@@ -7002,13 +7013,24 @@ export default function App() {
   };
 
   // Creation Studio router
-  const handleCreateNewItem = (type: CreationItemType) => {
-    if (type === 'onenote') {
-      handleCreateNewWorkspace('Assorted Workspaces', undefined, undefined, 'onenote-only');
-    } else if (type === 'notebook') {
-      handleCreateNewWorkspace('Assorted Workspaces', undefined, undefined, 'full');
-    }
-  };
+  const handleCreateNewItem = useCallback(
+    (
+      type: CreationItemType,
+      details?: { name?: string; description?: string; targetFolder?: string }
+    ) => {
+      const targetFolder =
+        details?.targetFolder || createModalTargetFolder || 'Assorted Workspaces';
+      const cleanName = details?.name?.trim() || undefined;
+      const cleanDesc = details?.description?.trim() || undefined;
+      if (type === 'onenote') {
+        handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'onenote-only');
+      } else if (type === 'notebook') {
+        handleCreateNewWorkspace(targetFolder, cleanName, cleanDesc, 'full');
+      }
+      setCreateModalTargetFolder(null);
+    },
+    [createModalTargetFolder, handleCreateNewWorkspace]
+  );
 
   // Export complete local + synced user snapshot as a JSON backup (API keys excluded)
   const handleExportData = useCallback((): {
@@ -7821,7 +7843,10 @@ export default function App() {
     () => setIsWorkspaceSelectorOpen((prev) => !prev),
     []
   );
-  const handleOpenCreateModal = useCallback(() => setIsCreateModalOpen(true), []);
+  const handleOpenCreateModal = useCallback(() => {
+    setCreateModalTargetFolder(null);
+    setIsCreateModalOpen(true);
+  }, []);
   const handleOpenNotebookLMTab = useCallback(() => {
     setSurfaceTransitionMode('frost');
     scheduleWindowBlurCommit(
@@ -8322,10 +8347,10 @@ export default function App() {
   const handleReorderFoldersStable = useCallback((newFolders: string[]) => {
     setFolders(newFolders);
   }, []);
-  const handleCreateWorkspaceInFolderStable = useCallback(
-    (folder: string) => handleCreateNewWorkspace(folder),
-    [handleCreateNewWorkspace]
-  );
+  const handleCreateWorkspaceInFolderStable = useCallback((folder: string) => {
+    setCreateModalTargetFolder(folder);
+    setIsCreateModalOpen(true);
+  }, []);
 
   // Nightcore Mouse (Beta) global configuration & deep-link jump signal for SettingsView
   const [nightcoreMouseConfig, updateNightcoreMouseConfig] = useNightcoreMouseConfig();
@@ -8640,7 +8665,7 @@ export default function App() {
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
         <WindowBlurMotionMain
-          className={`flex-1 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
+          className={`flex-1 min-h-0 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
         >
               {activeTab === 'lander' && (
                 <PolygonCanvas
@@ -8763,6 +8788,7 @@ export default function App() {
                   onSelectWorkspace={handleSelectWorkspace}
                   onAssignWorkspaceToFolder={handleAssignWorkspaceToFolder}
                   onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
+                  onUpdateWorkspace={handleUpdateWorkspace}
                   onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
                   onCreateWorkspaceInFolder={handleCreateWorkspaceInFolderStable}
                   onExportWorkspace={handleExportWorkspace}
@@ -8952,11 +8978,15 @@ export default function App() {
         />
       )}
 
-      {/* Creation Modal Triggered by Dominant '+' Header Button */}
+      {/* Creation Modal Triggered by Dominant '+' Header Button or Folder Add Workspace */}
       <CreateModal
         isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        onClose={() => {
+          setIsCreateModalOpen(false);
+          setCreateModalTargetFolder(null);
+        }}
         onCreateItem={handleCreateNewItem}
+        targetFolder={createModalTargetFolder}
         darkMode={darkMode}
         activePalette={activePalette}
       />

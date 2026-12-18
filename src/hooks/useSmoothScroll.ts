@@ -301,6 +301,11 @@ export function useSmoothScroll(enabled: boolean = true) {
         // Ignore wheel events inside open modals/popovers marked with data-lenis-prevent
         if (targetEl.closest('[data-lenis-prevent], .lenis-prevent')) return true;
 
+        // Aether-Notebook and dedicated chat scroll containers manage their own scrolling cleanly
+        if (targetEl.closest('.aether-notebook-root, [data-chat-scroll-container="true"]')) {
+          return false;
+        }
+
         const isInDashboard = Boolean(targetEl.closest('[data-dashboard-root="true"]'));
         if (!isInDashboard) {
           // Outside Dashboard, yield cleanly to nested vertical scroll boxes ONLY when they can scroll in this direction
@@ -444,6 +449,7 @@ export function useChatSmoothScroll<
   const lenisRef = useRef<Lenis | null>(null);
   const boundWrapperRef = useRef<HTMLElement | null>(null);
   const wakeRef = useRef<(() => void) | null>(null);
+  const prevResetKeyRef = useRef<string | number | undefined>(resetKey);
 
   useEffect(() => {
     if (!enabled || !wrapperRef.current) {
@@ -487,6 +493,7 @@ export function useChatSmoothScroll<
 
     lenisRef.current = lenis;
     boundWrapperRef.current = wrapper;
+    wrapper.classList.remove('lenis-stopped');
     const rafController = attachOnDemandLenisRaf(lenis, wrapper);
     wakeRef.current = rafController.wake;
     lenis.resize();
@@ -529,11 +536,15 @@ export function useChatSmoothScroll<
     };
   }, [enabled]);
 
-  // Reset active scroll momentum smoothly on workspace/chat switch without tearing down Lenis & ResizeObserver
+  // Reset active scroll momentum smoothly on workspace/chat switch without tearing down Lenis & ResizeObserver.
+  // Never call lenis.stop() here because .lenis-stopped adds overflow: clip, locking scrolling and breaking flex min-height.
   useEffect(() => {
+    if (prevResetKeyRef.current === resetKey) return;
+    prevResetKeyRef.current = resetKey;
     const lenis = lenisRef.current;
     if (!lenis) return;
-    lenis.stop();
+    lenis.scrollTo(wrapperRef.current?.scrollTop ?? 0, { immediate: true, force: true });
+    wrapperRef.current?.classList.remove('lenis-stopped');
   }, [resetKey]);
 
   // Debounced dimension recalculation on content or message change (never interrupts active glide)

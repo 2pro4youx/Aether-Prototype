@@ -150,6 +150,8 @@ body {
 .liquid-glass-tile {
   position: relative;
   isolation: isolate;
+  overflow: clip;
+  contain: layout style;
   --tilt-x: 0deg;
   --tilt-y: 0deg;
   --tilt-z: 0px;
@@ -307,11 +309,14 @@ nav.liquid-glass,
   transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Pre-rasterized GPU spotlight disc for non-backdrop-filter tiles (never on backdrop-filter panels to prevent Chromium Skia backdrop split seams) */
+/* Pre-rasterized GPU spotlight disc for all tiles (0 gradient repaint per move/scroll frame) */
+.liquid-glass-tile::before,
 .onenote-page-tile::before,
 .onenote-section-tile::before,
 .gemini-chat-tile::before,
-.gemini-button-tile::before {
+.gemini-button-tile::before,
+.aether-notebook-root .liquid-glass-tile::before,
+.creator-studio-tile::before {
   inset: auto;
   top: -190px;
   left: -190px;
@@ -325,15 +330,41 @@ nav.liquid-glass,
     transparent 70%
   );
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
+  will-change: transform, opacity;
+}
+
+/* Pre-rasterized GPU spotlight disc for overflow-clipped .liquid-glass panels (Dashboard, Library, Analytics, Settings) */
+.liquid-glass.overflow-hidden:not(.floating-gemini-tile):not(nav.liquid-glass)::before,
+.liquid-glass.overflow-clip:not(.floating-gemini-tile):not(nav.liquid-glass)::before,
+.liquid-glass.perf-contain-panel:not(.floating-gemini-tile):not(nav.liquid-glass)::before {
+  inset: auto;
+  top: -220px;
+  left: -220px;
+  width: 440px;
+  height: 440px;
+  border-radius: 50% !important;
+  background: radial-gradient(
+    circle at center,
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 58%, transparent) 22%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 28%, transparent) 46%,
+    transparent 72%
+  );
+  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
+  will-change: transform, opacity;
 }
 
 .liquid-glass:hover::before,
-.liquid-glass-tile:hover::before {
+.liquid-glass.glow-hover-active::before,
+.liquid-glass-tile:hover::before,
+.liquid-glass-tile.glow-hover-active::before {
   opacity: var(--tile-glow-opacity, 0.35);
 }
 
 .dark .liquid-glass:hover::before,
-.dark .liquid-glass-tile:hover::before {
+.dark .liquid-glass.glow-hover-active::before,
+.dark .liquid-glass-tile:hover::before,
+.dark .liquid-glass-tile.glow-hover-active::before {
   opacity: var(--tile-glow-opacity, 0.45);
 }
 
@@ -363,23 +394,42 @@ nav.liquid-glass,
   transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Pause hover glow transitions during Hyprland window slide */
-html[data-window-transitioning="true"] .liquid-glass::before,
+/* Zero-repaint static specular border beam for tiles and clipped large panels (eliminates per-frame Skia XOR mask rasterization during scroll & pointermove) */
+.liquid-glass-tile::after,
+.liquid-glass.overflow-hidden:not(.floating-gemini-tile):not(nav.liquid-glass)::after,
+.liquid-glass.overflow-clip:not(.floating-gemini-tile):not(nav.liquid-glass)::after,
+.liquid-glass.perf-contain-panel:not(.floating-gemini-tile):not(nav.liquid-glass)::after {
+  background: linear-gradient(
+    135deg,
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 60%, transparent) 52%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(255, 255, 255, 0.38)) 100%
+  );
+  will-change: opacity;
+}
+
+/* Pause hover glow transitions on transitioning window content stages (never on the persistent top header) */
+html[data-window-transitioning="true"] .liquid-glass:not(nav.liquid-glass)::before,
 html[data-window-transitioning="true"] .liquid-glass-tile::before,
-html[data-window-transitioning="true"] .liquid-glass::after,
+html[data-window-transitioning="true"] .liquid-glass:not(nav.liquid-glass)::after,
 html[data-window-transitioning="true"] .liquid-glass-tile::after,
-html[data-window-transitioning="true"] .gemini-stage-glow::before {
+html[data-window-transitioning="true"] .gemini-stage-glow::before,
+html[data-window-transitioning="true"] .notebook-deck-orb {
   opacity: 0 !important;
   transition: none !important;
 }
 
 .liquid-glass:hover::after,
-.liquid-glass-tile:hover::after {
+.liquid-glass.glow-hover-active::after,
+.liquid-glass-tile:hover::after,
+.liquid-glass-tile.glow-hover-active::after {
   opacity: var(--tile-border-glow-opacity, 0.75);
 }
 
 .dark .liquid-glass:hover::after,
-.dark .liquid-glass-tile:hover::after {
+.dark .liquid-glass.glow-hover-active::after,
+.dark .liquid-glass-tile:hover::after,
+.dark .liquid-glass-tile.glow-hover-active::after {
   opacity: var(--tile-border-glow-opacity, 0.85);
 }
 
@@ -1855,38 +1905,165 @@ html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"] 
     0 4px 16px -2px rgba(0, 0, 0, 0.45);
 }
 
-/* "What will you build today?" Creation Studio Frost Filter (65% Opacity, Acrylic Frost Glass) */
+/* "What will you build today?" Creation Studio Liquid Glass Panel (Single-Pass GPU Acrylic Refraction) */
 .creation-frost-panel {
   position: relative;
   isolation: isolate;
-  background-color: rgba(255, 255, 255, 0.65) !important;
-  background-image: 
-    radial-gradient(ellipse at 15% 0%, rgba(255, 255, 255, 0.45) 0%, transparent 60%),
-    radial-gradient(ellipse at 85% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 12%, transparent) 0%, transparent 60%);
-  -webkit-backdrop-filter: blur(24px) saturate(var(--glass-saturation, 1.25)) contrast(104%);
-  backdrop-filter: blur(24px) saturate(var(--glass-saturation, 1.25)) contrast(104%);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  box-shadow: 
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.65),
-    inset 0 0 20px 2px rgba(255, 255, 255, 0.20),
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  background-image:
+    radial-gradient(ellipse at 14% 0%, rgba(255, 255, 255, 0.62) 0%, transparent 58%),
+    radial-gradient(ellipse at 86% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 14%, transparent) 0%, transparent 62%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.56) 0%, rgba(248, 250, 252, 0.44) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.42)) contrast(104%);
+  backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.42)) contrast(104%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 0 22px 2px rgba(255, 255, 255, 0.22),
     0 24px 64px -12px rgba(0, 0, 0, 0.22),
     0 8px 24px -4px rgba(0, 0, 0, 0.10);
 }
 
 .dark .creation-frost-panel {
-  background-color: rgba(10, 16, 28, 0.65) !important;
-  background-image: 
-    radial-gradient(ellipse at 15% 0%, rgba(255, 255, 255, 0.08) 0%, transparent 60%),
-    radial-gradient(ellipse at 85% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 14%, transparent) 0%, transparent 60%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0%, rgba(15, 23, 42, 0.50) 40%, rgba(8, 14, 26, 0.65) 100%);
-  -webkit-backdrop-filter: blur(24px) saturate(var(--glass-saturation, 1.35)) contrast(106%);
-  backdrop-filter: blur(24px) saturate(var(--glass-saturation, 1.35)) contrast(106%);
+  background-color: rgba(10, 16, 28, 0.72) !important;
+  background-image:
+    radial-gradient(ellipse at 14% 0%, rgba(255, 255, 255, 0.10) 0%, transparent 58%),
+    radial-gradient(ellipse at 86% 100%, color-mix(in srgb, var(--palette-primary, #38bdf8) 16%, transparent) 0%, transparent 62%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0%, rgba(15, 23, 42, 0.54) 42%, rgba(8, 14, 26, 0.72) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.48)) contrast(106%);
+  backdrop-filter: blur(22px) saturate(var(--glass-saturation, 1.48)) contrast(106%);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 
+  box-shadow:
     inset 0 1px 1px 0 rgba(255, 255, 255, 0.30),
     inset 0 0 24px 2px rgba(255, 255, 255, 0.06),
-    0 28px 72px -12px rgba(0, 0, 0, 0.70),
+    0 28px 72px -12px rgba(0, 0, 0, 0.72),
     0 10px 30px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* Single-pass optimization: keep specular rim sheen on .liquidglass inside .creation-frost-panel with 0 stacked blur cost */
+.creation-frost-panel .liquidglass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.04) 48%,
+    rgba(255, 255, 255, 0.12) 100%
+  ) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.52),
+    inset 0 0 14px 2px rgba(255, 255, 255, 0.14),
+    inset 0 -1px 2px rgba(15, 23, 42, 0.06) !important;
+  contain: strict;
+}
+
+.dark .creation-frost-panel .liquidglass {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(15, 23, 42, 0.04) 46%,
+    rgba(255, 255, 255, 0.03) 100%
+  ) !important;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    inset 0 0 14px 2px rgba(255, 255, 255, 0.055),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.34) !important;
+}
+
+/* Creation Studio Zero-Recalc GPU Ambient Orb */
+.creation-stage-glow-orb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  transform: translate3d(-9999px, -9999px, 0);
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 12%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 5%, transparent) 44%,
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+  contain: strict;
+}
+
+.dark .creation-stage-glow-orb {
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 17%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 7%, transparent) 44%,
+    transparent 70%
+  );
+}
+
+/* Creator Studio Liquid Glass Instrument Tiles (GPU spotlight disc + static zero-repaint border beam) */
+.creator-studio-tile {
+  position: relative;
+  overflow: clip;
+  contain: layout style;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.42) 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.82),
+    inset 0 -1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 26px -10px rgba(15, 23, 42, 0.14);
+  --tile-glow-opacity: 0.32;
+  --tile-border-glow-opacity: 0.72;
+  transition:
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    opacity 0.2s ease !important;
+}
+
+.dark .creator-studio-tile {
+  background: linear-gradient(145deg, rgba(30, 41, 66, 0.44) 0%, rgba(11, 17, 32, 0.56) 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.36),
+    0 12px 28px -10px rgba(0, 0, 0, 0.48);
+  --tile-glow-opacity: 0.40;
+  --tile-border-glow-opacity: 0.82;
+}
+
+.creator-studio-tile::after {
+  background: linear-gradient(
+    135deg,
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 62%, transparent) 52%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(255, 255, 255, 0.45)) 100%
+  ) !important;
+  will-change: opacity;
+}
+
+.creator-studio-tile:hover {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    0 16px 34px -10px color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(15, 23, 42, 0.18));
+}
+
+.dark .creator-studio-tile:hover {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    0 18px 38px -10px color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, rgba(0, 0, 0, 0.6));
+}
+
+.creator-studio-tile-disabled {
+  --tile-glow-opacity: 0 !important;
+  --tile-border-glow-opacity: 0 !important;
+}
+
+.creator-studio-tile-disabled::before,
+.creator-studio-tile-disabled::after {
+  display: none !important;
 }
 
 /* User Liquid Glass Frost & Specular Refraction Layer (Pure GPU-composited, zero CPU SVG displacement) */
@@ -2040,9 +2217,12 @@ html.lenis body {
   overflow: clip;
 }
 
-/* Never allow Lenis stopped state to turn the Aether Note scroll canvas into overflow: clip, which wipes scrollTop to 0 */
+/* Never allow Lenis stopped state to turn scroll canvases into overflow: clip, which breaks flex sizing and locks scrolling */
 .onenote-scroll-stage.lenis.lenis-stopped,
-.onenote-scroll-stage.lenis:not(.lenis-autoToggle).lenis-stopped {
+.onenote-scroll-stage.lenis:not(.lenis-autoToggle).lenis-stopped,
+.aether-notebook-root .lenis.lenis-stopped,
+.aether-notebook-root .lenis:not(.lenis-autoToggle).lenis-stopped,
+[data-chat-scroll-container="true"].lenis.lenis-stopped {
   overflow-y: auto !important;
   overflow-x: hidden !important;
 }
@@ -2745,7 +2925,7 @@ html:not(.lenis) {
     inset 0 -1px 2px rgba(0, 0, 0, 0.28);
 }
 
-/* Aether-Notebook Balanced Hover Glow: restores crisp, luminous pointer spotlight + specular border beam without stacked glare */
+/* Aether-Notebook GPU-Optimized Hover Glow: zero CSS-var cascade on deck panels, 120fps translate3d orb & pre-rasterized tile spotlight */
 .aether-notebook-root {
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.86);
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.96);
@@ -2756,36 +2936,98 @@ html:not(.lenis) {
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.96);
 }
 
-.aether-notebook-root .liquid-glass:hover::before {
-  opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.82) !important;
+.notebook-deck-panel::before {
+  display: none !important;
 }
 
-.dark .aether-notebook-root .liquid-glass:hover::before {
-  opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 0.82) !important;
+.notebook-deck-panel::after {
+  background: linear-gradient(
+    135deg,
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 56%, transparent) 52%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(255, 255, 255, 0.42)) 100%
+  ) !important;
+  will-change: opacity;
 }
 
-.aether-notebook-root .liquid-glass:hover::after {
-  opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.94) !important;
+.notebook-deck-panel:hover::after {
+  opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.62) !important;
 }
 
-.dark .aether-notebook-root .liquid-glass:hover::after {
-  opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.96) !important;
+.dark .notebook-deck-panel:hover::after {
+  opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.66) !important;
 }
 
-.aether-notebook-root .liquid-glass-tile:hover::before {
+.notebook-deck-orb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(-9999px, -9999px, 0);
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 11%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 4%, transparent) 44%,
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+  contain: strict;
+}
+
+.dark .notebook-deck-orb {
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, transparent) 0%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 6%, transparent) 44%,
+    transparent 70%
+  );
+}
+
+.aether-notebook-root .liquid-glass-tile {
+  overflow: clip;
+  contain: layout style;
+  transition:
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.2s ease,
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    opacity 0.2s ease !important;
+}
+
+.aether-notebook-root .liquid-glass-tile:hover::before,
+.aether-notebook-root .liquid-glass-tile.glow-hover-active::before {
   opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
 }
 
-.dark .aether-notebook-root .liquid-glass-tile:hover::before {
+.dark .aether-notebook-root .liquid-glass-tile:hover::before,
+.dark .aether-notebook-root .liquid-glass-tile.glow-hover-active::before {
   opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.12) !important;
 }
 
-.aether-notebook-root .liquid-glass-tile:hover::after {
-  opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.12) !important;
+.aether-notebook-root .liquid-glass-tile::after {
+  background: linear-gradient(
+    135deg,
+    var(--button-glow-start, var(--palette-primary)) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 60%, transparent) 52%,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 24%, rgba(255, 255, 255, 0.38)) 100%
+  ) !important;
+  will-change: opacity;
 }
 
-.dark .aether-notebook-root .liquid-glass-tile:hover::after {
-  opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.10) !important;
+.aether-notebook-root .liquid-glass-tile:hover::after,
+.aether-notebook-root .liquid-glass-tile.glow-hover-active::after {
+  opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.08) !important;
+}
+
+.dark .aether-notebook-root .liquid-glass-tile:hover::after,
+.dark .aether-notebook-root .liquid-glass-tile.glow-hover-active::after {
+  opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.08) !important;
 }
 
 .aether-notebook-root .onenote-section-tile {
@@ -3043,9 +3285,13 @@ html:not(.lenis) {
 /* Prevent sticky hover spotlight halos lingering after touch taps on Android */
 @media (hover: none) and (pointer: coarse) {
   .liquid-glass:hover::before,
+  .liquid-glass.glow-hover-active::before,
   .liquid-glass-tile:hover::before,
+  .liquid-glass-tile.glow-hover-active::before,
   .liquid-glass:hover::after,
+  .liquid-glass.glow-hover-active::after,
   .liquid-glass-tile:hover::after,
+  .liquid-glass-tile.glow-hover-active::after,
   .gemini-stage-glow:hover::before {
     opacity: 0 !important;
   }

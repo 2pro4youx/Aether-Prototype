@@ -81,6 +81,7 @@ interface LibraryViewProps {
   onSelectWorkspace?: (workspaceId: string) => void;
   onAssignWorkspaceToFolder?: (workspaceId: string, folder: string) => void;
   onRemoveWorkspaceFromFolder?: (workspaceId: string) => void;
+  onUpdateWorkspace?: (workspaceId: string, updates: Partial<Workspace>) => void;
   onDeleteWorkspacePermanently?: (workspaceId: string) => void;
   onCreateWorkspaceInFolder?: (folder: string) => void;
   onExportWorkspace?: (
@@ -177,6 +178,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   onSelectWorkspace,
   onAssignWorkspaceToFolder,
   onRemoveWorkspaceFromFolder,
+  onUpdateWorkspace,
   onDeleteWorkspacePermanently,
   onCreateWorkspaceInFolder,
   onExportWorkspace,
@@ -396,7 +398,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   });
   const [exportCompleteInfo, setExportCompleteInfo] = useState<string | null>(null);
 
-  // Deletion Confirmation Modals
+  // Edit & Deletion Modals
+  const [workspaceToEdit, setWorkspaceToEdit] = useState<Workspace | null>(null);
+  const [editWorkspaceTitle, setEditWorkspaceTitle] = useState('');
+  const [editWorkspaceDescription, setEditWorkspaceDescription] = useState('');
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null);
   const [workspaceToDelete, setWorkspaceToDelete] = useState<Workspace | null>(null);
 
@@ -667,6 +672,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     const anyModalOpen =
       showNewFolderModal ||
       Boolean(editingFolderPath) ||
+      Boolean(workspaceToEdit) ||
       showAddWorkspaceModal ||
       Boolean(folderToDelete) ||
       Boolean(workspaceToDelete) ||
@@ -678,6 +684,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       if (e.key !== 'Escape') return;
       if (workspaceToDelete) {
         setWorkspaceToDelete(null);
+      } else if (workspaceToEdit) {
+        setWorkspaceToEdit(null);
       } else if (folderToDelete) {
         setFolderToDelete(null);
       } else if (workspaceExportTarget) {
@@ -701,6 +709,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   }, [
     showNewFolderModal,
     editingFolderPath,
+    workspaceToEdit,
     showAddWorkspaceModal,
     folderToDelete,
     workspaceToDelete,
@@ -1187,6 +1196,24 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       onDeleteWorkspacePermanently(workspaceToDelete.id);
     }
     setWorkspaceToDelete(null);
+  };
+
+  const openEditWorkspaceModal = (ws: Workspace) => {
+    setEditWorkspaceTitle(ws.name || '');
+    setEditWorkspaceDescription(ws.description || '');
+    setWorkspaceToEdit(ws);
+  };
+
+  const handleSaveEditedWorkspace = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspaceToEdit || !onUpdateWorkspace) return;
+    const trimmedTitle = editWorkspaceTitle.trim();
+    if (!trimmedTitle) return;
+    onUpdateWorkspace(workspaceToEdit.id, {
+      name: trimmedTitle,
+      description: editWorkspaceDescription.trim() || undefined,
+    });
+    setWorkspaceToEdit(null);
   };
 
   const handleNavigateBack = () => {
@@ -2087,6 +2114,23 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                   </button>
                                 )}
 
+                              {/* Edit workspace title & description */}
+                              {isWorkspace && wsData && onUpdateWorkspace && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditWorkspaceModal(wsData)}
+                                  className={`p-1 rounded-lg transition cursor-pointer ${
+                                    darkMode
+                                      ? 'text-slate-400 hover:text-amber-300 hover:bg-amber-500/15'
+                                      : 'text-slate-500 hover:text-amber-700 hover:bg-amber-500/15'
+                                  }`}
+                                  title="Edit workspace title and description"
+                                  aria-label={`Edit ${item.title}`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
                               {/* Permanently delete workspace from library */}
                               {isWorkspace && wsData && (
                                 <button
@@ -2612,6 +2656,150 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 >
                   Delete Folder
                 </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Edit Workspace Title & Description Liquid Glass Modal */}
+      <AnimatePresence>
+        {workspaceToEdit && (
+          <div className="fixed inset-0 z-[85] flex items-center justify-center p-4" data-lenis-prevent>
+            <motion.div
+              {...MODAL_BACKDROP_MOTION}
+              className="fixed inset-0 bg-black/60 backdrop-blur-md cursor-pointer"
+              onClick={() => setWorkspaceToEdit(null)}
+            />
+            <motion.div
+              {...MODAL_PANEL_MOTION}
+              onClick={(e) => e.stopPropagation()}
+              className={`creation-frost-panel relative w-full max-w-md overflow-hidden rounded-3xl p-6 shadow-2xl z-10 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+              style={{
+                borderColor: `${activePalette.primary}65`,
+                boxShadow: darkMode
+                  ? `0 28px 72px -14px rgba(0,0,0,0.75), 0 0 34px ${activePalette.primary}26`
+                  : `0 26px 64px -14px rgba(15,23,42,0.22), 0 0 28px ${activePalette.primary}22`,
+              }}
+            >
+              <div className="liquidglass pointer-events-none absolute inset-0 z-0" aria-hidden="true" />
+              <div className="relative z-10 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 shadow-md"
+                      style={{
+                        backgroundColor: `${activePalette.primary}22`,
+                        borderColor: `${activePalette.primary}50`,
+                        color: activePalette.primary,
+                      }}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold leading-tight">Edit Workspace</h3>
+                      <p className={`text-xs truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                        Update title and description
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceToEdit(null)}
+                    className={`p-1.5 rounded-xl transition cursor-pointer ${
+                      darkMode ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                    }`}
+                    aria-label="Close Edit Workspace modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSaveEditedWorkspace} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="library-edit-workspace-title"
+                      className={`block text-xs font-semibold mb-1.5 ${
+                        darkMode ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
+                      Workspace Title
+                    </label>
+                    <input
+                      id="library-edit-workspace-title"
+                      type="text"
+                      value={editWorkspaceTitle}
+                      onChange={(e) => setEditWorkspaceTitle(e.target.value)}
+                      placeholder="Enter workspace title..."
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-xs transition focus:outline-none focus:ring-2 ${
+                        darkMode
+                          ? 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
+                          : 'bg-white/85 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                      }`}
+                      style={{
+                        borderColor: `${activePalette.primary}58`,
+                        ['--tw-ring-color' as string]: `${activePalette.primary}50`,
+                      }}
+                      autoFocus
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="library-edit-workspace-description"
+                      className={`block text-xs font-semibold mb-1.5 ${
+                        darkMode ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
+                      Description{' '}
+                      <span className={darkMode ? 'text-slate-500 font-normal' : 'text-slate-400 font-normal'}>
+                        (optional)
+                      </span>
+                    </label>
+                    <textarea
+                      id="library-edit-workspace-description"
+                      rows={3}
+                      value={editWorkspaceDescription}
+                      onChange={(e) => setEditWorkspaceDescription(e.target.value)}
+                      placeholder="Outline key topics, study goals, or source context..."
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-xs transition focus:outline-none focus:ring-2 resize-none ${
+                        darkMode
+                          ? 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
+                          : 'bg-white/85 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                      }`}
+                      style={{
+                        borderColor: `${activePalette.primary}58`,
+                        ['--tw-ring-color' as string]: `${activePalette.primary}50`,
+                      }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceToEdit(null)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                        darkMode
+                          ? 'border-white/12 text-slate-300 hover:bg-white/8'
+                          : 'border-slate-300 text-slate-700 hover:bg-slate-100/80'
+                      }`}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!editWorkspaceTitle.trim()}
+                      style={{
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      }}
+                      className="px-5 py-2 rounded-xl text-xs font-bold text-slate-950 shadow-md hover:scale-[1.03] active:scale-[0.97] transition disabled:opacity-45 disabled:hover:scale-100 cursor-pointer"
+                    >
+                      Save Changes
+                    </button>
+                  </div>
+                </form>
               </div>
             </motion.div>
           </div>

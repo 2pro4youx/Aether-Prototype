@@ -275,6 +275,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
     const handlePointerMove = (e: PointerEvent) => {
       if (draggingExitRef.current) return;
+      if (e.clientY <= 124) {
+        lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
+      }
       if (e.clientY <= 26) {
         setIsEdgeRevealed(true);
       } else if (e.clientY > 124 && !navHoveredRef.current) {
@@ -515,16 +518,20 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     }
   }, [isHeaderHidden]);
 
-  // Synchronously measure pill target width & re-center spotlight glow when switching across any of the 3 header variants
+  // Synchronously measure pill target width & re-center spotlight glow when switching across any of the 3 header variants or after pop-out
   useLayoutEffect(() => {
     measureActiveBarWidth();
-    syncNavSpotlight();
+    if (!isPoppingOut) {
+      syncNavSpotlight();
+    }
     const raf = requestAnimationFrame(() => {
       measureActiveBarWidth();
-      syncNavSpotlight();
+      if (!isPoppingOut) {
+        syncNavSpotlight();
+      }
     });
     return () => cancelAnimationFrame(raf);
-  }, [headerVariantKey, activeTab, workspaceMode, measureActiveBarWidth, syncNavSpotlight]);
+  }, [headerVariantKey, activeTab, workspaceMode, isPoppingOut, isHeaderHidden, measureActiveBarWidth, syncNavSpotlight]);
 
   // Observe active inner content & outer nav capsule so responsive resizing and morphing stay locked and centered
   useEffect(() => {
@@ -868,6 +875,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               onAnimationComplete={() => {
                 if (!isHeaderHidden && isPoppingOut) {
                   setIsPoppingOut(false);
+                  syncNavSpotlight();
                 }
               }}
               transition={{

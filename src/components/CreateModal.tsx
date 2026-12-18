@@ -1,9 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
   FileText,
   FolderGit2,
+  Folder,
+  Star,
   BookOpen,
   FileCode,
   Calendar,
@@ -30,29 +32,150 @@ export type CreationItemType =
   | 'mindmap'
   | 'lab';
 
+export interface WorkspaceCreationDetails {
+  name?: string;
+  description?: string;
+  targetFolder?: string;
+}
+
 interface CreateModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreateItem: (type: CreationItemType) => void;
+  onCreateItem: (type: CreationItemType, details?: WorkspaceCreationDetails) => void;
+  targetFolder?: string | null;
   darkMode?: boolean;
   activePalette?: ColorPalette;
+}
+
+function getFolderLeafLabel(path: string): string {
+  const parts = path.split('/').map((p) => p.trim()).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : path;
 }
 
 export const CreateModal: React.FC<CreateModalProps> = ({
   isOpen,
   onClose,
   onCreateItem,
+  targetFolder,
   darkMode = true,
   activePalette,
 }) => {
+  const [pendingWorkspaceType, setPendingWorkspaceType] = useState<'notebook' | 'onenote' | null>(null);
+  const [workspaceTitle, setWorkspaceTitle] = useState('');
+  const [workspaceDescription, setWorkspaceDescription] = useState('');
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Zero-recalc GPU ambient spotlight orbs for Creator Studio shells
+  const mainOrbRef = useRef<HTMLDivElement | null>(null);
+  const popupOrbRef = useRef<HTMLDivElement | null>(null);
+  const orbStateRef = useRef<
+    Record<
+      'main' | 'popup',
+      { rafId: number | null; el: HTMLElement | null; rect: DOMRect | null; lastX: number; lastY: number }
+    >
+  >({
+    main: { rafId: null, el: null, rect: null, lastX: -9999, lastY: -9999 },
+    popup: { rafId: null, el: null, rect: null, lastX: -9999, lastY: -9999 },
+  });
+
+  const handlePanelPointerMove = (
+    key: 'main' | 'popup',
+    orbRef: React.RefObject<HTMLDivElement | null>,
+    e: React.PointerEvent<HTMLElement>
+  ) => {
+    if (e.pointerType === 'touch') return;
+    const el = e.currentTarget;
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+    const st = orbStateRef.current[key];
+    if (st.rafId !== null) return;
+    st.rafId = requestAnimationFrame(() => {
+      st.rafId = null;
+      const orb = orbRef.current;
+      if (!orb) return;
+      if (st.el !== el || !st.rect) {
+        st.el = el;
+        st.rect = el.getBoundingClientRect();
+        st.lastX = -9999;
+        st.lastY = -9999;
+      }
+      const x = Math.round(clientX - st.rect.left);
+      const y = Math.round(clientY - st.rect.top);
+      if (Math.abs(x - st.lastX) >= 3 || Math.abs(y - st.lastY) >= 3) {
+        st.lastX = x;
+        st.lastY = y;
+        orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+        if (orb.style.opacity !== '1') {
+          orb.style.opacity = '1';
+        }
+      }
+    });
+  };
+
+  const handlePanelPointerLeave = (
+    key: 'main' | 'popup',
+    orbRef: React.RefObject<HTMLDivElement | null>
+  ) => {
+    const st = orbStateRef.current[key];
+    if (st.rafId !== null) {
+      cancelAnimationFrame(st.rafId);
+      st.rafId = null;
+    }
+    st.el = null;
+    st.rect = null;
+    st.lastX = -9999;
+    st.lastY = -9999;
+    const orb = orbRef.current;
+    if (orb) {
+      orb.style.opacity = '0';
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) {
+      handlePanelPointerLeave('main', mainOrbRef);
+      handlePanelPointerLeave('popup', popupOrbRef);
+    }
+    return () => {
+      const st = orbStateRef.current;
+      if (st.main.rafId !== null) cancelAnimationFrame(st.main.rafId);
+      if (st.popup.rafId !== null) cancelAnimationFrame(st.popup.rafId);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setPendingWorkspaceType(null);
+      setWorkspaceTitle('');
+      setWorkspaceDescription('');
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!pendingWorkspaceType) return;
+    const timer = window.setTimeout(() => {
+      titleInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [pendingWorkspaceType]);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (pendingWorkspaceType) {
+          setPendingWorkspaceType(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, pendingWorkspaceType]);
+
+  const primaryColor = activePalette?.primary || '#f59e0b';
+  const accentColor = activePalette?.accent || '#dc2626';
 
   const creationOptions = [
     {
@@ -165,6 +288,36 @@ export const CreateModal: React.FC<CreateModalProps> = ({
     },
   ];
 
+  const selectedOption = pendingWorkspaceType
+    ? creationOptions.find((opt) => opt.type === pendingWorkspaceType)
+    : undefined;
+
+  const handleSelectOption = (type: CreationItemType) => {
+    if (type === 'notebook' || type === 'onenote') {
+      setWorkspaceTitle('');
+      setWorkspaceDescription('');
+      setPendingWorkspaceType(type);
+      return;
+    }
+    onCreateItem(type, { targetFolder: targetFolder || undefined });
+    onClose();
+  };
+
+  const handleConfirmWorkspaceDetails = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingWorkspaceType || !workspaceTitle.trim()) return;
+    onCreateItem(pendingWorkspaceType, {
+      name: workspaceTitle.trim(),
+      description: workspaceDescription.trim() || undefined,
+      targetFolder: targetFolder || undefined,
+    });
+    setPendingWorkspaceType(null);
+    onClose();
+  };
+
+  const isStarredTarget = targetFolder === 'Starred';
+  const targetFolderLabel = targetFolder ? getFolderLeafLabel(targetFolder) : null;
+
   const modalContent = (
     <AnimatePresence>
       {isOpen && (
@@ -189,7 +342,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
             aria-hidden="true"
           />
 
-          {/* Frosted Modal Window Card with 65% Opacity & Pinned Header + Internal Scroll Body */}
+          {/* Frosted Liquid Glass Modal Window Card with Single-Pass Refraction & GPU Ambient Spotlight */}
           <motion.div
             initial={{ opacity: 0, scale: 0.93, y: 16 }}
             animate={{
@@ -200,6 +353,8 @@ export const CreateModal: React.FC<CreateModalProps> = ({
             exit={{ opacity: 0, scale: 0.94, y: 12 }}
             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
+            onPointerMove={(e) => handlePanelPointerMove('main', mainOrbRef, e)}
+            onPointerLeave={() => handlePanelPointerLeave('main', mainOrbRef)}
             data-lenis-prevent
             className={`creation-frost-panel relative z-10 flex flex-col overflow-hidden rounded-2xl sm:rounded-3xl w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] ${
               darkMode ? 'text-slate-100' : 'text-slate-900'
@@ -208,26 +363,49 @@ export const CreateModal: React.FC<CreateModalProps> = ({
               willChange: 'transform, opacity',
             }}
           >
-            {/* Chromatic Liquid Glass Displacement Frost Layer (strictly below all text and cards, fixed to non-scrolling shell) */}
+            {/* Single-Pass Liquid Glass Specular Rim Sheen (zero stacked blur passes) */}
             <div
               className="liquidglass pointer-events-none absolute inset-0 z-0"
               aria-hidden="true"
-              style={{ opacity: 0.55 }}
             />
+            <div ref={mainOrbRef} className="creation-stage-glow-orb" aria-hidden="true" />
 
             {/* Pinned Header (always reachable on mobile without scrolling) */}
             <div
-              className={`relative z-10 shrink-0 flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 sm:px-6 sm:pt-6 sm:pb-4 md:px-8 md:pt-8 md:pb-4 border-b ${
+              className={`relative z-10 shrink-0 flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 sm:px-6 sm:pt-6 sm:pb-4 md:px-8 md:pb-4 border-b ${
                 darkMode ? 'border-white/10' : 'border-slate-200'
               }`}
             >
               <div className="space-y-1 min-w-0">
-                <div
-                  className="flex items-center gap-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-widest"
-                  style={{ color: activePalette?.primary || '#f59e0b' }}
-                >
-                  <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                  <span>Creation Studio</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="flex items-center gap-2 text-[11px] sm:text-xs font-mono font-bold uppercase tracking-widest"
+                    style={{ color: primaryColor }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span>Creation Studio</span>
+                  </div>
+                  {targetFolderLabel && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        darkMode
+                          ? 'bg-white/8 border-white/15 text-slate-200'
+                          : 'bg-white/75 border-slate-300/80 text-slate-700'
+                      }`}
+                      style={{
+                        borderColor: `${primaryColor}55`,
+                      }}
+                    >
+                      {isStarredTarget ? (
+                        <Star className="w-3 h-3 fill-current" style={{ color: primaryColor }} />
+                      ) : (
+                        <Folder className="w-3 h-3" style={{ color: primaryColor }} />
+                      )}
+                      <span>
+                        {isStarredTarget ? 'Destination: Starred' : `In "${targetFolderLabel}"`}
+                      </span>
+                    </span>
+                  )}
                 </div>
                 <h2
                   id="creation-studio-heading"
@@ -278,53 +456,65 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                       aria-disabled={disabled}
                       onClick={() => {
                         if (disabled) return;
-                        onCreateItem(opt.type);
-                        onClose();
+                        handleSelectOption(opt.type);
                       }}
                       onKeyDown={(e) => {
                         if (disabled) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          onCreateItem(opt.type);
-                          onClose();
+                          handleSelectOption(opt.type);
                         }
                       }}
-                      className={`p-4 sm:p-5 rounded-2xl border space-y-2.5 sm:space-y-3 flex flex-col justify-between transition ${
+                      className={`p-4 sm:p-5 rounded-2xl border space-y-2.5 sm:space-y-3 flex flex-col justify-between liquid-glass-tile creator-studio-tile ${
                         disabled
-                          ? darkMode
-                            ? 'bg-slate-900/40 border-white/10 opacity-45 grayscale cursor-not-allowed'
-                            : 'bg-slate-100/70 border-slate-200 opacity-50 grayscale cursor-not-allowed'
-                          : `bg-gradient-to-br ${opt.gradient} ${opt.border} md:hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer shadow-lg group ${
-                              darkMode ? '' : 'shadow-slate-200/60'
+                          ? `creator-studio-tile-disabled cursor-not-allowed grayscale ${
+                              darkMode
+                                ? 'border-white/10 opacity-45'
+                                : 'border-slate-300/70 opacity-55'
                             }`
+                          : `${opt.border} md:hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer group`
                       }`}
+                      style={
+                        !disabled
+                          ? {
+                              backgroundImage:
+                                opt.type === 'notebook'
+                                  ? darkMode
+                                    ? 'linear-gradient(145deg, rgba(245, 158, 11, 0.16) 0%, rgba(30, 41, 66, 0.48) 55%, rgba(220, 38, 38, 0.14) 100%)'
+                                    : 'linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(254, 243, 199, 0.52) 60%, rgba(254, 226, 226, 0.42) 100%)'
+                                  : darkMode
+                                  ? 'linear-gradient(145deg, rgba(168, 85, 247, 0.16) 0%, rgba(30, 41, 66, 0.48) 55%, rgba(99, 102, 241, 0.15) 100%)'
+                                  : 'linear-gradient(145deg, rgba(255, 255, 255, 0.78) 0%, rgba(243, 232, 255, 0.55) 60%, rgba(224, 231, 255, 0.44) 100%)',
+                            }
+                          : undefined
+                      }
                     >
-                      <div className="space-y-2.5 sm:space-y-3">
+                      <div className="space-y-2.5 sm:space-y-3 relative z-10">
                         <div className="flex items-center justify-between gap-2">
                           <div
                             className={`p-2 sm:p-2.5 rounded-xl border ${
                               disabled
                                 ? darkMode
-                                  ? 'bg-slate-900/70 border-white/10 text-slate-500'
+                                  ? 'bg-slate-900/60 border-white/10 text-slate-500'
                                   : 'bg-white/70 border-slate-200 text-slate-400'
                                 : `${
                                     darkMode
-                                      ? 'bg-slate-950/60 border-white/10'
-                                      : 'bg-white border-slate-200 shadow-sm'
+                                      ? 'bg-slate-950/55 border-white/15 shadow-inner'
+                                      : 'bg-white/85 border-white/90 shadow-sm'
                                   } ${opt.iconColor}`
                             }`}
                           >
                             <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                           </div>
                           <span
-                            className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 ${
+                            className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border shrink-0 ${
                               disabled
                                 ? darkMode
-                                  ? 'bg-slate-900/70 border-white/10 text-slate-500'
+                                  ? 'bg-slate-900/60 border-white/10 text-slate-500'
                                   : 'bg-white/80 border-slate-200 text-slate-500'
                                 : darkMode
-                                ? 'bg-slate-950/60 border-white/10 text-slate-300'
-                                : 'bg-white border-slate-200 text-slate-700 shadow-sm'
+                                ? 'bg-slate-950/55 border-white/15 text-slate-200'
+                                : 'bg-white/85 border-white/90 text-slate-800 shadow-xs'
                             }`}
                           >
                             {opt.badge}
@@ -333,7 +523,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
 
                         <div>
                           <h3
-                            className={`text-sm font-bold transition ${
+                            className={`text-sm font-bold transition-colors ${
                               disabled
                                 ? darkMode
                                   ? 'text-slate-400'
@@ -352,7 +542,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                                   ? 'text-slate-500'
                                   : 'text-slate-500'
                                 : darkMode
-                                ? 'text-slate-400'
+                                ? 'text-slate-300/90'
                                 : 'text-slate-700 font-medium'
                             }`}
                           >
@@ -363,7 +553,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
 
                       {disabled ? (
                         <div
-                          className={`pt-1.5 sm:pt-2 flex items-center justify-between text-xs font-mono ${
+                          className={`relative z-10 pt-1.5 sm:pt-2 flex items-center justify-between text-xs font-mono ${
                             darkMode ? 'text-slate-500' : 'text-slate-400'
                           }`}
                         >
@@ -372,10 +562,10 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                         </div>
                       ) : (
                         <div
-                          className="pt-1.5 sm:pt-2 flex items-center justify-between text-xs font-semibold"
-                          style={{ color: activePalette?.primary || '#f59e0b' }}
+                          className="relative z-10 pt-1.5 sm:pt-2 flex items-center justify-between text-xs font-semibold"
+                          style={{ color: primaryColor }}
                         >
-                          <span>Create Now</span>
+                          <span>Configure & Create</span>
                           <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                         </div>
                       )}
@@ -385,6 +575,206 @@ export const CreateModal: React.FC<CreateModalProps> = ({
               </div>
             </div>
           </motion.div>
+
+          {/* Liquid Glass Popup Window for Selected Workspace Title & Description */}
+          <AnimatePresence>
+            {pendingWorkspaceType && selectedOption && (
+              <div
+                data-lenis-prevent
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="workspace-details-heading"
+                className="fixed inset-0 z-[260] flex items-center justify-center p-4"
+              >
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2, ease: 'easeOut' }}
+                  onClick={() => setPendingWorkspaceType(null)}
+                  className="fixed inset-0 bg-black/55 backdrop-blur-md cursor-pointer"
+                  aria-hidden="true"
+                />
+
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.92, y: 16, filter: 'blur(6px)' }}
+                  animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
+                  exit={{ opacity: 0, scale: 0.94, y: 12, filter: 'blur(4px)' }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.72 }}
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerMove={(e) => handlePanelPointerMove('popup', popupOrbRef, e)}
+                  onPointerLeave={() => handlePanelPointerLeave('popup', popupOrbRef)}
+                  className={`creation-frost-panel relative z-10 w-full max-w-md overflow-hidden rounded-3xl p-6 shadow-2xl ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                  style={{
+                    borderColor: `${primaryColor}68`,
+                    boxShadow: darkMode
+                      ? `0 28px 72px -14px rgba(0, 0, 0, 0.75), 0 0 36px ${primaryColor}28`
+                      : `0 26px 64px -14px rgba(15, 23, 42, 0.22), 0 0 28px ${primaryColor}22`,
+                    willChange: 'transform, opacity, filter',
+                  }}
+                >
+                  {/* Single-Pass Liquid Glass Specular Rim Sheen */}
+                  <div
+                    className="liquidglass pointer-events-none absolute inset-0 z-0"
+                    aria-hidden="true"
+                  />
+                  <div ref={popupOrbRef} className="creation-stage-glow-orb" aria-hidden="true" />
+
+                  <div className="relative z-10 space-y-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-2xl flex items-center justify-center border shrink-0 shadow-md"
+                          style={{
+                            backgroundColor: `${primaryColor}22`,
+                            borderColor: `${primaryColor}50`,
+                            color: primaryColor,
+                          }}
+                        >
+                          <selectedOption.icon className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="text-[10px] font-mono font-bold uppercase tracking-widest"
+                              style={{ color: primaryColor }}
+                            >
+                              {selectedOption.title}
+                            </span>
+                          </div>
+                          <h3
+                            id="workspace-details-heading"
+                            className="text-base font-extrabold tracking-tight"
+                          >
+                            Name & Describe Workspace
+                          </h3>
+                          <p
+                            className={`text-xs mt-0.5 ${
+                              darkMode ? 'text-slate-400' : 'text-slate-600'
+                            }`}
+                          >
+                            {targetFolderLabel
+                              ? isStarredTarget
+                                ? 'Will be pinned directly into Starred workspaces'
+                                : `Will be saved inside "${targetFolderLabel}"`
+                              : 'Set a custom title and research focus before launching'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setPendingWorkspaceType(null)}
+                        className={`shrink-0 p-1.5 rounded-xl transition cursor-pointer ${
+                          darkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                        }`}
+                        aria-label="Back to Creation Studio"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <form onSubmit={handleConfirmWorkspaceDetails} className="space-y-4">
+                      <div>
+                        <label
+                          htmlFor="creation-workspace-title"
+                          className={`block text-xs font-semibold mb-1.5 ${
+                            darkMode ? 'text-slate-300' : 'text-slate-700'
+                          }`}
+                        >
+                          Workspace Title
+                        </label>
+                        <input
+                          id="creation-workspace-title"
+                          ref={titleInputRef}
+                          type="text"
+                          value={workspaceTitle}
+                          onChange={(e) => setWorkspaceTitle(e.target.value)}
+                          placeholder={
+                            pendingWorkspaceType === 'onenote'
+                              ? 'e.g. Organic Chemistry Notes'
+                              : 'e.g. Distributed Consensus Systems'
+                          }
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-xs transition focus:outline-none focus:ring-2 select-text ${
+                            darkMode
+                              ? 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
+                              : 'bg-white/80 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                          }`}
+                          style={{
+                            borderColor: `${primaryColor}58`,
+                            ['--tw-ring-color' as string]: `${primaryColor}50`,
+                          }}
+                          autoFocus
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="creation-workspace-description"
+                          className={`block text-xs font-semibold mb-1.5 ${
+                            darkMode ? 'text-slate-300' : 'text-slate-700'
+                          }`}
+                        >
+                          Description{' '}
+                          <span className={darkMode ? 'text-slate-500 font-normal' : 'text-slate-400 font-normal'}>
+                            (optional)
+                          </span>
+                        </label>
+                        <textarea
+                          id="creation-workspace-description"
+                          rows={3}
+                          value={workspaceDescription}
+                          onChange={(e) => setWorkspaceDescription(e.target.value)}
+                          placeholder="Outline key topics, study goals, or source context..."
+                          className={`w-full px-3.5 py-2.5 rounded-xl border text-xs transition focus:outline-none focus:ring-2 resize-none select-text ${
+                            darkMode
+                              ? 'bg-slate-950/60 border-white/15 text-white placeholder:text-slate-500'
+                              : 'bg-white/80 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                          }`}
+                          style={{
+                            borderColor: `${primaryColor}58`,
+                            ['--tw-ring-color' as string]: `${primaryColor}50`,
+                          }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setPendingWorkspaceType(null)}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                            darkMode
+                              ? 'border-white/12 text-slate-300 hover:bg-white/8'
+                              : 'border-slate-300 text-slate-700 hover:bg-slate-100/80'
+                          }`}
+                        >
+                          Back
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!workspaceTitle.trim()}
+                          style={{
+                            background: `linear-gradient(135deg, ${primaryColor}, ${accentColor})`,
+                            boxShadow: workspaceTitle.trim()
+                              ? `0 10px 26px -6px ${primaryColor}70`
+                              : undefined,
+                          }}
+                          className="px-5 py-2 rounded-xl text-xs font-bold text-slate-950 shadow-lg hover:scale-[1.03] active:scale-[0.97] transition disabled:opacity-45 disabled:hover:scale-100 cursor-pointer flex items-center gap-1.5"
+                        >
+                          <span>Create Workspace</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
         </div>
       )}
     </AnimatePresence>

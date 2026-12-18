@@ -2213,6 +2213,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 <ExternalLink className="w-3 h-3" />
               </a>
             </p>
+            <p className={`text-[11px] pt-1 flex items-start gap-1.5 leading-snug ${darkMode ? 'text-emerald-300/90' : 'text-emerald-700'}`}>
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                API keys are stored locally on your device and stay safe with you. On sync, API keys are backed up by Google&apos;s security architecture of sync.
+              </span>
+            </p>
             {keyStatus && (
               <p
                 className={`text-[11px] font-mono mt-1 flex items-center gap-1.5 ${
