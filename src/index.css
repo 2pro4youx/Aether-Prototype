@@ -2775,8 +2775,11 @@ html:not(.lenis) {
 }
 
 .floating-gemini-tile::before {
-  transform: translateZ(0);
   pointer-events: none;
+}
+
+.floating-gemini-tile:not(.liquid-glass-tile)::before {
+  transform: translateZ(0);
 }
 
 .floating-gemini-tile::after {
@@ -2793,6 +2796,16 @@ html:not(.lenis) {
 .dark .floating-gemini-tile {
   --tile-glow-opacity: 0.60 !important;
   --tile-border-glow-opacity: 0.98 !important;
+}
+
+.workspace-studio-panel.floating-gemini-tile {
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 0.72) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.44) * var(--glow-opacity-multiplier, 0.95) * 0.72) !important;
+}
+
+.dark .workspace-studio-panel.floating-gemini-tile {
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.26) * var(--glow-opacity-multiplier, 0.95) * 0.72) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.48) * var(--glow-opacity-multiplier, 0.95) * 0.72) !important;
 }
 
 .floating-gemini-tile:hover {

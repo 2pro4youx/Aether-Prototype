@@ -55,6 +55,7 @@ interface HeaderProps {
   onSelectStudioSurface?: (surface: StudioSurface) => void;
   notifications?: AppNotificationItem[];
   scheduleFeed?: NotificationScheduleFeed;
+  smoothScroll?: boolean;
 }
 
 const NOTIF_READ_STORAGE_KEY = 'aether_header_notifications_read_v1';
@@ -94,6 +95,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onSelectStudioSurface,
   notifications = [],
   scheduleFeed,
+  smoothScroll = true,
 }) => {
   const isInitialMount = useRef(true);
   const [spinCount, setSpinCount] = useState(0);
@@ -1608,6 +1610,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 onClearAll={handleClearAllNotifications}
                 activePalette={activePalette}
                 darkMode={darkMode}
+                smoothScroll={smoothScroll}
               />
             )}
           </>,

@@ -492,16 +492,10 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               </button>
             </div>
 
-            {/* Privacy & API Key Security footnote */}
+            {/* Privacy footnote */}
             <div className="space-y-1.5 pt-1 text-center">
               <p className="text-[11px] text-slate-500 font-mono">
                 Google Sign-In securely syncs your notes, workspaces &amp; chats across devices. Guest mode stays local on this browser.
-              </p>
-              <p className={`text-[11px] flex items-center justify-center gap-1.5 leading-snug ${darkMode ? 'text-emerald-300/90' : 'text-emerald-700'}`}>
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  API keys are stored locally and stay safe with you. On sync, keys are backed up by Google&apos;s security architecture of sync.
-                </span>
               </p>
             </div>
           </div>

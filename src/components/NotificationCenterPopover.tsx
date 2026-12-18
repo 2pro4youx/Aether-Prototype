@@ -38,6 +38,7 @@ import {
   parseTimeTokenToMinutes,
   toLocalDateKey,
 } from '../utils/scheduleStatus';
+import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
 
 export type NotificationTab = 'general' | 'timetable' | 'exams' | 'tasks';
 
@@ -83,6 +84,7 @@ interface NotificationCenterPopoverProps {
   onClearAll: (ids?: string[]) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
+  smoothScroll?: boolean;
 }
 
 interface ChangelogEntry {
@@ -535,9 +537,11 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     onClearAll,
     activePalette,
     darkMode,
+    smoothScroll = true,
   }) => {
     const panelRef = useRef<HTMLDivElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const [scrollContainerNode, setScrollContainerNode] = useState<HTMLDivElement | null>(null);
     const [activeTab, setActiveTab] = useState<NotificationTab>('general');
     const [tabDirection, setTabDirection] = useState<number>(1);
     const activeTabRef = useRef<NotificationTab>(activeTab);
@@ -754,13 +758,40 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     const enterDuration = Math.max(0.18, blurTimings.eclipseInSec * 0.8);
     const exitDuration = Math.max(0.14, blurTimings.eclipseOutSec);
 
+    const {
+      wrapperRef: smoothWrapperRef,
+      contentRef: smoothContentRef,
+      scrollToPosition,
+    } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
+      enabled: Boolean(smoothScroll && isOpen && pos && scrollContainerNode),
+      deps: [
+        activeTab,
+        bodyHeight,
+        generalItems.length,
+        visibleTimetable.length,
+        visibleExams.length,
+        visibleTasks.length,
+      ],
+      resetKey: `${isOpen ? 'open' : 'closed'}:${activeTab}`,
+    });
+
+    const handleScrollContainerRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        scrollContainerRef.current = node;
+        smoothWrapperRef.current = node;
+        setScrollContainerNode(node);
+      },
+      [smoothWrapperRef]
+    );
+
     // Reset scroll position strictly when opening or changing category tab
     useLayoutEffect(() => {
       if (!isOpen) return;
+      scrollToPosition(0, true);
       if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
       }
-    }, [isOpen, activeTab]);
+    }, [isOpen, activeTab, scrollToPosition]);
 
     // Keep track of the currently visible tab panel node and measure its unscaled height
     useLayoutEffect(() => {
@@ -1092,6 +1123,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
           setHeightAnimReady(false);
           setBodyHeight(null);
           setActivePanelEl(null);
+          setScrollContainerNode(null);
           panelNodesRef.current = {};
         }}
       >
@@ -1316,10 +1348,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
               }
             >
               <div
-                ref={scrollContainerRef}
-                data-lenis-prevent
-                data-lenis-prevent-wheel
-                data-lenis-prevent-touch
+                ref={handleScrollContainerRef}
                 className="relative overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y"
                 style={{
                   height: bodyHeight !== null ? '100%' : 'auto',
@@ -1327,7 +1356,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   WebkitOverflowScrolling: 'touch',
                 }}
               >
-                <div className="relative overflow-hidden">
+                <div ref={smoothContentRef} className="relative overflow-hidden">
                   <AnimatePresence mode="popLayout" initial={false} custom={tabDirection}>
                     <motion.div
                       key={activeTab}

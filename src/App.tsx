@@ -8721,6 +8721,7 @@ export default function App() {
           onSelectStudioSurface={handleSelectStudioSurface}
           notifications={headerNotifications}
           scheduleFeed={notificationScheduleFeed}
+          smoothScroll={smoothScroll}
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
