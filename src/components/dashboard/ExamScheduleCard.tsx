@@ -272,7 +272,7 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
       if (containerRect.height <= 0 || targetRect.height <= 0) return false;
 
       const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-      const rawTop = container.scrollTop + (targetRect.top - containerRect.top);
+      const rawTop = container.scrollTop + (targetRect.top - containerRect.top) - 4;
       const nextTop = Math.max(0, Math.min(maxScroll, rawTop));
 
       container.scrollTo({
@@ -586,7 +586,7 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
-      <div ref={scrollContainerRef} data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+      <div ref={scrollContainerRef} data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-1.5 px-1.5 pr-2 pt-1 pb-2.5">
         <AnimatePresence mode="popLayout" initial={false}>
           {visibleExams.map((ex) => {
             const { label: statusLabel, isDone, isLive } = getExamStatusBadge(ex, now);

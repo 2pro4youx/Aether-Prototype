@@ -40,8 +40,6 @@ import {
   Flame,
   NotebookPen,
   Reply,
-  Maximize2,
-  Minimize2,
   Globe,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -93,6 +91,11 @@ import {
   extractUploadedDocumentText,
 } from '../utils/documentParser';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
+import {
+  DocumentViewerModal,
+  DocumentFullscreenToggleButton,
+  useRetainedModalItem,
+} from './DocumentViewerModal';
 import { getSourceBinary } from '../utils/localFileStore';
 import {
   getWorkspaceViewMemory,
@@ -965,8 +968,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
   const [showAddSourceModal, setShowAddSourceModal] = useState(false);
   const [previewSource, setPreviewSource] = useState<NotebookSource | null>(null);
+  const [retainedPreviewSource, clearRetainedPreviewSource] = useRetainedModalItem(previewSource);
   const [resolvedPreviewDataUrl, setResolvedPreviewDataUrl] = useState<string | undefined>(undefined);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
+  const [retainedViewingAttachment, clearRetainedViewingAttachment] = useRetainedModalItem(viewingAttachment);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
 
   // Synchronize all workspace-scoped view states immediately when workspaceId changes
@@ -1241,7 +1246,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   useEffect(() => {
     if (!previewSource) {
-      setResolvedPreviewDataUrl(undefined);
       return;
     }
     const latest = sources.find((s) => s.id === previewSource.id);
@@ -1256,15 +1260,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   // Hydrate full binary dataUrl from IndexedDB whenever opening a source whose inline blob was compacted
   useEffect(() => {
     let cancelled = false;
-    if (!previewSource || previewSource.isExpired) {
+    if (!retainedPreviewSource || retainedPreviewSource.isExpired) {
       setResolvedPreviewDataUrl(undefined);
       return;
     }
-    if (previewSource.dataUrl) {
-      setResolvedPreviewDataUrl(previewSource.dataUrl);
+    if (retainedPreviewSource.dataUrl) {
+      setResolvedPreviewDataUrl(retainedPreviewSource.dataUrl);
       return;
     }
-    void getSourceBinary(previewSource.id).then((cachedUrl) => {
+    void getSourceBinary(retainedPreviewSource.id).then((cachedUrl) => {
       if (!cancelled && cachedUrl) {
         setResolvedPreviewDataUrl(cachedUrl);
       }
@@ -1272,9 +1276,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     return () => {
       cancelled = true;
     };
-  }, [previewSource?.id, previewSource?.dataUrl, previewSource?.isExpired]);
+  }, [retainedPreviewSource?.id, retainedPreviewSource?.dataUrl, retainedPreviewSource?.isExpired]);
 
-  const effectivePreviewDataUrl = previewSource?.dataUrl || resolvedPreviewDataUrl;
+  const effectivePreviewDataUrl = retainedPreviewSource?.dataUrl || resolvedPreviewDataUrl;
 
   const handleReuploadFile = (targetSource: NotebookSource, file: File) => {
     if (!onReuploadSource) return;
@@ -4524,33 +4528,27 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         )}
 
       {/* Document & Media Iframe Viewer Modal (Portaled at z-[90] so Header top bar blurs behind backdrop) */}
-      {previewSource &&
-        createPortal(
-          <div
-            onClick={() => {
-              setPreviewSource(null);
-              setIsSourceViewerExpanded(false);
-            }}
-            className={`fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-md transition-all duration-200 ${
-              isSourceViewerExpanded ? 'p-2 sm:p-3' : 'p-4'
-            }`}
-          >
+      <DocumentViewerModal
+        isOpen={Boolean(previewSource)}
+        isExpanded={isSourceViewerExpanded}
+        onExitExpanded={() => setIsSourceViewerExpanded(false)}
+        onClose={() => setPreviewSource(null)}
+        onExitComplete={() => {
+          clearRetainedPreviewSource();
+          setIsSourceViewerExpanded(false);
+        }}
+        zIndexClassName="z-[90]"
+        darkMode={darkMode}
+        accentHex={activePalette.primary}
+        compactWindowHeight={Boolean(retainedPreviewSource?.isExpired)}
+        panelClassName="liquid-glass"
+        header={
+          retainedPreviewSource && (
             <div
-              onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl border shadow-2xl flex flex-col transition-all duration-200 ease-out ${
-                isSourceViewerExpanded
-                  ? 'w-full max-w-none h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.5rem)] max-h-none p-4 sm:p-5 space-y-3'
-                  : 'w-full max-w-4xl max-h-[88vh] p-6 space-y-4'
-              } ${
-                darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
+              className={`flex items-center justify-between pb-3 border-b shrink-0 ${
+                darkMode ? 'border-white/10' : 'border-slate-200'
               }`}
             >
-              {/* Document Header */}
-              <div
-                className={`flex items-center justify-between pb-3 border-b shrink-0 ${
-                  darkMode ? 'border-white/10' : 'border-slate-200'
-                }`}
-              >
                 <div className="min-w-0 pr-4">
                   <div className="flex items-center gap-2">
                     <span
@@ -4561,27 +4559,27 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         color: darkMode ? '#ffffff' : activePalette.primary,
                       }}
                     >
-                      {previewSource.isGenerated ? 'Generated' : previewSource.isImage ? 'Image' : previewSource.type}
+                      {retainedPreviewSource.isGenerated ? 'Generated' : retainedPreviewSource.isImage ? 'Image' : retainedPreviewSource.type}
                     </span>
                     <h3
                       className={`text-sm sm:text-base font-bold truncate ${
                         darkMode ? 'text-slate-100' : 'text-slate-900'
                       }`}
                     >
-                      {previewSource.title}
+                      {retainedPreviewSource.title}
                     </h3>
                   </div>
                   <p className={`text-[11px] font-mono mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    {previewSource.isExpired ? (
+                    {retainedPreviewSource.isExpired ? (
                       <span className="text-amber-400 font-semibold">
-                        {previewSource.expiredReason === 'manual'
+                        {retainedPreviewSource.expiredReason === 'manual'
                           ? 'Source content deleted · Click below to reupload'
                           : 'Stored payload cleared after 14+ days idle · Reupload to restore'}
                       </span>
                     ) : (
                       <>
-                        {previewSource.words} words · Grounded in Aether-Notebook ·{' '}
-                        {formatSourceExpiryBadge(previewSource).label} (auto-clears after 14d idle)
+                        {retainedPreviewSource.words} words · Grounded in Aether-Notebook ·{' '}
+                        {formatSourceExpiryBadge(retainedPreviewSource).label} (auto-clears after 14d idle)
                       </>
                     )}
                   </p>
@@ -4589,136 +4587,120 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
                 {/* Action Buttons: Iframe/Markdown Toggle, Copy, Download, Close */}
                 <div className="flex items-center gap-2 shrink-0">
-                  {!previewSource.isExpired && (
-                    <>
-                      {!effectivePreviewDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setSourceViewMode((m) => (m === 'iframe' ? 'markdown' : 'iframe'))}
-                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                            darkMode
-                              ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                              : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
-                          }`}
-                          title="Toggle Iframe Document View / Raw Reader"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>{sourceViewMode === 'iframe' ? 'Markdown' : 'Iframe View'}</span>
-                        </button>
-                      )}
+                      {!retainedPreviewSource.isExpired ? (
+                        <>
+                          {!effectivePreviewDataUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setSourceViewMode((m) => (m === 'iframe' ? 'markdown' : 'iframe'))}
+                              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                                darkMode
+                                  ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                              }`}
+                              title="Toggle Iframe Document View / Raw Reader"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>{sourceViewMode === 'iframe' ? 'Markdown' : 'Iframe View'}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(retainedPreviewSource.fullContent);
+                              onTouchSources?.([retainedPreviewSource.id]);
+                              setSourceCopied(true);
+                              setTimeout(() => setSourceCopied(false), 2000);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                              sourceCopied
+                                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                                : darkMode
+                                ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                                : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                            }`}
+                            title="Copy Document Text"
+                          >
+                            {sourceCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+
+                          {sanitizeSafeDownloadUrl(effectivePreviewDataUrl) ? (
+                            <a
+                              href={sanitizeSafeDownloadUrl(effectivePreviewDataUrl)}
+                              download={retainedPreviewSource.title}
+                              onClick={() => onTouchSources?.([retainedPreviewSource.id])}
+                              className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
+                                darkMode
+                                  ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                              }`}
+                              title="Download Original File"
+                            >
+                              <Download className="w-4 h-4" />
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onTouchSources?.([retainedPreviewSource.id]);
+                                const blob = new Blob([retainedPreviewSource.fullContent], { type: 'text/plain;charset=utf-8' });
+                                const url = URL.createObjectURL(blob);
+                                const link = document.createElement('a');
+                                link.href = url;
+                                link.download = `${retainedPreviewSource.title.replace(/[^a-z0-9_-]/gi, '_')}.txt`;
+                                link.click();
+                                URL.revokeObjectURL(url);
+                              }}
+                              className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
+                                darkMode
+                                  ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                                  : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                              }`}
+                              title="Download Document"
+                            >
+                              <Download className="w-4 h-4" />
+                            </button>
+                          )}
+                        </>
+                      ) : null}
+
+                      <DocumentFullscreenToggleButton
+                        isExpanded={isSourceViewerExpanded}
+                        onToggle={() => setIsSourceViewerExpanded((prev) => !prev)}
+                        darkMode={darkMode}
+                        accentHex={activePalette.primary}
+                      />
 
                       <button
                         type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(previewSource.fullContent);
-                          onTouchSources?.([previewSource.id]);
-                          setSourceCopied(true);
-                          setTimeout(() => setSourceCopied(false), 2000);
-                        }}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                          sourceCopied
-                            ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                            : darkMode
-                            ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                            : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                        onClick={() => setPreviewSource(null)}
+                        className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-white/5 border-white/10 text-slate-400 hover:text-white hover:bg-red-500/20 hover:border-red-500/30'
+                            : 'bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-900'
                         }`}
-                        title="Copy Document Text"
+                        title="Close Document Viewer"
                       >
-                        {sourceCopied ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
+                        <X className="w-4 h-4" />
                       </button>
-
-                      {sanitizeSafeDownloadUrl(effectivePreviewDataUrl) ? (
-                        <a
-                          href={sanitizeSafeDownloadUrl(effectivePreviewDataUrl)}
-                          download={previewSource.title}
-                          onClick={() => onTouchSources?.([previewSource.id])}
-                          className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
-                            darkMode
-                              ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                              : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
-                          }`}
-                          title="Download Original File"
-                        >
-                          <Download className="w-4 h-4" />
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onTouchSources?.([previewSource.id]);
-                            const blob = new Blob([previewSource.fullContent], { type: 'text/plain;charset=utf-8' });
-                            const url = URL.createObjectURL(blob);
-                            const link = document.createElement('a');
-                            link.href = url;
-                            link.download = `${previewSource.title.replace(/[^a-z0-9_-]/gi, '_')}.txt`;
-                            link.click();
-                            URL.revokeObjectURL(url);
-                          }}
-                          className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
-                            darkMode
-                              ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                              : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
-                          }`}
-                          title="Download Document"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
-                      )}
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setIsSourceViewerExpanded((prev) => !prev)}
-                    className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
-                      isSourceViewerExpanded
-                        ? darkMode
-                          ? 'bg-white/15 border-white/25 text-white'
-                          : 'bg-slate-200 border-slate-300 text-slate-900'
-                        : darkMode
-                        ? 'bg-white/5 border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                        : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
-                    }`}
-                    title={isSourceViewerExpanded ? 'Restore window size' : 'Expand viewer'}
-                  >
-                    {isSourceViewerExpanded ? (
-                      <Minimize2 className="w-4 h-4" />
-                    ) : (
-                      <Maximize2 className="w-4 h-4" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPreviewSource(null);
-                      setIsSourceViewerExpanded(false);
-                    }}
-                    className={`p-1.5 rounded-xl border text-xs transition cursor-pointer ${
-                      darkMode
-                        ? 'bg-white/5 border-white/10 text-slate-400 hover:text-white hover:bg-red-500/20 hover:border-red-500/30'
-                        : 'bg-slate-100 border-slate-200 text-slate-500 hover:text-slate-900'
-                    }`}
-                    title="Close Document Viewer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Document / PDF / Image Iframe Viewport OR Expired Reupload Panel */}
-              <div className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden">
-                {previewSource.isExpired ? (
+                    </div>
+                  </div>
+                )
+              }
+            >
+              {retainedPreviewSource && (
+                retainedPreviewSource.isExpired ? (
                   <div className="p-4 sm:p-6 space-y-4 overflow-y-auto no-scrollbar">
                     <input
                       ref={reuploadFileInputRef}
@@ -4727,8 +4709,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
-                        if (file && previewSource) {
-                          handleReuploadFile(previewSource, file);
+                        if (file && retainedPreviewSource) {
+                          handleReuploadFile(retainedPreviewSource, file);
                         }
                         e.target.value = '';
                       }}
@@ -4744,21 +4726,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       <Clock className="w-5 h-5 shrink-0 mt-0.5 text-amber-500" />
                       <div className="space-y-1 text-xs">
                         <p className="font-bold">
-                          {previewSource.expiredReason === 'manual'
+                          {retainedPreviewSource.expiredReason === 'manual'
                             ? 'Source content deleted'
                             : 'Source content removed after 2+ weeks of inactivity'}
                         </p>
                         <p className="opacity-85 leading-relaxed">
-                          {previewSource.expiredReason === 'manual' ? (
+                          {retainedPreviewSource.expiredReason === 'manual' ? (
                             <>
-                              The stored data for <span className="font-semibold">{previewSource.title}</span>{' '}
+                              The stored data for <span className="font-semibold">{retainedPreviewSource.title}</span>{' '}
                               was deleted to save storage, while keeping this card in your workspace. Reupload
                               the file (or paste text) below to restore it.
                             </>
                           ) : (
                             <>
                               To keep Firebase and browser storage lightweight, the stored data for{' '}
-                              <span className="font-semibold">{previewSource.title}</span> was automatically
+                              <span className="font-semibold">{retainedPreviewSource.title}</span> was automatically
                               cleared. Reupload the file (or paste text) below to restore it into your workspace.
                             </>
                           )}
@@ -4812,8 +4794,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           e.preventDefault();
                           setReuploadIsDragging(false);
                           const file = e.dataTransfer.files?.[0];
-                          if (file && previewSource) {
-                            handleReuploadFile(previewSource, file);
+                          if (file && retainedPreviewSource) {
+                            handleReuploadFile(retainedPreviewSource, file);
                           }
                         }}
                         onClick={() => reuploadFileInputRef.current?.click()}
@@ -4834,7 +4816,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           <UploadCloud className="w-6 h-6 stroke-[2.2]" />
                         </div>
                         <p className={`text-sm font-bold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
-                          Reupload &quot;{previewSource.title}&quot;
+                          Reupload &quot;{retainedPreviewSource.title}&quot;
                         </p>
                         <p className={`text-xs mt-1 max-w-md ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                           Click below or drag and drop the file to restore this source and restart its 14-day timer.
@@ -4859,10 +4841,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                         onSubmit={(e) => {
                           e.preventDefault();
                           const trimmed = reuploadPasteText.trim();
-                          if (!trimmed || !previewSource || !onReuploadSource) return;
-                          onReuploadSource(previewSource.id, {
-                            title: previewSource.title,
-                            type: previewSource.type,
+                          if (!trimmed || !retainedPreviewSource || !onReuploadSource) return;
+                          onReuploadSource(retainedPreviewSource.id, {
+                            title: retainedPreviewSource.title,
+                            type: retainedPreviewSource.type,
                             fullContent: trimmed,
                             excerpt: trimmed.slice(0, 160) + (trimmed.length > 160 ? '...' : ''),
                             words: trimmed.split(/\s+/).filter(Boolean).length,
@@ -4880,7 +4862,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           rows={6}
                           value={reuploadPasteText}
                           onChange={(e) => setReuploadPasteText(e.target.value)}
-                          placeholder={`Paste updated text or notes for "${previewSource.title}"...`}
+                          placeholder={`Paste updated text or notes for "${retainedPreviewSource.title}"...`}
                           className={`w-full px-3 py-2.5 rounded-xl text-xs focus:outline-none focus:ring-2 border ${
                             darkMode
                               ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
@@ -4905,7 +4887,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => {
-                          const targetId = previewSource.id;
+                          const targetId = retainedPreviewSource.id;
                           setPreviewSource(null);
                           onDeleteSource(targetId, true);
                         }}
@@ -4927,25 +4909,25 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   </div>
                 ) : effectivePreviewDataUrl ? (
                   <UniversalDocumentViewer
-                    title={previewSource.title}
-                    mimeType={previewSource.mimeType}
+                    title={retainedPreviewSource.title}
+                    mimeType={retainedPreviewSource.mimeType}
                     dataUrl={effectivePreviewDataUrl}
-                    textContent={previewSource.fullContent}
-                    isImage={previewSource.isImage}
+                    textContent={retainedPreviewSource.fullContent}
+                    isImage={retainedPreviewSource.isImage}
                     isGenerated={false}
                     darkMode={darkMode}
                     accentHex={activePalette.primary}
-                    heightClassName={isSourceViewerExpanded ? 'h-full flex-1' : 'h-[66vh]'}
+                    heightClassName="h-full flex-1"
                   />
-                ) : (previewSource.isGenerated || sourceViewMode === 'iframe') ? (
+                ) : (retainedPreviewSource.isGenerated || sourceViewMode === 'iframe') ? (
                   <UniversalDocumentViewer
-                    title={previewSource.title}
-                    mimeType={previewSource.mimeType}
-                    textContent={previewSource.fullContent}
+                    title={retainedPreviewSource.title}
+                    mimeType={retainedPreviewSource.mimeType}
+                    textContent={retainedPreviewSource.fullContent}
                     isGenerated={true}
                     darkMode={darkMode}
                     accentHex={activePalette.primary}
-                    heightClassName={isSourceViewerExpanded ? 'h-full flex-1' : 'h-[66vh]'}
+                    heightClassName="h-full flex-1"
                   />
                 ) : (
                   <div
@@ -4953,117 +4935,92 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       darkMode ? 'text-slate-200' : 'text-slate-800'
                     }`}
                   >
-                    <MarkdownRenderer content={previewSource.fullContent} darkMode={darkMode} />
+                    <MarkdownRenderer content={retainedPreviewSource.fullContent} darkMode={darkMode} />
                   </div>
-                )}
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+                )
+              )}
+      </DocumentViewerModal>
 
       {/* Chat Attachment Iframe Viewer Modal (Portaled at z-[95] so Header top bar blurs behind backdrop) */}
-      {viewingAttachment &&
-        createPortal(
-          <div
-            onClick={() => {
-              setViewingAttachment(null);
-              setIsAttachmentViewerExpanded(false);
-            }}
-            className={`fixed inset-0 z-[95] flex items-center justify-center bg-black/75 backdrop-blur-md transition-all duration-200 ${
-              isAttachmentViewerExpanded ? 'p-2 sm:p-3' : 'p-4'
-            }`}
-          >
+      <DocumentViewerModal
+        isOpen={Boolean(viewingAttachment)}
+        isExpanded={isAttachmentViewerExpanded}
+        onExitExpanded={() => setIsAttachmentViewerExpanded(false)}
+        onClose={() => setViewingAttachment(null)}
+        onExitComplete={() => {
+          clearRetainedViewingAttachment();
+          setIsAttachmentViewerExpanded(false);
+        }}
+        zIndexClassName="z-[95]"
+        darkMode={darkMode}
+        accentHex={activePalette.primary}
+        panelClassName="liquid-glass"
+        header={
+          retainedViewingAttachment && (
             <div
-              onClick={(e) => e.stopPropagation()}
-              className={`liquid-glass rounded-2xl border shadow-2xl flex flex-col transition-all duration-200 ease-out ${
-                isAttachmentViewerExpanded
-                  ? 'w-full max-w-none h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.5rem)] max-h-none p-4 sm:p-5 space-y-3'
-                  : 'w-full max-w-4xl max-h-[88vh] p-6 space-y-4'
-              } ${
-                darkMode ? 'bg-slate-900/95 border-white/20 text-slate-100' : 'bg-white/95 border-slate-200 text-slate-900'
+              className={`flex items-center justify-between pb-3 border-b shrink-0 ${
+                darkMode ? 'border-white/10' : 'border-slate-200'
               }`}
             >
-              <div
-                className={`flex items-center justify-between pb-3 border-b shrink-0 ${
-                  darkMode ? 'border-white/10' : 'border-slate-200'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-                    style={{ backgroundColor: `${activePalette.primary}25`, color: activePalette.primary }}
-                  >
-                    {viewingAttachment.isImage ? <ImageIcon className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
-                  </div>
-                  <div className="truncate">
-                    <h3 className="text-sm font-bold truncate">{viewingAttachment.name}</h3>
-                    <p className="text-[10px] font-mono opacity-70">
-                      {viewingAttachment.sizeFormatted} · {viewingAttachment.type || 'DOCUMENT'}
-                    </p>
-                  </div>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+                  style={{ backgroundColor: `${activePalette.primary}25`, color: activePalette.primary }}
+                >
+                  {retainedViewingAttachment.isImage ? <ImageIcon className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {sanitizeSafeDownloadUrl(viewingAttachment.dataUrl) && (
-                    <a
-                      href={sanitizeSafeDownloadUrl(viewingAttachment.dataUrl)}
-                      download={viewingAttachment.name}
-                      className="p-1.5 rounded-lg border border-white/10 hover:bg-white/10 transition text-xs flex items-center gap-1 cursor-pointer"
-                      title="Download file"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Download</span>
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setIsAttachmentViewerExpanded((prev) => !prev)}
-                    className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                      isAttachmentViewerExpanded
-                        ? darkMode
-                          ? 'bg-white/15 border-white/25 text-white'
-                          : 'bg-slate-200 border-slate-300 text-slate-900'
-                        : darkMode
-                        ? 'border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                        : 'border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-slate-100'
-                    }`}
-                    title={isAttachmentViewerExpanded ? 'Restore window size' : 'Expand viewer'}
-                  >
-                    {isAttachmentViewerExpanded ? (
-                      <Minimize2 className="w-4 h-4" />
-                    ) : (
-                      <Maximize2 className="w-4 h-4" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewingAttachment(null);
-                      setIsAttachmentViewerExpanded(false);
-                    }}
-                    className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                <div className="truncate">
+                  <h3 className="text-sm font-bold truncate">{retainedViewingAttachment.name}</h3>
+                  <p className="text-[10px] font-mono opacity-70">
+                    {retainedViewingAttachment.sizeFormatted} · {retainedViewingAttachment.type || 'DOCUMENT'}
+                  </p>
                 </div>
               </div>
-
-              <div className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden bg-black/20">
-                <UniversalDocumentViewer
-                  title={viewingAttachment.name}
-                  mimeType={viewingAttachment.type}
-                  dataUrl={viewingAttachment.dataUrl}
-                  textContent={viewingAttachment.textContent}
-                  isImage={viewingAttachment.isImage}
+              <div className="flex items-center gap-2 shrink-0">
+                {sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl) && (
+                  <a
+                    href={sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl)}
+                    download={retainedViewingAttachment.name}
+                    className="p-1.5 rounded-lg border border-white/10 hover:bg-white/10 transition text-xs flex items-center gap-1 cursor-pointer"
+                    title="Download file"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Download</span>
+                  </a>
+                )}
+                <DocumentFullscreenToggleButton
+                  isExpanded={isAttachmentViewerExpanded}
+                  onToggle={() => setIsAttachmentViewerExpanded((prev) => !prev)}
                   darkMode={darkMode}
                   accentHex={activePalette.primary}
-                  heightClassName={isAttachmentViewerExpanded ? 'h-full flex-1' : 'h-[65vh]'}
                 />
+                <button
+                  type="button"
+                  onClick={() => setViewingAttachment(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
-          </div>,
-          document.body
+          )
+        }
+      >
+        {retainedViewingAttachment && (
+          <div className="flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden bg-black/20">
+            <UniversalDocumentViewer
+              title={retainedViewingAttachment.name}
+              mimeType={retainedViewingAttachment.type}
+              dataUrl={retainedViewingAttachment.dataUrl}
+              textContent={retainedViewingAttachment.textContent}
+              isImage={retainedViewingAttachment.isImage}
+              darkMode={darkMode}
+              accentHex={activePalette.primary}
+              heightClassName="h-full flex-1"
+            />
+          </div>
         )}
+      </DocumentViewerModal>
     </div>
   );
 });
