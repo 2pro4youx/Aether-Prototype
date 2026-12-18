@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useLayoutEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Calendar as CalendarIcon,
@@ -38,6 +38,7 @@ import {
   reauthorizeGoogleCalendar,
   subscribeGoogleCalendarToken,
 } from '../../utils/googleCalendarSync';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../../utils/blurTransitionSpeed';
 
 interface CalendarCardProps {
   localEvents: CalendarEventEntry[];
@@ -109,7 +110,30 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
+  const [monthDirection, setMonthDirection] = useState<1 | -1>(1);
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [blurTransitionSpeed] = useBlurTransitionSpeed();
+  const blurTimings = useMemo(
+    () => getBlurTransitionTimings(blurTransitionSpeed),
+    [blurTransitionSpeed]
+  );
+  const monthGridInnerRef = useRef<HTMLDivElement | null>(null);
+  const [monthGridHeight, setMonthGridHeight] = useState<number | null>(null);
+  const viewMonthKey = `${viewMonth.getFullYear()}-${String(viewMonth.getMonth() + 1).padStart(2, '0')}`;
+
+  const viewMonthRef = useRef(viewMonth);
+  viewMonthRef.current = viewMonth;
+
+  const navigateMonth = useCallback((targetMonth: Date) => {
+    const normalized = new Date(targetMonth.getFullYear(), targetMonth.getMonth(), 1);
+    const prev = viewMonthRef.current;
+    const prevIndex = prev.getFullYear() * 12 + prev.getMonth();
+    const nextIndex = normalized.getFullYear() * 12 + normalized.getMonth();
+    if (prevIndex === nextIndex) return;
+    viewMonthRef.current = normalized;
+    setMonthDirection(nextIndex > prevIndex ? 1 : -1);
+    setViewMonth(normalized);
+  }, []);
   const [viewMode, setViewMode] = useState<'compact' | 'legacy' | 'modern-left' | 'modern-right'>(() => {
     try {
       const saved = window.localStorage.getItem('aether_calendar_view_mode_v1');
@@ -226,7 +250,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
   const focusMonthForDateKey = (dateKey: string) => {
     const parts = dateKey.split('-').map(Number);
     if (parts.length === 3 && !parts.some(Number.isNaN)) {
-      setViewMonth(new Date(parts[0], parts[1] - 1, 1));
+      navigateMonth(new Date(parts[0], parts[1] - 1, 1));
     }
   };
 
@@ -419,6 +443,22 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
     }
     return cells;
   }, [viewMonth]);
+
+  useLayoutEffect(() => {
+    const node = monthGridInnerRef.current;
+    if (!node) return;
+    const syncHeight = () => {
+      const next = Math.ceil(node.offsetHeight);
+      if (next > 0) {
+        setMonthGridHeight((prev) => (prev !== null && Math.abs(prev - next) <= 1 ? prev : next));
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [viewMonthKey, viewMode]);
 
   const selectedDayEvents = eventsByDate[selectedDate] || [];
   const selectedDayTasks = tasksByDate[selectedDate] || [];
@@ -614,21 +654,53 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
         const calendarGridBlock = (
           <div className={`flex flex-col ${isCompactGrid ? 'gap-2' : 'gap-2.5'} shrink-0`}>
             {/* Month Controls */}
-            <div className="flex items-center justify-between px-0.5 shrink-0">
-              <span
-                className={`${
-                  isCompactGrid ? 'text-[13px]' : 'text-sm'
-                } font-bold tracking-tight ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
-              >
-                {viewMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-              </span>
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
+              <div className="relative overflow-hidden min-w-0 flex-1 py-0.5">
+                <AnimatePresence mode="popLayout" initial={false} custom={monthDirection}>
+                  <motion.span
+                    key={viewMonthKey}
+                    custom={monthDirection}
+                    variants={{
+                      enter: (dir: number) => ({
+                        opacity: 0,
+                        x: dir * 12,
+                        filter: 'blur(6px)',
+                      }),
+                      center: {
+                        opacity: 1,
+                        x: 0,
+                        filter: 'blur(0px)',
+                        transitionEnd: { filter: 'none' },
+                      },
+                      exit: (dir: number) => ({
+                        opacity: 0,
+                        x: dir * -12,
+                        filter: 'blur(6px)',
+                      }),
+                    }}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    transition={{
+                      duration: Math.max(0.18, blurTimings.inSec * 0.56),
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    style={{ willChange: 'opacity, transform, filter' }}
+                    className={`block whitespace-nowrap truncate ${
+                      isCompactGrid ? 'text-[13px]' : 'text-sm'
+                    } font-bold tracking-tight ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
+                  >
+                    {viewMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                  </motion.span>
+                </AnimatePresence>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
-                    setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))
+                    navigateMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))
                   }
-                  className={`p-1 rounded-lg border transition cursor-pointer ${
+                  className={`p-1 rounded-lg border transition active:scale-90 cursor-pointer ${
                     darkMode
                       ? 'border-white/10 text-slate-300 hover:bg-white/10'
                       : 'border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -643,10 +715,10 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                     const now = new Date();
                     const liveKey = toDateKey(now);
                     setTodayKey(liveKey);
-                    setViewMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+                    navigateMonth(new Date(now.getFullYear(), now.getMonth(), 1));
                     setSelectedDate(liveKey);
                   }}
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition active:scale-95 cursor-pointer ${
                     darkMode
                       ? 'border-white/10 text-slate-300 hover:bg-white/10'
                       : 'border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -657,9 +729,9 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() =>
-                    setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1))
+                    navigateMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1))
                   }
-                  className={`p-1 rounded-lg border transition cursor-pointer ${
+                  className={`p-1 rounded-lg border transition active:scale-90 cursor-pointer ${
                     darkMode
                       ? 'border-white/10 text-slate-300 hover:bg-white/10'
                       : 'border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -671,80 +743,137 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
               </div>
             </div>
 
-            {/* Month Grid (follows compact reference styling in compact/modern modes) */}
-            <div className={`grid grid-cols-7 ${isCompactGrid ? 'gap-0.5' : 'gap-1'} text-center shrink-0`}>
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((wd, idx) => (
-                <div
-                  key={idx}
-                  className={`text-[10px] font-semibold pb-1 ${
-                    darkMode ? 'text-slate-500' : 'text-slate-400'
-                  }`}
-                >
-                  {wd}
-                </div>
-              ))}
-              {monthCells.map((cell, idx) => {
-                if (!cell.dateKey || !cell.dayNum) {
-                  return <div key={`empty-${idx}`} className={isCompactGrid ? 'h-8' : 'h-7'} />;
-                }
-                const isSelected = cell.dateKey === selectedDate;
-                const isToday = cell.dateKey === todayKey;
-                const dayEventCount = (eventsByDate[cell.dateKey] || []).length;
-                const dayTaskCount = (tasksByDate[cell.dateKey] || []).length;
-                const hasAnyItem = dayEventCount + dayTaskCount > 0;
-
-                return (
-                  <button
-                    key={cell.dateKey}
-                    type="button"
-                    onClick={() => setSelectedDate(cell.dateKey!)}
-                    className={`relative ${
-                      isCompactGrid ? 'h-8 rounded-xl' : 'h-8 rounded-lg'
-                    } text-xs font-mono tabular-nums flex flex-col items-center justify-center transition border cursor-pointer ${
-                      isSelected
-                        ? 'text-slate-950 font-bold border-transparent shadow-sm'
-                        : isToday
-                        ? darkMode
-                          ? 'font-bold bg-white/10 border-white/15 text-white'
-                          : 'font-bold bg-slate-900/10 border-slate-300 text-slate-900'
-                        : darkMode
-                        ? 'border-transparent text-slate-300 hover:bg-white/10'
-                        : 'border-transparent text-slate-700 hover:bg-slate-200/60'
+            {/* Weekday Header + Blurred Month Grid */}
+            <div className="flex flex-col shrink-0">
+              <div className={`grid grid-cols-7 ${isCompactGrid ? 'gap-0.5' : 'gap-1'} text-center shrink-0`}>
+                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((wd, idx) => (
+                  <div
+                    key={idx}
+                    className={`text-[10px] font-semibold pb-1 ${
+                      darkMode ? 'text-slate-500' : 'text-slate-400'
                     }`}
-                    style={
-                      isSelected
-                        ? {
-                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                          }
-                        : isToday && !isCompactGrid
-                        ? { color: activePalette.primary }
-                        : {}
-                    }
                   >
-                    <span className="leading-none">{cell.dayNum}</span>
-                    {hasAnyItem && (
-                      <span className="flex items-center gap-0.5 mt-1">
-                        {dayEventCount > 0 && (
-                          <span
-                            className="w-1 h-1 rounded-full"
-                            style={{
-                              backgroundColor: isSelected ? '#020617' : activePalette.primary,
-                            }}
-                          />
-                        )}
-                        {dayTaskCount > 0 && (
-                          <span
-                            className="w-1 h-1 rounded-full"
-                            style={{
-                              backgroundColor: isSelected ? '#020617' : activePalette.accent,
-                            }}
-                          />
-                        )}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              <motion.div
+                initial={false}
+                animate={monthGridHeight !== null ? { height: monthGridHeight } : undefined}
+                transition={{
+                  height: {
+                    type: 'spring',
+                    stiffness: 320,
+                    damping: 32,
+                    mass: 0.78,
+                  },
+                }}
+                className="relative overflow-hidden -mx-1 px-1 -my-0.5 py-0.5"
+              >
+                <div ref={monthGridInnerRef} className="relative">
+                  <AnimatePresence mode="popLayout" initial={false} custom={monthDirection}>
+                    <motion.div
+                      key={viewMonthKey}
+                      custom={monthDirection}
+                      variants={{
+                        enter: (dir: number) => ({
+                          opacity: 0,
+                          x: dir * 16,
+                          scale: 0.985,
+                          filter: 'blur(9px)',
+                        }),
+                        center: {
+                          opacity: 1,
+                          x: 0,
+                          scale: 1,
+                          filter: 'blur(0px)',
+                          transitionEnd: { filter: 'none' },
+                        },
+                        exit: (dir: number) => ({
+                          opacity: 0,
+                          x: dir * -16,
+                          scale: 0.985,
+                          filter: 'blur(9px)',
+                          pointerEvents: 'none',
+                        }),
+                      }}
+                      initial="enter"
+                      animate="center"
+                      exit="exit"
+                      transition={{
+                        duration: Math.max(0.2, blurTimings.inSec * 0.62),
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      style={{ willChange: 'opacity, transform, filter' }}
+                      className={`grid grid-cols-7 ${isCompactGrid ? 'gap-0.5' : 'gap-1'} text-center w-full`}
+                    >
+                      {monthCells.map((cell, idx) => {
+                        if (!cell.dateKey || !cell.dayNum) {
+                          return <div key={`empty-${idx}`} className="h-8" />;
+                        }
+                        const isSelected = cell.dateKey === selectedDate;
+                        const isToday = cell.dateKey === todayKey;
+                        const dayEventCount = (eventsByDate[cell.dateKey] || []).length;
+                        const dayTaskCount = (tasksByDate[cell.dateKey] || []).length;
+                        const hasAnyItem = dayEventCount + dayTaskCount > 0;
+
+                        return (
+                          <button
+                            key={cell.dateKey}
+                            type="button"
+                            onClick={() => setSelectedDate(cell.dateKey!)}
+                            className={`relative ${
+                              isCompactGrid ? 'h-8 rounded-xl' : 'h-8 rounded-lg'
+                            } text-xs font-mono tabular-nums flex flex-col items-center justify-center transition border cursor-pointer ${
+                              isSelected
+                                ? 'text-slate-950 font-bold border-transparent shadow-sm'
+                                : isToday
+                                ? darkMode
+                                  ? 'font-bold bg-white/10 border-white/15 text-white'
+                                  : 'font-bold bg-slate-900/10 border-slate-300 text-slate-900'
+                                : darkMode
+                                ? 'border-transparent text-slate-300 hover:bg-white/10'
+                                : 'border-transparent text-slate-700 hover:bg-slate-200/60'
+                            }`}
+                            style={
+                              isSelected
+                                ? {
+                                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                  }
+                                : isToday && !isCompactGrid
+                                ? { color: activePalette.primary }
+                                : {}
+                            }
+                          >
+                            <span className="leading-none">{cell.dayNum}</span>
+                            {hasAnyItem && (
+                              <span className="flex items-center gap-0.5 mt-1">
+                                {dayEventCount > 0 && (
+                                  <span
+                                    className="w-1 h-1 rounded-full"
+                                    style={{
+                                      backgroundColor: isSelected ? '#020617' : activePalette.primary,
+                                    }}
+                                  />
+                                )}
+                                {dayTaskCount > 0 && (
+                                  <span
+                                    className="w-1 h-1 rounded-full"
+                                    style={{
+                                      backgroundColor: isSelected ? '#020617' : activePalette.accent,
+                                    }}
+                                  />
+                                )}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              </motion.div>
             </div>
           </div>
         );
