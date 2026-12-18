@@ -55,6 +55,7 @@ import {
   getWorkspaceViewMemory,
   patchEclipseViewMemory,
   flushWorkspaceViewMemoryNow,
+  scheduleWorkspaceViewMemoryFlush,
 } from '../utils/workspaceViewMemory';
 import type { FloatingChatMessage } from '../utils/firebaseSync';
 import {
@@ -1114,7 +1115,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (!chatEl || isRestoringScrollRef.current) return;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatEl.scrollTop;
       patchEclipseViewMemory(wsKey, { chatScrollTop: Math.max(0, Math.round(top)) });
-      flushWorkspaceViewMemoryNow();
+      scheduleWorkspaceViewMemoryFlush();
     },
     [chatScrollRef, chatLenisRef]
   );
@@ -1256,14 +1257,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     let cancelled = false;
     let raf2 = 0;
 
-    const apply = () => {
+    const apply = (forceLenisSync: boolean = false) => {
       if (cancelled) return;
       if (hasSavedScroll) {
-        chatScrollNode.scrollTop = savedTop;
-        scrollToPosition(savedTop, true);
+        if (forceLenisSync || Math.abs(chatScrollNode.scrollTop - savedTop) > 2) {
+          chatScrollNode.scrollTop = savedTop;
+          scrollToPosition(savedTop, true);
+        }
       } else {
-        chatScrollNode.scrollTop = chatScrollNode.scrollHeight;
-        scrollToBottom(true);
+        const bottomGap = Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight - chatScrollNode.scrollTop);
+        if (forceLenisSync || bottomGap > 2) {
+          chatScrollNode.scrollTop = chatScrollNode.scrollHeight;
+          scrollToBottom(true);
+        }
       }
     };
 
@@ -1276,15 +1282,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     chatScrollNode.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
     chatScrollNode.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
 
-    apply();
+    apply(true);
     const raf1 = requestAnimationFrame(() => {
-      apply();
+      apply(false);
       raf2 = requestAnimationFrame(() => {
-        apply();
+        apply(false);
       });
     });
     const settleTimer = window.setTimeout(() => {
-      apply();
+      apply(false);
       isRestoringScrollRef.current = false;
     }, 150);
 
@@ -1347,7 +1353,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (!isRestoringScrollRef.current) {
         const finalTop = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
         patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(finalTop)) });
-        flushWorkspaceViewMemoryNow();
+        scheduleWorkspaceViewMemoryFlush();
       }
       chatScrollNode.removeEventListener('scroll', onChatScroll);
       if (typeof unsubLenis === 'function') unsubLenis();

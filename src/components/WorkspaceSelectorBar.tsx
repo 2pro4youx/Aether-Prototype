@@ -58,11 +58,20 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [newWsName, setNewWsName] = useState('');
   const [newWsDesc, setNewWsDesc] = useState('');
 
+  useEffect(() => {
+    if (!isOpen && hoveredWorkspaceId !== null) {
+      setHoveredWorkspaceId(null);
+    }
+  }, [isOpen, hoveredWorkspaceId]);
+
   const openWorkspaces = React.useMemo(() => {
     return workspaces.filter((w) => !w.isClosed);
   }, [workspaces]);
 
-  const hoveredWorkspace = openWorkspaces.find((w) => w.id === hoveredWorkspaceId) || workspaces.find((w) => w.id === hoveredWorkspaceId);
+  const hoveredWorkspace = React.useMemo(() => {
+    if (!hoveredWorkspaceId || !isOpen) return undefined;
+    return openWorkspaces.find((w) => w.id === hoveredWorkspaceId) || workspaces.find((w) => w.id === hoveredWorkspaceId);
+  }, [hoveredWorkspaceId, isOpen, openWorkspaces, workspaces]);
 
   const handleStartEdit = (ws: Workspace) => {
     setEditingWs(ws);
@@ -134,7 +143,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
               transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] },
             }}
             style={{ willChange: 'transform' }}
-            className="relative z-10 w-full pointer-events-auto"
+            className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
           >
             {/* Workspace Selector Top Bar — Matching the Workspace Card (liquid-glass, pointer glow, and specular aura) */}
             <div
@@ -279,11 +288,12 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           isDragged ? 'cursor-grabbing z-50' : 'cursor-grab active:cursor-grabbing'
                         }`}
                         onClick={() => {
-                          if (justDraggedRef.current) return;
+                          if (justDraggedRef.current || !isOpen) return;
+                          setHoveredWorkspaceId(null);
                           onSelectWorkspace(ws.id);
                         }}
                         onMouseEnter={() => {
-                          if (!draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
+                          if (isOpen && !draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
                         }}
                         onMouseLeave={() => setHoveredWorkspaceId(null)}
                       >

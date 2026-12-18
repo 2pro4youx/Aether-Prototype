@@ -4,7 +4,6 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { motion } from 'motion/react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
 import { GoogleAuthProvider, onAuthStateChanged, signOut, signInWithPopup, User } from 'firebase/auth';
@@ -114,6 +113,7 @@ import { AuthOnboardingModal } from './components/AuthOnboardingModal';
 import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
+import { WindowBlurMotionMain, setWindowBlurSnapshot } from './components/WindowBlurStage';
 import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
@@ -135,7 +135,7 @@ import {
   getAllWorkspaceViewMemory,
   restoreWorkspaceViewMemory,
   clearAllWorkspaceViewMemory,
-  flushWorkspaceViewMemoryNow,
+  scheduleWorkspaceViewMemoryFlush,
 } from './utils/workspaceViewMemory';
 import { loadSavedCustomFonts, saveCustomFonts } from './utils/onenoteFonts';
 import {
@@ -154,6 +154,10 @@ import {
   RemovedExpiredSourceInfo,
   SOURCE_TOUCH_DEBOUNCE_MS,
 } from './utils/sourceRetention';
+
+const EMPTY_SOURCES: NotebookSource[] = [];
+const EMPTY_NOTEBOOKS: OneNoteNotebook[] = [];
+const EMPTY_CONVERSATIONS: GeminiConversation[] = [];
 
 const DEFAULT_FLOATING_MESSAGES: FloatingChatMessage[] = [
   {
@@ -374,11 +378,10 @@ export default function App() {
   const windowBlurTimingsRef = useRef(windowBlurTimings);
   windowBlurTimingsRef.current = windowBlurTimings;
 
-  const [windowBlurPhase, setWindowBlurPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
-  windowBlurPhaseRef.current = windowBlurPhase;
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
   const [pendingStudioSurface, setPendingStudioSurface] = useState<'gemini' | 'notebooklm' | 'onenote' | null>(null);
+  const [isWorkspaceSwitchPending, setIsWorkspaceSwitchPending] = useState(false);
   const windowBlurTimersRef = useRef<{
     outTimer: number | null;
     inTimer: number | null;
@@ -407,7 +410,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    return () => clearWindowBlurTimers();
+    return () => {
+      clearWindowBlurTimers();
+      windowBlurPhaseRef.current = 'idle';
+      setWindowBlurSnapshot('idle', windowBlurTimingsRef.current);
+    };
   }, [clearWindowBlurTimers]);
 
   const scheduleWindowBlurCommit = useCallback(
@@ -429,18 +436,22 @@ export default function App() {
       }
 
       const startRevealFromMid = () => {
-        setWindowBlurPhase('hold');
+        windowBlurPhaseRef.current = 'hold';
+        setWindowBlurSnapshot('hold', windowBlurTimingsRef.current);
         commit();
+        setIsWorkspaceSwitchPending(false);
         setPendingHeaderTab(null);
         setPendingStudioSurface(null);
         windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
           windowBlurTimersRef.current.raf1 = null;
           windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
             windowBlurTimersRef.current.raf2 = null;
-            setWindowBlurPhase('in');
+            windowBlurPhaseRef.current = 'in';
+            setWindowBlurSnapshot('in', windowBlurTimingsRef.current);
             windowBlurTimersRef.current.inTimer = window.setTimeout(() => {
               windowBlurTimersRef.current.inTimer = null;
-              setWindowBlurPhase('idle');
+              windowBlurPhaseRef.current = 'idle';
+              setWindowBlurSnapshot('idle', windowBlurTimingsRef.current);
             }, windowBlurTimingsRef.current.inCleanupMs);
           });
         });
@@ -455,7 +466,8 @@ export default function App() {
       const alreadyHidden =
         windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold';
       if (!alreadyHidden) {
-        setWindowBlurPhase('out');
+        windowBlurPhaseRef.current = 'out';
+        setWindowBlurSnapshot('out', timings);
       }
       windowBlurTimersRef.current.outTimer = window.setTimeout(
         () => {
@@ -1217,8 +1229,8 @@ export default function App() {
     setPendingBackupImport,
   ]);
 
-  // Optional nonce for transitions that don't change tab/workspace props (e.g., dark mode toggle)
-  const [transitionNonce, setTransitionNonce] = useState(0);
+  // Optional nonce for transitions that don't change tab/workspace props (slide mode only)
+  const [transitionNonce] = useState(0);
 
   // Sync ref & scroll to top when changing windows/tabs (except full-height canvases)
   useEffect(() => {
@@ -1698,7 +1710,10 @@ export default function App() {
     }
   }, [activeWorkspaceId, workspaces]);
 
+  const lastSavedActiveWsIdRef = useRef<string | null>(null);
   useEffect(() => {
+    if (lastSavedActiveWsIdRef.current === activeWorkspaceId) return;
+    lastSavedActiveWsIdRef.current = activeWorkspaceId;
     safeSetLocalStorage('aether_active_workspace_v2', activeWorkspaceId);
   }, [activeWorkspaceId]);
 
@@ -1710,8 +1725,8 @@ export default function App() {
     );
   }, [workspaces, activeWorkspaceId]);
 
-  const sources = activeWorkspace?.sources || [];
-  const oneNoteNotebooks = activeWorkspace?.notebooks || [];
+  const sources = activeWorkspace?.sources ?? EMPTY_SOURCES;
+  const oneNoteNotebooks = activeWorkspace?.notebooks ?? EMPTY_NOTEBOOKS;
   const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks);
   oneNoteNotebooksRef.current = oneNoteNotebooks;
   const getOneNoteNotebooks = useCallback(() => oneNoteNotebooksRef.current, []);
@@ -1734,14 +1749,17 @@ export default function App() {
       return 'local';
     }
   });
+  const lastSavedSyncModeRef = useRef<'local' | 'global'>(eclipseSyncMode);
   useEffect(() => {
+    if (lastSavedSyncModeRef.current === eclipseSyncMode) return;
+    lastSavedSyncModeRef.current = eclipseSyncMode;
     safeSetLocalStorage('aether_eclipse_sync_mode_v1', eclipseSyncMode);
   }, [eclipseSyncMode]);
   const handleToggleEclipseSyncMode = useCallback(() => {
     setEclipseSyncMode((prev) => (prev === 'local' ? 'global' : 'local'));
   }, []);
 
-  const geminiConversations = activeWorkspace?.conversations || [];
+  const geminiConversations = activeWorkspace?.conversations ?? EMPTY_CONVERSATIONS;
   // In Local Workspace Mode, Eclipse is scoped individually to each workspace (and '__general__' outside workspaces).
   // In Global Mode, Eclipse shares a unified synced conversation thread ('__global__') everywhere while still
   // grounding against whichever workspace is currently active.
@@ -2423,17 +2441,7 @@ export default function App() {
     }
   }, [activePaletteId, activePalette, darkMode]);
 
-  // Pause hover spotlight overlays & heavy nested blurs while window blur transitions run for locked 60–120 FPS compositing
-  useEffect(() => {
-    if (windowBlurPhase !== 'idle') {
-      document.documentElement.setAttribute('data-window-transitioning', 'true');
-    } else {
-      document.documentElement.removeAttribute('data-window-transitioning');
-    }
-    return () => {
-      document.documentElement.removeAttribute('data-window-transitioning');
-    };
-  }, [windowBlurPhase]);
+  // (Window transitioning attribute is managed synchronously by setWindowBlurSnapshot)
 
   // Interactive Pointer Spotlight Glow, Right-Click Drag Opacity Calibrator & Windows Start Menu Hit Animation
   useEffect(() => {
@@ -5581,9 +5589,10 @@ export default function App() {
       ) {
         patchWorkspaceViewMemory(log.workspaceId, { activeSurface: 'notebooklm' });
       }
-      flushWorkspaceViewMemoryNow();
+      scheduleWorkspaceViewMemoryFlush();
 
       setSurfaceTransitionMode('frost');
+      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           if (hasValidWorkspaceId && log.workspaceId) {
@@ -6350,11 +6359,11 @@ export default function App() {
     if (wasNotOpenInStudio && targetWs?.mode !== 'onenote-only') {
       patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
     }
-    flushWorkspaceViewMemoryNow();
+    scheduleWorkspaceViewMemoryFlush();
 
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     setIsWorkspaceSelectorOpen(false);
+    setIsWorkspaceSwitchPending(true);
     // Smoothly fade out the outgoing stage first, commit heavy workspace switch invisibly behind hold, then glide in cleanly
     scheduleWindowBlurCommit(
       () => {
@@ -6485,10 +6494,11 @@ export default function App() {
       if (!isOneNoteOnly) {
         patchWorkspaceViewMemory(newId, { activeSurface: 'notebooklm' });
       }
-      flushWorkspaceViewMemoryNow();
+      scheduleWorkspaceViewMemoryFlush();
 
       setSurfaceTransitionMode('frost');
       setIsWorkspaceSelectorOpen(false);
+      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           setWorkspaces((prev) => [newWs, ...prev]);
@@ -7826,7 +7836,6 @@ export default function App() {
   const handleOpenOneNoteModal = useCallback(() => {
     if (isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     scheduleWindowBlurCommit(
       () => {
         setIsGeminiWorkspaceOpen(false);
@@ -7839,7 +7848,6 @@ export default function App() {
   const handleCloseOneNoteModal = useCallback(() => {
     if (!isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -7851,7 +7859,6 @@ export default function App() {
   const handleOpenGeminiModal = useCallback(() => {
     if (isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -7864,7 +7871,6 @@ export default function App() {
   const handleCloseGeminiModal = useCallback(() => {
     if (!isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     scheduleWindowBlurCommit(
       () => {
         setIsGeminiWorkspaceOpen(false);
@@ -7894,7 +7900,6 @@ export default function App() {
       }
 
       setSurfaceTransitionMode('frost');
-      setTransitionNonce((c) => c + 1);
 
       scheduleWindowBlurCommit(
         () => {
@@ -7930,8 +7935,8 @@ export default function App() {
   );
   const handleSlideExitWorkspace = useCallback(() => {
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     setIsWorkspaceSelectorOpen(false);
+    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -8092,8 +8097,8 @@ export default function App() {
     setBackNavTarget(remainingTop);
 
     setSurfaceTransitionMode('frost');
-    setTransitionNonce((c) => c + 1);
     setIsWorkspaceSelectorOpen(false);
+    setIsWorkspaceSwitchPending(true);
 
     if (target.kind === 'workspace') {
       const targetWs = workspacesRef.current.find((w) => w.id === target!.workspaceId);
@@ -8211,7 +8216,7 @@ export default function App() {
           ? 'gemini'
           : 'notebooklm';
         patchWorkspaceViewMemory(activeWs.id, { activeSurface: leavingSurface });
-        flushWorkspaceViewMemoryNow();
+        scheduleWorkspaceViewMemoryFlush();
       }
       const resumeSurface: 'notebooklm' | 'onenote' | 'gemini' =
         tab === 'notebooklm' && activeWs
@@ -8229,7 +8234,7 @@ export default function App() {
           cur === 'lander' || cur === 'settings' ? 'dashboard' : cur;
       }
       setSurfaceTransitionMode('frost');
-      setTransitionNonce((c) => c + 1);
+      setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           if (tab === 'library') {
@@ -8634,28 +8639,7 @@ export default function App() {
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
-        <motion.main
-          data-window-blur-stage="main"
-          initial={false}
-          animate={
-            windowBlurPhase === 'out'
-              ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.994 }
-              : windowBlurPhase === 'hold'
-              ? { opacity: 0, filter: 'blur(7px)', y: 6, scale: 0.994 }
-              : windowBlurPhase === 'in'
-              ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-              : { opacity: 1, filter: 'none', y: 0, scale: 1 }
-          }
-          transition={
-            windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
-              ? { duration: 0 }
-              : windowBlurPhase === 'out'
-              ? { duration: windowBlurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
-              : { duration: windowBlurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
-          }
-          style={{
-            willChange: windowBlurPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
-          }}
+        <WindowBlurMotionMain
           className={`flex-1 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
         >
               {activeTab === 'lander' && (
@@ -8855,7 +8839,7 @@ export default function App() {
                   onImportData={handleImportData}
                 />
               )}
-        </motion.main>
+        </WindowBlurMotionMain>
       </div>
 
       {/* Workspace Transition Scrim Curtain — slide mode only (omitted in frost mode so studio cross-dissolve has zero dark blink) */}
@@ -8864,7 +8848,6 @@ export default function App() {
           <div
             onClick={() => {
               setSurfaceTransitionMode('frost');
-              setTransitionNonce((c) => c + 1);
               scheduleWindowBlurCommit(
                 () => {
                   setIsOneNoteOpen(false);
@@ -8889,7 +8872,6 @@ export default function App() {
           isOpen={surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible}
           transitionMode={surfaceTransitionMode}
           isDormant={oneNotePresence.isDormant}
-          windowBlurPhase={windowBlurPhase}
           onCloseBack={handleCloseOneNoteModal}
           onUpdateNotebooks={handleUpdateActiveNotebooks}
           activePalette={activePalette}
@@ -8905,7 +8887,6 @@ export default function App() {
           isOpen={surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible}
           transitionMode={surfaceTransitionMode}
           isDormant={geminiPresence.isDormant}
-          windowBlurPhase={windowBlurPhase}
           onCloseBack={handleCloseGeminiModal}
           activePalette={activePalette}
           darkMode={darkMode}
@@ -8933,7 +8914,7 @@ export default function App() {
           enableThinking={enableThinking}
           activePalette={activePalette}
           darkMode={darkMode}
-          hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSelectorOpen}
+          hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSelectorOpen || isWorkspaceSwitchPending}
           windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
             isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
           }`}

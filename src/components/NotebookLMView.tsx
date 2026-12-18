@@ -97,7 +97,7 @@ import { getSourceBinary } from '../utils/localFileStore';
 import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
-  flushWorkspaceViewMemoryNow,
+  scheduleWorkspaceViewMemoryFlush,
 } from '../utils/workspaceViewMemory';
 
 interface NotebookLMViewProps {
@@ -615,6 +615,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   });
 
   const syncedWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  const lastSavedIncludeOneNoteRef = useRef<boolean | null>(null);
+  const lastSavedOneNoteScopeRef = useRef<OneNoteReadScope | null>(null);
+  const lastSavedUnhingedModeRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     const onSelectionChange = (evt: Event) => {
@@ -630,14 +633,20 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   useEffect(() => {
     if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { oneNoteReadScope: oneNoteScope });
-    try {
-      localStorage.setItem('aether_notebook_onenote_scope_v1', oneNoteScope);
-    } catch {
-      // ignore storage quota errors
+    if (lastSavedOneNoteScopeRef.current !== oneNoteScope) {
+      lastSavedOneNoteScopeRef.current = oneNoteScope;
+      try {
+        localStorage.setItem('aether_notebook_onenote_scope_v1', oneNoteScope);
+      } catch {
+        // ignore storage quota errors
+      }
     }
   }, [workspaceId, oneNoteScope]);
 
+  const lastSavedWebSearchRef = useRef<boolean | null>(enableWebSearch);
   useEffect(() => {
+    if (lastSavedWebSearchRef.current === enableWebSearch) return;
+    lastSavedWebSearchRef.current = enableWebSearch;
     try {
       localStorage.setItem('aether_notebook_web_search_v1', String(enableWebSearch));
     } catch {
@@ -655,20 +664,26 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   useEffect(() => {
     if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { includeOneNoteNotes });
-    try {
-      localStorage.setItem(NOTEBOOK_INCLUDE_ONENOTE_KEY, String(includeOneNoteNotes));
-    } catch {
-      // ignore storage quota errors
+    if (lastSavedIncludeOneNoteRef.current !== includeOneNoteNotes) {
+      lastSavedIncludeOneNoteRef.current = includeOneNoteNotes;
+      try {
+        localStorage.setItem(NOTEBOOK_INCLUDE_ONENOTE_KEY, String(includeOneNoteNotes));
+      } catch {
+        // ignore storage quota errors
+      }
     }
   }, [workspaceId, includeOneNoteNotes]);
 
   useEffect(() => {
     if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, { unhingedMode });
-    try {
-      localStorage.setItem(NOTEBOOK_UNHINGED_MODE_KEY, String(unhingedMode));
-    } catch {
-      // ignore storage quota errors
+    if (lastSavedUnhingedModeRef.current !== unhingedMode) {
+      lastSavedUnhingedModeRef.current = unhingedMode;
+      try {
+        localStorage.setItem(NOTEBOOK_UNHINGED_MODE_KEY, String(unhingedMode));
+      } catch {
+        // ignore storage quota errors
+      }
     }
   }, [workspaceId, unhingedMode]);
 
@@ -704,8 +719,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   });
 
   const [syncedMessagesWorkspaceId, setSyncedMessagesWorkspaceId] = useState<string | undefined>(workspaceId);
+  const prevFirstNameRef = useRef(firstName);
 
   useEffect(() => {
+    if (prevFirstNameRef.current === firstName && syncedMessagesWorkspaceId === workspaceId) {
+      return;
+    }
+    prevFirstNameRef.current = firstName;
     const nextWelcome = buildWelcomeText(firstName);
     if (chatMessages && chatMessages.length > 0) {
       setMessages(
@@ -843,35 +863,38 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     });
   }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery]);
 
-  // Synchronize all workspace-scoped view states cleanly when switching workspaces without remounting
-  useEffect(() => {
-    if (syncedWorkspaceIdRef.current === workspaceId) return;
-    const outgoingWsId = syncedWorkspaceIdRef.current;
-    if (outgoingWsId && !isRestoringScrollRef.current) {
-      const chatTop = chatLenisRef.current
-        ? chatLenisRef.current.scroll
-        : chatScrollRef.current?.scrollTop;
-      const srcTop = sourcesScrollRef.current?.scrollTop;
-      const stuTop = studioScrollRef.current?.scrollTop;
-      patchNotebookLMViewMemory(outgoingWsId, {
-        ...(typeof chatTop === 'number' && Number.isFinite(chatTop)
-          ? { chatScrollTop: Math.max(0, Math.round(chatTop)) }
-          : {}),
-        ...(typeof srcTop === 'number' && Number.isFinite(srcTop)
-          ? { sourcesScrollTop: Math.max(0, Math.round(srcTop)) }
-          : {}),
-        ...(typeof stuTop === 'number' && Number.isFinite(stuTop)
-          ? { studioScrollTop: Math.max(0, Math.round(stuTop)) }
-          : {}),
-      });
-      flushWorkspaceViewMemoryNow();
-    }
-    syncedWorkspaceIdRef.current = workspaceId;
+  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
+  const [showAddSourceModal, setShowAddSourceModal] = useState(false);
+  const [previewSource, setPreviewSource] = useState<NotebookSource | null>(null);
+  const [resolvedPreviewDataUrl, setResolvedPreviewDataUrl] = useState<string | undefined>(undefined);
+  const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
 
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
+  // Synchronize all workspace-scoped view states immediately when workspaceId changes
+  const prevPropWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  if (prevPropWorkspaceIdRef.current !== workspaceId) {
+    prevPropWorkspaceIdRef.current = workspaceId;
+    prevFirstNameRef.current = firstName;
+
+    const nextWelcome = buildWelcomeText(firstName);
+    if (chatMessages && chatMessages.length > 0) {
+      setMessages(
+        chatMessages.map((msg, idx) =>
+          idx === 0 && msg.id === 'm-welcome' ? { ...msg, content: nextWelcome } : msg
+        )
+      );
+    } else {
+      setMessages([
+        {
+          id: 'm-welcome',
+          role: 'assistant',
+          content: nextWelcome,
+          timestamp: 'Just now',
+          model: selectedModel,
+        },
+      ]);
     }
+    setSyncedMessagesWorkspaceId(workspaceId);
 
     const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
     if (typeof saved?.includeOneNoteNotes === 'boolean') {
@@ -932,12 +955,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     setShowAddSourceModal(false);
     setIsModelDropdownOpen(false);
     setIsAwayFromBottom(false);
-  }, [workspaceId, chatScrollRef, chatLenisRef]);
+  }
+
+  useEffect(() => {
+    if (syncedWorkspaceIdRef.current === workspaceId) return;
+    syncedWorkspaceIdRef.current = workspaceId;
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    scheduleWorkspaceViewMemoryFlush();
+  }, [workspaceId]);
 
   // Restore saved scroll positions (chat, sources, studio) when mounting or switching workspaces
   // after the workspace's own messages have committed; when no chat scroll state is stored, default to bottom.
   useLayoutEffect(() => {
-    if (!workspaceId || syncedMessagesWorkspaceId !== workspaceId || syncedWorkspaceIdRef.current !== workspaceId) {
+    if (!workspaceId || syncedMessagesWorkspaceId !== workspaceId) {
       return;
     }
     const saved = getWorkspaceViewMemory(workspaceId).notebookLM;
@@ -951,20 +985,34 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     let cancelled = false;
     let raf2 = 0;
 
-    const apply = () => {
+    const apply = (forceLenisSync: boolean = false) => {
       if (cancelled) return;
       if (hasSavedChatScroll) {
-        if (chatEl) chatEl.scrollTop = saved!.chatScrollTop!;
-        scrollToPosition(saved!.chatScrollTop!, true);
+        const targetTop = saved!.chatScrollTop!;
+        if (chatEl && (forceLenisSync || Math.abs(chatEl.scrollTop - targetTop) > 2)) {
+          chatEl.scrollTop = targetTop;
+          scrollToPosition(targetTop, true);
+        }
       } else {
-        if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
-        scrollToBottom(true);
+        if (chatEl) {
+          const bottomGap = Math.max(0, chatEl.scrollHeight - chatEl.clientHeight - chatEl.scrollTop);
+          if (forceLenisSync || bottomGap > 2) {
+            chatEl.scrollTop = chatEl.scrollHeight;
+            scrollToBottom(true);
+          }
+        }
       }
       if (sourcesScrollRef.current) {
-        sourcesScrollRef.current.scrollTop = typeof saved?.sourcesScrollTop === 'number' ? saved.sourcesScrollTop : 0;
+        const nextSrc = typeof saved?.sourcesScrollTop === 'number' ? saved.sourcesScrollTop : 0;
+        if (Math.abs(sourcesScrollRef.current.scrollTop - nextSrc) > 1) {
+          sourcesScrollRef.current.scrollTop = nextSrc;
+        }
       }
       if (studioScrollRef.current) {
-        studioScrollRef.current.scrollTop = typeof saved?.studioScrollTop === 'number' ? saved.studioScrollTop : 0;
+        const nextStu = typeof saved?.studioScrollTop === 'number' ? saved.studioScrollTop : 0;
+        if (Math.abs(studioScrollRef.current.scrollTop - nextStu) > 1) {
+          studioScrollRef.current.scrollTop = nextStu;
+        }
       }
     };
 
@@ -977,15 +1025,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
     chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
 
-    apply();
+    apply(true);
     const raf1 = requestAnimationFrame(() => {
-      apply();
+      apply(false);
       raf2 = requestAnimationFrame(() => {
-        apply();
+        apply(false);
       });
     });
     const settleTimer = window.setTimeout(() => {
-      apply();
+      apply(false);
       isRestoringScrollRef.current = false;
     }, 150);
 
@@ -1000,8 +1048,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       isRestoringScrollRef.current = false;
     };
   }, [workspaceId, syncedMessagesWorkspaceId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
-
-  const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
   // Passively record scroll positions for chat, sources, and studio panes
   useEffect(() => {
@@ -1077,7 +1123,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, []);
 
   // Add source form state (Upload vs Write tabs)
-  const [showAddSourceModal, setShowAddSourceModal] = useState(false);
   const [addSourceTab, setAddSourceTab] = useState<'upload' | 'write'>('upload');
   const [newSourceTitle, setNewSourceTitle] = useState('');
   const [newSourceContent, setNewSourceContent] = useState('');
@@ -1086,16 +1131,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const modalFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Preview source & attachment modal state (with UniversalDocumentViewer & reupload support)
-  const [previewSource, setPreviewSource] = useState<NotebookSource | null>(null);
   const [isSourceViewerExpanded, setIsSourceViewerExpanded] = useState(false);
-  const [resolvedPreviewDataUrl, setResolvedPreviewDataUrl] = useState<string | undefined>(undefined);
   const [sourceViewMode, setSourceViewMode] = useState<'iframe' | 'markdown'>('iframe');
   const [sourceCopied, setSourceCopied] = useState(false);
   const [reuploadIsDragging, setReuploadIsDragging] = useState(false);
   const [reuploadMode, setReuploadMode] = useState<'file' | 'paste'>('file');
   const [reuploadPasteText, setReuploadPasteText] = useState('');
   const reuploadFileInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
   const [isAttachmentViewerExpanded, setIsAttachmentViewerExpanded] = useState(false);
 
   useEffect(() => {
@@ -1241,7 +1283,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [viewingAttachment, previewSource, studioOutput, showAddSourceModal]);
 
   // Attached files state (images, pdfs, txt, md, csv, code)
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -2972,7 +3013,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             className="flex-1 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
           >
             <div ref={chatContentRef} className="space-y-2 md:space-y-3">
-              <AnimatePresence initial={false}>
+              <AnimatePresence key={workspaceId || 'ws-default'} initial={false}>
                 {messages.map((m) => (
                   <NotebookChatMessageRow
                     key={m.id}

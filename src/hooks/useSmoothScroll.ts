@@ -527,7 +527,14 @@ export function useChatSmoothScroll<
       boundWrapperRef.current = null;
       wakeRef.current = null;
     };
-  }, [enabled, resetKey]);
+  }, [enabled]);
+
+  // Reset active scroll momentum smoothly on workspace/chat switch without tearing down Lenis & ResizeObserver
+  useEffect(() => {
+    const lenis = lenisRef.current;
+    if (!lenis) return;
+    lenis.stop();
+  }, [resetKey]);
 
   // Debounced dimension recalculation on content or message change (never interrupts active glide)
   useEffect(() => {
@@ -555,12 +562,16 @@ export function useChatSmoothScroll<
     const isLenisBoundToLiveWrapper = Boolean(lenis && boundWrapperRef.current === wrapper && wrapper.isConnected);
 
     if (isLenisBoundToLiveWrapper && lenis) {
-      lenis.resize();
+      if (!immediate || Math.abs(lenis.limit - domMax) > 2) {
+        lenis.resize();
+      }
       const target = Math.max(domMax, lenis.limit);
       wakeRef.current?.();
       if (immediate) {
-        lenis.scrollTo(target, { immediate: true, force: true });
-        wrapper.scrollTop = wrapper.scrollHeight;
+        if (Math.abs(wrapper.scrollTop - target) > 2 || Math.abs(lenis.scroll - target) > 2) {
+          lenis.scrollTo(target, { immediate: true, force: true });
+          wrapper.scrollTop = target;
+        }
       } else if (lenis.limit >= Math.max(0, domMax - 8)) {
         lenis.scrollTo(target, {
           immediate: false,
@@ -578,7 +589,9 @@ export function useChatSmoothScroll<
       }
     } else {
       if (immediate) {
-        wrapper.scrollTop = wrapper.scrollHeight;
+        if (Math.abs(wrapper.scrollTop - domMax) > 2) {
+          wrapper.scrollTop = domMax;
+        }
       } else {
         wrapper.scrollTo({
           top: wrapper.scrollHeight,
@@ -627,19 +640,25 @@ export function useChatSmoothScroll<
     const isLenisLive = Boolean(lenis && boundWrapperRef.current === wrapper && wrapper.isConnected);
 
     if (isLenisLive && lenis) {
-      lenis.resize();
+      if (!immediate || Math.abs(lenis.limit - domMax) > 2) {
+        lenis.resize();
+      }
       const clamped = Math.min(safeTop, Math.max(domMax, lenis.limit));
       wakeRef.current?.();
-      lenis.scrollTo(clamped, { immediate, force: true });
-      if (immediate) {
-        wrapper.scrollTop = clamped;
+      if (!immediate || Math.abs(wrapper.scrollTop - clamped) > 2 || Math.abs(lenis.scroll - clamped) > 2) {
+        lenis.scrollTo(clamped, { immediate, force: true });
+        if (immediate) {
+          wrapper.scrollTop = clamped;
+        }
       }
     } else {
       const clamped = Math.min(safeTop, domMax);
-      wrapper.scrollTo({
-        top: clamped,
-        behavior: immediate ? 'instant' : 'smooth',
-      });
+      if (!immediate || Math.abs(wrapper.scrollTop - clamped) > 2) {
+        wrapper.scrollTo({
+          top: clamped,
+          behavior: immediate ? 'instant' : 'smooth',
+        });
+      }
     }
   }, []);
 

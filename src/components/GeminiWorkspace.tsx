@@ -72,11 +72,12 @@ import {
   extractUploadedDocumentText,
 } from '../utils/documentParser';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
+import { WindowBlurMotionSurface } from './WindowBlurStage';
 import {
   getWorkspaceViewMemory,
   patchGeminiViewMemory,
   setGeminiConvScroll,
-  flushWorkspaceViewMemoryNow,
+  scheduleWorkspaceViewMemoryFlush,
 } from '../utils/workspaceViewMemory';
 import {
   extractOneNoteGroundingSources,
@@ -166,7 +167,7 @@ const SUGGESTED_PROMPTS = [
   },
 ];
 
-export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
+const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   workspaceId,
   isOpen,
   onCloseBack,
@@ -180,14 +181,11 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
   userName,
   hasGeminiApiKey = true,
   onOpenSettings,
-  transitionMode = 'slide',
-  isDormant = false,
   oneNoteNotebooks = [],
   getOneNoteNotebooks,
   onUpdateOneNoteNotebooks,
   onOpenOneNoteNotes,
   workspaceSources,
-  windowBlurPhase = 'idle',
 }) => {
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
@@ -579,33 +577,9 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     maxTextareaHeight: 140,
   });
 
-  // Restore saved Gemini view state when switching workspaces
-  useEffect(() => {
-    if (prevWorkspaceIdRef.current === workspaceId) {
-      if (syncedWorkspaceId !== workspaceId) {
-        setSyncedWorkspaceId(workspaceId);
-      }
-      return;
-    }
-    const outgoingWsId = prevWorkspaceIdRef.current;
-    const outgoingConvId = activeConvIdRef.current;
-    if (outgoingWsId && !isRestoringScrollRef.current) {
-      const chatTop = chatLenisRef.current
-        ? chatLenisRef.current.scroll
-        : chatScrollContainerRef.current?.scrollTop;
-      if (typeof chatTop === 'number' && Number.isFinite(chatTop) && outgoingConvId) {
-        setGeminiConvScroll(outgoingWsId, outgoingConvId, chatTop);
-      }
-      const sideTop = sidebarScrollRef.current?.scrollTop;
-      if (typeof sideTop === 'number' && Number.isFinite(sideTop)) {
-        patchGeminiViewMemory(outgoingWsId, {
-          sidebarScrollTop: Math.max(0, Math.round(sideTop)),
-        });
-      }
-      flushWorkspaceViewMemoryNow();
-    }
+  // Synchronize workspace-scoped view state immediately when workspaceId changes to prevent double-render
+  if (prevWorkspaceIdRef.current !== workspaceId) {
     prevWorkspaceIdRef.current = workspaceId;
-
     const saved = getWorkspaceViewMemory(workspaceId).gemini;
     const nextConvId =
       saved?.selectedConvId && conversations.some((c) => c.id === saved.selectedConvId)
@@ -628,7 +602,14 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       typeof saved?.isSidebarCollapsed === 'boolean' ? saved.isSidebarCollapsed : true
     );
     setSyncedWorkspaceId(workspaceId);
-  }, [workspaceId, conversations, syncedWorkspaceId, chatLenisRef, chatScrollContainerRef]);
+  }
+
+  useEffect(() => {
+    if (syncedWorkspaceId !== workspaceId) {
+      setSyncedWorkspaceId(workspaceId);
+    }
+    scheduleWorkspaceViewMemoryFlush();
+  }, [workspaceId, syncedWorkspaceId]);
 
   // Persist active conversation, sidebar state, toggles, and prompt draft per workspace
   useEffect(() => {
@@ -643,11 +624,6 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
       includeOneNoteNotes,
       oneNoteReadScope: oneNoteScope,
     });
-    try {
-      localStorage.setItem('aether_gemini_onenote_scope_v1', oneNoteScope);
-    } catch {
-      // ignore storage quota errors
-    }
   }, [
     workspaceId,
     syncedWorkspaceId,
@@ -661,6 +637,17 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     includeOneNoteNotes,
     oneNoteScope,
   ]);
+
+  const lastSavedGeminiScopeRef = useRef<OneNoteReadScope>(oneNoteScope);
+  useEffect(() => {
+    if (lastSavedGeminiScopeRef.current === oneNoteScope) return;
+    lastSavedGeminiScopeRef.current = oneNoteScope;
+    try {
+      localStorage.setItem('aether_gemini_onenote_scope_v1', oneNoteScope);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [oneNoteScope]);
 
   // Restore saved chat & sidebar scroll positions on open / workspace switch / conversation switch;
   // when no scroll state is stored for the active conversation, scroll all the way down to the latest response.
@@ -678,16 +665,23 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     let cancelled = false;
     let raf2 = 0;
 
-    const apply = () => {
+    const apply = (forceLenisSync: boolean = false) => {
       if (cancelled) return;
       if (hasSavedChatScroll) {
-        if (chatEl) chatEl.scrollTop = savedChatTop;
-        scrollToPosition(savedChatTop, true);
+        if (chatEl && (forceLenisSync || Math.abs(chatEl.scrollTop - savedChatTop) > 2)) {
+          chatEl.scrollTop = savedChatTop;
+          scrollToPosition(savedChatTop, true);
+        }
       } else {
-        if (chatEl) chatEl.scrollTop = chatEl.scrollHeight;
-        scrollToBottom(true);
+        if (chatEl) {
+          const bottomGap = Math.max(0, chatEl.scrollHeight - chatEl.clientHeight - chatEl.scrollTop);
+          if (forceLenisSync || bottomGap > 2) {
+            chatEl.scrollTop = chatEl.scrollHeight;
+            scrollToBottom(true);
+          }
+        }
       }
-      if (sidebarScrollRef.current) {
+      if (sidebarScrollRef.current && Math.abs(sidebarScrollRef.current.scrollTop - targetSidebarTop) > 1) {
         sidebarScrollRef.current.scrollTop = targetSidebarTop;
       }
     };
@@ -701,15 +695,15 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
     chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
 
-    apply();
+    apply(true);
     const raf1 = requestAnimationFrame(() => {
-      apply();
+      apply(false);
       raf2 = requestAnimationFrame(() => {
-        apply();
+        apply(false);
       });
     });
     const settleTimer = window.setTimeout(() => {
-      apply();
+      apply(false);
       isRestoringScrollRef.current = false;
     }, 150);
 
@@ -1455,10 +1449,11 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   // Memoize rendered thread so typing in inputMessage never re-renders all Markdown/KaTeX messages
   const currentMessages = currentConversation?.messages;
+  const threadSwitchKey = `${workspaceId || 'ws'}:${currentConversation?.id || 'empty'}`;
   const renderedThreadMessages = useMemo(() => {
     if (!currentMessages || currentMessages.length === 0) return null;
     return (
-      <AnimatePresence initial={false}>
+      <AnimatePresence key={threadSwitchKey} initial={false}>
         {currentMessages.map((msg) => {
           const isUser = msg.role === 'user';
           return (
@@ -1755,54 +1750,8 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     );
   }, [currentMessages, darkMode, activePalette.id, activePalette.primary, geminiName, workspaceId, copiedMsgId]);
 
-  const useWindowBlurMotion = transitionMode === 'frost';
-
   return (
-    <motion.div
-      data-window-blur-stage={useWindowBlurMotion ? 'gemini' : undefined}
-      aria-hidden={!isOpen}
-      initial={false}
-      animate={
-        useWindowBlurMotion
-          ? !isOpen
-            ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
-            : windowBlurPhase === 'out'
-            ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
-            : windowBlurPhase === 'hold'
-            ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
-            : windowBlurPhase === 'in'
-            ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-            : { opacity: 1, filter: 'none', y: 0, scale: 1 }
-          : undefined
-      }
-      transition={
-        useWindowBlurMotion
-          ? !isOpen || windowBlurPhase === 'hold' || windowBlurPhase === 'idle'
-            ? { duration: 0 }
-            : windowBlurPhase === 'out'
-            ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
-            : { duration: blurTimings.inSec, ease: [0.22, 1, 0.36, 1] }
-          : undefined
-      }
-      className={`fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex ${
-        transitionMode === 'frost' ? '' : 'hyprland-slide'
-      } ${isDormant && !isOpen ? 'hyprland-dormant' : ''} overflow-hidden ${
-        isOpen
-          ? `translate-x-0 pointer-events-auto visible ${
-              transitionMode === 'slide' ? 'opacity-100 frost-edge' : ''
-            }`
-          : `${
-              transitionMode === 'frost' ? '' : '-translate-x-[100%] opacity-0'
-            } pointer-events-none invisible`
-      } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
-      style={{
-        backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc',
-        willChange:
-          useWindowBlurMotion && isOpen && windowBlurPhase !== 'idle'
-            ? 'opacity, filter, transform'
-            : 'auto',
-      }}
-    >
+    <>
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
 
@@ -3421,7 +3370,39 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
           </div>,
           document.body
         )}
-    </motion.div>
+    </>
+  );
+});
+
+export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
+  transitionMode = 'slide',
+  isDormant = false,
+  ...bodyProps
+}) => {
+  const { isOpen, activePalette, darkMode } = bodyProps;
+  const className = `fixed inset-0 ${isOpen ? 'z-[52]' : 'z-50'} h-[100dvh] md:h-auto flex ${
+    transitionMode === 'frost' ? '' : 'hyprland-slide'
+  } ${isDormant && !isOpen ? 'hyprland-dormant' : ''} overflow-hidden ${
+    isOpen
+      ? `translate-x-0 pointer-events-auto visible ${
+          transitionMode === 'slide' ? 'opacity-100 frost-edge' : ''
+        }`
+      : `${
+          transitionMode === 'frost' ? '' : '-translate-x-[100%] opacity-0'
+        } pointer-events-none invisible`
+  } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`;
+
+  return (
+    <WindowBlurMotionSurface
+      stage="gemini"
+      standalone={false}
+      isOpen={isOpen}
+      transitionMode={transitionMode}
+      className={className}
+      style={{ backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc' }}
+    >
+      <GeminiWorkspaceBody {...bodyProps} transitionMode={transitionMode} isDormant={isDormant} />
+    </WindowBlurMotionSurface>
   );
 }, (prev, next) => {
   // While hidden/dormant in the background, skip all workspace/conversation/phase re-renders;
@@ -3433,8 +3414,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
     prev.workspaceId === next.workspaceId &&
     prev.isOpen === next.isOpen &&
     prev.transitionMode === next.transitionMode &&
-    prev.isDormant === next.isDormant &&
-    prev.windowBlurPhase === next.windowBlurPhase &&
+    ((prev.isOpen && next.isOpen) || prev.isDormant === next.isDormant) &&
     prev.darkMode === next.darkMode &&
     prev.smoothScroll === next.smoothScroll &&
     prev.activePalette === next.activePalette &&

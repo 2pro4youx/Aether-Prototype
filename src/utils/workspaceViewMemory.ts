@@ -119,7 +119,7 @@ export function flushWorkspaceViewMemoryNow(): void {
   }
 }
 
-function scheduleFlush(): void {
+function ensureFlushListeners(): void {
   if (!listenersBound && typeof window !== 'undefined') {
     listenersBound = true;
     window.addEventListener('pagehide', flushWorkspaceViewMemoryNow);
@@ -129,10 +129,28 @@ function scheduleFlush(): void {
       }
     });
   }
+}
+
+function scheduleFlush(delayMs = 350): void {
+  ensureFlushListeners();
   if (flushTimer !== null) return;
   flushTimer = setTimeout(() => {
     flushWorkspaceViewMemoryNow();
-  }, 350);
+  }, delayMs);
+}
+
+/**
+ * Schedules persistence after an active animation window settles (instead of synchronously
+ * stringifying localStorage mid-transition). In-memory cache reads remain 0ms immediate.
+ */
+export function scheduleWorkspaceViewMemoryFlush(delayMs = 600): void {
+  ensureFlushListeners();
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+  }
+  flushTimer = setTimeout(() => {
+    flushWorkspaceViewMemoryNow();
+  }, delayMs);
 }
 
 export function getWorkspaceViewMemory(workspaceId?: string | null): WorkspaceViewMemory {
