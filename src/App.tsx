@@ -3574,6 +3574,7 @@ export default function App() {
       loaded: LoadedCloudState,
       options?: {
         mergeLocal?: boolean;
+        isGuestMigration?: boolean;
         dirtySlices?: Set<SyncSliceKey>;
         preservedLocalWorkspaces?: Workspace[];
         dirtyWorkspaceIds?: Set<string>;
@@ -3586,6 +3587,7 @@ export default function App() {
       floatingChat: FloatingChatStatePayload;
     } => {
       const mergeLocal = Boolean(options?.mergeLocal);
+      const isGuestMigration = Boolean(options?.isGuestMigration);
       const dirty = options?.dirtySlices || new Set<SyncSliceKey>();
       const dirtyWsIds = options?.dirtyWorkspaceIds || new Set<string>();
       const preservedLocals = options?.preservedLocalWorkspaces || [];
@@ -3745,6 +3747,16 @@ export default function App() {
           const localD = latestSlicesRef.current.dashboard;
           const cloudD = loaded.dashboard;
           const localWins = dirty.has('dashboard');
+          // Strictly honor local or cloud array directly unless migrating an offline guest account,
+          // so deleted tasks, events, timetable slots, and exams are never resurrected from cloud/local union merges.
+          const pickDashList = <T extends { id: string }>(localArr: T[], cloudArr: T[]): T[] => {
+            if (isGuestMigration) {
+              return localWins
+                ? mergeById(cloudArr, localArr)
+                : mergeById(localArr, cloudArr);
+            }
+            return localWins ? [...localArr] : [...cloudArr];
+          };
           finalDashboard = {
             cards:
               localWins && localD.cards.length > 0
@@ -3752,27 +3764,22 @@ export default function App() {
                 : Array.isArray(cloudD.cards) && cloudD.cards.length > 0
                 ? normalizeDashboardCards(cloudD.cards)
                 : localD.cards,
-            tasks: localWins
-              ? mergeById(cloudD.tasks || [], localD.tasks || [])
-              : mergeById(localD.tasks || [], cloudD.tasks || []),
-            planners: localWins
-              ? mergeById(cloudD.planners || [], localD.planners || [])
-              : mergeById(localD.planners || [], cloudD.planners || []),
-            scratchpadNotes: localWins
-              ? mergeById(cloudD.scratchpadNotes || [], localD.scratchpadNotes || [])
-              : mergeById(localD.scratchpadNotes || [], cloudD.scratchpadNotes || []),
-            syllabusCourses: localWins
-              ? mergeById(cloudD.syllabusCourses || [], localD.syllabusCourses || [])
-              : mergeById(localD.syllabusCourses || [], cloudD.syllabusCourses || []),
-            examSchedules: localWins
-              ? mergeById(cloudD.examSchedules || [], localD.examSchedules || [])
-              : mergeById(localD.examSchedules || [], cloudD.examSchedules || []),
-            timetableSlots: localWins
-              ? mergeById(cloudD.timetableSlots || [], localD.timetableSlots || [])
-              : mergeById(localD.timetableSlots || [], cloudD.timetableSlots || []),
-            localCalendarEvents: localWins
-              ? mergeById(cloudD.localCalendarEvents || [], localD.localCalendarEvents || [])
-              : mergeById(localD.localCalendarEvents || [], cloudD.localCalendarEvents || []),
+            tasks: pickDashList(localD.tasks || [], cloudD.tasks || []),
+            planners: pickDashList(localD.planners || [], cloudD.planners || []),
+            scratchpadNotes: pickDashList(
+              localD.scratchpadNotes || [],
+              cloudD.scratchpadNotes || []
+            ),
+            syllabusCourses: pickDashList(
+              localD.syllabusCourses || [],
+              cloudD.syllabusCourses || []
+            ),
+            examSchedules: pickDashList(localD.examSchedules || [], cloudD.examSchedules || []),
+            timetableSlots: pickDashList(localD.timetableSlots || [], cloudD.timetableSlots || []),
+            localCalendarEvents: pickDashList(
+              localD.localCalendarEvents || [],
+              cloudD.localCalendarEvents || []
+            ),
           };
         } else {
           finalDashboard = loaded.dashboard;
@@ -4102,6 +4109,7 @@ export default function App() {
 
               const applied = applyLoadedCloudState(cleanedLoaded, {
                 mergeLocal: true,
+                isGuestMigration: isMigratingGuest,
                 dirtySlices: dirtySnapshot,
                 preservedLocalWorkspaces: unsyncedLocalWorkspaces,
                 dirtyWorkspaceIds: dirtyWsIdsSnapshot,
@@ -5690,8 +5698,31 @@ export default function App() {
   };
 
   const handleDeleteTask = (taskId: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setTasks((prev) => {
+      const next = prev.filter((t) => t.id !== taskId);
+      safeSetLocalStorage('aether_tasks', JSON.stringify(next));
+      return next;
+    });
+    markSliceDirty('dashboard');
   };
+
+  const handleUpdateTimetableSlotsImmediate = useCallback(
+    (nextSlots: TimetableSlot[]) => {
+      setTimetableSlots(nextSlots);
+      safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextSlots));
+      markSliceDirty('dashboard');
+    },
+    [markSliceDirty]
+  );
+
+  const handleUpdateLocalCalendarEventsImmediate = useCallback(
+    (nextEvents: CalendarEventEntry[]) => {
+      setLocalCalendarEvents(nextEvents);
+      safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(nextEvents));
+      markSliceDirty('dashboard');
+    },
+    [markSliceDirty]
+  );
 
   const handleReorderTasks = (nextTasks: TaskItem[]) => {
     setTasks(nextTasks);
@@ -8455,20 +8486,42 @@ export default function App() {
   );
 
   const notificationScheduleFeed = useMemo<NotificationScheduleFeed>(() => {
-    const mergedTimetable = [...timetableSlots];
+    const hasPrimaryTasks = dashboardCards.some((c) => c.type === 'tasks' && !c.isolated);
+    const hasPrimaryExams = dashboardCards.some((c) => c.type === 'exam_schedule' && !c.isolated);
+    const hasEnabledPrimaryTimetable = dashboardCards.some(
+      (c) => c.type === 'timetable' && !c.isolated && c.notificationsEnabled !== false
+    );
+    const hasEnabledPrimaryCalendar = dashboardCards.some(
+      (c) => c.type === 'calendar' && !c.isolated && c.notificationsEnabled !== false
+    );
+
+    const mergedTimetable = hasEnabledPrimaryTimetable ? [...timetableSlots] : [];
     const seenTt = new Set(mergedTimetable.map((s) => s.id));
-    const mergedExams = [...examSchedules];
+    const mergedCalendar = hasEnabledPrimaryCalendar ? [...localCalendarEvents] : [];
+    const seenCal = new Set(mergedCalendar.map((ev) => ev.id));
+    const mergedExams = hasPrimaryExams ? [...examSchedules] : [];
     const seenExams = new Set(mergedExams.map((ex) => ex.id));
-    const mergedTasks = [...tasks];
+    const mergedTasks = hasPrimaryTasks ? [...tasks] : [];
     const seenTasks = new Set(mergedTasks.map((t) => t.id));
 
     for (const card of dashboardCards) {
       if (!card.isolated) continue;
-      if (card.type === 'timetable' && card.timetableSlots) {
+      if (card.type === 'timetable' && card.timetableSlots && card.notificationsEnabled !== false) {
         for (const s of card.timetableSlots) {
           if (!seenTt.has(s.id)) {
             seenTt.add(s.id);
             mergedTimetable.push(s);
+          }
+        }
+      } else if (
+        card.type === 'calendar' &&
+        card.calendarEvents &&
+        card.notificationsEnabled !== false
+      ) {
+        for (const ev of card.calendarEvents) {
+          if (!seenCal.has(ev.id)) {
+            seenCal.add(ev.id);
+            mergedCalendar.push(ev);
           }
         }
       } else if (card.type === 'exam_schedule' && card.examSchedules) {
@@ -8491,6 +8544,7 @@ export default function App() {
     return {
       dailyStudySeconds,
       timetableSlots: mergedTimetable,
+      calendarEvents: mergedCalendar,
       examSchedules: mergedExams,
       tasks: mergedTasks,
       onToggleTask: handleToggleAnyTask,
@@ -8500,6 +8554,7 @@ export default function App() {
   }, [
     dailyStudySeconds,
     timetableSlots,
+    localCalendarEvents,
     examSchedules,
     tasks,
     dashboardCards,
@@ -8725,9 +8780,9 @@ export default function App() {
                   examSchedules={examSchedules}
                   onUpdateExamSchedules={setExamSchedules}
                   timetableSlots={timetableSlots}
-                  onUpdateTimetableSlots={setTimetableSlots}
+                  onUpdateTimetableSlots={handleUpdateTimetableSlotsImmediate}
                   localCalendarEvents={localCalendarEvents}
-                  onUpdateLocalCalendarEvents={setLocalCalendarEvents}
+                  onUpdateLocalCalendarEvents={handleUpdateLocalCalendarEventsImmediate}
                   scratchpadNotes={scratchpadNotes}
                   onUpdateScratchpadNotes={setScratchpadNotes}
                   userName={activeUserName}

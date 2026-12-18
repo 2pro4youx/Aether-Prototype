@@ -104,6 +104,7 @@ export interface DashboardCardInstance {
   rowBreak?: boolean; // legacy optional field kept for export/import compatibility
   pinned?: boolean; // locks card position & size in place
   isolated?: boolean; // when true, card starts blank and stores items independently from primary cards
+  notificationsEnabled?: boolean; // per-card notification toggle (effective for timetable & calendar cards)
   tasks?: TaskItem[];
   planners?: PlannerEntry[];
   syllabusCourses?: SyllabusCourse[];
@@ -159,6 +160,7 @@ export interface CalendarEventEntry {
   description?: string;
   source?: 'local' | 'google';
   googleEventId?: string;
+  linkedTaskId?: string;
 }
 
 export interface NotebookSource {

@@ -422,6 +422,56 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     [allLiveNotificationIds, dismissedNotifIds, readNotifIds]
   );
 
+  // Immediately purge stored read/dismissed notification IDs belonging to deleted tasks, events, timetable slots, or exams
+  useEffect(() => {
+    const liveSet = new Set(allLiveNotificationIds);
+    const shouldRetainId = (id: string) => {
+      if (liveSet.has(id)) return true;
+      return !/^(task|cal|tt|exam):/.test(id);
+    };
+
+    setReadNotifIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (shouldRetainId(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      try {
+        localStorage.setItem(NOTIF_READ_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-250)));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+
+    setDismissedNotifIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (shouldRetainId(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      try {
+        localStorage.setItem(
+          NOTIF_DISMISSED_STORAGE_KEY,
+          JSON.stringify(Array.from(next).slice(-250))
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, [allLiveNotificationIds]);
+
   const handleMarkNotificationRead = useCallback((id: string) => {
     setReadNotifIds((prev) => {
       if (prev.has(id)) return prev;

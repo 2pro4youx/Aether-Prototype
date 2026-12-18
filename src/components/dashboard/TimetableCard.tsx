@@ -20,6 +20,8 @@ import {
   ArrowRight,
   Sparkles,
   Utensils,
+  Bell,
+  BellOff,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../firebase';
@@ -63,6 +65,8 @@ interface TimetableCardProps {
   searchQuery?: string;
   cardTitle?: string;
   onEditTitle?: () => void;
+  notificationsEnabled?: boolean;
+  onToggleNotifications?: () => void;
 }
 
 const WEEKDAYS: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -148,6 +152,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   searchQuery = '',
   cardTitle,
   onEditTitle,
+  notificationsEnabled = true,
+  onToggleNotifications,
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
   const todayShort = getWeekdayShort(now);
@@ -839,6 +845,46 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             )}
             <span className="hidden sm:inline">{isDecoding ? 'Decoding...' : 'Upload Photo'}</span>
           </button>
+
+          {onToggleNotifications && (
+            <button
+              type="button"
+              onClick={onToggleNotifications}
+              className={`w-8 h-8 rounded-xl text-xs font-semibold border flex items-center justify-center transition cursor-pointer shrink-0 active:scale-95 ${
+                notificationsEnabled
+                  ? ''
+                  : darkMode
+                  ? 'bg-slate-900/40 border-white/10 text-slate-500 hover:text-slate-300 hover:bg-white/10'
+                  : 'bg-white/60 border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-white'
+              }`}
+              style={
+                notificationsEnabled
+                  ? {
+                      borderColor: `${activePalette.primary}55`,
+                      backgroundColor: `${activePalette.primary}18`,
+                      color: activePalette.primary,
+                    }
+                  : undefined
+              }
+              title={
+                notificationsEnabled
+                  ? 'Notifications ON for this timetable — click to mute'
+                  : 'Notifications OFF for this timetable — click to enable'
+              }
+              aria-label={
+                notificationsEnabled
+                  ? 'Turn off notifications for this timetable card'
+                  : 'Turn on notifications for this timetable card'
+              }
+              aria-pressed={notificationsEnabled}
+            >
+              {notificationsEnabled ? (
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
+          )}
 
           <button
             type="button"

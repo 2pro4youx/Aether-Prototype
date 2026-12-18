@@ -2051,6 +2051,18 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     setDraftCardTitle('');
   };
 
+  const handleToggleCardNotifications = (cardId: string) => {
+    setCards((prev) =>
+      prev.map((c) => {
+        if (c.id !== cardId || (c.type !== 'timetable' && c.type !== 'calendar')) {
+          return c;
+        }
+        const currentlyEnabled = c.notificationsEnabled !== false;
+        return { ...c, notificationsEnabled: !currentlyEnabled };
+      })
+    );
+  };
+
   // Real-time study hours summary calculations for the selected matrix year
   const { totalHours, currentStreak } = useMemo(() => {
     let hours = 0;
@@ -3105,6 +3117,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       searchQuery=""
                       cardTitle={card.title}
                       onEditTitle={() => handleOpenEditTitle(card)}
+                      notificationsEnabled={card.notificationsEnabled !== false}
+                      onToggleNotifications={() => handleToggleCardNotifications(card.id)}
                     />
                   )}
 
@@ -3127,6 +3141,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       searchQuery=""
                       cardTitle={card.title}
                       onEditTitle={() => handleOpenEditTitle(card)}
+                      notificationsEnabled={card.notificationsEnabled !== false}
+                      onToggleNotifications={() => handleToggleCardNotifications(card.id)}
                     />
                   )}
                 </div>

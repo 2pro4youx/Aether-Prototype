@@ -130,6 +130,12 @@ function mapGoogleEventToEntry(ev: GoogleCalendarApiEvent): CalendarEventEntry |
     return null;
   }
 
+  const aetherKey = ev.extendedProperties?.private?.aetherKey;
+  const linkedTaskId =
+    typeof aetherKey === 'string' && aetherKey.startsWith('task:')
+      ? aetherKey.slice(5)
+      : undefined;
+
   return {
     id: `gcal-${ev.id}`,
     googleEventId: ev.id,
@@ -141,6 +147,7 @@ function mapGoogleEventToEntry(ev: GoogleCalendarApiEvent): CalendarEventEntry |
     location: ev.location || undefined,
     description: ev.description || undefined,
     source: 'google',
+    ...(linkedTaskId ? { linkedTaskId } : {}),
   };
 }
 

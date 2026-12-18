@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -20,6 +20,7 @@ import {
   History,
 } from 'lucide-react';
 import {
+  CalendarEventEntry,
   ColorPalette,
   ExamScheduleEntry,
   TaskItem,
@@ -27,10 +28,14 @@ import {
 } from '../types';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import {
+  evaluateCalendarEventStatus,
   evaluateExamScheduleStatus,
   evaluateTimetableSlotStatus,
   formatRelativeMinutesLabel,
+  getWeekdayShort,
   isTaskActiveForNotifications,
+  parseLocalDateKey,
+  parseTimeTokenToMinutes,
   toLocalDateKey,
 } from '../utils/scheduleStatus';
 
@@ -56,6 +61,7 @@ export interface AppNotificationItem {
 export interface NotificationScheduleFeed {
   dailyStudySeconds: Record<string, number>;
   timetableSlots: TimetableSlot[];
+  calendarEvents?: CalendarEventEntry[];
   examSchedules: ExamScheduleEntry[];
   tasks: TaskItem[];
   onToggleTask?: (taskId: string) => void;
@@ -233,6 +239,7 @@ export function buildLiveTabNotifications(
 
   const {
     timetableSlots,
+    calendarEvents = [],
     examSchedules,
     tasks,
     onJumpToDashboard,
@@ -244,14 +251,18 @@ export function buildLiveTabNotifications(
     low: 2,
   };
 
-  // 1. Timetable: Weekly updates in real time — old/elapsed events discarded
+  // 1. Timetable & Calendar Schedule: Weekly updates in real time — old/elapsed events discarded
   const timetableEntries: Array<{
     sortDay: number;
     sortMin: number;
     item: AppNotificationItem;
   }> = [];
+  const slotDedupeKeys = new Set<string>();
 
   for (const slot of timetableSlots) {
+    slotDedupeKeys.add(
+      `${slot.day}|${(slot.subject || '').trim().toLowerCase()}|${slot.startTime || ''}`
+    );
     const evalInfo = evaluateTimetableSlotStatus(slot, now);
     if (evalInfo.status === 'elapsed') continue;
 
@@ -301,6 +312,79 @@ export function buildLiveTabNotifications(
           (evalInfo.dayDelta === 0 &&
             evalInfo.minutesUntilStart !== null &&
             evalInfo.minutesUntilStart <= 30),
+        onAction: onJumpToDashboard,
+      },
+    });
+  }
+
+  // Merge today's active Calendar / Google Calendar events (enabled cards only; strictly 1-day window)
+  const todayMidnight = parseLocalDateKey(toLocalDateKey(now))!;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  for (const ev of calendarEvents) {
+    if (ev.linkedTaskId || /^\s*\[Task\]\s+/i.test(ev.title || '')) continue;
+    const evStatus = evaluateCalendarEventStatus(ev, now);
+    if (evStatus === 'elapsed') continue;
+
+    const parsedDate = parseLocalDateKey(ev.date);
+    if (!parsedDate) continue;
+    const diffDays = Math.round(
+      (parsedDate.localMidnightMs - todayMidnight.localMidnightMs) / 86400000
+    );
+    if (diffDays !== 0) continue;
+
+    const eventWeekday = getWeekdayShort(new Date(parsedDate.localMidnightMs));
+    const startMin = ev.allDay ? null : parseTimeTokenToMinutes(ev.startTime);
+    const endMin = ev.allDay ? null : parseTimeTokenToMinutes(ev.endTime);
+
+    const dedupeKey = `${eventWeekday}|${(ev.title || '').trim().toLowerCase()}|${
+      ev.allDay ? '' : ev.startTime || ''
+    }`;
+    if (slotDedupeKeys.has(dedupeKey)) continue;
+
+    const isLive = evStatus === 'live';
+    const timeRange = ev.allDay
+      ? 'All day'
+      : ev.startTime && ev.endTime
+      ? `${ev.startTime}–${ev.endTime}`
+      : ev.startTime
+      ? `From ${ev.startTime}`
+      : ev.endTime
+      ? `Until ${ev.endTime}`
+      : 'Scheduled';
+
+    let rightLabel: string;
+    if (isLive) {
+      const rem = endMin !== null ? endMin - nowMin : null;
+      rightLabel =
+        rem !== null && rem > 0 ? `Now · ${formatRelativeMinutesLabel(rem)} left` : 'Live now';
+    } else if (startMin !== null && startMin > nowMin && startMin - nowMin <= 360) {
+      rightLabel = `In ${formatRelativeMinutesLabel(startMin - nowMin)}`;
+    } else {
+      rightLabel = ev.allDay ? 'Today · All day' : 'Today';
+    }
+
+    const subtitleParts = [
+      timeRange,
+      ev.source === 'google' ? 'Google Calendar' : 'Calendar Event',
+    ];
+    if (ev.location) subtitleParts.push(ev.location);
+
+    timetableEntries.push({
+      sortDay: diffDays,
+      sortMin: startMin ?? (ev.allDay ? 0 : 1440),
+      item: {
+        id: `cal:${ev.id}:${ev.date}:${ev.startTime || ''}:${ev.endTime || ''}`,
+        tab: 'timetable',
+        kind: 'calendar',
+        title: ev.title,
+        subtitle: subtitleParts.join(' · '),
+        timeLabel: rightLabel,
+        badge: ev.source === 'google' ? 'Google' : undefined,
+        isLive,
+        urgent:
+          isLive ||
+          (diffDays === 0 && startMin !== null && startMin >= nowMin && startMin - nowMin <= 30),
         onAction: onJumpToDashboard,
       },
     });
@@ -453,14 +537,60 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     darkMode,
   }) => {
     const panelRef = useRef<HTMLDivElement | null>(null);
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const [activeTab, setActiveTab] = useState<NotificationTab>('general');
-    const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+    const [tabDirection, setTabDirection] = useState<number>(1);
+    const activeTabRef = useRef<NotificationTab>(activeTab);
+    activeTabRef.current = activeTab;
+
+    const panelNodesRef = useRef<Partial<Record<NotificationTab, HTMLDivElement | null>>>({});
+    const [activePanelEl, setActivePanelEl] = useState<HTMLDivElement | null>(null);
+    const [bodyHeight, setBodyHeight] = useState<number | null>(null);
+    const [heightAnimReady, setHeightAnimReady] = useState<boolean>(false);
+    const hasInitialMeasureRef = useRef<boolean>(false);
+
+    const [pos, setPos] = useState<{
+      top: number;
+      left: number;
+      width: number;
+      viewportHeight: number;
+    } | null>(null);
     const [liveNow, setLiveNow] = useState<Date>(() => new Date());
     const [blurTransitionSpeed] = useBlurTransitionSpeed();
     const blurTimings = useMemo(
       () => getBlurTransitionTimings(blurTransitionSpeed),
       [blurTransitionSpeed]
     );
+
+    const maxBodyHeight = useMemo(() => {
+      if (typeof window === 'undefined') return 430;
+      const vh = pos?.viewportHeight ?? window.innerHeight;
+      const top = pos?.top ?? 64;
+      const chromeAllowance = 114;
+      return Math.max(180, Math.min(430, Math.round(vh * 0.62), vh - top - chromeAllowance - 14));
+    }, [pos]);
+
+    const handleSelectTab = useCallback((nextTab: NotificationTab) => {
+      setActiveTab((prevTab) => {
+        if (prevTab === nextTab) return prevTab;
+        const order: NotificationTab[] = ['general', 'timetable', 'exams', 'tasks'];
+        const prevIdx = order.indexOf(prevTab);
+        const nextIdx = order.indexOf(nextTab);
+        setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+        return nextTab;
+      });
+    }, []);
+
+    const handleTabPanelRef = useCallback((node: HTMLDivElement | null) => {
+      if (!node) return;
+      const tabId = node.dataset.notificationTab as NotificationTab | undefined;
+      if (tabId) {
+        panelNodesRef.current[tabId] = node;
+        if (tabId === activeTabRef.current) {
+          setActivePanelEl(node);
+        }
+      }
+    }, []);
 
     // Real-time 10-second tick while popover is open so countdowns & auto-discard stay live
     useEffect(() => {
@@ -476,7 +606,14 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     useEffect(() => {
       if (!isOpen) return;
 
-      const updatePosition = () => {
+      const updatePosition = (event?: Event) => {
+        if (
+          event?.type === 'scroll' &&
+          event.target instanceof Node &&
+          panelRef.current?.contains(event.target)
+        ) {
+          return;
+        }
         const anchor = anchorRef.current;
         if (!anchor) return;
         const rect = anchor.getBoundingClientRect();
@@ -485,7 +622,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         let left = rect.right - width + 14;
         left = Math.max(margin, Math.min(window.innerWidth - width - margin, left));
         const top = Math.max(margin, rect.bottom + 14);
-        setPos({ top, left, width });
+        const viewportHeight = window.innerHeight;
+        setPos((prev) =>
+          prev &&
+          prev.top === top &&
+          prev.left === left &&
+          prev.width === width &&
+          prev.viewportHeight === viewportHeight
+            ? prev
+            : { top, left, width, viewportHeight }
+        );
       };
 
       updatePosition();
@@ -514,7 +660,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       window.addEventListener('keydown', handleKeyDown, true);
       return () => {
         window.removeEventListener('resize', updatePosition);
-        window.removeEventListener('scroll', updatePosition, true);
+        window.removeEventListener('scroll', updatePosition, { capture: true });
         document.removeEventListener('mousedown', handleOutsidePointerDown);
         window.removeEventListener('keydown', handleKeyDown, true);
       };
@@ -607,6 +753,73 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
 
     const enterDuration = Math.max(0.18, blurTimings.eclipseInSec * 0.8);
     const exitDuration = Math.max(0.14, blurTimings.eclipseOutSec);
+
+    // Reset scroll position strictly when opening or changing category tab
+    useLayoutEffect(() => {
+      if (!isOpen) return;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    }, [isOpen, activeTab]);
+
+    // Keep track of the currently visible tab panel node and measure its unscaled height
+    useLayoutEffect(() => {
+      if (!isOpen || !pos) return;
+      const node = panelNodesRef.current[activeTab];
+      if (node) {
+        setActivePanelEl(node);
+        const naturalHeight = Math.ceil(Math.max(node.offsetHeight, node.scrollHeight));
+        const clamped = Math.min(naturalHeight, maxBodyHeight);
+        if (clamped > 0) {
+          setBodyHeight((prev) => (prev === clamped ? prev : clamped));
+          if (!hasInitialMeasureRef.current) {
+            hasInitialMeasureRef.current = true;
+            requestAnimationFrame(() => {
+              setHeightAnimReady(true);
+            });
+          }
+        }
+      }
+    }, [isOpen, pos, activeTab, maxBodyHeight]);
+
+    useEffect(() => {
+      if (!isOpen || !activePanelEl) return;
+
+      const syncMeasuredHeight = () => {
+        const naturalHeight = Math.ceil(
+          Math.max(activePanelEl.offsetHeight, activePanelEl.scrollHeight)
+        );
+        const clamped = Math.min(naturalHeight, maxBodyHeight);
+        if (clamped > 0) {
+          setBodyHeight((prev) => (prev === clamped ? prev : clamped));
+        }
+      };
+
+      syncMeasuredHeight();
+
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(syncMeasuredHeight);
+      observer.observe(activePanelEl);
+      return () => observer.disconnect();
+    }, [isOpen, activePanelEl, maxBodyHeight]);
+
+    const tabSlideVariants = useMemo(
+      () => ({
+        enter: (dir: number) => ({
+          opacity: 0,
+          x: dir * 14,
+        }),
+        center: {
+          opacity: 1,
+          x: 0,
+        },
+        exit: (dir: number) => ({
+          opacity: 0,
+          x: dir * -14,
+        }),
+      }),
+      []
+    );
 
     const renderKindIcon = (item: AppNotificationItem) => {
       switch (item.kind) {
@@ -873,7 +1086,15 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     const currentTabItemIds = activeList.map((i) => i.id);
 
     return createPortal(
-      <AnimatePresence>
+      <AnimatePresence
+        onExitComplete={() => {
+          hasInitialMeasureRef.current = false;
+          setHeightAnimReady(false);
+          setBodyHeight(null);
+          setActivePanelEl(null);
+          panelNodesRef.current = {};
+        }}
+      >
         {isOpen && pos && (
           <motion.div
             ref={panelRef}
@@ -1043,7 +1264,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                       type="button"
                       role="tab"
                       aria-selected={isActive}
-                      onClick={() => setActiveTab(tab.id)}
+                      onClick={() => handleSelectTab(tab.id)}
                       className={`relative flex-auto min-w-0 px-2 py-1.5 text-[10.5px] font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1 ${
                         isActive
                           ? darkMode
@@ -1083,9 +1304,44 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
               </div>
             </div>
 
-            {/* Active Tab Body */}
-            <div className="relative z-10 max-h-[min(430px,62vh)] overflow-y-auto custom-scrollbar overscroll-contain p-2.5 space-y-2.5">
-              {activeTab === 'general' ? (
+            {/* Active Tab Body (Spring-animated length across categories) */}
+            <motion.div
+              className="relative z-10 overflow-hidden"
+              initial={false}
+              animate={bodyHeight !== null ? { height: bodyHeight } : undefined}
+              transition={
+                heightAnimReady
+                  ? { type: 'spring', stiffness: 360, damping: 32, mass: 0.78 }
+                  : { duration: 0 }
+              }
+            >
+              <div
+                ref={scrollContainerRef}
+                data-lenis-prevent
+                data-lenis-prevent-wheel
+                data-lenis-prevent-touch
+                className="relative overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y"
+                style={{
+                  height: bodyHeight !== null ? '100%' : 'auto',
+                  maxHeight: `${maxBodyHeight}px`,
+                  WebkitOverflowScrolling: 'touch',
+                }}
+              >
+                <div className="relative overflow-hidden">
+                  <AnimatePresence mode="popLayout" initial={false} custom={tabDirection}>
+                    <motion.div
+                      key={activeTab}
+                      data-notification-tab={activeTab}
+                      ref={handleTabPanelRef}
+                      custom={tabDirection}
+                      variants={tabSlideVariants}
+                      initial="enter"
+                      animate="center"
+                      exit="exit"
+                      transition={{ duration: 0.21, ease: [0.22, 1, 0.36, 1] }}
+                      className="w-full p-2.5 space-y-2.5"
+                    >
+                      {activeTab === 'general' ? (
                 <>
                   {/* Short Previous & Current Day Stats + Encouragement */}
                   <div
@@ -1302,7 +1558,11 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   </AnimatePresence>
                 </div>
               )}
-            </div>
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>,
