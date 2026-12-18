@@ -50,6 +50,7 @@ import {
   PERSONALIZATION_EVENT,
 } from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { usePromptHistoryNavigation } from '../hooks/usePromptHistoryNavigation';
 import {
   getWorkspaceViewMemory,
   patchEclipseViewMemory,
@@ -1628,6 +1629,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     el.style.overflowY = el.scrollHeight > 132 ? 'auto' : 'hidden';
   }, [input, isOpen, isVerticallyMaximized, activeWidth]);
 
+  const eclipsePromptHistory = useMemo(
+    () => messages.filter((m) => m.role === 'user').map((m) => m.text),
+    [messages]
+  );
+
+  const { handlePromptHistoryKeyDown } = usePromptHistoryNavigation({
+    prompts: eclipsePromptHistory,
+    value: input,
+    onChange: setInput,
+    textareaRef: inputRef,
+    resetKey: activeWsKey,
+  });
+
   const handleSend = async (e?: React.FormEvent, overridePrompt?: string) => {
     if (e) e.preventDefault();
     if (!hasGeminiApiKey) return;
@@ -3093,6 +3107,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       onChange={(e) => setInput(e.target.value)}
                       onPaste={handleInputPaste}
                       onKeyDown={(e) => {
+                        if (handlePromptHistoryKeyDown(e)) return;
                         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                           e.preventDefault();
                           handleSend();

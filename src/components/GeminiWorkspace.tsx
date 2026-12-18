@@ -64,6 +64,7 @@ import {
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { LiquidGlassTooltip } from './LiquidGlassTooltip';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { usePromptHistoryNavigation } from '../hooks/usePromptHistoryNavigation';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import {
   UNIVERSAL_FILE_ACCEPT,
@@ -559,6 +560,24 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   const activeConvIdRef = useRef<string>(currentConversation?.id || selectedConvId);
   activeConvIdRef.current = currentConversation?.id || selectedConvId;
+
+  const geminiPromptHistory = useMemo(
+    () =>
+      (currentConversation?.messages || [])
+        .filter((m) => m.role === 'user')
+        .map((m) => m.content),
+    [currentConversation?.messages]
+  );
+
+  const { handlePromptHistoryKeyDown } = usePromptHistoryNavigation({
+    prompts: geminiPromptHistory,
+    value: inputMessage,
+    onChange: setInputMessage,
+    textareaRef,
+    resetKey: `${workspaceId}:${currentConversation?.id || selectedConvId}`,
+    minTextareaHeight: 36,
+    maxTextareaHeight: 140,
+  });
 
   // Restore saved Gemini view state when switching workspaces
   useEffect(() => {
@@ -2941,6 +2960,7 @@ export const GeminiWorkspace: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }
                   }}
                   onKeyDown={(e) => {
+                    if (handlePromptHistoryKeyDown(e)) return;
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       handleSendMessage();

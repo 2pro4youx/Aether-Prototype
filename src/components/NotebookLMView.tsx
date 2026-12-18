@@ -85,6 +85,7 @@ import {
   focusOneNotePage,
 } from '../utils/onenoteNoteWriter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { usePromptHistoryNavigation } from '../hooks/usePromptHistoryNavigation';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import {
   UNIVERSAL_FILE_ACCEPT,
@@ -811,6 +812,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
   }, [inputQuery, isMobileViewport]);
+
+  const notebookPromptHistory = useMemo(
+    () => messages.filter((m) => m.role === 'user').map((m) => m.content),
+    [messages]
+  );
+
+  const { handlePromptHistoryKeyDown } = usePromptHistoryNavigation({
+    prompts: notebookPromptHistory,
+    value: inputQuery,
+    onChange: setInputQuery,
+    textareaRef: chatInputRef,
+    resetKey: workspaceId,
+  });
 
   const handleReplyToMessage = useCallback((msg: ChatMessage) => {
     setReplyingTo(msg);
@@ -3213,6 +3227,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
                   onKeyDown={(e) => {
+                    if (handlePromptHistoryKeyDown(e)) return;
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       handleSendMessage();
