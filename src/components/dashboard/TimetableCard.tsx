@@ -46,6 +46,11 @@ import {
   CARD_ITEM_EXIT,
   CARD_ITEM_TRANSITION,
 } from './cardItemMotion';
+import {
+  evaluateCalendarEventStatus,
+  evaluateTimetableSlotStatus,
+  getWeekdayShort,
+} from '../../utils/scheduleStatus';
 
 interface TimetableCardProps {
   slots: TimetableSlot[];
@@ -144,10 +149,21 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   cardTitle,
   onEditTitle,
 }) => {
-  const todayShort = getTodayShort();
+  const [now, setNow] = useState<Date>(() => new Date());
+  const todayShort = getWeekdayShort(now);
   const [selectedDay, setSelectedDay] = useState<WeekdayShort>(todayShort);
   const [showAdd, setShowAdd] = useState(false);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncClock = () => setNow(new Date());
+    const interval = window.setInterval(syncClock, 15000);
+    window.addEventListener('focus', syncClock);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncClock);
+    };
+  }, []);
 
   const [day, setDay] = useState<WeekdayShort>(todayShort);
   const [subject, setSubject] = useState('');
@@ -719,9 +735,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     );
   }, [showSyncedInTimetable, calendarEvents, tasks, selectedWeekdayDateKey, selectedDay, slots, q]);
 
-  const nowHHMM = `${String(new Date().getHours()).padStart(2, '0')}:${String(
-    new Date().getMinutes()
-  ).padStart(2, '0')}`;
+  // Live clock drives real-time Now / Done state without rearranging slots
 
   return (
     <div className="flex flex-col gap-3 sm:gap-4 h-full min-h-0">
@@ -1755,13 +1769,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               (s) => (s.startTime || '99:99') >= lunchWindow.startTime
             );
             const lunchInsertIdx = rawInsertIdx === -1 ? filteredSlots.length : rawInsertIdx;
-            const isLunchNow = Boolean(
-              selectedDay === todayShort &&
-                lunchWindow.startTime &&
-                lunchWindow.endTime &&
-                nowHHMM >= lunchWindow.startTime &&
-                nowHHMM <= lunchWindow.endTime
+            const lunchEval = evaluateTimetableSlotStatus(
+              {
+                day: selectedDay,
+                startTime: lunchWindow.startTime,
+                endTime: lunchWindow.endTime,
+              },
+              now
             );
+            const isLunchNow = lunchEval.status === 'live';
+            const isLunchDone = lunchEval.status === 'elapsed';
 
             const renderLunchBar = () => (
               <motion.div
@@ -1774,36 +1791,62 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 className="dashboard-item-motion"
               >
                 <div
-                  className="group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3"
+                  className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
+                    isLunchDone ? 'opacity-60' : ''
+                  }`}
                   style={{
-                    borderColor: isLunchNow ? activePalette.primary : `${activePalette.primary}60`,
-                    background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
+                    borderColor: isLunchNow
+                      ? activePalette.primary
+                      : isLunchDone
+                      ? undefined
+                      : `${activePalette.primary}60`,
+                    background: isLunchDone
+                      ? undefined
+                      : `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
                     boxShadow: isLunchNow
                       ? `0 0 16px -4px ${activePalette.primary}55`
+                      : isLunchDone
+                      ? undefined
                       : `inset 0 1px 0 ${activePalette.primary}20`,
                   }}
                 >
                   <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                     <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
-                      <div style={{ color: activePalette.primary }} className="truncate">
+                      <div
+                        style={!isLunchDone ? { color: activePalette.primary } : undefined}
+                        className={`truncate ${isLunchDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''}`}
+                      >
                         {lunchWindow.startTime}–{lunchWindow.endTime}
                       </div>
                       <div
                         className="text-[10px] sm:text-[11px] font-medium opacity-80"
-                        style={{ color: activePalette.accent }}
+                        style={!isLunchDone ? { color: activePalette.accent } : undefined}
                       >
                         Break
                       </div>
                     </div>
 
                     <div className="min-w-0 flex items-center gap-1.5 sm:gap-2">
-                      <Utensils
-                        className="w-3.5 h-3.5 shrink-0"
-                        style={{ color: activePalette.primary }}
-                      />
+                      {isLunchDone ? (
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        />
+                      ) : (
+                        <Utensils
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        />
+                      )}
                       <p
                         className={`text-xs sm:text-sm font-semibold truncate ${
-                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                          isLunchDone
+                            ? darkMode
+                              ? 'line-through text-slate-400'
+                              : 'line-through text-slate-500'
+                            : darkMode
+                            ? 'text-slate-100'
+                            : 'text-slate-900'
                         }`}
                       >
                         Lunch
@@ -1814,6 +1857,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           style={{ color: activePalette.primary }}
                         >
                           Now
+                        </span>
+                      )}
+                      {isLunchDone && (
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-semibold shrink-0 ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          Done
                         </span>
                       )}
                     </div>
@@ -1845,13 +1897,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 items.push(renderLunchBar());
               }
 
-              const isNow = Boolean(
-                slot.day === todayShort &&
-                  slot.startTime &&
-                  slot.endTime &&
-                  nowHHMM >= slot.startTime &&
-                  nowHHMM <= slot.endTime
-              );
+              const slotEval = evaluateTimetableSlotStatus(slot, now);
+              const isNow = slotEval.status === 'live';
+              const isDone = slotEval.status === 'elapsed';
               const timeLabel =
                 slot.startTime && slot.endTime
                   ? `${slot.startTime}–${slot.endTime}`
@@ -1872,12 +1920,19 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   className="dashboard-item-motion"
                 >
                   <div
-                    className="group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3"
+                    className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
+                      isDone ? 'opacity-60' : ''
+                    }`}
                     style={isNow ? { borderColor: activePalette.primary } : {}}
                   >
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                       <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
-                        <div style={{ color: activePalette.primary }} className="truncate">{timeLabel}</div>
+                        <div
+                          style={!isDone ? { color: activePalette.primary } : undefined}
+                          className={`truncate ${isDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''}`}
+                        >
+                          {timeLabel}
+                        </div>
                         <div className={darkMode ? 'text-slate-500' : 'text-slate-400'}>
                           {slot.kind}
                         </div>
@@ -1885,9 +1940,21 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 sm:gap-2">
+                          {isDone && (
+                            <CheckCircle2
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{ color: activePalette.primary }}
+                            />
+                          )}
                           <p
                             className={`text-xs sm:text-sm font-semibold truncate ${
-                              darkMode ? 'text-slate-100' : 'text-slate-900'
+                              isDone
+                                ? darkMode
+                                  ? 'line-through text-slate-400'
+                                  : 'line-through text-slate-500'
+                                : darkMode
+                                ? 'text-slate-100'
+                                : 'text-slate-900'
                             }`}
                           >
                             {slot.subject}
@@ -1898,6 +1965,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                               style={{ color: activePalette.primary }}
                             >
                               Now
+                            </span>
+                          )}
+                          {isDone && (
+                            <span
+                              className={`text-[10px] sm:text-[11px] font-semibold shrink-0 ${
+                                darkMode ? 'text-slate-400' : 'text-slate-500'
+                              }`}
+                            >
+                              Done
                             </span>
                           )}
                         </div>
@@ -1988,7 +2064,18 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             </motion.div>
           )}
 
-          {showSyncedInTimetable && inlineSyncedForSelectedDay.map((item) => (
+          {showSyncedInTimetable && inlineSyncedForSelectedDay.map((item) => {
+            const inlineStatus = evaluateCalendarEventStatus(
+              {
+                date: item.date,
+                startTime: item.startTime || undefined,
+                endTime: item.endTime || undefined,
+                allDay: !item.startTime && !item.endTime,
+              },
+              now
+            );
+            const inlineDone = inlineStatus === 'elapsed';
+            return (
             <motion.div
               key={`tt-inline-${item.key}`}
               layout="position"
@@ -1999,12 +2086,17 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               className="dashboard-item-motion"
             >
               <div
-                className="p-2.5 sm:p-3 rounded-xl border border-dashed transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3"
+                className={`p-2.5 sm:p-3 rounded-xl border border-dashed transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
+                  inlineDone ? 'opacity-60' : ''
+                }`}
                 style={{ borderColor: `${activePalette.primary}45` }}
               >
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                   <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
-                    <div style={{ color: activePalette.primary }} className="truncate">
+                    <div
+                      style={!inlineDone ? { color: activePalette.primary } : undefined}
+                      className={`truncate ${inlineDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''}`}
+                    >
                       {item.startTime
                         ? item.endTime
                           ? `${item.startTime}–${item.endTime}`
@@ -2016,13 +2108,36 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     </div>
                   </div>
                   <div className="min-w-0">
-                    <p
-                      className={`text-xs sm:text-sm font-semibold truncate ${
-                        darkMode ? 'text-slate-200' : 'text-slate-800'
-                      }`}
-                    >
-                      {item.title}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {inlineDone && (
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        />
+                      )}
+                      <p
+                        className={`text-xs sm:text-sm font-semibold truncate ${
+                          inlineDone
+                            ? darkMode
+                              ? 'line-through text-slate-400'
+                              : 'line-through text-slate-500'
+                            : darkMode
+                            ? 'text-slate-200'
+                            : 'text-slate-800'
+                        }`}
+                      >
+                        {item.title}
+                      </p>
+                      {inlineDone && (
+                        <span
+                          className={`text-[10px] font-semibold shrink-0 ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          Done
+                        </span>
+                      )}
+                    </div>
                     <p
                       className={`text-[10px] sm:text-[11px] truncate ${
                         darkMode ? 'text-slate-400' : 'text-slate-500'
@@ -2048,7 +2163,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 </button>
               </div>
             </motion.div>
-          ))}
+            );
+          })}
         </AnimatePresence>
 
         {filteredSlots.length === 0 && inlineSyncedForSelectedDay.length === 0 && (

@@ -98,7 +98,10 @@ import {
 
 import { PolygonCanvas } from './components/PolygonCanvas';
 import { Header } from './components/Header';
-import type { AppNotificationItem } from './components/NotificationCenterPopover';
+import type {
+  AppNotificationItem,
+  NotificationScheduleFeed,
+} from './components/NotificationCenterPopover';
 import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
 import { Dashboard, DEFAULT_DASHBOARD_CARDS, normalizeDashboardCards } from './components/Dashboard';
 import { NotebookLMView } from './components/NotebookLMView';
@@ -8370,16 +8373,14 @@ export default function App() {
     handleSelectHeaderTab('settings');
   }, [updateNightcoreMouseConfig, logAudit, nightcoreMouseConfig.dwellMs, handleSelectHeaderTab]);
 
-  // Live notifications derived strictly from real user tasks, exams, calendar events, planners, expired sources & activity
+  // General alerts (Nightcore Mouse beta + archived notebook source notices)
   const headerNotifications = useMemo<AppNotificationItem[]>(() => {
     const items: AppNotificationItem[] = [];
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const dayMs = 24 * 60 * 60 * 1000;
 
     // 0. Featured Beta Announcement: Nightcore Mouse
     items.push({
       id: 'feature:nightcore-mouse-beta-v1',
+      tab: 'general',
       kind: 'feature',
       featured: true,
       badge: 'BETA',
@@ -8399,6 +8400,7 @@ export default function App() {
     expiredSourcesNotice.forEach((notice) => {
       items.push({
         id: `expired-src:${notice.workspaceId}:${notice.sourceId}`,
+        tab: 'general',
         kind: 'source',
         title: `Source archived in ${notice.workspaceName}`,
         subtitle: `"${notice.sourceTitle}" was archived after ${notice.inactiveDays} days of inactivity.`,
@@ -8408,99 +8410,101 @@ export default function App() {
       });
     });
 
-    // 2. Incomplete tasks (overdue, due within 3 days, or high priority)
-    tasks
-      .filter((t) => !t.completed)
-      .slice(0, 12)
-      .forEach((task) => {
-        const dueTime = task.dueAt ? Date.parse(task.dueAt) : task.dueDate ? Date.parse(task.dueDate) : NaN;
-        const hasValidDue = Number.isFinite(dueTime);
-        const isOverdue = hasValidDue && dueTime < now.getTime();
-        const daysAway = hasValidDue ? Math.ceil((dueTime - todayStart) / dayMs) : null;
-        if (!isOverdue && (daysAway === null || daysAway > 7) && task.priority !== 'high') return;
-        items.push({
-          id: `task:${task.id}:${task.dueAt || task.dueDate || task.priority}`,
-          kind: 'task',
-          title: task.title,
-          subtitle: `${task.category || 'Task'} · ${
-            isOverdue
-              ? 'Overdue'
-              : daysAway === 0
-              ? 'Due today'
-              : daysAway === 1
-              ? 'Due tomorrow'
-              : task.priority === 'high'
-              ? 'High priority'
-              : `Due in ${daysAway}d`
-          }`,
-          timeLabel: isOverdue ? 'Overdue' : daysAway === 0 ? 'Today' : daysAway === 1 ? '1d' : task.priority === 'high' ? 'High' : `${daysAway}d`,
-          urgent: isOverdue || task.priority === 'high',
-          onAction: () => handleSelectHeaderTab('dashboard'),
-        });
-      });
-
-    // 3. Upcoming exams within 14 days
-    examSchedules.forEach((exam) => {
-      const parsed = Date.parse(exam.date);
-      if (!Number.isFinite(parsed)) return;
-      const diffDays = Math.ceil((parsed - todayStart) / dayMs);
-      if (diffDays < 0 || diffDays > 14) return;
-      items.push({
-        id: `exam:${exam.id}:${exam.date}`,
-        kind: 'exam',
-        title: `${exam.course ? `${exam.course}: ` : ''}${exam.title}`,
-        subtitle: `${exam.time || 'Scheduled'}${exam.venue ? ` · ${exam.venue}` : ''}`,
-        timeLabel: diffDays === 0 ? 'Today' : diffDays === 1 ? 'Tomorrow' : `In ${diffDays}d`,
-        urgent: diffDays <= 2,
-        onAction: () => handleSelectHeaderTab('dashboard'),
-      });
-    });
-
-    // 4. Calendar events today or within 7 days
-    localCalendarEvents.forEach((ev) => {
-      const parsed = Date.parse(`${ev.date}T00:00:00`);
-      if (!Number.isFinite(parsed)) return;
-      const diffDays = Math.round((parsed - todayStart) / dayMs);
-      if (diffDays < 0 || diffDays > 7) return;
-      items.push({
-        id: `cal:${ev.id}:${ev.date}`,
-        kind: 'calendar',
-        title: ev.title,
-        subtitle: ev.allDay
-          ? `All day${ev.location ? ` · ${ev.location}` : ''}`
-          : `${ev.startTime || 'Scheduled'}${ev.endTime ? `–${ev.endTime}` : ''}${ev.location ? ` · ${ev.location}` : ''}`,
-        timeLabel: diffDays === 0 ? 'Today' : diffDays === 1 ? 'Tomorrow' : `In ${diffDays}d`,
-        urgent: diffDays === 0,
-        onAction: () => handleSelectHeaderTab('dashboard'),
-      });
-    });
-
-    // 5. In-progress study planners
-    planners
-      .filter((p) => p.progress < 100)
-      .slice(0, 4)
-      .forEach((p) => {
-        items.push({
-          id: `planner:${p.id}:${p.progress}`,
-          kind: 'planner',
-          title: p.title,
-          subtitle: `${p.subject || 'Study'} · ${p.milestone || `${p.progress}% complete`}`,
-          timeLabel: `${p.progress}%`,
-          onAction: () => handleSelectHeaderTab('dashboard'),
-        });
-      });
-
     return items;
   }, [
     expiredSourcesNotice,
-    tasks,
-    examSchedules,
-    localCalendarEvents,
-    planners,
     handleSelectWorkspace,
     handleSelectHeaderTab,
     nightcoreMouseConfig.enabled,
     handleTryNightcoreMouse,
+  ]);
+
+  const handleToggleAnyTask = useCallback(
+    (taskId: string) => {
+      const inPrimary = tasks.some((t) => t.id === taskId);
+      if (inPrimary) {
+        setTasks((prev) =>
+          prev.map((t) => {
+            if (t.id !== taskId) return t;
+            const updated = !t.completed;
+            logAudit(
+              updated ? 'Task Completed' : 'Task Reopened',
+              `Status toggled for task "${t.title}"`,
+              'task'
+            );
+            return { ...t, completed: updated };
+          })
+        );
+        return;
+      }
+      setDashboardCards((prev) =>
+        prev.map((card) => {
+          if (card.type !== 'tasks' || !card.isolated || !card.tasks?.some((t) => t.id === taskId)) {
+            return card;
+          }
+          return {
+            ...card,
+            tasks: card.tasks.map((t) =>
+              t.id === taskId ? { ...t, completed: !t.completed } : t
+            ),
+          };
+        })
+      );
+    },
+    [tasks, logAudit]
+  );
+
+  const notificationScheduleFeed = useMemo<NotificationScheduleFeed>(() => {
+    const mergedTimetable = [...timetableSlots];
+    const seenTt = new Set(mergedTimetable.map((s) => s.id));
+    const mergedExams = [...examSchedules];
+    const seenExams = new Set(mergedExams.map((ex) => ex.id));
+    const mergedTasks = [...tasks];
+    const seenTasks = new Set(mergedTasks.map((t) => t.id));
+
+    for (const card of dashboardCards) {
+      if (!card.isolated) continue;
+      if (card.type === 'timetable' && card.timetableSlots) {
+        for (const s of card.timetableSlots) {
+          if (!seenTt.has(s.id)) {
+            seenTt.add(s.id);
+            mergedTimetable.push(s);
+          }
+        }
+      } else if (card.type === 'exam_schedule' && card.examSchedules) {
+        for (const ex of card.examSchedules) {
+          if (!seenExams.has(ex.id)) {
+            seenExams.add(ex.id);
+            mergedExams.push(ex);
+          }
+        }
+      } else if (card.type === 'tasks' && card.tasks) {
+        for (const t of card.tasks) {
+          if (!seenTasks.has(t.id)) {
+            seenTasks.add(t.id);
+            mergedTasks.push(t);
+          }
+        }
+      }
+    }
+
+    return {
+      dailyStudySeconds,
+      timetableSlots: mergedTimetable,
+      examSchedules: mergedExams,
+      tasks: mergedTasks,
+      onToggleTask: handleToggleAnyTask,
+      onJumpToDashboard: () => handleSelectHeaderTab('dashboard'),
+      onJumpToAnalytics: () => handleSelectHeaderTab('analytics'),
+    };
+  }, [
+    dailyStudySeconds,
+    timetableSlots,
+    examSchedules,
+    tasks,
+    dashboardCards,
+    handleToggleAnyTask,
+    handleSelectHeaderTab,
   ]);
 
   return (
@@ -8661,6 +8665,7 @@ export default function App() {
           }
           onSelectStudioSurface={handleSelectStudioSurface}
           notifications={headerNotifications}
+          scheduleFeed={notificationScheduleFeed}
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}

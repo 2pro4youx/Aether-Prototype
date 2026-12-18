@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCheck,
   CheckCircle2,
+  Circle,
   Clock,
   GraduationCap,
   Layers,
@@ -15,22 +16,51 @@ import {
   X,
   MousePointerClick,
   ArrowRight,
+  TrendingUp,
+  History,
 } from 'lucide-react';
-import { ColorPalette } from '../types';
+import {
+  ColorPalette,
+  ExamScheduleEntry,
+  TaskItem,
+  TimetableSlot,
+} from '../types';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
+import {
+  evaluateExamScheduleStatus,
+  evaluateTimetableSlotStatus,
+  formatRelativeMinutesLabel,
+  isTaskActiveForNotifications,
+  toLocalDateKey,
+} from '../utils/scheduleStatus';
+
+export type NotificationTab = 'general' | 'timetable' | 'exams' | 'tasks';
 
 export interface AppNotificationItem {
   id: string;
-  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature';
+  tab?: NotificationTab;
+  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable';
   title: string;
   subtitle: string;
   timeLabel?: string;
   urgent?: boolean;
+  isLive?: boolean;
   badge?: string;
   featured?: boolean;
+  taskId?: string;
   ctaLabel?: string;
   onCtaClick?: () => void;
   onAction?: () => void;
+}
+
+export interface NotificationScheduleFeed {
+  dailyStudySeconds: Record<string, number>;
+  timetableSlots: TimetableSlot[];
+  examSchedules: ExamScheduleEntry[];
+  tasks: TaskItem[];
+  onToggleTask?: (taskId: string) => void;
+  onJumpToDashboard?: () => void;
+  onJumpToAnalytics?: () => void;
 }
 
 interface NotificationCenterPopoverProps {
@@ -38,17 +68,373 @@ interface NotificationCenterPopoverProps {
   onClose: () => void;
   anchorRef: React.RefObject<HTMLButtonElement | null>;
   notifications: AppNotificationItem[];
+  scheduleFeed?: NotificationScheduleFeed;
   readIds: Set<string>;
   dismissedIds: Set<string>;
   onMarkRead: (id: string) => void;
-  onMarkAllRead: () => void;
+  onMarkAllRead: (ids?: string[]) => void;
   onDismiss: (id: string) => void;
-  onClearAll: () => void;
+  onClearAll: (ids?: string[]) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
 }
 
-type NotificationTab = 'all' | 'upcoming';
+interface ChangelogEntry {
+  id: string;
+  tag: string;
+  title: string;
+  summary: string;
+  dateLabel: string;
+}
+
+const APP_CHANGELOGS: ChangelogEntry[] = [
+  {
+    id: 'chg-notif-auto-done',
+    tag: 'Latest',
+    title: '4-Tab Notification Center & Auto-Done Schedules',
+    summary:
+      'Added General momentum stats and changelogs alongside real-time Timetable, Exam Schedule, and Task feeds that auto-discard past items. Timetable, Exam Schedule, and Calendar now mark elapsed items as Done in place.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-liquid-studio',
+    tag: 'UI',
+    title: 'Creator Studio Liquid Glass & Library Edit',
+    summary:
+      'Upgraded Creator Studio with Liquid Glass textures, GPU-composited hover glows that track through scroll, and direct workspace title/description editing from My Library.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-notebook-perf',
+    tag: 'Perf',
+    title: 'Aether-Notebook Smooth Scroll & GPU Optics',
+    summary:
+      'Restored independent column scrolling, pinned the prompt composer reliably, and moved spotlight layers onto the compositor for 60–120fps hover responsiveness.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-nightcore-beta',
+    tag: 'Beta',
+    title: 'Nightcore Mouse Dwell Auto-Click',
+    summary:
+      'Hands-free dwell clicking with visual progress ring and automatic failsafes around text and canvas editors.',
+    dateLabel: 'Beta',
+  },
+];
+
+function formatShortStudyDuration(totalSeconds: number): string {
+  const secs = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(secs / 3600);
+  const mins = Math.floor((secs % 3600) / 60);
+  if (hrs > 0) {
+    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  }
+  if (mins > 0) {
+    return `${mins}m`;
+  }
+  if (secs > 0) {
+    return `${secs}s`;
+  }
+  return '0m';
+}
+
+function computeActiveStreakDays(dailyStudySeconds: Record<string, number>, now: Date): number {
+  let streak = 0;
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = toLocalDateKey(cursor);
+  if ((dailyStudySeconds[todayKey] || 0) <= 0) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  for (let i = 0; i < 365; i += 1) {
+    const key = toLocalDateKey(cursor);
+    if ((dailyStudySeconds[key] || 0) > 0) {
+      streak += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
+function buildEncouragementCopy(params: {
+  todaySecs: number;
+  yesterdaySecs: number;
+  completedTasks: number;
+  totalTasks: number;
+  streakDays: number;
+}): { headline: string; body: string } {
+  const { todaySecs, yesterdaySecs, completedTasks, totalTasks, streakDays } = params;
+  const todayLabel = formatShortStudyDuration(todaySecs);
+  const yesterdayLabel = formatShortStudyDuration(yesterdaySecs);
+
+  if (todaySecs > 0 && yesterdaySecs > 0) {
+    const diff = todaySecs - yesterdaySecs;
+    if (diff > 60) {
+      return {
+        headline: `Ahead by ${formatShortStudyDuration(diff)} today`,
+        body: `You have topped yesterday's ${yesterdayLabel}. Keep this steady focus rolling.`,
+      };
+    }
+    if (diff >= -60) {
+      return {
+        headline: `Matching yesterday's ${yesterdayLabel}`,
+        body: 'Right on pace — a short extra sprint puts today ahead.',
+      };
+    }
+    const toMatch = formatShortStudyDuration(yesterdaySecs - todaySecs);
+    return {
+      headline: `${todayLabel} logged so far`,
+      body: `Only ${toMatch} away from beating yesterday's ${yesterdayLabel}. Keep going!`,
+    };
+  }
+
+  if (todaySecs > 0 && yesterdaySecs === 0) {
+    return {
+      headline: `${todayLabel} focused today`,
+      body:
+        streakDays > 1
+          ? `${streakDays}-day study rhythm active. Every focused minute compounds.`
+          : 'Great start today — stay locked in at your own pace.',
+    };
+  }
+
+  if (todaySecs === 0 && yesterdaySecs > 0) {
+    return {
+      headline: `Yesterday: ${yesterdayLabel}`,
+      body: `Strong work yesterday. Start one focused block today to keep your momentum going.`,
+    };
+  }
+
+  if (totalTasks > 0 && completedTasks === totalTasks) {
+    return {
+      headline: 'Every task cleared',
+      body: 'Clean sweep on your task list — dive into notes or set up tomorrow early.',
+    };
+  }
+
+  return {
+    headline: 'Ready for today',
+    body: 'Open a workspace or check off your first task to start building today’s progress.',
+  };
+}
+
+export function buildLiveTabNotifications(
+  scheduleFeed: NotificationScheduleFeed | undefined,
+  now: Date
+): {
+  timetableItems: AppNotificationItem[];
+  examItems: AppNotificationItem[];
+  taskItems: AppNotificationItem[];
+} {
+  if (!scheduleFeed) {
+    return { timetableItems: [], examItems: [], taskItems: [] };
+  }
+
+  const {
+    timetableSlots,
+    examSchedules,
+    tasks,
+    onJumpToDashboard,
+  } = scheduleFeed;
+  const nowMs = now.getTime();
+  const PRIORITY_ORDER: Record<TaskItem['priority'], number> = {
+    high: 0,
+    medium: 1,
+    low: 2,
+  };
+
+  // 1. Timetable: Weekly updates in real time — old/elapsed events discarded
+  const timetableEntries: Array<{
+    sortDay: number;
+    sortMin: number;
+    item: AppNotificationItem;
+  }> = [];
+
+  for (const slot of timetableSlots) {
+    const evalInfo = evaluateTimetableSlotStatus(slot, now);
+    if (evalInfo.status === 'elapsed') continue;
+
+    const isLive = evalInfo.status === 'live';
+    const timeRange =
+      slot.startTime && slot.endTime
+        ? `${slot.startTime}–${slot.endTime}`
+        : slot.startTime
+        ? `From ${slot.startTime}`
+        : slot.endTime
+        ? `Until ${slot.endTime}`
+        : 'Flexible';
+
+    let rightLabel: string;
+    if (isLive) {
+      rightLabel =
+        evalInfo.minutesRemaining !== null && evalInfo.minutesRemaining > 0
+          ? `Now · ${formatRelativeMinutesLabel(evalInfo.minutesRemaining)} left`
+          : 'Live now';
+    } else if (evalInfo.dayDelta === 0) {
+      rightLabel =
+        evalInfo.minutesUntilStart !== null && evalInfo.minutesUntilStart <= 360
+          ? `In ${formatRelativeMinutesLabel(evalInfo.minutesUntilStart)}`
+          : 'Today';
+    } else if (evalInfo.dayDelta === 1) {
+      rightLabel = 'Tomorrow';
+    } else {
+      rightLabel = slot.day;
+    }
+
+    const subtitleParts = [timeRange, slot.kind];
+    if (slot.room) subtitleParts.push(slot.room);
+
+    timetableEntries.push({
+      sortDay: evalInfo.dayDelta,
+      sortMin: evalInfo.startMin ?? 1440,
+      item: {
+        id: `tt:${slot.id}:${slot.day}:${slot.startTime}:${slot.endTime}`,
+        tab: 'timetable',
+        kind: 'timetable',
+        title: slot.subject,
+        subtitle: subtitleParts.join(' · '),
+        timeLabel: rightLabel,
+        isLive,
+        urgent:
+          isLive ||
+          (evalInfo.dayDelta === 0 &&
+            evalInfo.minutesUntilStart !== null &&
+            evalInfo.minutesUntilStart <= 30),
+        onAction: onJumpToDashboard,
+      },
+    });
+  }
+
+  timetableEntries.sort((a, b) => {
+    if (a.sortDay !== b.sortDay) return a.sortDay - b.sortDay;
+    return a.sortMin - b.sortMin;
+  });
+
+  // 2. Exam Schedule: Real-time updates — old/elapsed exams discarded
+  const examEntries: Array<{ sortMs: number; item: AppNotificationItem }> = [];
+  for (const exam of examSchedules) {
+    const evalInfo = evaluateExamScheduleStatus(exam, now);
+    if (evalInfo.status === 'elapsed') continue;
+
+    const isLive = evalInfo.status === 'live';
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    let timeLabel: string;
+    if (isLive) {
+      const rem = evalInfo.endMin !== null ? evalInfo.endMin - nowMin : null;
+      timeLabel =
+        rem !== null && rem > 0
+          ? `Now · ${formatRelativeMinutesLabel(rem)} left`
+          : 'Live now';
+    } else if (evalInfo.status === 'tbd' || evalInfo.diffDays === null) {
+      timeLabel = 'TBD';
+    } else if (evalInfo.diffDays === 0) {
+      if (evalInfo.startMin !== null && evalInfo.startMin > nowMin) {
+        const until = evalInfo.startMin - nowMin;
+        timeLabel = until <= 360 ? `In ${formatRelativeMinutesLabel(until)}` : 'Today';
+      } else {
+        timeLabel = 'Today';
+      }
+    } else if (evalInfo.diffDays === 1) {
+      timeLabel = 'Tomorrow';
+    } else {
+      timeLabel = `In ${evalInfo.diffDays}d`;
+    }
+
+    const subtitleParts = [
+      exam.date !== 'TBD' ? exam.date : 'Date TBD',
+      exam.time && exam.time !== 'TBD' ? exam.time : null,
+      exam.venue || null,
+    ].filter(Boolean);
+
+    examEntries.push({
+      sortMs: evalInfo.sortKeyMs,
+      item: {
+        id: `exam:${exam.id}:${exam.date}:${exam.time}`,
+        tab: 'exams',
+        kind: 'exam',
+        title: `${exam.course ? `${exam.course}: ` : ''}${exam.title}`,
+        subtitle: subtitleParts.join(' · ') || 'Scheduled exam',
+        timeLabel,
+        isLive,
+        urgent: isLive || (evalInfo.diffDays !== null && evalInfo.diffDays <= 2),
+        onAction: onJumpToDashboard,
+      },
+    });
+  }
+
+  examEntries.sort((a, b) => a.sortMs - b.sortMs);
+
+  // 3. Tasks: Active real-time tasks — completed & elapsed old timed tasks discarded
+  const taskEntries: Array<{ dueRank: number; prioRank: number; item: AppNotificationItem }> = [];
+  for (const task of tasks) {
+    if (!isTaskActiveForNotifications(task, nowMs)) continue;
+
+    let timeLabel = task.priority.charAt(0).toUpperCase() + task.priority.slice(1);
+    let dueRank = Number.MAX_SAFE_INTEGER;
+    let subtitleDetail = 'Pending';
+    let urgent = task.priority === 'high';
+
+    if (task.dueAt) {
+      const dueMs = Date.parse(task.dueAt);
+      if (Number.isFinite(dueMs)) {
+        dueRank = dueMs;
+        const diffMins = Math.max(1, Math.round((dueMs - nowMs) / 60000));
+        if (diffMins < 120) {
+          timeLabel = `In ${formatRelativeMinutesLabel(diffMins)}`;
+          subtitleDetail = 'Due soon';
+          urgent = true;
+        } else if (diffMins < 24 * 60) {
+          timeLabel = `In ${formatRelativeMinutesLabel(diffMins)}`;
+          subtitleDetail = 'Due today';
+        } else {
+          const dueDateObj = new Date(dueMs);
+          const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+          const dueDayStart = new Date(
+            dueDateObj.getFullYear(),
+            dueDateObj.getMonth(),
+            dueDateObj.getDate()
+          ).getTime();
+          const daysDiff = Math.round((dueDayStart - todayStart) / 86400000);
+          timeLabel = daysDiff === 1 ? 'Tomorrow' : `In ${daysDiff}d`;
+          subtitleDetail = dueDateObj.toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+          });
+        }
+      }
+    }
+
+    taskEntries.push({
+      dueRank,
+      prioRank: PRIORITY_ORDER[task.priority],
+      item: {
+        id: `task:${task.id}:${task.dueAt || task.priority}`,
+        tab: 'tasks',
+        kind: 'task',
+        taskId: task.id,
+        title: task.title,
+        subtitle: `${task.category || 'Task'} · ${subtitleDetail} · ${
+          task.priority.charAt(0).toUpperCase() + task.priority.slice(1)
+        } priority`,
+        timeLabel,
+        urgent,
+        onAction: onJumpToDashboard,
+      },
+    });
+  }
+
+  taskEntries.sort((a, b) => {
+    if (a.dueRank !== b.dueRank) return a.dueRank - b.dueRank;
+    return a.prioRank - b.prioRank;
+  });
+
+  return {
+    timetableItems: timetableEntries.map((e) => e.item),
+    examItems: examEntries.map((e) => e.item),
+    taskItems: taskEntries.map((e) => e.item),
+  };
+}
 
 export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps> = React.memo(
   ({
@@ -56,6 +442,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     onClose,
     anchorRef,
     notifications,
+    scheduleFeed,
     readIds,
     dismissedIds,
     onMarkRead,
@@ -66,35 +453,24 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     darkMode,
   }) => {
     const panelRef = useRef<HTMLDivElement | null>(null);
-    const [activeFilter, setActiveFilter] = useState<NotificationTab>('all');
+    const [activeTab, setActiveTab] = useState<NotificationTab>('general');
     const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
+    const [liveNow, setLiveNow] = useState<Date>(() => new Date());
     const [blurTransitionSpeed] = useBlurTransitionSpeed();
     const blurTimings = useMemo(
       () => getBlurTransitionTimings(blurTransitionSpeed),
       [blurTransitionSpeed]
     );
 
-    const visibleNotifications = useMemo(
-      () => notifications.filter((item) => !dismissedIds.has(item.id)),
-      [notifications, dismissedIds]
-    );
-
-    const filteredNotifications = useMemo(() => {
-      if (activeFilter === 'all') return visibleNotifications;
-      return visibleNotifications.filter(
-        (n) =>
-          n.kind === 'task' ||
-          n.kind === 'exam' ||
-          n.kind === 'calendar' ||
-          n.kind === 'planner' ||
-          n.kind === 'source'
-      );
-    }, [visibleNotifications, activeFilter]);
-
-    const unreadCount = useMemo(
-      () => visibleNotifications.filter((n) => !readIds.has(n.id)).length,
-      [visibleNotifications, readIds]
-    );
+    // Real-time 10-second tick while popover is open so countdowns & auto-discard stay live
+    useEffect(() => {
+      if (!isOpen) return;
+      setLiveNow(new Date());
+      const interval = window.setInterval(() => {
+        setLiveNow(new Date());
+      }, 10000);
+      return () => window.clearInterval(interval);
+    }, [isOpen]);
 
     // Position the popover directly below the header bell icon, clamped inside the viewport
     useEffect(() => {
@@ -104,9 +480,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         const anchor = anchorRef.current;
         if (!anchor) return;
         const rect = anchor.getBoundingClientRect();
-        const width = Math.min(372, window.innerWidth - 24);
-        const margin = 12;
-        // Right-align to the bell button so it drops cleanly under the header's right end
+        const width = Math.min(448, window.innerWidth - 20);
+        const margin = 10;
         let left = rect.right - width + 14;
         left = Math.max(margin, Math.min(window.innerWidth - width - margin, left));
         const top = Math.max(margin, rect.bottom + 14);
@@ -145,6 +520,91 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       };
     }, [isOpen, anchorRef, onClose]);
 
+    const { timetableItems, examItems, taskItems } = useMemo(
+      () => buildLiveTabNotifications(scheduleFeed, liveNow),
+      [scheduleFeed, liveNow]
+    );
+
+    const generalItems = useMemo(
+      () =>
+        notifications.filter(
+          (item) => (!item.tab || item.tab === 'general') && !dismissedIds.has(item.id)
+        ),
+      [notifications, dismissedIds]
+    );
+
+    const visibleTimetable = useMemo(
+      () => timetableItems.filter((item) => !dismissedIds.has(item.id)),
+      [timetableItems, dismissedIds]
+    );
+
+    const visibleExams = useMemo(
+      () => examItems.filter((item) => !dismissedIds.has(item.id)),
+      [examItems, dismissedIds]
+    );
+
+    const visibleTasks = useMemo(
+      () => taskItems.filter((item) => !dismissedIds.has(item.id)),
+      [taskItems, dismissedIds]
+    );
+
+    const activeList = useMemo(() => {
+      switch (activeTab) {
+        case 'timetable':
+          return visibleTimetable;
+        case 'exams':
+          return visibleExams;
+        case 'tasks':
+          return visibleTasks;
+        default:
+          return generalItems;
+      }
+    }, [activeTab, generalItems, visibleTimetable, visibleExams, visibleTasks]);
+
+    const allTabItems = useMemo(
+      () => [...generalItems, ...visibleTimetable, ...visibleExams, ...visibleTasks],
+      [generalItems, visibleTimetable, visibleExams, visibleTasks]
+    );
+
+    const unreadCount = useMemo(
+      () => allTabItems.filter((n) => !readIds.has(n.id)).length,
+      [allTabItems, readIds]
+    );
+
+    const dailyStats = useMemo(() => {
+      const map = scheduleFeed?.dailyStudySeconds || {};
+      const todayKey = toLocalDateKey(liveNow);
+      const yesterday = new Date(
+        liveNow.getFullYear(),
+        liveNow.getMonth(),
+        liveNow.getDate() - 1
+      );
+      const yesterdayKey = toLocalDateKey(yesterday);
+      const todaySecs = map[todayKey] || 0;
+      const yesterdaySecs = map[yesterdayKey] || 0;
+      const allTasks = scheduleFeed?.tasks || [];
+      const completedTasks = allTasks.filter((t) => t.completed).length;
+      const streakDays = computeActiveStreakDays(map, liveNow);
+      const copy = buildEncouragementCopy({
+        todaySecs,
+        yesterdaySecs,
+        completedTasks,
+        totalTasks: allTasks.length,
+        streakDays,
+      });
+
+      return {
+        todayLabel: formatShortStudyDuration(todaySecs),
+        yesterdayLabel: formatShortStudyDuration(yesterdaySecs),
+        todaySecs,
+        yesterdaySecs,
+        completedTasks,
+        totalTasks: allTasks.length,
+        streakDays,
+        copy,
+      };
+    }, [scheduleFeed?.dailyStudySeconds, scheduleFeed?.tasks, liveNow]);
+
     const enterDuration = Math.max(0.18, blurTimings.eclipseInSec * 0.8);
     const exitDuration = Math.max(0.14, blurTimings.eclipseOutSec);
 
@@ -152,6 +612,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       switch (item.kind) {
         case 'exam':
           return <GraduationCap className="w-3.5 h-3.5" />;
+        case 'timetable':
+          return <Clock className="w-3.5 h-3.5" />;
         case 'calendar':
           return <CalendarClock className="w-3.5 h-3.5" />;
         case 'planner':
@@ -167,12 +629,248 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       }
     };
 
-    const filterTabs: Array<{ id: NotificationTab; label: string }> = [
-      { id: 'all', label: 'All' },
-      { id: 'upcoming', label: 'Upcoming' },
+    const filterTabs: Array<{
+      id: NotificationTab;
+      label: string;
+      count: number;
+    }> = [
+      { id: 'general', label: 'General', count: generalItems.length },
+      { id: 'timetable', label: 'Timetable', count: visibleTimetable.length },
+      { id: 'exams', label: 'Exam Schedule', count: visibleExams.length },
+      { id: 'tasks', label: 'Tasks', count: visibleTasks.length },
     ];
 
     if (typeof document === 'undefined') return null;
+
+    const renderNotificationRow = (item: AppNotificationItem) => {
+      const isUnread = !readIds.has(item.id);
+      const isFeatured = Boolean(item.featured);
+      const canToggleTask = item.kind === 'task' && Boolean(item.taskId) && Boolean(scheduleFeed?.onToggleTask);
+
+      return (
+        <motion.div
+          key={item.id}
+          layout="position"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, x: 14, transition: { duration: 0.15 } }}
+          onClick={() => {
+            onMarkRead(item.id);
+            if (item.onAction) {
+              item.onAction();
+              onClose();
+            }
+          }}
+          className={`group relative w-full text-left px-3 py-2.5 rounded-2xl border transition-colors flex items-start gap-2.5 ${
+            item.onAction ? 'cursor-pointer' : 'cursor-default'
+          } ${
+            isFeatured
+              ? darkMode
+                ? 'bg-white/[0.07] hover:bg-white/[0.1]'
+                : 'bg-white/90 hover:bg-white'
+              : isUnread
+              ? darkMode
+                ? 'bg-white/[0.06] border-white/12 hover:bg-white/[0.09]'
+                : 'bg-white/75 border-slate-200/90 hover:bg-white'
+              : darkMode
+              ? 'bg-transparent border-transparent hover:bg-white/[0.04] hover:border-white/[0.08]'
+              : 'bg-transparent border-transparent hover:bg-slate-900/[0.035] hover:border-slate-200/70'
+          }`}
+          style={
+            isFeatured
+              ? {
+                  background: darkMode
+                    ? `linear-gradient(135deg, ${activePalette.primary}1c, ${activePalette.accent}12)`
+                    : `linear-gradient(135deg, ${activePalette.primary}18, ${activePalette.accent}10)`,
+                  borderColor: `${activePalette.primary}58`,
+                  boxShadow: darkMode
+                    ? `0 10px 24px -14px ${activePalette.primary}66, inset 0 1px 0 rgba(255,255,255,0.14)`
+                    : `0 10px 22px -14px ${activePalette.primary}45, inset 0 1px 0 rgba(255,255,255,0.92)`,
+                }
+              : item.isLive
+              ? {
+                  borderColor: `${activePalette.primary}70`,
+                  backgroundColor: darkMode
+                    ? `${activePalette.primary}12`
+                    : `${activePalette.primary}0d`,
+                }
+              : isUnread
+              ? {
+                  borderColor: item.urgent
+                    ? 'rgba(244, 63, 94, 0.34)'
+                    : `${activePalette.primary}40`,
+                }
+              : undefined
+          }
+        >
+          {canToggleTask ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkRead(item.id);
+                if (item.taskId) {
+                  scheduleFeed?.onToggleTask?.(item.taskId);
+                }
+              }}
+              className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 transition cursor-pointer ${
+                darkMode
+                  ? 'bg-white/[0.05] border-white/15 text-slate-300 hover:border-white/35 hover:text-white'
+                  : 'bg-slate-900/[0.04] border-slate-200 text-slate-600 hover:border-slate-400 hover:text-slate-900'
+              }`}
+              style={
+                item.urgent
+                  ? {
+                      borderColor: 'rgba(244, 63, 94, 0.4)',
+                      color: darkMode ? '#fda4af' : '#e11d48',
+                    }
+                  : { color: activePalette.primary }
+              }
+              title="Mark task done"
+              aria-label={`Mark ${item.title} done`}
+            >
+              <Circle className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <div
+              className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                item.urgent && !item.isLive
+                  ? darkMode
+                    ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                    : 'bg-rose-50 border-rose-200 text-rose-600'
+                  : darkMode
+                  ? 'bg-white/[0.05] border-white/10 text-slate-300'
+                  : 'bg-slate-900/[0.04] border-slate-200/90 text-slate-600'
+              }`}
+              style={
+                isFeatured
+                  ? {
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      borderColor: 'transparent',
+                      color: '#0f172a',
+                      boxShadow: `0 4px 12px -4px ${activePalette.primary}85`,
+                    }
+                  : item.isLive || (!item.urgent && isUnread)
+                  ? {
+                      backgroundColor: `${activePalette.primary}1c`,
+                      borderColor: `${activePalette.primary}45`,
+                      color: activePalette.primary,
+                    }
+                  : undefined
+              }
+            >
+              {renderKindIcon(item)}
+            </div>
+          )}
+
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p
+                  className={`text-xs font-bold truncate ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  {item.title}
+                </p>
+                {item.badge && (
+                  <span
+                    className="text-[9.5px] font-mono font-bold uppercase tracking-wider shrink-0"
+                    style={{ color: activePalette.primary }}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </div>
+              {item.timeLabel && (
+                <span
+                  className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                    item.isLive
+                      ? 'font-bold'
+                      : item.urgent
+                      ? 'text-rose-400 font-semibold'
+                      : isFeatured
+                      ? darkMode
+                        ? 'text-slate-200 font-semibold'
+                        : 'text-slate-700 font-semibold'
+                      : darkMode
+                      ? 'text-slate-400'
+                      : 'text-slate-500'
+                  }`}
+                  style={item.isLive ? { color: activePalette.primary } : undefined}
+                >
+                  {item.timeLabel}
+                </span>
+              )}
+            </div>
+            <p
+              className={`text-[11px] leading-snug mt-0.5 tabular-nums ${
+                isFeatured ? 'line-clamp-3' : 'line-clamp-2'
+              } ${darkMode ? 'text-slate-300/90' : 'text-slate-600'}`}
+            >
+              {item.subtitle}
+            </p>
+
+            {item.ctaLabel && item.onCtaClick && (
+              <div className="mt-2.5 flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMarkRead(item.id);
+                    item.onCtaClick?.();
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-slate-950 shadow-md cursor-pointer transition-all whitespace-nowrap"
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    boxShadow: `0 6px 16px -6px ${activePalette.primary}85`,
+                  }}
+                >
+                  <span>{item.ctaLabel}</span>
+                  <ArrowRight className="w-3 h-3" />
+                </motion.button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0 mt-0.5">
+            {isUnread && (
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{
+                  backgroundColor:
+                    item.urgent && !item.isLive ? '#f43f5e' : activePalette.primary,
+                  boxShadow: `0 0 8px ${
+                    item.urgent && !item.isLive ? '#f43f5e' : activePalette.primary
+                  }`,
+                }}
+              />
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismiss(item.id);
+              }}
+              className={`w-5 h-5 rounded-lg flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer ${
+                darkMode
+                  ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                  : 'text-slate-400 hover:text-slate-800 hover:bg-slate-900/[0.06]'
+              }`}
+              title="Dismiss"
+              aria-label={`Dismiss ${item.title}`}
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </motion.div>
+      );
+    };
+
+    const currentTabItemIds = activeList.map((i) => i.id);
 
     return createPortal(
       <AnimatePresence>
@@ -208,8 +906,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
             }}
             className={`rounded-3xl border overflow-hidden flex flex-col backdrop-blur-2xl select-none ${
               darkMode
-                ? 'bg-[#0b101d]/86 text-slate-100 border-white/15'
-                : 'bg-white/90 text-slate-900 border-slate-200/90'
+                ? 'bg-[#0b101d]/88 text-slate-100 border-white/15'
+                : 'bg-white/92 text-slate-900 border-slate-200/90'
             }`}
             role="dialog"
             aria-label="Notifications"
@@ -251,18 +949,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   <Bell className="w-3.5 h-3.5" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <h3 className="text-xs font-bold tracking-tight">Notifications</h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-xs font-bold tracking-tight whitespace-nowrap">
+                      Notification Center
+                    </h3>
                     {unreadCount > 0 && (
                       <span
-                        className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border leading-none"
-                        style={{
-                          backgroundColor: `${activePalette.primary}20`,
-                          borderColor: `${activePalette.primary}48`,
-                          color: darkMode ? '#ffffff' : activePalette.primary,
-                        }}
+                        className="text-[10.5px] font-mono font-bold tabular-nums"
+                        style={{ color: activePalette.primary }}
                       >
-                        {unreadCount}
+                        {unreadCount} unread
                       </span>
                     )}
                   </div>
@@ -275,8 +971,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.94 }}
                     type="button"
-                    onClick={onMarkAllRead}
-                    className={`h-7 px-2 rounded-xl text-[10.5px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                    onClick={() => onMarkAllRead(allTabItems.map((n) => n.id))}
+                    className={`h-7 px-2 rounded-xl text-[10.5px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                       darkMode
                         ? 'text-slate-300 hover:text-white hover:bg-white/10'
                         : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.06]'
@@ -288,19 +984,19 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   </motion.button>
                 )}
 
-                {visibleNotifications.length > 0 && (
+                {currentTabItemIds.length > 0 && (
                   <motion.button
                     whileHover={{ scale: 1.07 }}
                     whileTap={{ scale: 0.92 }}
                     type="button"
-                    onClick={onClearAll}
+                    onClick={() => onClearAll(currentTabItemIds)}
                     className={`w-7 h-7 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
                       darkMode
                         ? 'text-slate-400 hover:text-rose-300 hover:bg-rose-500/15'
                         : 'text-slate-500 hover:text-rose-600 hover:bg-rose-500/10'
                     }`}
-                    title="Clear all notifications"
-                    aria-label="Clear all notifications"
+                    title={`Clear ${activeTab} alerts`}
+                    aria-label={`Clear ${activeTab} alerts`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </motion.button>
@@ -324,27 +1020,31 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
               </div>
             </div>
 
-            {/* Filter Switcher */}
+            {/* 4-Tab Segmented Navigation */}
             <div
-              className={`relative z-10 px-3 py-2 border-b ${
+              className={`relative z-10 px-2.5 py-2 border-b ${
                 darkMode ? 'border-white/10' : 'border-slate-200/80'
               }`}
             >
               <div
-                className={`flex items-center p-0.5 rounded-xl border ${
+                className={`flex items-center gap-0.5 p-0.5 rounded-xl border ${
                   darkMode
                     ? 'bg-white/[0.035] border-white/10 shadow-inner'
                     : 'bg-slate-900/[0.04] border-slate-200/90'
                 }`}
+                role="tablist"
+                aria-label="Notification tabs"
               >
                 {filterTabs.map((tab) => {
-                  const isActive = activeFilter === tab.id;
+                  const isActive = activeTab === tab.id;
                   return (
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setActiveFilter(tab.id)}
-                      className={`relative flex-1 px-2 py-1 text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`relative flex-auto min-w-0 px-2 py-1.5 text-[10.5px] font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1 ${
                         isActive
                           ? darkMode
                             ? 'text-white'
@@ -368,16 +1068,190 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                           }}
                         />
                       )}
-                      <span className="relative z-10">{tab.label}</span>
+                      <span className="relative z-10 truncate">{tab.label}</span>
+                      {tab.count > 0 && tab.id !== 'general' && (
+                        <span
+                          className="relative z-10 font-mono text-[9.5px] tabular-nums opacity-85"
+                          style={isActive ? { color: activePalette.primary } : undefined}
+                        >
+                          {tab.count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Notification Items List */}
-            <div className="relative z-10 max-h-[min(390px,54vh)] overflow-y-auto custom-scrollbar overscroll-contain p-2 space-y-1">
-              {filteredNotifications.length === 0 ? (
+            {/* Active Tab Body */}
+            <div className="relative z-10 max-h-[min(430px,62vh)] overflow-y-auto custom-scrollbar overscroll-contain p-2.5 space-y-2.5">
+              {activeTab === 'general' ? (
+                <>
+                  {/* Short Previous & Current Day Stats + Encouragement */}
+                  <div
+                    onClick={() => {
+                      if (scheduleFeed?.onJumpToAnalytics) {
+                        scheduleFeed.onJumpToAnalytics();
+                        onClose();
+                      }
+                    }}
+                    className={`rounded-2xl border p-3 transition-colors ${
+                      scheduleFeed?.onJumpToAnalytics ? 'cursor-pointer' : ''
+                    } ${
+                      darkMode
+                        ? 'bg-white/[0.045] border-white/10 hover:bg-white/[0.07]'
+                        : 'bg-white/80 border-slate-200/90 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <TrendingUp
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: activePalette.primary }}
+                          />
+                          <p className="text-xs font-bold truncate">{dailyStats.copy.headline}</p>
+                        </div>
+                        <p
+                          className={`text-[11px] leading-snug mt-0.5 ${
+                            darkMode ? 'text-slate-300/90' : 'text-slate-600'
+                          }`}
+                        >
+                          {dailyStats.copy.body}
+                        </p>
+                      </div>
+                      {dailyStats.streakDays > 0 && (
+                        <span
+                          className="text-[10.5px] font-mono font-bold tabular-nums shrink-0 whitespace-nowrap"
+                          style={{ color: activePalette.primary }}
+                        >
+                          {dailyStats.streakDays}d streak
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className={`mt-2.5 pt-2.5 border-t grid grid-cols-3 gap-2 ${
+                        darkMode ? 'border-white/10' : 'border-slate-200/80'
+                      }`}
+                    >
+                      <div>
+                        <p
+                          className={`text-[10px] ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          Yesterday
+                        </p>
+                        <p className="text-xs font-mono font-bold tabular-nums mt-0.5">
+                          {dailyStats.yesterdayLabel}
+                        </p>
+                      </div>
+                      <div>
+                        <p
+                          className={`text-[10px] ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          Today
+                        </p>
+                        <p
+                          className="text-xs font-mono font-bold tabular-nums mt-0.5"
+                          style={{ color: activePalette.primary }}
+                        >
+                          {dailyStats.todayLabel}
+                        </p>
+                      </div>
+                      <div>
+                        <p
+                          className={`text-[10px] ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          Tasks
+                        </p>
+                        <p className="text-xs font-mono font-bold tabular-nums mt-0.5">
+                          {dailyStats.completedTasks}/{dailyStats.totalTasks} done
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Active System Notices / Featured Highlights */}
+                  {generalItems.length > 0 && (
+                    <div className="space-y-1">
+                      <AnimatePresence initial={false}>
+                        {generalItems.map(renderNotificationRow)}
+                      </AnimatePresence>
+                    </div>
+                  )}
+
+                  {/* Update Changelogs */}
+                  <div
+                    className={`rounded-2xl border p-3 ${
+                      darkMode
+                        ? 'bg-white/[0.03] border-white/10'
+                        : 'bg-slate-50/80 border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2">
+                      <div className="flex items-center gap-1.5">
+                        <History
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        />
+                        <h4 className="text-[11px] font-bold tracking-tight">
+                          Update Changelogs
+                        </h4>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono tabular-nums ${
+                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        Recent releases
+                      </span>
+                    </div>
+
+                    <div
+                      className={`divide-y ${
+                        darkMode ? 'divide-white/[0.08]' : 'divide-slate-200/80'
+                      }`}
+                    >
+                      {APP_CHANGELOGS.map((entry) => (
+                        <div key={entry.id} className="py-2 first:pt-1 last:pb-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <p
+                              className={`text-[11.5px] font-semibold truncate ${
+                                darkMode ? 'text-slate-100' : 'text-slate-900'
+                              }`}
+                            >
+                              {entry.title}
+                            </p>
+                            <span
+                              className="text-[10px] font-mono tabular-nums shrink-0 whitespace-nowrap"
+                              style={
+                                entry.tag === 'Latest'
+                                  ? { color: activePalette.primary }
+                                  : undefined
+                              }
+                            >
+                              {entry.tag} · {entry.dateLabel}
+                            </span>
+                          </div>
+                          <p
+                            className={`text-[11px] leading-snug mt-0.5 ${
+                              darkMode ? 'text-slate-400' : 'text-slate-600'
+                            }`}
+                          >
+                            {entry.summary}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : activeList.length === 0 ? (
                 <div
                   className={`px-4 py-8 text-center space-y-2 ${
                     darkMode ? 'text-slate-400' : 'text-slate-500'
@@ -392,206 +1266,41 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   >
                     <Sparkles className="w-4 h-4" style={{ color: activePalette.primary }} />
                   </div>
-                  <p className="text-xs font-semibold">All caught up</p>
-                  <p className="text-[11px] opacity-75">
-                    {activeFilter === 'upcoming'
-                      ? 'No upcoming tasks, exams, or scheduled sessions right now.'
-                      : 'You have no new notifications right now.'}
+                  <p className="text-xs font-semibold">
+                    {activeTab === 'timetable'
+                      ? 'Weekly timetable is clear'
+                      : activeTab === 'exams'
+                      ? 'No upcoming exams'
+                      : 'No pending tasks'}
+                  </p>
+                  <p className="text-[11px] opacity-80">
+                    {activeTab === 'timetable'
+                      ? 'Remaining classes for this week appear here in real time. Past blocks are automatically discarded.'
+                      : activeTab === 'exams'
+                      ? 'Upcoming and active exams appear here in real time. Past exams are automatically discarded.'
+                      : 'Active and upcoming tasks appear here in real time. Completed and past-due tasks are cleared.'}
                   </p>
                 </div>
               ) : (
-                <AnimatePresence initial={false}>
-                  {filteredNotifications.map((item) => {
-                    const isUnread = !readIds.has(item.id);
-                    const isFeatured = Boolean(item.featured);
-                    return (
-                      <motion.div
-                        key={item.id}
-                        layout="position"
-                        initial={{ opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, x: 16, transition: { duration: 0.16 } }}
-                        onClick={() => {
-                          onMarkRead(item.id);
-                          if (item.onAction) {
-                            item.onAction();
-                            onClose();
-                          }
-                        }}
-                        className={`group relative w-full text-left px-3 py-2.5 rounded-2xl border transition-colors flex items-start gap-2.5 ${
-                          item.onAction ? 'cursor-pointer' : 'cursor-default'
-                        } ${
-                          isFeatured
-                            ? darkMode
-                              ? 'bg-white/[0.07] hover:bg-white/[0.1]'
-                              : 'bg-white/90 hover:bg-white'
-                            : isUnread
-                            ? darkMode
-                              ? 'bg-white/[0.06] border-white/12 hover:bg-white/[0.09]'
-                              : 'bg-white/75 border-slate-200/90 hover:bg-white'
-                            : darkMode
-                            ? 'bg-transparent border-transparent hover:bg-white/[0.04] hover:border-white/[0.08]'
-                            : 'bg-transparent border-transparent hover:bg-slate-900/[0.035] hover:border-slate-200/70'
-                        }`}
-                        style={
-                          isFeatured
-                            ? {
-                                background: darkMode
-                                  ? `linear-gradient(135deg, ${activePalette.primary}1c, ${activePalette.accent}12)`
-                                  : `linear-gradient(135deg, ${activePalette.primary}18, ${activePalette.accent}10)`,
-                                borderColor: `${activePalette.primary}58`,
-                                boxShadow: darkMode
-                                  ? `0 10px 24px -14px ${activePalette.primary}66, inset 0 1px 0 rgba(255,255,255,0.14)`
-                                  : `0 10px 22px -14px ${activePalette.primary}45, inset 0 1px 0 rgba(255,255,255,0.92)`,
-                              }
-                            : isUnread
-                            ? {
-                                borderColor: item.urgent
-                                  ? 'rgba(244, 63, 94, 0.36)'
-                                  : `${activePalette.primary}42`,
-                              }
-                            : undefined
-                        }
-                      >
-                        <div
-                          className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
-                            item.urgent
-                              ? darkMode
-                                ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
-                                : 'bg-rose-50 border-rose-200 text-rose-600'
-                              : darkMode
-                              ? 'bg-white/[0.05] border-white/10 text-slate-300'
-                              : 'bg-slate-900/[0.04] border-slate-200/90 text-slate-600'
-                          }`}
-                          style={
-                            isFeatured
-                              ? {
-                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                  borderColor: 'transparent',
-                                  color: '#0f172a',
-                                  boxShadow: `0 4px 12px -4px ${activePalette.primary}85`,
-                                }
-                              : !item.urgent && isUnread
-                              ? {
-                                  backgroundColor: `${activePalette.primary}1c`,
-                                  borderColor: `${activePalette.primary}45`,
-                                  color: activePalette.primary,
-                                }
-                              : undefined
-                          }
-                        >
-                          {renderKindIcon(item)}
-                        </div>
-
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <p
-                                className={`text-xs font-bold truncate ${
-                                  darkMode ? 'text-slate-100' : 'text-slate-900'
-                                }`}
-                              >
-                                {item.title}
-                              </p>
-                              {item.badge && (
-                                <span
-                                  className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-extrabold tracking-wider uppercase border shrink-0 leading-none"
-                                  style={{
-                                    backgroundColor: `${activePalette.primary}22`,
-                                    borderColor: `${activePalette.primary}58`,
-                                    color: darkMode ? '#ffffff' : activePalette.primary,
-                                  }}
-                                >
-                                  {item.badge}
-                                </span>
-                              )}
-                            </div>
-                            {item.timeLabel && (
-                              <span
-                                className={`text-[10px] font-mono shrink-0 ${
-                                  item.urgent
-                                    ? 'text-rose-400 font-semibold'
-                                    : isFeatured
-                                    ? darkMode
-                                      ? 'text-slate-200 font-semibold'
-                                      : 'text-slate-700 font-semibold'
-                                    : darkMode
-                                    ? 'text-slate-400'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {item.timeLabel}
-                              </span>
-                            )}
-                          </div>
-                          <p
-                            className={`text-[11px] leading-snug mt-0.5 ${
-                              isFeatured ? 'line-clamp-3' : 'line-clamp-2'
-                            } ${
-                              darkMode ? 'text-slate-300/90' : 'text-slate-600'
-                            }`}
-                          >
-                            {item.subtitle}
-                          </p>
-
-                          {item.ctaLabel && item.onCtaClick && (
-                            <div className="mt-2.5 flex items-center gap-2">
-                              <motion.button
-                                type="button"
-                                whileHover={{ scale: 1.03 }}
-                                whileTap={{ scale: 0.96 }}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onMarkRead(item.id);
-                                  item.onCtaClick?.();
-                                  onClose();
-                                }}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-slate-950 shadow-md cursor-pointer transition-all"
-                                style={{
-                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                  boxShadow: `0 6px 16px -6px ${activePalette.primary}85`,
-                                }}
-                              >
-                                <span>{item.ctaLabel}</span>
-                                <ArrowRight className="w-3 h-3" />
-                              </motion.button>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0 mt-0.5">
-                          {isUnread && (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{
-                                backgroundColor: item.urgent ? '#f43f5e' : activePalette.primary,
-                                boxShadow: `0 0 8px ${
-                                  item.urgent ? '#f43f5e' : activePalette.primary
-                                }`,
-                              }}
-                            />
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDismiss(item.id);
-                            }}
-                            className={`w-5 h-5 rounded-lg flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer ${
-                              darkMode
-                                ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                                : 'text-slate-400 hover:text-slate-800 hover:bg-slate-900/[0.06]'
-                            }`}
-                            title="Dismiss"
-                            aria-label={`Dismiss ${item.title}`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
+                <div className="space-y-1">
+                  <div
+                    className={`flex items-center justify-between px-1 pb-1 text-[10px] font-mono tabular-nums ${
+                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    <span>
+                      {activeTab === 'timetable'
+                        ? 'Live & remaining this week'
+                        : activeTab === 'exams'
+                        ? 'Live & upcoming exams'
+                        : 'Active & upcoming tasks'}
+                    </span>
+                    <span>Elapsed items discarded</span>
+                  </div>
+                  <AnimatePresence initial={false}>
+                    {activeList.map(renderNotificationRow)}
+                  </AnimatePresence>
+                </div>
               )}
             </div>
           </motion.div>

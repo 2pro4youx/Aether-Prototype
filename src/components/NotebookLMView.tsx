@@ -2474,7 +2474,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
-          {!isMobileViewport && <div ref={sourcesOrbRef} className="notebook-deck-orb" aria-hidden="true" />}
+          {!isMobileViewport && <div ref={sourcesOrbRef} className="notebook-deck-orb absolute pointer-events-none" aria-hidden="true" />}
           {/* Minimized Sources Strip (Animated Crossfade) */}
           <motion.div
             initial={false}
@@ -2963,7 +2963,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         <div
           onPointerMove={(e) => handleDeckPointerMove('chat', chatOrbRef, e)}
           onPointerLeave={() => handleDeckPointerLeave('chat', chatOrbRef)}
-          className={`flex-1 min-w-0 min-h-0 w-full perf-contain-panel ${
+          className={`relative flex-1 min-w-0 min-h-0 w-full perf-contain-panel ${
             isMobileViewport ? '' : 'liquid-glass notebook-deck-panel'
           } rounded-none md:rounded-2xl px-3 pt-2 pb-2 md:p-5 border-0 md:border shadow-none md:shadow-xl flex-col h-full overflow-hidden transition-[border-color,box-shadow,background-color] duration-200 ${
             mobileActivePane === 'chat' ? 'flex' : 'hidden md:flex'
@@ -2971,7 +2971,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
-          {!isMobileViewport && <div ref={chatOrbRef} className="notebook-deck-orb" aria-hidden="true" />}
+          {!isMobileViewport && <div ref={chatOrbRef} className="notebook-deck-orb absolute pointer-events-none" aria-hidden="true" />}
           <div
             className={`flex items-center justify-between gap-2 pb-2 md:pb-3 border-b shrink-0 ${
               darkMode ? 'border-white/10' : 'border-slate-200/80'
@@ -3492,7 +3492,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             darkMode ? 'border-white/10' : 'border-slate-200/90'
           }`}
         >
-          {!isMobileViewport && <div ref={studioOrbRef} className="notebook-deck-orb" aria-hidden="true" />}
+          {!isMobileViewport && <div ref={studioOrbRef} className="notebook-deck-orb absolute pointer-events-none" aria-hidden="true" />}
           {/* Minimized Studio Strip (Animated Crossfade) */}
           <motion.div
             initial={false}

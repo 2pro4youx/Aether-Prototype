@@ -26,6 +26,8 @@ import {
 import {
   NotificationCenterPopover,
   AppNotificationItem,
+  NotificationScheduleFeed,
+  buildLiveTabNotifications,
 } from './NotificationCenterPopover';
 
 export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
@@ -52,6 +54,7 @@ interface HeaderProps {
   activeStudioSurface?: StudioSurface;
   onSelectStudioSurface?: (surface: StudioSurface) => void;
   notifications?: AppNotificationItem[];
+  scheduleFeed?: NotificationScheduleFeed;
 }
 
 const NOTIF_READ_STORAGE_KEY = 'aether_header_notifications_read_v1';
@@ -90,6 +93,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   activeStudioSurface = 'notebooklm',
   onSelectStudioSurface,
   notifications = [],
+  scheduleFeed,
 }) => {
   const isInitialMount = useRef(true);
   const [spinCount, setSpinCount] = useState(0);
@@ -388,12 +392,34 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     }
   }, [showNotificationBell, isHeaderHidden]);
 
+  const [notifBadgeNow, setNotifBadgeNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    if (!showNotificationBell) return;
+    setNotifBadgeNow(new Date());
+    const interval = window.setInterval(() => setNotifBadgeNow(new Date()), 30000);
+    return () => window.clearInterval(interval);
+  }, [showNotificationBell]);
+
+  const allLiveNotificationIds = React.useMemo(() => {
+    const generalIds = notifications
+      .filter((n) => !n.tab || n.tab === 'general')
+      .map((n) => n.id);
+    const liveTabs = buildLiveTabNotifications(scheduleFeed, notifBadgeNow);
+    return [
+      ...generalIds,
+      ...liveTabs.timetableItems.map((i) => i.id),
+      ...liveTabs.examItems.map((i) => i.id),
+      ...liveTabs.taskItems.map((i) => i.id),
+    ];
+  }, [notifications, scheduleFeed, notifBadgeNow]);
+
   const unreadNotificationCount = React.useMemo(
     () =>
-      notifications.filter(
-        (item) => !dismissedNotifIds.has(item.id) && !readNotifIds.has(item.id)
+      allLiveNotificationIds.filter(
+        (id) => !dismissedNotifIds.has(id) && !readNotifIds.has(id)
       ).length,
-    [notifications, dismissedNotifIds, readNotifIds]
+    [allLiveNotificationIds, dismissedNotifIds, readNotifIds]
   );
 
   const handleMarkNotificationRead = useCallback((id: string) => {
@@ -410,18 +436,25 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     });
   }, []);
 
-  const handleMarkAllNotificationsRead = useCallback(() => {
-    setReadNotifIds((prev) => {
-      const next = new Set(prev);
-      notifications.forEach((n) => next.add(n.id));
-      try {
-        localStorage.setItem(NOTIF_READ_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-250)));
-      } catch {
-        // ignore storage quota errors
-      }
-      return next;
-    });
-  }, [notifications]);
+  const handleMarkAllNotificationsRead = useCallback(
+    (ids?: string[]) => {
+      const targetIds = ids && ids.length > 0 ? ids : allLiveNotificationIds;
+      setReadNotifIds((prev) => {
+        const next = new Set(prev);
+        targetIds.forEach((id) => next.add(id));
+        try {
+          localStorage.setItem(
+            NOTIF_READ_STORAGE_KEY,
+            JSON.stringify(Array.from(next).slice(-250))
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    [allLiveNotificationIds]
+  );
 
   const handleDismissNotification = useCallback((id: string) => {
     setDismissedNotifIds((prev) => {
@@ -440,21 +473,25 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     });
   }, []);
 
-  const handleClearAllNotifications = useCallback(() => {
-    setDismissedNotifIds((prev) => {
-      const next = new Set(prev);
-      notifications.forEach((n) => next.add(n.id));
-      try {
-        localStorage.setItem(
-          NOTIF_DISMISSED_STORAGE_KEY,
-          JSON.stringify(Array.from(next).slice(-250))
-        );
-      } catch {
-        // ignore storage quota errors
-      }
-      return next;
-    });
-  }, [notifications]);
+  const handleClearAllNotifications = useCallback(
+    (ids?: string[]) => {
+      const targetIds = ids && ids.length > 0 ? ids : allLiveNotificationIds;
+      setDismissedNotifIds((prev) => {
+        const next = new Set(prev);
+        targetIds.forEach((id) => next.add(id));
+        try {
+          localStorage.setItem(
+            NOTIF_DISMISSED_STORAGE_KEY,
+            JSON.stringify(Array.from(next).slice(-250))
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    [allLiveNotificationIds]
+  );
 
   const handleCloseNotifications = useCallback(() => {
     setIsNotificationOpen(false);
@@ -1512,6 +1549,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 onClose={handleCloseNotifications}
                 anchorRef={notificationBellRef}
                 notifications={notifications}
+                scheduleFeed={scheduleFeed}
                 readIds={readNotifIds}
                 dismissedIds={dismissedNotifIds}
                 onMarkRead={handleMarkNotificationRead}

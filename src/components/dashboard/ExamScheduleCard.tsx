@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   FileSpreadsheet,
@@ -9,6 +9,7 @@ import {
   Calendar,
   MapPin,
   Pencil,
+  CheckCircle2,
 } from 'lucide-react';
 import { ExamScheduleEntry, ColorPalette } from '../../types';
 import { DashboardModal } from './DashboardModal';
@@ -19,6 +20,7 @@ import {
   CARD_ITEM_EXIT,
   CARD_ITEM_TRANSITION,
 } from './cardItemMotion';
+import { evaluateExamScheduleStatus } from '../../utils/scheduleStatus';
 
 interface ExamScheduleCardProps {
   exams: ExamScheduleEntry[];
@@ -30,22 +32,27 @@ interface ExamScheduleCardProps {
   onEditTitle?: () => void;
 }
 
-function getDaysUntilExam(dateStr: string): string | null {
-  if (!dateStr) return null;
-  const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const examStart = new Date(
-    parsed.getFullYear(),
-    parsed.getMonth(),
-    parsed.getDate()
-  ).getTime();
-  const diffDays = Math.round((examStart - todayStart) / 86400000);
-  if (diffDays === 0) return 'Today';
-  if (diffDays === 1) return 'Tomorrow';
-  if (diffDays > 1) return `In ${diffDays}d`;
-  return `${Math.abs(diffDays)}d ago`;
+function getExamStatusBadge(
+  exam: ExamScheduleEntry,
+  now: Date
+): { label: string | null; isDone: boolean; isLive: boolean } {
+  const evalInfo = evaluateExamScheduleStatus(exam, now);
+  if (evalInfo.status === 'elapsed') {
+    return { label: 'Done', isDone: true, isLive: false };
+  }
+  if (evalInfo.status === 'live') {
+    return { label: 'Now', isDone: false, isLive: true };
+  }
+  if (evalInfo.diffDays === 0) {
+    return { label: 'Today', isDone: false, isLive: false };
+  }
+  if (evalInfo.diffDays === 1) {
+    return { label: 'Tomorrow', isDone: false, isLive: false };
+  }
+  if (evalInfo.diffDays !== null && evalInfo.diffDays > 1) {
+    return { label: `In ${evalInfo.diffDays}d`, isDone: false, isLive: false };
+  }
+  return { label: null, isDone: false, isLive: false };
 }
 
 export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
@@ -57,6 +64,18 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
   cardTitle,
   onEditTitle,
 }) => {
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const syncClock = () => setNow(new Date());
+    const interval = window.setInterval(syncClock, 15000);
+    window.addEventListener('focus', syncClock);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncClock);
+    };
+  }, []);
+
   const [showManualForm, setShowManualForm] = useState(false);
   const [editingExamId, setEditingExamId] = useState<string | null>(null);
   const [course, setCourse] = useState('');
@@ -70,6 +89,10 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [decodeInfo, setDecodeInfo] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const examItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const lastScrolledTargetKeyRef = useRef<string | null>(null);
+  const hasAutoScrolledOnceRef = useRef(false);
 
   const closeManualModal = () => {
     setShowManualForm(false);
@@ -190,14 +213,96 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
   };
 
   const q = searchQuery.trim().toLowerCase();
-  const visibleExams = exams.filter((ex) =>
-    !q
-      ? true
-      : ex.course.toLowerCase().includes(q) ||
-        ex.title.toLowerCase().includes(q) ||
-        ex.venue.toLowerCase().includes(q) ||
-        ex.date.toLowerCase().includes(q)
+  const visibleExams = useMemo(
+    () =>
+      exams.filter((ex) =>
+        !q
+          ? true
+          : ex.course.toLowerCase().includes(q) ||
+            ex.title.toLowerCase().includes(q) ||
+            ex.venue.toLowerCase().includes(q) ||
+            ex.date.toLowerCase().includes(q)
+      ),
+    [exams, q]
   );
+
+  const nextPendingExamId = useMemo(() => {
+    let bestLiveId: string | null = null;
+    let bestLiveSortMs = Infinity;
+    let bestUpcomingId: string | null = null;
+    let bestUpcomingSortMs = Infinity;
+    let firstTbdId: string | null = null;
+
+    for (const ex of visibleExams) {
+      const evalInfo = evaluateExamScheduleStatus(ex, now);
+      if (evalInfo.status === 'live') {
+        if (evalInfo.sortKeyMs < bestLiveSortMs) {
+          bestLiveSortMs = evalInfo.sortKeyMs;
+          bestLiveId = ex.id;
+        }
+      } else if (evalInfo.status === 'upcoming') {
+        if (evalInfo.sortKeyMs < bestUpcomingSortMs) {
+          bestUpcomingSortMs = evalInfo.sortKeyMs;
+          bestUpcomingId = ex.id;
+        }
+      } else if (evalInfo.status === 'tbd' && !firstTbdId) {
+        firstTbdId = ex.id;
+      }
+    }
+
+    return bestLiveId ?? bestUpcomingId ?? firstTbdId;
+  }, [visibleExams, now]);
+
+  useEffect(() => {
+    const targetKey = nextPendingExamId ? `${nextPendingExamId}|${q}` : null;
+    if (!targetKey || !nextPendingExamId) {
+      lastScrolledTargetKeyRef.current = null;
+      return;
+    }
+    if (lastScrolledTargetKeyRef.current === targetKey) return;
+
+    const attemptScroll = (): boolean => {
+      const container = scrollContainerRef.current;
+      const targetEl = examItemRefs.current.get(nextPendingExamId);
+      if (!container || !targetEl) return false;
+      if (container.clientHeight <= 0) return false;
+
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = targetEl.getBoundingClientRect();
+      if (containerRect.height <= 0 || targetRect.height <= 0) return false;
+
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      const rawTop = container.scrollTop + (targetRect.top - containerRect.top);
+      const nextTop = Math.max(0, Math.min(maxScroll, rawTop));
+
+      container.scrollTo({
+        top: nextTop,
+        behavior: hasAutoScrolledOnceRef.current ? 'smooth' : 'auto',
+      });
+      hasAutoScrolledOnceRef.current = true;
+      lastScrolledTargetKeyRef.current = targetKey;
+      return true;
+    };
+
+    const timer = window.setTimeout(() => {
+      attemptScroll();
+    }, 95);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && scrollContainerRef.current) {
+      observer = new ResizeObserver(() => {
+        if (lastScrolledTargetKeyRef.current !== targetKey) {
+          attemptScroll();
+        }
+      });
+      observer.observe(scrollContainerRef.current);
+    }
+
+    return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [nextPendingExamId, q, visibleExams.length]);
 
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
@@ -481,13 +586,20 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
-      <div data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+      <div ref={scrollContainerRef} data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
         <AnimatePresence mode="popLayout" initial={false}>
           {visibleExams.map((ex) => {
-            const daysLeft = getDaysUntilExam(ex.date);
+            const { label: statusLabel, isDone, isLive } = getExamStatusBadge(ex, now);
             return (
               <motion.div
                 key={ex.id}
+                ref={(el) => {
+                  if (el) {
+                    examItemRefs.current.set(ex.id, el);
+                  } else {
+                    examItemRefs.current.delete(ex.id);
+                  }
+                }}
                 layout="position"
                 initial={CARD_ITEM_INITIAL}
                 animate={CARD_ITEM_ANIMATE}
@@ -495,16 +607,36 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
                 transition={CARD_ITEM_TRANSITION}
                 className="dashboard-item-motion"
               >
-                <div className="group/item p-3.5 rounded-xl border transition liquid-glass-tile flex items-start justify-between gap-3">
+                <div
+                  className={`group/item p-3.5 rounded-xl border transition liquid-glass-tile flex items-start justify-between gap-3 ${
+                    isDone ? 'opacity-60' : ''
+                  }`}
+                  style={isLive ? { borderColor: activePalette.primary } : undefined}
+                >
               <div className="space-y-1 min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold truncate" style={{ color: activePalette.primary }}>
+                  {isDone && (
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: activePalette.primary }}
+                    />
+                  )}
+                  <span
+                    className={`text-sm font-bold truncate ${isDone ? 'line-through' : ''}`}
+                    style={!isDone ? { color: activePalette.primary } : undefined}
+                  >
                     {ex.course}
                   </span>
                   <span aria-hidden="true" className="text-slate-500">·</span>
                   <span
                     className={`text-sm font-medium truncate ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
+                      isDone
+                        ? darkMode
+                          ? 'line-through text-slate-400'
+                          : 'line-through text-slate-500'
+                        : darkMode
+                        ? 'text-slate-100'
+                        : 'text-slate-900'
                     }`}
                   >
                     {ex.title}
@@ -541,12 +673,14 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {daysLeft && (
+                {statusLabel && (
                   <span
-                    className="text-xs font-mono font-semibold tabular-nums mr-0.5"
-                    style={{ color: activePalette.primary }}
+                    className={`text-xs font-mono font-semibold tabular-nums mr-0.5 ${
+                      isDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''
+                    }`}
+                    style={!isDone ? { color: activePalette.primary } : undefined}
                   >
-                    {daysLeft}
+                    {statusLabel}
                   </span>
                 )}
                 <button
