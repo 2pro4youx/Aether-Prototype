@@ -54,81 +54,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [draggedWorkspaceId, setDraggedWorkspaceId] = useState<string | null>(null);
   const justDraggedRef = useRef(false);
   const carouselRef = useRef<HTMLDivElement>(null);
-  const studioPanelRef = useRef<HTMLDivElement>(null);
-  const studioOrbRef = useRef<HTMLDivElement>(null);
-  const studioOrbRafRef = useRef<number | null>(null);
-  const studioOrbPosRef = useRef<{ x: number; y: number } | null>(null);
-  const turbulenceRef = useRef<SVGFETurbulenceElement | null>(null);
-  const dispMapRef = useRef<SVGFEDisplacementMapElement | null>(null);
-  const liquidSurgeRef = useRef<number>(0);
-
-  // Optimized realtime liquid displacement loop: runs only while Studio is open and not actively dragging cards
-  useEffect(() => {
-    if (!isOpen || draggedWorkspaceId) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return;
-    }
-    let rafId: number | null = null;
-    let lastTick = 0;
-    const startTime = performance.now();
-
-    const step = (now: number) => {
-      if (now - lastTick >= 33) {
-        lastTick = now;
-        const t = (now - startTime) * 0.001;
-        liquidSurgeRef.current *= 0.9;
-        const surge = liquidSurgeRef.current;
-        const fx = (0.0108 + Math.sin(t * 0.78) * 0.0022 + surge * 0.002).toFixed(4);
-        const fy = (0.0176 + Math.cos(t * 0.62) * 0.0025 + surge * 0.0025).toFixed(4);
-        const scale = Math.round(18 + Math.sin(t * 1.1) * 5.5 + surge * 14);
-        turbulenceRef.current?.setAttribute('baseFrequency', `${fx} ${fy}`);
-        dispMapRef.current?.setAttribute('scale', String(scale));
-      }
-      rafId = requestAnimationFrame(step);
-    };
-
-    rafId = requestAnimationFrame(step);
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
-  }, [isOpen, draggedWorkspaceId]);
-
-  useEffect(() => {
-    return () => {
-      if (studioOrbRafRef.current !== null) {
-        cancelAnimationFrame(studioOrbRafRef.current);
-        studioOrbRafRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleStudioPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'touch') return;
-    liquidSurgeRef.current = Math.min(1, liquidSurgeRef.current + 0.14);
-    const panelEl = studioPanelRef.current;
-    const orbEl = studioOrbRef.current;
-    if (!panelEl || !orbEl) return;
-    const rect = panelEl.getBoundingClientRect();
-    studioOrbPosRef.current = {
-      x: Math.round(e.clientX - rect.left),
-      y: Math.round(e.clientY - rect.top),
-    };
-    if (studioOrbRafRef.current === null) {
-      studioOrbRafRef.current = requestAnimationFrame(() => {
-        studioOrbRafRef.current = null;
-        const pos = studioOrbPosRef.current;
-        if (!pos || !studioOrbRef.current) return;
-        studioOrbRef.current.style.transform = `translate3d(${pos.x - 280}px, ${pos.y - 280}px, 0)`;
-        studioOrbRef.current.setAttribute('data-orb-active', 'true');
-      });
-    }
-  };
-
-  const handleStudioPointerLeave = () => {
-    if (studioOrbRef.current) {
-      studioOrbRef.current.removeAttribute('data-orb-active');
-    }
-  };
 
   useSmoothHoverHorizontalScroll(carouselRef, {
     enabled: isOpen,
@@ -227,67 +152,22 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             />
           </motion.div>
 
-          {/* Scoped Realtime Liquid Displacement SVG Filter (only active while Workspace Studio is open) */}
-          <svg
-            aria-hidden="true"
-            width="0"
-            height="0"
-            className="fixed pointer-events-none opacity-0"
-          >
-            <defs>
-              <filter
-                id="workspace-liquid-displacement"
-                x="-10%"
-                y="-10%"
-                width="120%"
-                height="120%"
-                colorInterpolationFilters="sRGB"
-              >
-                <feTurbulence
-                  ref={turbulenceRef}
-                  type="fractalNoise"
-                  baseFrequency="0.0108 0.0176"
-                  numOctaves={2}
-                  seed={7}
-                  result="liquidNoise"
-                />
-                <feGaussianBlur in="liquidNoise" stdDeviation="1.6" result="softLiquidMap" />
-                <feDisplacementMap
-                  ref={dispMapRef}
-                  in="SourceGraphic"
-                  in2="softLiquidMap"
-                  scale={18}
-                  xChannelSelector="R"
-                  yChannelSelector="G"
-                />
-              </filter>
-            </defs>
-          </svg>
-
-          {/* Outer Slide Wrapper: GPU-smooth slide + glass scale settle */}
+          {/* Outer Slide Wrapper: pure GPU transform (zero outer blur animation, no inner layout jitter) */}
           <motion.div
-            initial={{ y: '-100%', opacity: 0.9, scale: 0.992 }}
+            initial={{ y: '-100%' }}
             animate={{
               y: 0,
-              opacity: 1,
-              scale: 1,
-              transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] },
+              transition: { duration: 0.26, ease: [0.16, 1, 0.3, 1] },
             }}
             exit={{
               y: '-100%',
-              opacity: 0.92,
-              scale: 0.994,
               transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
             }}
-            style={{ willChange: 'transform, opacity', transformOrigin: 'top center' }}
+            style={{ willChange: 'transform' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
           >
             {/* Workspace Selector Top Bar — Unified Single-Pass Frosted Liquid Glass Studio */}
             <div
-              ref={studioPanelRef}
-              onPointerMove={handleStudioPointerMove}
-              onPointerLeave={handleStudioPointerLeave}
-              data-studio-dragging={draggedWorkspaceId ? 'true' : undefined}
               className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift workspace-studio-panel ${
                 darkMode
                   ? 'text-slate-100'
@@ -296,14 +176,10 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
               style={{
                 borderColor: `${activePalette.primary}45`,
                 boxShadow: darkMode
-                  ? `0 24px 62px -12px rgba(0,0,0,0.78), 0 0 24px -6px ${activePalette.primary}22, inset 0 1px 1px rgba(255, 255, 255, 0.18)`
-                  : `0 24px 62px -12px rgba(0,0,0,0.14), 0 0 18px -6px ${activePalette.primary}1a, inset 0 1px 1px rgba(255, 255, 255, 0.65)`,
+                  ? `0 22px 60px -12px rgba(0,0,0,0.75), 0 0 24px -6px ${activePalette.primary}20`
+                  : `0 22px 60px -12px rgba(0,0,0,0.12), 0 0 18px -6px ${activePalette.primary}18`,
               }}
             >
-        {/* Realtime Displaced Liquid Caustics Flow */}
-        <div className="workspace-liquid-flow" aria-hidden="true" />
-        {/* Pure GPU Liquid Glass Ambient Refraction Orb */}
-        <div ref={studioOrbRef} className="workspace-studio-orb" aria-hidden="true" />
         {/* Liquid Glass Chromatic Specular Layer */}
         <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
 
@@ -385,7 +261,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                 className="flex items-stretch gap-3 md:gap-6 w-max min-w-full"
               >
                 <AnimatePresence mode="popLayout" initial={false}>
-                  {openWorkspaces.map((ws, wsIdx) => {
+                  {openWorkspaces.map((ws) => {
                     const isActive = ws.id === activeWorkspaceId;
                     const isHovered = ws.id === hoveredWorkspaceId;
                     const isDragged = draggedWorkspaceId === ws.id;
@@ -450,33 +326,35 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           onPointerLeave={() => {
                             setHoveredWorkspaceId(null);
                           }}
-                          data-active-workspace={isActive ? 'true' : undefined}
-                          style={
-                            {
-                              borderColor: isActive
-                                ? activePalette.primary
-                                : isHovered
-                                ? `${activePalette.primary}95`
-                                : darkMode
-                                ? `${activePalette.primary}45`
-                                : `${activePalette.primary}50`,
-                              '--ws-card-shadow': isActive
-                                ? `inset 0 1.5px 2px rgba(255, 255, 255, ${darkMode ? 0.38 : 0.90}), 0 14px 40px -8px rgba(0, 0, 0, ${darkMode ? 0.48 : 0.16}), 0 0 28px -2px ${activePalette.primary}52`
-                                : undefined,
-                              '--ws-card-hover-shadow': `inset 0 1.5px 2px rgba(255, 255, 255, ${darkMode ? 0.44 : 0.94}), 0 14px 38px -6px rgba(0, 0, 0, ${darkMode ? 0.45 : 0.18}), 0 0 26px -2px ${activePalette.primary}44`,
-                              '--sheen-delay': `${Math.min(wsIdx * 65 + 70, 420)}ms`,
-                            } as React.CSSProperties
-                          }
-                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,background-color] duration-300 flex flex-col justify-between relative overflow-hidden liquid-glass liquid-glass-tile workspace-studio-card ${
+                          style={{
+                            borderColor: isActive
+                              ? activePalette.primary
+                              : isHovered
+                              ? `${activePalette.primary}90`
+                              : darkMode
+                              ? `${activePalette.primary}45`
+                              : `${activePalette.primary}50`,
+                            background: isActive
+                              ? darkMode
+                                ? 'rgba(15, 23, 42, 0.85)'
+                                : 'rgba(255, 255, 255, 0.94)'
+                              : darkMode
+                              ? 'rgba(15, 23, 42, 0.62)'
+                              : 'rgba(255, 255, 255, 0.72)',
+                            boxShadow: isActive
+                              ? `0 0 28px -2px ${activePalette.primary}50, 0 12px 36px -8px rgba(0,0,0,0.45)`
+                              : isHovered
+                              ? `0 0 22px -2px ${activePalette.primary}38`
+                              : darkMode
+                              ? `0 0 14px -4px ${activePalette.primary}18`
+                              : `0 0 14px -4px ${activePalette.primary}14`,
+                          }}
+                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-300 flex flex-col justify-between relative overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift ${
                             isActive ? 'shadow-2xl' : 'shadow-sm'
                           }`}
                         >
-                          {/* Liquid Glass Specular Bevel & Crystalline Grain Layer */}
+                          {/* Liquid Glass Chromatic Specular Layer */}
                           <div className="liquidglass pointer-events-none" aria-hidden="true" />
-                          {/* Realtime Displaced Liquid Caustics Layer */}
-                          <div className="workspace-liquid-flow" aria-hidden="true" />
-                          {/* Pure GPU Caustic Specular Sweep Ribbon */}
-                          <div className="workspace-card-sheen" aria-hidden="true" />
 
                   <div className="space-y-1.5 md:space-y-2 relative z-20 isolate">
                         <div className="flex items-center justify-between gap-1">
@@ -662,7 +540,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       >
                         {/* Liquid Glass Chromatic Specular Layer matching Workspace Studio */}
                         <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
-                        <div className="workspace-liquid-flow" aria-hidden="true" />
 
                         <motion.div
                           key={hoveredWorkspace.id}
