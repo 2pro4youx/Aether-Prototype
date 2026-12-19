@@ -190,8 +190,8 @@ body {
   ) !important;
   -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
   backdrop-filter: blur(22px) saturate(1.6) !important;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.14) * var(--glow-opacity-multiplier, 0.95) * 0.45) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.36) * var(--glow-opacity-multiplier, 0.95) * 0.5) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
 }
 
 .dark .workspace-studio-panel {
@@ -203,15 +203,26 @@ body {
   ) !important;
   -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
   backdrop-filter: blur(22px) saturate(1.6) !important;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.16) * var(--glow-opacity-multiplier, 0.95) * 0.45) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.40) * var(--glow-opacity-multiplier, 0.95) * 0.5) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
 }
 
-/* Skip giant panel-wide mask-composite spotlight repaints on the 1720px studio shell */
-.workspace-studio-panel::before,
-.workspace-studio-panel::after {
-  display: none !important;
-  content: none !important;
+/* Pre-rasterized GPU spotlight disc for Workspace Studio background (0 gradient repaints on cursor move) */
+.workspace-studio-panel::before {
+  inset: auto;
+  top: -280px;
+  left: -280px;
+  width: 560px;
+  height: 560px;
+  border-radius: 50% !important;
+  z-index: 1;
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 36%, transparent) 38%,
+    transparent 70%
+  );
+  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
 
 /* Elements that must not tilt in 3D */
@@ -2848,13 +2859,13 @@ html:not(.lenis) {
 }
 
 .workspace-studio-panel.floating-gemini-tile {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.14) * var(--glow-opacity-multiplier, 0.95) * 0.45) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.36) * var(--glow-opacity-multiplier, 0.95) * 0.5) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
 }
 
 .dark .workspace-studio-panel.floating-gemini-tile {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.16) * var(--glow-opacity-multiplier, 0.95) * 0.45) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.40) * var(--glow-opacity-multiplier, 0.95) * 0.5) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
 }
 
 .floating-gemini-tile:hover {
@@ -2889,18 +2900,22 @@ html:not(.lenis) {
   transition: none !important;
 }
 
-/* Open Eclipse Agent chat window: single GPU-cheap frosted surface without 7-layer inset shadows or mask-composite overlays sitting over the scrolling thread */
+/* Open Eclipse Agent chat window: single-pass frosted acrylic surface with GPU-composited cursor glow & border beam */
 .eclipse-chat-window.acrylic-glass-panel {
   -webkit-backdrop-filter: blur(12px) saturate(1.25);
   backdrop-filter: blur(12px) saturate(1.25);
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.35) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 20px 44px -12px rgba(0, 0, 0, 0.24) !important;
-  contain: layout style paint;
+  contain: layout style;
 }
 .dark .eclipse-chat-window.acrylic-glass-panel {
   -webkit-backdrop-filter: blur(12px) saturate(1.28);
   backdrop-filter: blur(12px) saturate(1.28);
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.35) !important;
   background-image: linear-gradient(
     145deg,
     rgba(255, 255, 255, 0.05) 0%,
@@ -2911,24 +2926,33 @@ html:not(.lenis) {
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
     0 24px 52px -12px rgba(0, 0, 0, 0.65) !important;
 }
-.eclipse-chat-window::before,
-.eclipse-chat-window::after,
-.eclipse-chat-window:hover::before,
-.eclipse-chat-window:hover::after {
-  display: none !important;
-  content: none !important;
+.eclipse-chat-window::before {
+  inset: auto;
+  top: -220px;
+  left: -220px;
+  width: 440px;
+  height: 440px;
+  border-radius: 50% !important;
+  z-index: 0;
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 0%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 38%, transparent) 38%,
+    transparent 70%
+  );
+  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
 .eclipse-chat-window:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.58),
     0 20px 46px -12px rgba(0, 0, 0, 0.26),
-    0 0 18px -4px color-mix(in srgb, var(--palette-primary, #f59e0b) 28%, transparent) !important;
+    0 0 22px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) 34%, transparent) !important;
 }
 .dark .eclipse-chat-window:hover {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
     0 24px 52px -12px rgba(0, 0, 0, 0.65),
-    0 0 18px -4px color-mix(in srgb, var(--palette-primary, #f59e0b) 32%, transparent) !important;
+    0 0 24px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) 38%, transparent) !important;
 }
 .eclipse-chat-window[data-size-animating="true"] {
   will-change: width, height;
