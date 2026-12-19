@@ -382,11 +382,10 @@ export default function App() {
   const windowBlurTimingsRef = useRef(windowBlurTimings);
   windowBlurTimingsRef.current = windowBlurTimings;
 
-  // Defer releasing closed studio trees until after blur-in completes so switching to Dashboard never stutters mid-reveal
+  // Keep studio trees warm briefly during frost switches without stalling Dashboard reveal
   const keepStudiosWarm = activeTab === 'notebooklm';
-  const studioExitDelayMs = Math.max(220, windowBlurTimings.inCleanupMs + 80);
-  const oneNotePresence = useDelayedPresence(isOneNoteOpen, studioExitDelayMs, keepStudiosWarm);
-  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, studioExitDelayMs, keepStudiosWarm);
+  const oneNotePresence = useDelayedPresence(isOneNoteOpen, 220, keepStudiosWarm);
+  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, 220, keepStudiosWarm);
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
@@ -451,11 +450,11 @@ export default function App() {
         commit();
         setPendingHeaderTab((prev) => (prev !== null ? null : prev));
         setPendingStudioSurface((prev) => (prev !== null ? null : prev));
-        setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
         windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
           windowBlurTimersRef.current.raf1 = null;
           windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
             windowBlurTimersRef.current.raf2 = null;
+            setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
             windowBlurPhaseRef.current = 'in';
             setWindowBlurSnapshot('in', windowBlurTimingsRef.current);
             windowBlurTimersRef.current.inTimer = window.setTimeout(() => {

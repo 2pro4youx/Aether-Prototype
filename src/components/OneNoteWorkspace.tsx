@@ -748,7 +748,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   };
 
   if (selectMode && !pasteMode) {
-    return <div className="h-1.5 w-full" aria-hidden="true" />;
+    return <div className="h-[10px] w-full" aria-hidden="true" />;
   }
 
   const isExpanded = pasteMode ? isHovered || subtleAlways : isOpen || isHovered || subtleAlways;
@@ -784,7 +784,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
           title={pasteMode ? `Paste ${pasteCount} copied block${pasteCount === 1 ? '' : 's'} here` : 'Insert block here'}
           className="relative flex items-center justify-center w-full cursor-pointer outline-none overflow-visible"
           style={{
-            height: isOpen ? (pasteMode ? 28 : 24) : pasteMode ? 14 : 10,
+            height: isOpen ? (pasteMode ? 28 : 24) : 10,
           }}
         >
           {isExpanded && (
@@ -1079,25 +1079,16 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const isVisuallyDragged = isDragging || isGroupFollower;
 
   useEffect(() => {
-    if (!groupDragY) return;
-    if (isGroupLead) {
-      groupDragY.set(itemY.get());
-      const unsub = itemY.on('change', (v) => {
-        groupDragY.set(v);
-      });
-      return unsub;
-    }
-    if (isGroupFollower) {
-      itemY.set(groupDragY.get());
-      const unsub = groupDragY.on('change', (v) => {
-        itemY.set(v);
-      });
-      return () => {
-        unsub();
-        itemY.set(0);
-      };
-    }
-  }, [groupDragY, isGroupLead, isGroupFollower, itemY]);
+    if (!groupDragY || !isGroupFollower) return;
+    itemY.set(groupDragY.get());
+    const unsub = groupDragY.on('change', (v) => {
+      itemY.set(v);
+    });
+    return () => {
+      unsub();
+      itemY.set(0);
+    };
+  }, [groupDragY, isGroupFollower, itemY]);
 
   const effectiveThemeColor = userThemeColor || themeColor || '#f59e0b';
   const containerRef = useRef<HTMLDivElement>(null);
@@ -4942,9 +4933,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       data-onenote-synth-italic={blockFontCaps.needsSynthItalic ? 'true' : undefined}
       dragListener={false}
       dragControls={dragControls}
-      dragElastic={0.08}
-      dragTransition={{ bounceStiffness: 600, bounceDamping: 35 }}
-      layout={(isGroupFollower ? false : isAnyBlockDragging ? 'position' : false) as 'position'}
+      dragMomentum={false}
+      dragElastic={0.04}
+      dragTransition={{ bounceStiffness: 650, bounceDamping: 42 }}
+      layout={(isGroupFollower ? false : 'position') as 'position'}
       onDragStart={() => {
         setIsDragging(true);
         onBlockDragStart?.(block.id, 'drag');
@@ -5051,53 +5043,38 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       {!isReadMode && (
       <div className="flex md:hidden items-center justify-between gap-2 px-0.5 select-none">
         <div className="flex items-center gap-1">
-          <AnimatePresence initial={false}>
-            {isSelectMode && (
-              <motion.button
-                key="mobile-select-cb"
-                type="button"
-                data-select-checkbox="true"
-                initial={{ opacity: 0, scale: 0.6 }}
-                animate={{ opacity: 1, scale: isBlockSelected ? 1.05 : 1 }}
-                exit={{ opacity: 0, scale: 0.6 }}
-                whileTap={{ scale: 0.88 }}
-                transition={{ type: 'spring', stiffness: 520, damping: 28, mass: 0.6 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleBlockSelect?.(block.id, e.shiftKey);
-                }}
-                className="w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer"
-                style={
-                  isBlockSelected
-                    ? {
-                        backgroundColor: effectiveThemeColor,
-                        borderColor: effectiveThemeColor,
-                        color: '#ffffff',
-                      }
-                    : {
-                        borderColor: darkMode ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.25)',
-                        backgroundColor: darkMode ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.8)',
-                      }
-                }
-                aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
-              >
-                <AnimatePresence initial={false}>
-                  {isBlockSelected && (
-                    <motion.span
-                      key="check"
-                      initial={{ scale: 0, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0, opacity: 0 }}
-                      transition={{ type: 'spring', stiffness: 600, damping: 26 }}
-                      className="flex items-center justify-center"
-                    >
-                      <Check className="w-3 h-3 stroke-[3]" />
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-              </motion.button>
-            )}
-          </AnimatePresence>
+          {isSelectMode && (
+            <button
+              type="button"
+              data-select-checkbox="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleBlockSelect?.(block.id, e.shiftKey);
+              }}
+              className={`w-5 h-5 rounded-md border flex items-center justify-center transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out active:scale-90 cursor-pointer ${
+                isBlockSelected ? 'scale-105' : 'scale-100'
+              }`}
+              style={
+                isBlockSelected
+                  ? {
+                      backgroundColor: effectiveThemeColor,
+                      borderColor: effectiveThemeColor,
+                      color: '#ffffff',
+                    }
+                  : {
+                      borderColor: darkMode ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.25)',
+                      backgroundColor: darkMode ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.8)',
+                    }
+              }
+              aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
+            >
+              <Check
+                className={`w-3 h-3 stroke-[3] transition-[transform,opacity] duration-150 ease-out ${
+                  isBlockSelected ? 'scale-100 opacity-100' : 'scale-50 opacity-0'
+                }`}
+              />
+            </button>
+          )}
           <button
             data-lenis-prevent-touch
             data-select-drag-handle="true"
@@ -5231,57 +5208,41 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             : 'md:opacity-0 md:group-hover:opacity-100'
         } transition-opacity duration-200 flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30`}
       >
-        <div className="flex items-center gap-0.5 h-5">
-          <AnimatePresence initial={false}>
-            {isSelectMode && (
-              <motion.button
-                key="desktop-select-cb"
-                type="button"
-                data-select-checkbox="true"
-                initial={{ opacity: 0, scale: 0.6, width: 0, marginRight: 0 }}
-                animate={{ opacity: 1, scale: isBlockSelected ? 1.06 : 1, width: 16, marginRight: 2 }}
-                exit={{ opacity: 0, scale: 0.6, width: 0, marginRight: 0 }}
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.88 }}
-                transition={{ type: 'spring', stiffness: 520, damping: 28, mass: 0.6 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleBlockSelect?.(block.id, e.shiftKey);
-                }}
-                className="w-4 h-4 rounded-[5px] border flex items-center justify-center transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer shrink-0 overflow-hidden"
-                style={
-                  isBlockSelected
-                    ? {
-                        backgroundColor: effectiveThemeColor,
-                        borderColor: effectiveThemeColor,
-                        color: '#ffffff',
-                        boxShadow: `0 0 10px ${effectiveThemeColor}65`,
-                      }
-                    : {
-                        borderColor: darkMode ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.28)',
-                        backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.85)',
-                      }
-                }
-                title={isBlockSelected ? 'Deselect block (Shift+click for range)' : 'Select block (Shift+click for range)'}
-                aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
-              >
-                <AnimatePresence initial={false}>
-                  {isBlockSelected && (
-                    <motion.span
-                      key="check"
-                      initial={{ scale: 0, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      exit={{ scale: 0, opacity: 0 }}
-                      transition={{ type: 'spring', stiffness: 600, damping: 26 }}
-                      className="flex items-center justify-center"
-                    >
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-              </motion.button>
-            )}
-          </AnimatePresence>
+        <div className="relative flex items-center gap-0.5 h-5">
+          {isSelectMode && (
+            <button
+              type="button"
+              data-select-checkbox="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleBlockSelect?.(block.id, e.shiftKey);
+              }}
+              className={`absolute right-full mr-1.5 top-1/2 -translate-y-1/2 w-4 h-4 rounded-[5px] border flex items-center justify-center transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out hover:scale-110 active:scale-90 cursor-pointer shrink-0 ${
+                isBlockSelected ? 'scale-105' : 'scale-100'
+              }`}
+              style={
+                isBlockSelected
+                  ? {
+                      backgroundColor: effectiveThemeColor,
+                      borderColor: effectiveThemeColor,
+                      color: '#ffffff',
+                      boxShadow: `0 0 10px ${effectiveThemeColor}65`,
+                    }
+                  : {
+                      borderColor: darkMode ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.28)',
+                      backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.85)',
+                    }
+              }
+              title={isBlockSelected ? 'Deselect block (Shift+click for range)' : 'Select block (Shift+click for range)'}
+              aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
+            >
+              <Check
+                className={`w-2.5 h-2.5 stroke-[3] transition-[transform,opacity] duration-150 ease-out ${
+                  isBlockSelected ? 'scale-100 opacity-100' : 'scale-50 opacity-0'
+                }`}
+              />
+            </button>
+          )}
           <button
             data-lenis-prevent-touch
             data-select-drag-handle="true"
@@ -9144,6 +9105,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const activeGroupDragLeadIdRef = useRef<string | null>(null);
   activeGroupDragLeadIdRef.current = activeGroupDragLeadId;
   const groupDragY = useMotionValue(0);
+  const groupDragSyncRafRef = useRef<number | null>(null);
   const lastGroupSwapAtRef = useRef<number>(0);
   const lastGroupDragDirRef = useRef<'up' | 'down' | null>(null);
   const blockListRef = useRef<HTMLDivElement | null>(null);
@@ -9334,63 +9296,43 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     });
   }, []);
 
-  // Smoothly stabilize & clamp canvas scroll position after deleting or cutting blocks
-  // so shrinking page height settles with a calm ease-out glide instead of an abrupt snap.
+  // Smoothly animate & stabilize canvas scroll position after deleting or cutting blocks.
+  // Holds a temporary bottom cushion in useLayoutEffect BEFORE Chromium clamps scrollTop so
+  // shrinking height glides upward with a true ease-out scroll animation instead of snapping.
   const scrollStabilizeTimerRef = useRef<number | null>(null);
-  const stabilizeScrollAfterRemoval = useCallback((savedTop: number | null) => {
+  const pendingRemovalScrollRef = useRef<{
+    savedTop: number;
+    prevInlinePad: string;
+    basePadPx: number;
+  } | null>(null);
+  const removalPadCleanupRef = useRef<(() => void) | null>(null);
+
+  const prepareRemovalScrollAnchor = useCallback(() => {
+    removalPadCleanupRef.current?.();
     const wrapper = contentScrollRef.current;
-    if (!wrapper) return;
+    const inner = contentInnerRef.current;
+    if (!wrapper || !inner) {
+      pendingRemovalScrollRef.current = null;
+      return;
+    }
+    const prevInlinePad = inner.style.paddingBottom;
+    const basePadPx = parseFloat(window.getComputedStyle(inner).paddingBottom) || 0;
+    pendingRemovalScrollRef.current = {
+      savedTop: wrapper.scrollTop,
+      prevInlinePad,
+      basePadPx,
+    };
+  }, []);
+
+  const stabilizeScrollAfterRemoval = useCallback(() => {
     if (scrollStabilizeTimerRef.current !== null) {
       window.clearTimeout(scrollStabilizeTimerRef.current);
       scrollStabilizeTimerRef.current = null;
     }
-
-    let userScrolled = false;
-    const cancelOnUserInput = () => {
-      userScrolled = true;
-    };
-    wrapper.addEventListener('wheel', cancelOnUserInput, { passive: true, once: true });
-    wrapper.addEventListener('touchmove', cancelOnUserInput, { passive: true, once: true });
-
-    const runStabilize = (durationSec: number) => {
-      if (userScrolled || !wrapper.isConnected) return;
-      const lenis = contentLenisRef.current;
-      const domMax = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
-      const currentTop = lenis ? lenis.scroll : wrapper.scrollTop;
-      const desiredTop = savedTop !== null ? Math.min(savedTop, domMax) : Math.min(currentTop, domMax);
-
-      if (lenis) {
-        lenis.dimensions.resize();
-      }
-      if (Math.abs(currentTop - desiredTop) > 2) {
-        if (lenis) {
-          lenis.scrollTo(desiredTop, {
-            immediate: false,
-            force: true,
-            duration: durationSec,
-            easing: (t: number) => 1 - Math.pow(1 - t, 3),
-          });
-        } else {
-          wrapper.scrollTo({ top: desiredTop, behavior: 'smooth' });
-        }
-      } else if (lenis) {
-        lenis.resize();
-      }
-    };
-
-    // Pass 1 right after React layout commit + popLayout removes deleted blocks from flow
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        runStabilize(0.42);
-      });
-    });
-    // Pass 2 after exit & FLIP animations finish to lock final Lenis dimensions & scrollbar cleanly
     scrollStabilizeTimerRef.current = window.setTimeout(() => {
       scrollStabilizeTimerRef.current = null;
-      runStabilize(0.3);
-      wrapper.removeEventListener('wheel', cancelOnUserInput);
-      wrapper.removeEventListener('touchmove', cancelOnUserInput);
-    }, 340);
+      contentLenisRef.current?.resize();
+    }, 520);
   }, []);
 
   useEffect(() => {
@@ -9399,6 +9341,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         window.clearTimeout(scrollStabilizeTimerRef.current);
         scrollStabilizeTimerRef.current = null;
       }
+      if (groupDragSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(groupDragSyncRafRef.current);
+        groupDragSyncRafRef.current = null;
+      }
+      removalPadCleanupRef.current?.();
     };
   }, []);
 
@@ -10845,7 +10792,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       selectCopiedTimerRef.current = null;
       setSelectCopiedFeedback(null);
     }, 1400);
-    const savedTop = contentScrollRef.current?.scrollTop ?? null;
+    prepareRemovalScrollAnchor();
     setBlockExitKind('cut');
     captureBlockFlipPositions(selSet);
     updateCurrentPage(
@@ -10858,8 +10805,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     );
     setSelectedBlockIds([]);
     lastSelectedBlockIdRef.current = null;
-    stabilizeScrollAfterRemoval(savedTop);
-  }, [captureBlockFlipPositions, stabilizeScrollAfterRemoval, updateCurrentPage]);
+    stabilizeScrollAfterRemoval();
+  }, [captureBlockFlipPositions, prepareRemovalScrollAnchor, stabilizeScrollAfterRemoval, updateCurrentPage]);
 
   const handlePasteBlocksAt = React.useCallback(
     (afterBlockId: string | 'PAGE_TITLE') => {
@@ -10928,7 +10875,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleDeleteSelectedBlocks = React.useCallback(() => {
     const selSet = new Set(selectedBlockIdsRef.current);
     if (selSet.size === 0) return;
-    const savedTop = contentScrollRef.current?.scrollTop ?? null;
+    prepareRemovalScrollAnchor();
     setBlockExitKind('delete');
     captureBlockFlipPositions(selSet);
     updateCurrentPage(
@@ -10941,8 +10888,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     );
     setSelectedBlockIds([]);
     lastSelectedBlockIdRef.current = null;
-    stabilizeScrollAfterRemoval(savedTop);
-  }, [captureBlockFlipPositions, stabilizeScrollAfterRemoval, updateCurrentPage]);
+    stabilizeScrollAfterRemoval();
+  }, [captureBlockFlipPositions, prepareRemovalScrollAnchor, stabilizeScrollAfterRemoval, updateCurrentPage]);
 
   // Keyboard shortcuts while Select Mode is active (Esc to exit, Ctrl/Cmd+C copy, Ctrl/Cmd+X cut, Delete/Backspace remove)
   useEffect(() => {
@@ -11048,25 +10995,45 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ...orderedSelected,
           ...nonSelected.slice(insertSlot),
         ];
-        // Exclude all selected blocks so Web Animations FLIP never fights itemY on lead/followers
-        captureBlockFlipPositions(selSet);
+        // Let Reorder.Item's layout spring handle the gather without stacking a Web Animations FLIP on top
         draftReorderBlocksRef.current = gathered;
         setDraftReorderBlocks(gathered);
       }
     }
-  }, [cancelActiveBlockFlipAnims, captureBlockFlipPositions, groupDragY]);
+  }, [cancelActiveBlockFlipAnims, groupDragY]);
+
+  const syncGroupDragYFromLead = React.useCallback(
+    (leadBlockId: string) => {
+      const listEl = blockListRef.current;
+      if (!listEl) return null;
+      const leadEl = listEl.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape(leadBlockId)}"]`
+      );
+      if (!leadEl) return null;
+      const listRect = listEl.getBoundingClientRect();
+      const leadRect = leadEl.getBoundingClientRect();
+      // offsetTop ignores CSS transforms, giving the exact visual delta of lead even across swaps
+      const visualDelta = leadRect.top - (listRect.top + leadEl.offsetTop);
+      groupDragY.set(visualDelta);
+      return { listEl, leadEl, leadRect };
+    },
+    [groupDragY]
+  );
 
   const handleGroupBlockDragMove = React.useCallback(
     (leadBlockId: string, _pointerY: number, velocityY: number) => {
       if (activeGroupDragLeadIdRef.current !== leadBlockId) return;
+      // Always keep followers locked pixel-for-pixel to lead on every frame, even during swap cooldown
+      const synced = syncGroupDragYFromLead(leadBlockId);
+      if (!synced) return;
+
       if (velocityY > 8) lastGroupDragDirRef.current = 'down';
       else if (velocityY < -8) lastGroupDragDirRef.current = 'up';
 
       // Cool down between swaps so spring layouts settle cleanly and never ping-pong
       if (performance.now() - lastGroupSwapAtRef.current < 150) return;
 
-      const listEl = blockListRef.current;
-      if (!listEl) return;
+      const { listEl, leadRect } = synced;
 
       const blocks = draftReorderBlocksRef.current ?? currentPageRef.current?.blocks ?? [];
       const selSet = new Set(selectedBlockIdsRef.current);
@@ -11088,7 +11055,6 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       // Use real visual bounding rect of the dragged lead block + sibling heights so
       // swap detection never drifts from stale offsetTop/layout projection deltas.
-      const leadRect = leadEl.getBoundingClientRect();
       let heightAboveLead = 0;
       for (let i = 0; i < leadIdxInCluster; i++) {
         const el = listEl.querySelector<HTMLElement>(
@@ -11129,6 +11095,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             lastGroupSwapAtRef.current = performance.now();
             draftReorderBlocksRef.current = nextOrder;
             setDraftReorderBlocks(nextOrder);
+            if (groupDragSyncRafRef.current !== null) {
+              window.cancelAnimationFrame(groupDragSyncRafRef.current);
+            }
+            groupDragSyncRafRef.current = window.requestAnimationFrame(() => {
+              groupDragSyncRafRef.current = null;
+              if (activeGroupDragLeadIdRef.current === leadBlockId) {
+                syncGroupDragYFromLead(leadBlockId);
+              }
+            });
             return;
           }
         }
@@ -11152,11 +11127,20 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             lastGroupSwapAtRef.current = performance.now();
             draftReorderBlocksRef.current = nextOrder;
             setDraftReorderBlocks(nextOrder);
+            if (groupDragSyncRafRef.current !== null) {
+              window.cancelAnimationFrame(groupDragSyncRafRef.current);
+            }
+            groupDragSyncRafRef.current = window.requestAnimationFrame(() => {
+              groupDragSyncRafRef.current = null;
+              if (activeGroupDragLeadIdRef.current === leadBlockId) {
+                syncGroupDragYFromLead(leadBlockId);
+              }
+            });
           }
         }
       }
     },
-    []
+    [syncGroupDragYFromLead]
   );
 
   const handleReorderBlocks = React.useCallback((newOrder: NoteBlock[]) => {
@@ -11180,6 +11164,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleBlockDragEnd = React.useCallback(() => {
     isBlockDraggingRef.current = false;
     draggingBlockIdRef.current = null;
+    if (groupDragSyncRafRef.current !== null) {
+      window.cancelAnimationFrame(groupDragSyncRafRef.current);
+      groupDragSyncRafRef.current = null;
+    }
     activeGroupDragLeadIdRef.current = null;
     setActiveGroupDragLeadId(null);
     lastGroupDragDirRef.current = null;
@@ -11275,7 +11263,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleDeleteBlock = React.useCallback(
     (blockId: string) => {
-      const savedTop = contentScrollRef.current?.scrollTop ?? null;
+      prepareRemovalScrollAnchor();
       setBlockExitKind('delete');
       captureBlockFlipPositions(new Set([blockId]));
       updateCurrentPage(
@@ -11286,73 +11274,142 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }),
         { historyKind: 'structural', deferUpstream: true }
       );
-      stabilizeScrollAfterRemoval(savedTop);
+      stabilizeScrollAfterRemoval();
     },
-    [captureBlockFlipPositions, stabilizeScrollAfterRemoval, updateCurrentPage]
+    [captureBlockFlipPositions, prepareRemovalScrollAnchor, stabilizeScrollAfterRemoval, updateCurrentPage]
   );
 
   // Execute GPU-composited FLIP glide for visible blocks that shifted after a delete/cut/move
   useLayoutEffect(() => {
     const beforeTops = pendingBlockFlipRef.current;
-    if (!beforeTops) return;
     pendingBlockFlipRef.current = null;
 
     const listEl = blockListRef.current;
-    if (!listEl || typeof listEl.animate !== 'function') return;
-
-    // 1. Cancel any prior in-flight FLIP animations before reading true target layout positions
-    const children = listEl.children;
-    const movedTargets: Array<{ el: HTMLElement; id: string; oldTop: number }> = [];
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i] as HTMLElement;
-      const id = child.dataset?.blockId;
-      if (!id) continue;
-      const oldTop = beforeTops.get(id);
-      if (oldTop === undefined) continue;
-      const prevAnim = activeBlockFlipAnimsRef.current.get(id);
-      if (prevAnim) {
-        try {
-          prevAnim.cancel();
-        } catch {
-          // ignore
-        }
-        activeBlockFlipAnimsRef.current.delete(id);
-      }
-      movedTargets.push({ el: child, id, oldTop });
-    }
-
-    // 2. Batch-read all new layout positions (single reflow)
-    const deltas: Array<{ el: HTMLElement; id: string; dy: number }> = [];
-    for (let i = 0; i < movedTargets.length; i++) {
-      const t = movedTargets[i];
-      const newTop = t.el.getBoundingClientRect().top;
-      const dy = t.oldTop - newTop;
-      if (Math.abs(dy) > 0.5 && Math.abs(dy) < 2400) {
-        deltas.push({ el: t.el, id: t.id, dy });
-      }
-    }
-
-    // 3. Kick off pure GPU compositor translate animations (separate from Framer Motion's transform)
-    for (let i = 0; i < deltas.length; i++) {
-      const { el, id, dy } = deltas[i];
-      const anim = el.animate(
-        [
-          { translate: `0px ${dy}px` },
-          { translate: '0px 0px' },
-        ],
-        {
-          duration: 310,
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        }
-      );
-      activeBlockFlipAnimsRef.current.set(id, anim);
-      const cleanup = () => {
-        if (activeBlockFlipAnimsRef.current.get(id) === anim) {
+    if (beforeTops && listEl && typeof listEl.animate === 'function') {
+      // 1. Cancel any prior in-flight FLIP animations before reading true target layout positions
+      const children = listEl.children;
+      const movedTargets: Array<{ el: HTMLElement; id: string; oldTop: number }> = [];
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i] as HTMLElement;
+        const id = child.dataset?.blockId;
+        if (!id) continue;
+        const oldTop = beforeTops.get(id);
+        if (oldTop === undefined) continue;
+        const prevAnim = activeBlockFlipAnimsRef.current.get(id);
+        if (prevAnim) {
+          try {
+            prevAnim.cancel();
+          } catch {
+            // ignore
+          }
           activeBlockFlipAnimsRef.current.delete(id);
         }
-      };
-      anim.onfinish = cleanup;
-      anim.oncancel = cleanup;
+        movedTargets.push({ el: child, id, oldTop });
+      }
+
+      // 2. Batch-read all new layout positions (single reflow)
+      const deltas: Array<{ el: HTMLElement; id: string; dy: number }> = [];
+      for (let i = 0; i < movedTargets.length; i++) {
+        const t = movedTargets[i];
+        const newTop = t.el.getBoundingClientRect().top;
+        const dy = t.oldTop - newTop;
+        if (Math.abs(dy) > 0.5 && Math.abs(dy) < 2400) {
+          deltas.push({ el: t.el, id: t.id, dy });
+        }
+      }
+
+      // 3. Kick off pure GPU compositor translate animations (separate from Framer Motion's transform)
+      for (let i = 0; i < deltas.length; i++) {
+        const { el, id, dy } = deltas[i];
+        const anim = el.animate(
+          [
+            { translate: `0px ${dy}px` },
+            { translate: '0px 0px' },
+          ],
+          {
+            duration: 310,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          }
+        );
+        activeBlockFlipAnimsRef.current.set(id, anim);
+        const cleanup = () => {
+          if (activeBlockFlipAnimsRef.current.get(id) === anim) {
+            activeBlockFlipAnimsRef.current.delete(id);
+          }
+        };
+        anim.onfinish = cleanup;
+        anim.oncancel = cleanup;
+      }
+    }
+
+    // Hold a temporary bottom cushion synchronously BEFORE Chromium clamps scrollTop,
+    // then smoothly ease-out scroll upward to the new bottom when deleting/cutting blocks.
+    const removal = pendingRemovalScrollRef.current;
+    if (removal) {
+      pendingRemovalScrollRef.current = null;
+      const wrapper = contentScrollRef.current;
+      const inner = contentInnerRef.current;
+      if (wrapper && inner) {
+        const rawNewMax = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+        const deficit = Math.max(0, removal.savedTop - rawNewMax);
+        if (deficit > 2) {
+          inner.style.paddingBottom = `${removal.basePadPx + deficit}px`;
+          wrapper.scrollTop = removal.savedTop;
+          const targetTop = Math.max(0, removal.savedTop - deficit);
+          const initLenis = contentLenisRef.current;
+          if (initLenis) {
+            initLenis.dimensions.resize();
+            initLenis.scrollTo(removal.savedTop, { immediate: true, force: true });
+          }
+
+          let cleaned = false;
+          let glideTimer: number | null = null;
+          let glideRaf: number | null = null;
+          const cleanupPad = () => {
+            if (cleaned) return;
+            cleaned = true;
+            if (glideTimer !== null) {
+              window.clearTimeout(glideTimer);
+              glideTimer = null;
+            }
+            if (glideRaf !== null) {
+              window.cancelAnimationFrame(glideRaf);
+              glideRaf = null;
+            }
+            wrapper.removeEventListener('wheel', cleanupPad);
+            wrapper.removeEventListener('touchmove', cleanupPad);
+            if (inner.isConnected) {
+              inner.style.paddingBottom = removal.prevInlinePad;
+            }
+            contentLenisRef.current?.resize();
+            if (removalPadCleanupRef.current === cleanupPad) {
+              removalPadCleanupRef.current = null;
+            }
+          };
+          removalPadCleanupRef.current = cleanupPad;
+          wrapper.addEventListener('wheel', cleanupPad, { passive: true, once: true });
+          wrapper.addEventListener('touchmove', cleanupPad, { passive: true, once: true });
+
+          glideRaf = window.requestAnimationFrame(() => {
+            glideRaf = null;
+            if (cleaned || !wrapper.isConnected) return;
+            const lenis = contentLenisRef.current;
+            if (lenis) {
+              lenis.scrollTo(targetTop, {
+                immediate: false,
+                force: true,
+                duration: 0.45,
+                easing: (t: number) => 1 - Math.pow(1 - t, 3),
+              });
+            } else {
+              wrapper.scrollTo({ top: targetTop, behavior: 'smooth' });
+            }
+          });
+          glideTimer = window.setTimeout(cleanupPad, 500);
+        } else {
+          contentLenisRef.current?.resize();
+        }
+      }
     }
   }, [currentPage?.blocks, draftReorderBlocks]);
 

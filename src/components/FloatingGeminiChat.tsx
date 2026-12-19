@@ -1164,7 +1164,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     scrollToElementTop,
     scrollToPosition,
   } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
-    enabled: smoothScroll && isOpen && Boolean(chatScrollNode),
+    enabled: smoothScroll && isOpen && !hidden && Boolean(chatScrollNode),
     deps: [messages.length, isLoading, activeWsKey],
     resetKey: activeWsKey,
   });
