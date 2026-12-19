@@ -1051,26 +1051,41 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (typeof document !== 'undefined') {
         document.documentElement.removeAttribute('data-eclip5e-resizing');
       }
-    }, 340);
+    }, 760);
   }, []);
+
+  const emitModeSwitchBlur = useCallback(() => {
+    if (typeof window === 'undefined' || !isOneNoteVisible) return;
+    const durationMs = Math.max(
+      280,
+      Math.round((blurTimings.outSec + blurTimings.inSec) * 1000 * 0.9)
+    );
+    window.dispatchEvent(
+      new CustomEvent('aether-eclip5e-mode-switch', {
+        detail: { durationMs },
+      })
+    );
+  }, [isOneNoteVisible, blurTimings.outSec, blurTimings.inSec]);
 
   const handleResetResize = useCallback(() => {
     if (viewMode === 'default') return;
     captureViewModeAnchorRef.current();
     beginSizeTransitionFlags();
+    emitModeSwitchBlur();
     setViewMode('default');
-  }, [viewMode, beginSizeTransitionFlags]);
+  }, [viewMode, beginSizeTransitionFlags, emitModeSwitchBlur]);
 
   const handleCycleViewMode = useCallback(() => {
     captureViewModeAnchorRef.current();
     beginSizeTransitionFlags();
+    emitModeSwitchBlur();
     if (isOneNoteVisible) {
       measureDockedMetrics();
     }
     setViewMode((prev) =>
       prev === 'default' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'default'
     );
-  }, [isOneNoteVisible, measureDockedMetrics, beginSizeTransitionFlags]);
+  }, [isOneNoteVisible, measureDockedMetrics, beginSizeTransitionFlags, emitModeSwitchBlur]);
 
   const firstName = extractFirstName(userName);
   const welcomeGreetingText = firstName
@@ -2421,8 +2436,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     transition: {
                       duration: blurTimings.eclipseInSec,
                       ease: [0.22, 1, 0.36, 1],
-                      width: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
-                      height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
+                      width: { type: 'spring', stiffness: 360, damping: 28, mass: 0.78 },
+                      height: { type: 'spring', stiffness: 330, damping: 27, mass: 0.82 },
                     },
                   }
                 : {

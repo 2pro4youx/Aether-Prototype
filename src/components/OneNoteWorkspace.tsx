@@ -8890,6 +8890,52 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     };
 
+    let blurAnim: Animation | null = null;
+    let lastBlurAt = 0;
+
+    const triggerModeSwitchBlur = (durationMs = 420) => {
+      const inner = contentInnerRef.current;
+      if (!inner || typeof inner.animate !== 'function') return;
+      const now = performance.now();
+      if (now - lastBlurAt < 40) return;
+      lastBlurAt = now;
+      if (blurAnim) {
+        blurAnim.cancel();
+        blurAnim = null;
+      }
+      const prevWillChange = inner.style.willChange;
+      inner.style.willChange = prevWillChange.includes('transform')
+        ? 'transform, filter, opacity'
+        : 'filter, opacity';
+      const anim = inner.animate(
+        [
+          { filter: 'blur(0px)', opacity: 1 },
+          { filter: 'blur(10px)', opacity: 0.62, offset: 0.34 },
+          { filter: 'blur(0px)', opacity: 1 },
+        ],
+        {
+          duration: Math.max(240, durationMs),
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        }
+      );
+      blurAnim = anim;
+      const cleanupBlur = () => {
+        if (blurAnim === anim) {
+          blurAnim = null;
+          if (!currentCleanup) {
+            inner.style.willChange = '';
+          }
+        }
+      };
+      anim.addEventListener('finish', cleanupBlur, { once: true });
+      anim.addEventListener('cancel', cleanupBlur, { once: true });
+    };
+
+    const handleModeSwitch = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ durationMs?: number }>).detail;
+      triggerModeSwitchBlur(detail?.durationMs);
+    };
+
     const handleAfterDock = () => {
       const inner = contentInnerRef.current;
       const col = getColumnEl();
@@ -8907,11 +8953,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (Math.abs(dx) < 2) {
         inner.style.transition = '';
         inner.style.transform = '';
-        inner.style.willChange = '';
+        if (!blurAnim) {
+          inner.style.willChange = '';
+        }
         return;
       }
 
-      inner.style.willChange = 'transform';
+      inner.style.willChange = blurAnim ? 'transform, filter, opacity' : 'transform';
       inner.style.transform = `translate3d(${dx}px, 0, 0)`;
       void inner.offsetWidth;
       inner.style.transition = 'transform 420ms cubic-bezier(0.22, 1.24, 0.36, 1)';
@@ -8924,7 +8972,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
         inner.style.transition = '';
         inner.style.transform = '';
-        inner.style.willChange = '';
+        if (!blurAnim) {
+          inner.style.willChange = '';
+        }
         inner.removeEventListener('transitionend', onTransitionEnd);
         if (currentCleanup === clearGlide) currentCleanup = null;
       };
@@ -8940,11 +8990,17 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
     window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
     window.addEventListener('aether-eclip5e-after-dock', handleAfterDock);
+    window.addEventListener('aether-eclip5e-mode-switch', handleModeSwitch);
     return () => {
       window.removeEventListener('aether-eclip5e-before-dock', handleBeforeDock);
       window.removeEventListener('aether-eclip5e-after-dock', handleAfterDock);
+      window.removeEventListener('aether-eclip5e-mode-switch', handleModeSwitch);
       if (glideTimer !== null) window.clearTimeout(glideTimer);
       if (currentCleanup) currentCleanup();
+      if (blurAnim) {
+        blurAnim.cancel();
+        blurAnim = null;
+      }
     };
   }, [isOpen]);
   const pagesScrollRef = useRef<HTMLDivElement>(null);
