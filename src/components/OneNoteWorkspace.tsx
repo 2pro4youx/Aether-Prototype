@@ -558,7 +558,7 @@ const INLINE_BLOCK_OPTIONS: Array<{
     type: 'bullet',
     label: 'Bullet',
     accentClass: 'text-orange-400',
-    renderIcon: () => <span className="font-mono font-black text-sm leading-none">•</span>,
+    renderIcon: () => <span className="font-mono font-black text-[14px] leading-none">•</span>,
   },
   { type: 'numbered', label: 'Numbered', accentClass: 'text-amber-400', renderIcon: () => <ListOrdered className="w-3.5 h-3.5" /> },
   { type: 'divider', label: 'Divider', accentClass: 'text-slate-300', renderIcon: () => <Minus className="w-3.5 h-3.5" /> },
@@ -786,6 +786,17 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     <div
       ref={rootRef}
       data-onenote-inserter="true"
+      style={
+        {
+          fontFamily:
+            'var(--font-sans, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
+          fontStyle: 'normal',
+          fontSynthesis: 'none',
+          letterSpacing: 'normal',
+          wordSpacing: 'normal',
+          '--onenote-font-scale': '1',
+        } as React.CSSProperties
+      }
       className={`${pasteMode ? 'block pl-2 md:pl-[70px]' : 'hidden md:block pl-[70px]'} group/inserter relative w-full pr-2 select-none ${
         isOpen ? 'z-40' : isHovered ? 'z-20' : ''
       }`}
