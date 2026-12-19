@@ -2888,6 +2888,8 @@ export default function App() {
           rawTile.classList.contains('notebook-deck-panel') ||
           rawTile.classList.contains('creation-frost-panel') ||
           rawTile.classList.contains('creator-studio-tile-disabled') ||
+          rawTile.classList.contains('eclipse-chat-window') ||
+          rawTile.dataset.sizeAnimating === 'true' ||
           rawTile.classList.contains('onenote-editor-canvas') ||
           rawTile.classList.contains('gemini-chat-canvas') ||
           (Boolean(rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')) &&
@@ -3146,7 +3148,9 @@ export default function App() {
       if (
         scrollTarget &&
         (scrollTarget.hasAttribute('data-onenote-canvas') ||
-          scrollTarget.closest?.('[data-onenote-editor-blocks="true"]'))
+          scrollTarget.hasAttribute('data-eclipse-scroll') ||
+          scrollTarget.hasAttribute('data-chat-scroll-container') ||
+          scrollTarget.closest?.('[data-onenote-editor-blocks="true"], [data-eclipse-scroll="true"]'))
       ) {
         return;
       }

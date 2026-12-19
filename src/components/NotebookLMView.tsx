@@ -656,7 +656,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [enableWebSearch]);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const sourcesScrollRef = useRef<HTMLDivElement>(null);
   const studioScrollRef = useRef<HTMLDivElement>(null);
   const isRestoringScrollRef = useRef(false);
   const oneNoteNotebooksRef = useRef<OneNoteNotebook[]>(oneNoteNotebooks || []);
@@ -926,6 +925,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [isStudioMinimized, setIsStudioMinimized] = useState<boolean>(
     () => Boolean(initialWsMem?.isStudioMinimized)
   );
+
+  // Smooth Momentum Scrolling for Source Deck via Lenis (desktop only — native touch momentum on mobile)
+  const {
+    wrapperRef: sourcesScrollRef,
+    contentRef: sourcesContentRef,
+    lenisRef: sourcesLenisRef,
+    scrollToPosition: scrollSourcesToPosition,
+  } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
+    enabled: smoothScroll && !isMobileViewport && !isSourcesMinimized,
+    deps: [sources.length, expiredSourcesNotice.length, includeOneNoteNotes, oneNoteNotebooks?.length || 0],
+    resetKey: workspaceId || 'ws-default',
+  });
   const [mobileActivePane, setMobileActivePane] = useState<'chat' | 'sources' | 'studio'>(
     () => initialWsMem?.mobileActivePane || 'chat'
   );
@@ -1124,8 +1135,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       }
       if (sourcesScrollRef.current) {
         const nextSrc = typeof saved?.sourcesScrollTop === 'number' ? saved.sourcesScrollTop : 0;
-        if (Math.abs(sourcesScrollRef.current.scrollTop - nextSrc) > 1) {
+        if (forceLenisSync || Math.abs(sourcesScrollRef.current.scrollTop - nextSrc) > 1) {
           sourcesScrollRef.current.scrollTop = nextSrc;
+          scrollSourcesToPosition(nextSrc, true);
         }
       }
       if (studioScrollRef.current) {
@@ -1167,7 +1179,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [workspaceId, syncedMessagesWorkspaceId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollRef]);
+  }, [workspaceId, syncedMessagesWorkspaceId, scrollToPosition, scrollToBottom, scrollSourcesToPosition, smoothScroll, chatScrollRef, sourcesScrollRef]);
 
   // Passively record scroll positions for chat, sources, and studio panes
   useEffect(() => {
@@ -1201,23 +1213,35 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     };
     const onSourcesScroll = () => {
       if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !srcEl) return;
-      patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: Math.max(0, Math.round(srcEl.scrollTop)) });
+      const top = sourcesLenisRef.current ? sourcesLenisRef.current.scroll : srcEl.scrollTop;
+      patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: Math.max(0, Math.round(top)) });
     };
     const onStudioScroll = () => {
       if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !stuEl) return;
       patchNotebookLMViewMemory(wsSnapshot, { studioScrollTop: Math.max(0, Math.round(stuEl.scrollTop)) });
     };
 
+    const lenis = chatLenisRef.current;
+    const sourcesLenis = sourcesLenisRef.current;
+
     chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
-    srcEl?.addEventListener('scroll', onSourcesScroll, { passive: true });
+    if (!sourcesLenis) {
+      srcEl?.addEventListener('scroll', onSourcesScroll, { passive: true });
+    }
     stuEl?.addEventListener('scroll', onStudioScroll, { passive: true });
 
-    const lenis = chatLenisRef.current;
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
           if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
             patchNotebookLMViewMemory(wsSnapshot, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
+          }
+        })
+      : undefined;
+    const unsubSourcesLenis = sourcesLenis
+      ? sourcesLenis.on('scroll', (e: { scroll: number }) => {
+          if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
+            patchNotebookLMViewMemory(wsSnapshot, { sourcesScrollTop: Math.max(0, Math.round(e.scroll)) });
           }
         })
       : undefined;
@@ -1227,11 +1251,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     return () => {
       cancelAnimationFrame(raf);
       chatEl?.removeEventListener('scroll', onChatScroll);
-      srcEl?.removeEventListener('scroll', onSourcesScroll);
+      if (!sourcesLenis) {
+        srcEl?.removeEventListener('scroll', onSourcesScroll);
+      }
       stuEl?.removeEventListener('scroll', onStudioScroll);
       if (typeof unsubLenis === 'function') unsubLenis();
+      if (typeof unsubSourcesLenis === 'function') unsubSourcesLenis();
     };
-  }, [workspaceId, chatScrollRef, chatLenisRef, smoothScroll, isSourcesMinimized, isStudioMinimized, mobileActivePane, chatMessages?.length]);
+  }, [workspaceId, chatScrollRef, chatLenisRef, sourcesScrollRef, sourcesLenisRef, smoothScroll, isSourcesMinimized, isStudioMinimized, mobileActivePane, chatMessages?.length]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2645,7 +2672,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* Sources List (Horizontal clearance so card hover glow/borders never clip) */}
-            <div ref={sourcesScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 -mx-3 px-3 pt-3 pb-4 no-scrollbar">
+            <div
+              ref={sourcesScrollRef}
+              data-chat-scroll-container="true"
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-3 px-3 pt-3 pb-4 no-scrollbar"
+            >
+              <div ref={sourcesContentRef} className="space-y-2.5">
               {expiredSourcesNotice.length > 0 && (
                 <div
                   className={`p-2.5 rounded-xl border text-[11px] flex items-start justify-between gap-2 ${
@@ -2999,6 +3031,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   No sources added yet. Click &quot;Add&quot; to begin.
                 </div>
               )}
+              </div>
             </div>
           </motion.div>
         </motion.div>

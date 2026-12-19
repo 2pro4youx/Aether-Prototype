@@ -645,7 +645,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const dockOverlayRef = useRef<HTMLDivElement | null>(null);
-  const [dockHeight, setDockHeight] = useState<number>(96);
+  const dockHeightRef = useRef<number>(96);
+  const chatScrollWrapperRef = useRef<HTMLDivElement | null>(null);
+  const viewModeScrollAnchorRef = useRef<{ distFromBottom: number; activeUntil: number } | null>(null);
+  const sizeAnimTimerRef = useRef<number | null>(null);
+  const captureViewModeAnchorRef = useRef<() => void>(() => {});
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
@@ -1031,19 +1035,42 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     [blurTransitionSpeed]
   );
 
+  const beginSizeTransitionFlags = useCallback(() => {
+    if (panelRef.current) {
+      panelRef.current.dataset.sizeAnimating = 'true';
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-eclip5e-resizing', 'true');
+    }
+    if (sizeAnimTimerRef.current !== null) {
+      window.clearTimeout(sizeAnimTimerRef.current);
+    }
+    sizeAnimTimerRef.current = window.setTimeout(() => {
+      sizeAnimTimerRef.current = null;
+      if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
+      if (typeof document !== 'undefined') {
+        document.documentElement.removeAttribute('data-eclip5e-resizing');
+      }
+    }, 340);
+  }, []);
+
   const handleResetResize = useCallback(() => {
     if (viewMode === 'default') return;
+    captureViewModeAnchorRef.current();
+    beginSizeTransitionFlags();
     setViewMode('default');
-  }, [viewMode]);
+  }, [viewMode, beginSizeTransitionFlags]);
 
   const handleCycleViewMode = useCallback(() => {
+    captureViewModeAnchorRef.current();
+    beginSizeTransitionFlags();
     if (isOneNoteVisible) {
       measureDockedMetrics();
     }
     setViewMode((prev) =>
       prev === 'default' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'default'
     );
-  }, [isOneNoteVisible, measureDockedMetrics]);
+  }, [isOneNoteVisible, measureDockedMetrics, beginSizeTransitionFlags]);
 
   const firstName = extractFirstName(userName);
   const welcomeGreetingText = firstName
@@ -1071,10 +1098,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     : controlledMessages && controlledMessages.length > 0
     ? controlledMessages
     : internalMessages;
-  const messages = rawMessages.map((msg, idx) =>
-    idx === 0 && msg.id === 'm-0' && /^Hey(?: [^!]+)?! How can I help you today\?$/.test(msg.text)
-      ? { ...msg, text: welcomeGreetingText }
-      : msg
+  const messages = useMemo(
+    () =>
+      rawMessages.map((msg, idx) =>
+        idx === 0 && msg.id === 'm-0' && /^Hey(?: [^!]+)?! How can I help you today\?$/.test(msg.text)
+          ? { ...msg, text: welcomeGreetingText }
+          : msg
+      ),
+    [rawMessages, welcomeGreetingText]
   );
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -1138,6 +1169,44 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     },
     [chatScrollRef]
   );
+
+  const applyViewModeScrollAnchor = useCallback(
+    (forceSyncLenis = false) => {
+      const anchor = viewModeScrollAnchorRef.current;
+      const el = chatScrollRef.current;
+      if (!anchor || !el) return;
+      if (performance.now() > anchor.activeUntil) {
+        viewModeScrollAnchorRef.current = null;
+        return;
+      }
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const targetTop = Math.max(0, maxScroll - anchor.distFromBottom);
+      if (Math.abs(el.scrollTop - targetTop) > 0.5) {
+        el.scrollTop = targetTop;
+      }
+      const lenis = chatLenisRef.current;
+      if (lenis) {
+        lenis.dimensions.resize();
+        if (forceSyncLenis || Math.abs(lenis.scroll - targetTop) > 0.5) {
+          lenis.scrollTo(targetTop, { immediate: true, force: true });
+        }
+      }
+    },
+    [chatScrollRef, chatLenisRef]
+  );
+
+  const captureViewModeScrollAnchor = useCallback(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const lenis = chatLenisRef.current;
+    const currentTop = lenis ? lenis.scroll : el.scrollTop;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    viewModeScrollAnchorRef.current = {
+      distFromBottom: Math.max(0, maxScroll - currentTop),
+      activeUntil: performance.now() + 850,
+    };
+  }, [chatScrollRef, chatLenisRef]);
+  captureViewModeAnchorRef.current = captureViewModeScrollAnchor;
 
   const saveCurrentEclipseScrollNow = useCallback(
     (wsKey: string) => {
@@ -1356,15 +1425,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           : chatScrollNode.scrollTop;
       pendingTop = null;
 
-      const domMax = Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
-      const maxScroll = chatLenisRef.current
-        ? Math.max(domMax, chatLenisRef.current.limit)
-        : domMax;
+      const lenis = chatLenisRef.current;
+      const maxScroll = lenis
+        ? Math.max(0, lenis.limit)
+        : Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
       const away = maxScroll > 24 && maxScroll - top > 48;
       setIsAwayFromBottom((prev) => (prev === away ? prev : away));
 
       const now = performance.now();
-      if (!isRestoringScrollRef.current && (force || now - lastFlushTs >= 120)) {
+      if (!isRestoringScrollRef.current && !viewModeScrollAnchorRef.current && (force || now - lastFlushTs >= 140)) {
         lastFlushTs = now;
         patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
       }
@@ -1649,31 +1718,87 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  // Track live floating dock height before first paint to prevent any mid-open layout jump or stutter
+  // Track live floating dock height directly on the DOM so resizing never triggers full React re-renders mid-animation
   useLayoutEffect(() => {
     if (!isOpen || hidden) return;
     const node = dockOverlayRef.current;
     if (!node) return;
     const updateDockHeight = () => {
       const next = Math.max(88, Math.ceil(node.getBoundingClientRect().height));
-      setDockHeight((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+      if (Math.abs(dockHeightRef.current - next) > 1 || !chatContentRef.current?.style.paddingBottom) {
+        dockHeightRef.current = next;
+        if (chatContentRef.current) {
+          chatContentRef.current.style.paddingBottom = `${next + 22}px`;
+        }
+        if (chatScrollWrapperRef.current) {
+          chatScrollWrapperRef.current.style.setProperty('--gemini-dock-h', `${next}px`);
+        }
+        if (viewModeScrollAnchorRef.current) {
+          applyViewModeScrollAnchor(false);
+        } else {
+          chatLenisRef.current?.resize();
+        }
+      }
     };
     updateDockHeight();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateDockHeight);
     ro.observe(node);
     return () => ro.disconnect();
-  }, [isOpen, hidden, isWideLayout, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
+  }, [isOpen, hidden, chatScrollNode, chatContentRef, chatLenisRef, applyViewModeScrollAnchor, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
+
+  // Keep Eclipse Agent scroll position locked relative to the bottom while viewMode resizes & text reflows
+  useLayoutEffect(() => {
+    if (!isOpen || hidden || !chatScrollNode || !viewModeScrollAnchorRef.current) return;
+    applyViewModeScrollAnchor(true);
+  }, [viewMode, activeHeight, activeWidth, isOpen, hidden, chatScrollNode, applyViewModeScrollAnchor]);
 
   useEffect(() => {
-    if (!isOpen || hidden) return;
-    chatLenisRef.current?.resize();
-  }, [dockHeight, isOpen, hidden]);
+    if (!isOpen || hidden || !chatScrollNode) return;
+    const contentEl = chatContentRef.current;
+    const cancelAnchor = () => {
+      viewModeScrollAnchorRef.current = null;
+    };
+    chatScrollNode.addEventListener('wheel', cancelAnchor, { passive: true });
+    chatScrollNode.addEventListener('touchstart', cancelAnchor, { passive: true });
+    chatScrollNode.addEventListener('pointerdown', cancelAnchor, { passive: true });
 
-  // Auto-size Eclip5e multi-line textarea smoothly (resets cleanly to 1 row after send)
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        if (viewModeScrollAnchorRef.current) {
+          applyViewModeScrollAnchor(false);
+        }
+      });
+      ro.observe(chatScrollNode);
+      if (contentEl) ro.observe(contentEl);
+    }
+
+    return () => {
+      chatScrollNode.removeEventListener('wheel', cancelAnchor);
+      chatScrollNode.removeEventListener('touchstart', cancelAnchor);
+      chatScrollNode.removeEventListener('pointerdown', cancelAnchor);
+      ro?.disconnect();
+    };
+  }, [isOpen, hidden, chatScrollNode, chatContentRef, applyViewModeScrollAnchor]);
+
+  useEffect(() => {
+    return () => {
+      if (sizeAnimTimerRef.current !== null) {
+        window.clearTimeout(sizeAnimTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-size Eclip5e multi-line textarea smoothly (resets cleanly to 1 row after send; skips reflow during empty resize)
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    if (!input) {
+      el.style.height = '28px';
+      el.style.overflowY = 'hidden';
+      return;
+    }
     el.style.height = 'auto';
     const nextHeight = Math.min(132, Math.max(28, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
@@ -2296,8 +2421,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     transition: {
                       duration: blurTimings.eclipseInSec,
                       ease: [0.22, 1, 0.36, 1],
-                      width: { type: 'spring', stiffness: 360, damping: 28, mass: 0.78 },
-                      height: { type: 'spring', stiffness: 330, damping: 27, mass: 0.82 },
+                      width: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
+                      height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
                     },
                   }
                 : {
@@ -2331,7 +2456,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               if (panelRef.current) panelRef.current.dataset.sizeAnimating = 'true';
             }}
             onAnimationComplete={() => {
+              if (sizeAnimTimerRef.current !== null) {
+                window.clearTimeout(sizeAnimTimerRef.current);
+                sizeAnimTimerRef.current = null;
+              }
               if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
+              if (typeof document !== 'undefined') {
+                document.documentElement.removeAttribute('data-eclip5e-resizing');
+              }
+              if (viewModeScrollAnchorRef.current) {
+                applyViewModeScrollAnchor(true);
+                viewModeScrollAnchorRef.current = null;
+              }
+              chatLenisRef.current?.resize();
             }}
             onDragOver={(e) => {
               e.preventDefault();
@@ -2351,7 +2488,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               }
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`eclipse-motion-surface group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[border-color,background-color] duration-200 acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
+            className={`eclipse-motion-surface eclipse-chat-window group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[border-color,background-color] duration-200 acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
@@ -2855,15 +2992,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
               </AnimatePresence>
 
-              {/* Message List (outer wrapper holds static fade mask so inner scroller stays GPU-composited at 60-120fps) */}
+              {/* Message List (dedicated GPU-composited scroll layer — zero ancestor mask-image flattening) */}
               <div
-                style={{ '--gemini-dock-h': `${dockHeight}px` } as React.CSSProperties}
-                className="flex-1 min-h-0 flex flex-col relative z-10 gemini-chat-backdrop-mask"
+                ref={chatScrollWrapperRef}
+                style={{ '--gemini-dock-h': `${dockHeightRef.current}px` } as React.CSSProperties}
+                className="flex-1 min-h-0 flex flex-col relative z-10"
               >
                 <div
                   ref={handleChatScrollRef}
                   data-chat-scroll-container="true"
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar perf-contain-panel"
+                  data-eclipse-scroll="true"
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
                 >
                   <motion.div
                     ref={chatContentRef}
@@ -2875,7 +3014,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     }
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    style={{ paddingBottom: `${dockHeight + 22}px` }}
+                    style={{ paddingBottom: `${dockHeightRef.current + 22}px` }}
                     className="space-y-3"
                   >
                 <AnimatePresence initial={false}>

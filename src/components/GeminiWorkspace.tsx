@@ -301,7 +301,6 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   );
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   const [syncedWorkspaceId, setSyncedWorkspaceId] = useState<string | undefined>(workspaceId);
   const syncedWorkspaceIdRef = useRef<string | undefined>(syncedWorkspaceId);
@@ -368,6 +367,18 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       isLoading,
     ],
     resetKey: `${workspaceId || 'none'}:${selectedConvId || 'empty-stage'}`,
+  });
+
+  // Smooth Lenis / RAF Momentum Scrolling for Conversation List Deck (desktop only — native touch momentum on mobile)
+  const {
+    wrapperRef: sidebarScrollRef,
+    contentRef: sidebarContentRef,
+    lenisRef: sidebarLenisRef,
+    scrollToPosition: scrollSidebarToPosition,
+  } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
+    enabled: smoothScroll && isOpen && !isMobileViewport && !isSidebarCollapsed,
+    deps: [conversations.length, searchQuery],
+    resetKey: workspaceId || 'none',
   });
 
   const formatFileSize = (bytes: number): string => {
@@ -726,8 +737,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           }
         }
       }
-      if (sidebarScrollRef.current && Math.abs(sidebarScrollRef.current.scrollTop - targetSidebarTop) > 1) {
+      if (sidebarScrollRef.current && (forceLenisSync || Math.abs(sidebarScrollRef.current.scrollTop - targetSidebarTop) > 1)) {
         sidebarScrollRef.current.scrollTop = targetSidebarTop;
+        scrollSidebarToPosition(targetSidebarTop, true);
       }
     };
 
@@ -762,7 +774,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, workspaceId, syncedWorkspaceId, currentConversation?.id, selectedConvId, scrollToPosition, scrollToBottom, smoothScroll, chatScrollContainerRef]);
+  }, [isOpen, workspaceId, syncedWorkspaceId, currentConversation?.id, selectedConvId, scrollToPosition, scrollToBottom, scrollSidebarToPosition, smoothScroll, chatScrollContainerRef, sidebarScrollRef]);
 
   // Track whether the user is scrolled above the bottom of the conversation
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
@@ -799,18 +811,30 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
     };
     const onSideScroll = () => {
       if (isRestoringScrollRef.current || syncedWorkspaceIdRef.current !== wsSnapshot || !sideEl) return;
-      patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: Math.max(0, Math.round(sideEl.scrollTop)) });
+      const top = sidebarLenisRef.current ? sidebarLenisRef.current.scroll : sideEl.scrollTop;
+      patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: Math.max(0, Math.round(top)) });
     };
 
-    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
-    sideEl?.addEventListener('scroll', onSideScroll, { passive: true });
-
     const lenis = chatLenisRef.current;
+    const sideLenis = sidebarLenisRef.current;
+
+    chatEl?.addEventListener('scroll', onChatScroll, { passive: true });
+    if (!sideLenis) {
+      sideEl?.addEventListener('scroll', onSideScroll, { passive: true });
+    }
+
     const unsubLenis = lenis
       ? lenis.on('scroll', (e: { scroll: number }) => {
           syncAwayFromBottom(e.scroll);
           if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
             setGeminiConvScroll(wsSnapshot, convSnapshot, e.scroll);
+          }
+        })
+      : undefined;
+    const unsubSideLenis = sideLenis
+      ? sideLenis.on('scroll', (e: { scroll: number }) => {
+          if (!isRestoringScrollRef.current && syncedWorkspaceIdRef.current === wsSnapshot) {
+            patchGeminiViewMemory(wsSnapshot, { sidebarScrollTop: Math.max(0, Math.round(e.scroll)) });
           }
         })
       : undefined;
@@ -820,10 +844,13 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
     return () => {
       cancelAnimationFrame(raf);
       chatEl?.removeEventListener('scroll', onChatScroll);
-      sideEl?.removeEventListener('scroll', onSideScroll);
+      if (!sideLenis) {
+        sideEl?.removeEventListener('scroll', onSideScroll);
+      }
       if (typeof unsubLenis === 'function') unsubLenis();
+      if (typeof unsubSideLenis === 'function') unsubSideLenis();
     };
-  }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, smoothScroll, isSidebarCollapsed, currentConversation?.id, currentConversation?.messages.length]);
+  }, [isOpen, workspaceId, chatScrollContainerRef, chatLenisRef, sidebarScrollRef, sidebarLenisRef, smoothScroll, isSidebarCollapsed, currentConversation?.id, currentConversation?.messages.length]);
 
   // Smooth blur-out -> hold -> blur-in conversation switch state machine (identical cadence to Aether-Note)
   const [blurTransitionSpeed] = useBlurTransitionSpeed();
@@ -2273,8 +2300,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               {/* Compact Conversation List Tiles */}
               <div
                 ref={sidebarScrollRef}
-                className="flex-1 overflow-y-auto space-y-1.5 custom-scrollbar min-h-0 -mx-0.5 px-1 py-1"
+                data-chat-scroll-container="true"
+                className="flex-1 overflow-y-auto overscroll-contain custom-scrollbar min-h-0 -mx-0.5 px-1 py-1"
               >
+                <div ref={sidebarContentRef} className="space-y-1.5">
                 {filteredConversations.length === 0 ? (
                   <div className="text-center py-6 text-[11px] text-slate-500 font-mono">
                     No chats match "{searchQuery}"
@@ -2459,6 +2488,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     })}
                   </Reorder.Group>
                 )}
+                </div>
               </div>
             </motion.div>
           </motion.aside>
