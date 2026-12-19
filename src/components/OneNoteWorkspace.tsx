@@ -12285,6 +12285,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         pendingSearchJumpRef.current = { pageId: match.pageId, blockId: match.blockId };
         sectionLastPageMapRef.current[match.sectionId] = match.pageId;
         setOneNoteSectionLastPage(activeWorkspaceIdRef.current, match.sectionId, match.pageId);
+        if (isDifferentSection) {
+          triggerPagesSidebarBlur('section');
+        }
         setLastTransition(isDifferentSection ? 'section' : 'page');
         setSelectedSectionId(match.sectionId);
         setSelectedPageId(match.pageId);
@@ -12292,7 +12295,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         scrollAndHighlightSearchTarget(match.blockId);
       }
     },
-    [scrollAndHighlightSearchTarget]
+    [scrollAndHighlightSearchTarget, triggerPagesSidebarBlur]
   );
 
   const handleStepSearchMatch = useCallback(
@@ -12360,6 +12363,58 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     setIsNotebookDropdownOpen(false);
   }, [notebooks, activePalette.primary, commitNotebooksImmediate]);
 
+  // Pick a unique #rrggbb color that differs from all prior sections in the notebook
+  const pickDistinctSectionColor = React.useCallback((priorSections: OneNoteSection[]): string => {
+    const curatedColors = [
+      '#f59e0b',
+      '#3b82f6',
+      '#10b981',
+      '#ec4899',
+      '#8b5cf6',
+      '#06b6d4',
+      '#ef4444',
+      '#14b8a6',
+      '#f97316',
+      '#6366f1',
+      '#84cc16',
+      '#d946ef',
+      '#0ea5e9',
+      '#eab308',
+      '#f43f5e',
+      '#22c55e',
+    ];
+    const used = new Set(
+      priorSections
+        .map((s) => (s.color || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const available = curatedColors.filter((c) => !used.has(c.toLowerCase()));
+    if (available.length > 0) {
+      return available[priorSections.length % available.length];
+    }
+
+    const hslToHex = (hue: number, satPct: number, lightPct: number): string => {
+      const h = ((hue % 360) + 360) % 360;
+      const s = satPct / 100;
+      const l = lightPct / 100;
+      const k = (n: number) => (n + h / 30) % 12;
+      const a = s * Math.min(l, 1 - l);
+      const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+      const toHex = (x: number) => Math.round(255 * x).toString(16).padStart(2, '0');
+      return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
+    };
+
+    for (let step = priorSections.length; step < priorSections.length + 72; step++) {
+      const hue = (step * 137.508) % 360;
+      const light = 52 + ((step % 3) - 1) * 7;
+      const candidate = hslToHex(hue, 78, light);
+      if (!used.has(candidate.toLowerCase())) {
+        return candidate;
+      }
+    }
+    return hslToHex((priorSections.length * 137.508) % 360, 80, 56);
+  }, []);
+
   // Add new Section with fast immutable update
   const handleAddSection = React.useCallback(() => {
     let targetNotebook = currentNotebook;
@@ -12372,9 +12427,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     }
     const targetNotebookId = targetNotebook.id;
-    const colors = ['#f59e0b', '#dc2626', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#06b6d4', '#14b8a6'];
-    const randomColor = colors[Math.floor(Math.random() * colors.length)];
-    const secCount = (targetNotebook.sections?.length || 0) + 1;
+    const priorSections = targetNotebook.sections || [];
+    const distinctColor = pickDistinctSectionColor(priorSections);
+    const secCount = priorSections.length + 1;
     const padNum = secCount < 10 ? `0${secCount}` : `${secCount}`;
     const title = `${padNum}. New Section`;
 
@@ -12383,7 +12438,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     const newSec: OneNoteSection = {
       id: newSecId,
       title,
-      color: randomColor,
+      color: distinctColor,
       pages: [
         {
           id: newPageId,
@@ -12404,10 +12459,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           : nb
       )
     );
+    triggerPagesSidebarBlur('section');
     setSelectedNotebookId(targetNotebookId);
     setSelectedSectionId(newSecId);
     setSelectedPageId(newPageId);
-  }, [notebooks, currentNotebook, handleAddNotebook, commitNotebooksImmediate]);
+  }, [notebooks, currentNotebook, handleAddNotebook, commitNotebooksImmediate, pickDistinctSectionColor, triggerPagesSidebarBlur]);
 
   // Notebook, Section & Page deletion state (full-viewport confirmation modals)
   const [notebookToDelete, setNotebookToDelete] = useState<OneNoteNotebook | null>(null);
@@ -13184,7 +13240,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               {
                 id: fallbackSecId,
                 title: '01. New Section',
-                color: 'from-amber-400 to-amber-600',
+                color: '#f59e0b',
                 pages: [
                   {
                     id: fallbackPageId,
@@ -14905,30 +14961,85 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
                       {/* Scrollable Pages List */}
                       <div className="relative flex-1 overflow-y-auto px-3 pb-4 custom-scrollbar">
-                        <div
-                          key={`${selectedNotebookId}-${selectedSectionId}`}
-                          className={`space-y-1.5 ${
-                            lastTransition === 'section' || lastTransition === 'notebook'
-                              ? 'onenote-sidebar-blur-load'
-                              : ''
-                          }`}
-                        >
-                          {currentSection?.pages.map((page) => (
-                          <PageListItem
-                            key={page.id}
-                            page={page}
-                            isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
-                            darkMode={darkMode}
-                            accentColor={currentSection?.color || activePalette.primary}
-                            onSelect={(id) => {
-                              handleSelectPage(id);
-                              setMobilePagesOpen(false);
-                            }}
-                            onDelete={isReadMode ? undefined : (p) => setPageToDelete(p)}
-                            onRename={isReadMode ? undefined : handleRenamePage}
+                        {pagesSidebarBlurFx && (
+                          <div
+                            key={`mobile-pages-blur-veil-${pagesSidebarBlurFx.key}`}
+                            className="onenote-sidebar-blur-veil"
+                            aria-hidden="true"
                           />
-                          ))}
-                        </div>
+                        )}
+                        <motion.div
+                          initial={false}
+                          animate={
+                            (lastTransition === 'section' || lastTransition === 'notebook') &&
+                            canvasPhase === 'out'
+                              ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.985 }
+                              : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                                canvasPhase === 'hold'
+                              ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.985 }
+                              : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                                canvasPhase === 'in'
+                              ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+                              : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                          }
+                          transition={
+                            canvasPhase === 'hold' ||
+                            canvasPhase === 'idle' ||
+                            !(lastTransition === 'section' || lastTransition === 'notebook')
+                              ? { duration: 0 }
+                              : canvasPhase === 'out'
+                              ? {
+                                  duration:
+                                    lastTransition === 'notebook'
+                                      ? noteSwitchTimings.notebookOutSec
+                                      : noteSwitchTimings.sectionOutSec,
+                                  ease: [0.32, 0, 0.24, 1],
+                                }
+                              : {
+                                  duration:
+                                    lastTransition === 'notebook'
+                                      ? noteSwitchTimings.notebookInSec
+                                      : noteSwitchTimings.sectionInSec,
+                                  ease: [0.22, 1, 0.36, 1],
+                                }
+                          }
+                          style={{
+                            willChange:
+                              (lastTransition === 'section' || lastTransition === 'notebook') &&
+                              canvasPhase !== 'idle'
+                                ? 'opacity, filter, transform'
+                                : 'auto',
+                          }}
+                        >
+                          <div
+                            key={`${selectedNotebookId}-${selectedSectionId}`}
+                            className={`space-y-1.5 ${
+                              canvasPhase === 'idle' &&
+                              (lastTransition === 'section' ||
+                                lastTransition === 'notebook' ||
+                                pagesSidebarBlurFx?.kind === 'section' ||
+                                pagesSidebarBlurFx?.kind === 'notebook')
+                                ? 'onenote-sidebar-blur-load'
+                                : ''
+                            }`}
+                          >
+                            {currentSection?.pages.map((page) => (
+                            <PageListItem
+                              key={page.id}
+                              page={page}
+                              isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
+                              darkMode={darkMode}
+                              accentColor={currentSection?.color || activePalette.primary}
+                              onSelect={(id) => {
+                                handleSelectPage(id);
+                                setMobilePagesOpen(false);
+                              }}
+                              onDelete={isReadMode ? undefined : (p) => setPageToDelete(p)}
+                              onRename={isReadMode ? undefined : handleRenamePage}
+                            />
+                            ))}
+                          </div>
+                        </motion.div>
                       </div>
                     </>
                   ) : (
@@ -15168,39 +15279,98 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div className="w-6 h-px bg-white/10 my-2 shrink-0" />
 
                 {/* Scrollable Indexed Page Bubbles */}
-                <Reorder.Group
-                  axis="y"
-                  values={currentSection?.pages || []}
-                  onReorder={handleReorderPages}
-                  layoutScroll
-                  className={`flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2 py-1 ${
-                    lastTransition === 'section' || lastTransition === 'notebook'
-                      ? 'onenote-sidebar-blur-load'
-                      : ''
-                  }`}
-                >
-                  {currentSection?.pages.map((page, index) => (
-                    <Reorder.Item
-                      key={page.id}
-                      value={page}
-                      dragListener={!isReadMode}
-                      dragElastic={0.1}
-                      dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
-                      whileDrag={{ scale: 1.08, zIndex: 60 }}
-                      className={isReadMode ? 'cursor-pointer select-none' : 'cursor-grab active:cursor-grabbing select-none'}
+                <div className="relative flex-1 w-full min-h-0 flex flex-col overflow-hidden">
+                  {pagesSidebarBlurFx && (
+                    <div
+                      key={`bubbles-blur-veil-${pagesSidebarBlurFx.key}`}
+                      className="onenote-sidebar-blur-veil"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <motion.div
+                    initial={false}
+                    animate={
+                      (lastTransition === 'section' || lastTransition === 'notebook') &&
+                      canvasPhase === 'out'
+                        ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.96 }
+                        : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                          canvasPhase === 'hold'
+                        ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.96 }
+                        : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                          canvasPhase === 'in'
+                        ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+                        : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                    }
+                    transition={
+                      canvasPhase === 'hold' ||
+                      canvasPhase === 'idle' ||
+                      !(lastTransition === 'section' || lastTransition === 'notebook')
+                        ? { duration: 0 }
+                        : canvasPhase === 'out'
+                        ? {
+                            duration:
+                              lastTransition === 'notebook'
+                                ? noteSwitchTimings.notebookOutSec
+                                : noteSwitchTimings.sectionOutSec,
+                            ease: [0.32, 0, 0.24, 1],
+                          }
+                        : {
+                            duration:
+                              lastTransition === 'notebook'
+                                ? noteSwitchTimings.notebookInSec
+                                : noteSwitchTimings.sectionInSec,
+                            ease: [0.22, 1, 0.36, 1],
+                          }
+                    }
+                    style={{
+                      willChange:
+                        (lastTransition === 'section' || lastTransition === 'notebook') &&
+                        canvasPhase !== 'idle'
+                          ? 'opacity, filter, transform'
+                          : 'auto',
+                    }}
+                    className="flex-1 w-full min-h-0 flex flex-col"
+                  >
+                    <Reorder.Group
+                      key={`${selectedNotebookId}-${selectedSectionId}`}
+                      axis="y"
+                      values={currentSection?.pages || []}
+                      onReorder={handleReorderPages}
+                      layoutScroll
+                      className={`flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2 py-1 ${
+                        canvasPhase === 'idle' &&
+                        (lastTransition === 'section' ||
+                          lastTransition === 'notebook' ||
+                          pagesSidebarBlurFx?.kind === 'section' ||
+                          pagesSidebarBlurFx?.kind === 'notebook')
+                          ? 'onenote-sidebar-blur-load'
+                          : ''
+                      }`}
                     >
-                      <PageBubbleItem
-                        page={page}
-                        pageNumber={index + 1}
-                        isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
-                        darkMode={darkMode}
-                        accentColor={currentSection?.color || activePalette.primary}
-                        onSelect={handleSelectPage}
-                        tooltipDisabled={!isPagesSidebarCollapsed}
-                      />
-                    </Reorder.Item>
-                  ))}
-                </Reorder.Group>
+                      {currentSection?.pages.map((page, index) => (
+                        <Reorder.Item
+                          key={page.id}
+                          value={page}
+                          dragListener={!isReadMode}
+                          dragElastic={0.1}
+                          dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                          whileDrag={{ scale: 1.08, zIndex: 60 }}
+                          className={isReadMode ? 'cursor-pointer select-none' : 'cursor-grab active:cursor-grabbing select-none'}
+                        >
+                          <PageBubbleItem
+                            page={page}
+                            pageNumber={index + 1}
+                            isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
+                            darkMode={darkMode}
+                            accentColor={currentSection?.color || activePalette.primary}
+                            onSelect={handleSelectPage}
+                            tooltipDisabled={!isPagesSidebarCollapsed}
+                          />
+                        </Reorder.Item>
+                      ))}
+                    </Reorder.Group>
+                  </motion.div>
+                </div>
 
                 {/* Subtle Divider */}
                 <div className="w-6 h-px bg-white/10 my-2 shrink-0" />
@@ -15443,47 +15613,95 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     className="flex-1 overflow-y-auto p-2 [scroll-behavior:auto] [overflow-anchor:none] overscroll-contain space-y-1.5 custom-scrollbar"
                   >
                     <div ref={pagesInnerRef} className="space-y-1.5">
-                      <div
-                        key={`${selectedNotebookId}-${selectedSectionId}`}
-                        className={`space-y-1.5 ${
-                          lastTransition === 'section' || lastTransition === 'notebook'
-                            ? 'onenote-sidebar-blur-load'
-                            : ''
-                        }`}
+                      <motion.div
+                        initial={false}
+                        animate={
+                          (lastTransition === 'section' || lastTransition === 'notebook') &&
+                          canvasPhase === 'out'
+                            ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.985 }
+                            : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                              canvasPhase === 'hold'
+                            ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.985 }
+                            : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                              canvasPhase === 'in'
+                            ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+                            : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                        }
+                        transition={
+                          canvasPhase === 'hold' ||
+                          canvasPhase === 'idle' ||
+                          !(lastTransition === 'section' || lastTransition === 'notebook')
+                            ? { duration: 0 }
+                            : canvasPhase === 'out'
+                            ? {
+                                duration:
+                                  lastTransition === 'notebook'
+                                    ? noteSwitchTimings.notebookOutSec
+                                    : noteSwitchTimings.sectionOutSec,
+                                ease: [0.32, 0, 0.24, 1],
+                              }
+                            : {
+                                duration:
+                                  lastTransition === 'notebook'
+                                    ? noteSwitchTimings.notebookInSec
+                                    : noteSwitchTimings.sectionInSec,
+                                ease: [0.22, 1, 0.36, 1],
+                              }
+                        }
+                        style={{
+                          willChange:
+                            (lastTransition === 'section' || lastTransition === 'notebook') &&
+                            canvasPhase !== 'idle'
+                              ? 'opacity, filter, transform'
+                              : 'auto',
+                        }}
                       >
-                      <Reorder.Group
-                        axis="y"
-                        values={currentSection?.pages || []}
-                        onReorder={handleReorderPages}
-                        className="space-y-1.5"
-                      >
-                        {currentSection?.pages.map((page) => (
-                          <Reorder.Item
-                            key={page.id}
-                            value={page}
-                            dragListener={!isReadMode}
-                            dragElastic={0.1}
-                            dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
-                            whileDrag={{
-                              scale: 1.02,
-                              zIndex: 60,
-                              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
-                            }}
-                            className={isReadMode ? 'cursor-pointer select-none' : 'cursor-grab active:cursor-grabbing select-none'}
-                          >
-                            <PageListItem
-                              page={page}
-                              isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
-                              darkMode={darkMode}
-                              accentColor={currentSection?.color || activePalette.primary}
-                              onSelect={handleSelectPage}
-                              onDelete={isReadMode ? undefined : (p) => setPageToDelete(p)}
-                              onRename={isReadMode ? undefined : handleRenamePage}
-                            />
-                          </Reorder.Item>
-                        ))}
-                      </Reorder.Group>
-                      </div>
+                        <div
+                          key={`${selectedNotebookId}-${selectedSectionId}`}
+                          className={`space-y-1.5 ${
+                            canvasPhase === 'idle' &&
+                            (lastTransition === 'section' ||
+                              lastTransition === 'notebook' ||
+                              pagesSidebarBlurFx?.kind === 'section' ||
+                              pagesSidebarBlurFx?.kind === 'notebook')
+                              ? 'onenote-sidebar-blur-load'
+                              : ''
+                          }`}
+                        >
+                        <Reorder.Group
+                          axis="y"
+                          values={currentSection?.pages || []}
+                          onReorder={handleReorderPages}
+                          className="space-y-1.5"
+                        >
+                          {currentSection?.pages.map((page) => (
+                            <Reorder.Item
+                              key={page.id}
+                              value={page}
+                              dragListener={!isReadMode}
+                              dragElastic={0.1}
+                              dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                              whileDrag={{
+                                scale: 1.02,
+                                zIndex: 60,
+                                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+                              }}
+                              className={isReadMode ? 'cursor-pointer select-none' : 'cursor-grab active:cursor-grabbing select-none'}
+                            >
+                              <PageListItem
+                                page={page}
+                                isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
+                                darkMode={darkMode}
+                                accentColor={currentSection?.color || activePalette.primary}
+                                onSelect={handleSelectPage}
+                                onDelete={isReadMode ? undefined : (p) => setPageToDelete(p)}
+                                onRename={isReadMode ? undefined : handleRenamePage}
+                              />
+                            </Reorder.Item>
+                          ))}
+                        </Reorder.Group>
+                        </div>
+                      </motion.div>
                     </div>
                   </motion.div>
                 </div>

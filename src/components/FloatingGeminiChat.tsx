@@ -2048,9 +2048,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
       const combinedGroundingSources = [...workspaceTextSources, ...noteSources];
 
-      const availableVisualsPrompt = hasNoteWriter
-        ? buildAvailableSourceImagesPrompt(effectiveAttachments, allActiveWorkspaceSources)
-        : '';
+      const availableVisualsPrompt =
+        hasNoteWriter && !isAnnoteAction
+          ? buildAvailableSourceImagesPrompt(effectiveAttachments, allActiveWorkspaceSources)
+          : '';
 
       const annoteProtocol =
         hasNoteWriter && isAnnoteAction
@@ -2129,10 +2130,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             const minFallbackLen = isAnnoteAction ? 0 : 24;
             if (
               sanitizedFallback.length > minFallbackLen ||
-              mediaResult.attachments.some((a) => a.isImage) ||
-              (promptMentionsVisualOrSource &&
-                (modelAttachments.some((a) => a.isImage) ||
-                  allActiveWorkspaceSources.some((s) => Boolean(s.dataUrl))))
+              (!isAnnoteAction &&
+                (mediaResult.attachments.some((a) => a.isImage) ||
+                  (promptMentionsVisualOrSource &&
+                    (modelAttachments.some((a) => a.isImage) ||
+                      allActiveWorkspaceSources.some((s) => Boolean(s.dataUrl))))))
             ) {
               const target = inferTargetFromUserPrompt(userText, latestNotebooks, activeCtx, {
                 scope: oneNoteScope,

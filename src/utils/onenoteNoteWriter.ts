@@ -605,12 +605,15 @@ export async function resolveOneNoteVisualDirectives(
   };
 
   const userPromptText = options?.userPrompt || '';
-  const promptWantsImage = Boolean(
-    userPromptText &&
-      /\b(image|images|picture|pictures|photo|photos|figure|figures|diagram|diagrams|illustration|artwork|visual|visuals|poster|infographic|graphic|screenshot|chart|slide)\b/i.test(
-        userPromptText
-      )
-  );
+  const isAnnotePrompt = detectAnnoteKeywordIntent(userPromptText);
+  const promptWantsImage =
+    !isAnnotePrompt &&
+    Boolean(
+      userPromptText &&
+        /\b(image|images|picture|pictures|photo|photos|figure|figures|diagram|diagrams|illustration|artwork|visual|visuals|poster|infographic|graphic|screenshot|chart|slide)\b/i.test(
+          userPromptText
+        )
+    );
   const promptExplicitlyRefersToSource = Boolean(
     userPromptText &&
       /\b(source|sources|uploaded|attached|attachment|pdf|document|file|slide|slides|from\s+(?:the|my|this|that)\s+(?:pdf|doc|file|source|paper|deck|image|photo|picture))\b/i.test(
@@ -628,6 +631,20 @@ export async function resolveOneNoteVisualDirectives(
 
   for (const spec of specs) {
     let md = spec.markdown || '';
+
+    // When invoked via `annote`, notes alone are enough — never embed or append the source/attached image
+    if (isAnnotePrompt) {
+      md = md
+        .replace(NOTE_IMAGE_TAG_RE, '')
+        .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      resolvedSpecs.push({
+        ...spec,
+        markdown: md,
+      });
+      continue;
+    }
 
     // 0. Sanitize existing Markdown images:
     //    - If AI wrote a relative filename matching a real source/attachment, swap in the real dataUrl!
@@ -1121,7 +1138,7 @@ export function buildAnnoteProtocolPrompt(
   const sourceHintLines: string[] = [];
   if (options?.hasImages) {
     sourceHintLines.push(
-      `- IMAGE CONTENT EXTRACTION: An image is attached. Carefully read and transcribe ALL meaningful content from the image(s) — headings, handwritten/printed text, bullet points, numbered steps, definitions, equations/formulas (using clean LaTeX $...$ / $$...$$), tables (Markdown tables), code snippets, labeled diagram details, and key points — into clean, well-structured Aether-Note Markdown blocks. Do NOT skip details or summarize away formulas/labels. Only embed the raw image with [[NOTE_IMAGE: ATTACHED_IMAGE | Caption]] if the visual figure itself is essential alongside the text or the user specifically asked to keep the image.`
+      `- IMAGE DATA EXTRACTION (NOTES ONLY — DO NOT APPEND THE IMAGE): An image is attached. Carefully read and transcribe ALL meaningful content from the image(s) — headings, handwritten/printed text, bullet points, numbered steps, definitions, equations/formulas (using clean LaTeX $...$ / $$...$$), tables (Markdown tables), code snippets, labeled diagram details, and key points — into clean, well-structured Aether-Note Markdown blocks. Do NOT skip details or summarize away formulas/labels. NEVER embed, attach, or append the raw image itself (do NOT emit [[NOTE_IMAGE: ...]], [[SEND_IMAGE: ...]], or ![...](...) image tags) — structured notes alone are enough.`
     );
   }
   if (options?.hasFiles || options?.hasGroundedSources || options?.hasReplyContext) {
@@ -1143,6 +1160,7 @@ export function buildAnnoteProtocolPrompt(
     `   ...pure structured Aether-Note Markdown blocks ONLY...\n` +
     `   ${activePage ? '[[/APPEND_ONENOTE]]' : '[[/SAVE_ONENOTE]]'}\n` +
     `   NEVER create a separate page unless the user explicitly requested a new page, and NEVER ask which page to write to.\n` +
+    `2. NOTES ONLY (NEVER APPEND IMAGES): Extract ONLY clean Markdown notes (text, headings, lists, formulas, tables, code). Do NOT append or embed the source/attached image itself inside the note tag.\n` +
     `${sourceHintLines.join('\n')}\n` +
     `3. CLEAN OUTPUT: Put ZERO greetings, filler, or follow-up questions inside the note tag. Outside the closing tag, reply with only a brief 1-sentence confirmation.\n`
   );

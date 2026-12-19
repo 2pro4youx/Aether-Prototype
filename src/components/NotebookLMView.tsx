@@ -1992,9 +1992,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             })
           : '';
 
-      const availableVisualsPrompt = onUpdateOneNoteNotebooks
-        ? buildAvailableSourceImagesPrompt(effectiveCurrentAttachments, sources)
-        : '';
+      const availableVisualsPrompt =
+        onUpdateOneNoteNotebooks && !isAnnoteAction
+          ? buildAvailableSourceImagesPrompt(effectiveCurrentAttachments, sources)
+          : '';
 
       const oneNoteGuidance = onUpdateOneNoteNotebooks
         ? `${
@@ -2117,7 +2118,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           ) {
             const sanitizedFallback = sanitizeNoteMarkdown(displayReply);
             const minFallbackLen = isAnnoteAction ? 0 : 24;
-            if (sanitizedFallback.length > minFallbackLen || mediaResult.attachments.some((a) => a.isImage)) {
+            if (
+              sanitizedFallback.length > minFallbackLen ||
+              (!isAnnoteAction && mediaResult.attachments.some((a) => a.isImage))
+            ) {
               const target = inferTargetFromUserPrompt(
                 textToSend || queryWithContext,
                 latestNotebooks,

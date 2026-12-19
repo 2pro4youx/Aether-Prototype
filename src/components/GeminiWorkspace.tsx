@@ -1283,9 +1283,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
       let noteSources: Array<{ title: string; content: string }> = [];
       let oneNotePrefix = '';
-      const availableVisualsPrompt = hasNoteWriter
-        ? buildAvailableSourceImagesPrompt(effectiveAttachments, activeWorkspaceSources)
-        : '';
+      const availableVisualsPrompt =
+        hasNoteWriter && !isAnnoteAction
+          ? buildAvailableSourceImagesPrompt(effectiveAttachments, activeWorkspaceSources)
+          : '';
 
       const annoteProtocol =
         hasNoteWriter && isAnnoteAction
@@ -1385,7 +1386,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           if (specs.length === 0 && !cleanedReply.trim().startsWith('⚠️')) {
             const sanitizedFallback = sanitizeNoteMarkdown(cleanedReply);
             const minFallbackLen = isAnnoteAction ? 0 : 24;
-            if (sanitizedFallback.length > minFallbackLen || mediaResult.attachments.some((a) => a.isImage)) {
+            if (
+              sanitizedFallback.length > minFallbackLen ||
+              (!isAnnoteAction && mediaResult.attachments.some((a) => a.isImage))
+            ) {
               const target = inferTargetFromUserPrompt(query, latestNotebooks, activeCtx, {
                 scope: oneNoteScope,
               });
