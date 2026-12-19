@@ -97,8 +97,56 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-local-docs-polish',
+    id: 'chg-header-outside-back',
     tag: 'Latest',
+    title: 'Smart Header Pull-Down Navigation',
+    summary:
+      'Pulling down the floating header from inside any workspace now returns you directly to the last page you had open outside the workspace instead of always jumping to Dashboard.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-studio-glide-safe-close',
+    tag: 'Update',
+    title: 'Workspaces Studio Slow Glide & Safe Close',
+    summary:
+      'Workspaces Studio now glides smoothly into view, and closing or deleting workspaces removes cards cleanly without lag or automatically opening another workspace.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-workspace-title-lander-bell',
+    tag: 'UI',
+    title: 'Dynamic Notebook Title & Lander Notifications',
+    summary:
+      'Aether-Notebook now displays your active workspace name alongside Aether Notebook in the header, and the Notification Center bell is available on the lander page when signed in.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-annote-notes-only',
+    tag: 'AI',
+    title: 'Text-Only Image Extraction with Annote',
+    summary:
+      'Using annote on images across Eclipse, Gemini, and Aether-Notebook transcribes structured Markdown notes straight to your open Aether-Note page without appending the raw image.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-aethernote-sections-blur',
+    tag: 'Notes',
+    title: 'Distinct Section Colors & Page Tile Transitions',
+    summary:
+      'Every newly created Aether-Note section automatically picks a color distinct from prior sections, and page tiles smoothly blur-transition whenever switching sections.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-aethernote-editor-polish',
+    tag: 'Perf',
+    title: 'Jitter-Free Block Reorder & Faster Clipboard Flow',
+    summary:
+      'Eliminated single/multi-block reorder jitter with a subtle drag backdrop blur, sped up cut, paste, undo, and redo animations, isolated the block-insert + bar from custom page fonts, and faded block outlines immediately on blur.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-local-docs-polish',
+    tag: 'Release',
     title: 'Offline Docs Export, Theme Bullets & Fluid Studio',
     summary:
       'Uploaded sources and chat attachments now persist locally, restore on preview/download, and bundle cleanly inside workspace, folder, and full backups. Bullet markers match your active theme, Aether-Note pages inherit section colors with crisp click animations, Workspaces Studio adds smooth horizontal scrolling with stutter-free switching, Scratchpad and Notification Center scrolling are silky smooth, and panel glow seams have been polished.',

@@ -375,6 +375,10 @@ export default function App() {
   const hasEnteredAppHistoryRef = useRef(false);
   const isApplyingNavBackRef = useRef(false);
   const [backNavTarget, setBackNavTarget] = useState<NavHistoryEntry | null>(null);
+  const [outsideWorkspaceTarget, setOutsideWorkspaceTarget] = useState<{
+    tab: 'lander' | 'dashboard' | 'library' | 'analytics' | 'settings';
+    label: string;
+  } | null>(null);
 
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
@@ -8297,16 +8301,66 @@ export default function App() {
     [scheduleWindowBlurCommit]
   );
   const handleSlideExitWorkspace = useCallback(() => {
+    const stack = navBackStackRef.current;
+    let lastOutsideIdx = -1;
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (stack[i].kind === 'tab') {
+        lastOutsideIdx = i;
+        break;
+      }
+    }
+
+    const fallbackTab = previousTabBeforeWorkspaceRef.current;
+    const isOutsideTab = (
+      tab: ActiveTab | undefined
+    ): tab is 'lander' | 'dashboard' | 'library' | 'analytics' | 'settings' =>
+      tab === 'lander' ||
+      tab === 'dashboard' ||
+      tab === 'library' ||
+      tab === 'analytics' ||
+      tab === 'settings';
+    const destTab: 'lander' | 'dashboard' | 'library' | 'analytics' | 'settings' =
+      lastOutsideIdx >= 0
+        ? (stack[lastOutsideIdx] as Extract<NavHistoryEntry, { kind: 'tab' }>).tab
+        : isOutsideTab(fallbackTab)
+        ? fallbackTab
+        : 'dashboard';
+
+    const nextStack = lastOutsideIdx >= 0 ? stack.slice(0, lastOutsideIdx) : [];
+    navBackStackRef.current = nextStack;
+
+    const destKey = `tab:${destTab}`;
+    const remainingTop =
+      [...nextStack]
+        .reverse()
+        .find(
+          (item) =>
+            item.key !== destKey &&
+            (item.kind !== 'workspace' ||
+              workspacesRef.current.some((w) => w.id === item.workspaceId))
+        ) || null;
+    setBackNavTarget(remainingTop);
+
+    const remainingOutside =
+      [...nextStack]
+        .reverse()
+        .find((item): item is Extract<NavHistoryEntry, { kind: 'tab' }> => item.kind === 'tab') || null;
+    setOutsideWorkspaceTarget(remainingOutside ? { tab: remainingOutside.tab, label: remainingOutside.label } : null);
+
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
     setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
+        isApplyingNavBackRef.current = true;
         setIsOneNoteOpen(false);
         setIsGeminiWorkspaceOpen(false);
-        setActiveTab('dashboard');
+        setActiveTab(destTab);
+        if (typeof window !== 'undefined' && destTab !== 'library') {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
       },
-      { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
+      { mode: 'full', nextTab: destTab, nextStudioSurface: null }
     );
   }, [scheduleWindowBlurCommit]);
 
@@ -8326,6 +8380,7 @@ export default function App() {
       hasEnteredAppHistoryRef.current = false;
       isApplyingNavBackRef.current = false;
       setBackNavTarget(null);
+      setOutsideWorkspaceTarget(null);
       return;
     }
 
@@ -8409,6 +8464,11 @@ export default function App() {
               workspacesRef.current.some((w) => w.id === item.workspaceId))
         ) || null;
     setBackNavTarget(validTop);
+    const lastOutside =
+      [...navBackStackRef.current]
+        .reverse()
+        .find((item): item is Extract<NavHistoryEntry, { kind: 'tab' }> => item.kind === 'tab') || null;
+    setOutsideWorkspaceTarget(lastOutside ? { tab: lastOutside.tab, label: lastOutside.label } : null);
   }, [
     isAuthenticated,
     isInsideWorkspaceView,
@@ -8458,6 +8518,11 @@ export default function App() {
               workspacesRef.current.some((w) => w.id === item.workspaceId))
         ) || null;
     setBackNavTarget(remainingTop);
+    const remainingOutside =
+      [...nextStack]
+        .reverse()
+        .find((item): item is Extract<NavHistoryEntry, { kind: 'tab' }> => item.kind === 'tab') || null;
+    setOutsideWorkspaceTarget(remainingOutside ? { tab: remainingOutside.tab, label: remainingOutside.label } : null);
 
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
@@ -8999,8 +9064,21 @@ export default function App() {
           onSelectTab={handleSelectHeaderTab}
           onSlideExitWorkspace={handleSlideExitWorkspace}
           onDragBack={handleDragHeaderBack}
-          canDragBack={Boolean(backNavTarget)}
-          dragBackLabel={backNavTarget?.label}
+          canDragBack={isInsideWorkspaceView || Boolean(backNavTarget)}
+          dragBackLabel={
+            isInsideWorkspaceView
+              ? outsideWorkspaceTarget?.label ||
+                (previousTabBeforeWorkspaceRef.current === 'library'
+                  ? 'Library'
+                  : previousTabBeforeWorkspaceRef.current === 'analytics'
+                  ? 'Analytics'
+                  : previousTabBeforeWorkspaceRef.current === 'settings'
+                  ? 'Settings'
+                  : previousTabBeforeWorkspaceRef.current === 'lander'
+                  ? 'Home'
+                  : 'Dashboard')
+              : backNavTarget?.label
+          }
           onToggleMobileSettings={handleToggleMobileSettingsTab}
           onOpenCreate={handleOpenCreateModal}
           onOpenNotebookLM={handleToggleWorkspaceSelector}

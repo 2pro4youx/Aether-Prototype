@@ -1612,7 +1612,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   >
                     {isStudioMode
                       ? isDragExitReady
-                        ? 'Release to return to Dashboard'
+                        ? `Release to return to ${dragBackLabel || 'Dashboard'}`
                         : 'Drag down to exit workspace'
                       : isDragExitReady
                       ? `Release to return to ${dragBackLabel || 'previous view'}`
