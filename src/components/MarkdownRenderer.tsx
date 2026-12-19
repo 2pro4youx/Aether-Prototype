@@ -242,6 +242,7 @@ function sanitizeRenderedHtml(html: string): string {
           name === 'title' ||
           name === 'alt' ||
           name === 'loading' ||
+          name === 'decoding' ||
           name === 'referrerpolicy' ||
           name === 'target' ||
           name === 'rel' ||
@@ -373,10 +374,10 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
           return `<div class="my-3 p-3 text-xs text-amber-400 bg-amber-950/20 rounded-xl border border-amber-500/30">Visual asset URL blocked for security.</div>`;
         }
         return `<div class="my-3 rounded-2xl overflow-hidden border ${
-          darkMode ? 'border-white/10 bg-slate-950/60 shadow-2xl' : 'border-slate-200 bg-white/80 shadow-md'
-        } p-1.5 transition-all duration-200 group"><div class="relative overflow-hidden rounded-xl flex items-center justify-center ${
+          darkMode ? 'border-white/10 bg-slate-950/60 shadow-md' : 'border-slate-200 bg-white/80 shadow-sm'
+        } p-1.5 group"><div class="relative overflow-hidden rounded-xl flex items-center justify-center ${
           darkMode ? 'bg-slate-900/60' : 'bg-slate-100/80'
-        }"><img data-md-img="1" src="${escapeHtml(safeHref)}" alt="${altText}" loading="lazy" referrerpolicy="no-referrer" class="w-full max-h-[520px] object-contain rounded-xl transition duration-300 hover:scale-[1.01]" /></div>${
+        }"><img data-md-img="1" src="${escapeHtml(safeHref)}" alt="${altText}" loading="eager" decoding="async" referrerpolicy="no-referrer" class="w-full max-h-[520px] object-contain rounded-xl transform-gpu transition-opacity duration-200 hover:opacity-95" /></div>${
           altText ? `<div class="px-3 py-1.5 text-[11px] font-mono text-center truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}">${altText}</div>` : ''
         }</div>`;
       };

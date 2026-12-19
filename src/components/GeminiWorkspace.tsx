@@ -1610,8 +1610,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                               <img
                                 src={att.dataUrl}
                                 alt={att.name}
+                                loading="eager"
+                                decoding="async"
                                 onClick={() => setViewingAttachment(att)}
-                                className="w-full max-h-72 object-contain cursor-pointer transition group-hover/img:opacity-95"
+                                className="w-full max-h-72 object-contain cursor-pointer transform-gpu transition-opacity duration-200 group-hover/img:opacity-95"
                               />
                               <div
                                 className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10px] border-t ${
@@ -1673,7 +1675,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                                 <img
                                   src={att.dataUrl}
                                   alt={att.name}
-                                  className="w-10 h-10 rounded-lg object-cover border border-white/30"
+                                  loading="eager"
+                                  decoding="async"
+                                  className="w-10 h-10 rounded-lg object-cover border border-white/30 transform-gpu"
                                 />
                               ) : (
                                 <div

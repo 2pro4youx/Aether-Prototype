@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, startTransition } from 'react';
 import { createPortal } from 'react-dom';
 import Lenis from 'lenis';
-import { Reorder, motion, AnimatePresence, useDragControls, useMotionValue, type MotionValue } from 'motion/react';
+import { Reorder, motion, AnimatePresence, useMotionValue, animate, type MotionValue } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -944,20 +944,20 @@ const BLOCK_EXIT_VARIANTS = {
     kind === 'cut'
       ? {
           opacity: 0,
-          scale: 0.93,
-          x: 26,
+          scale: 0.95,
+          x: 32,
           y: -10,
-          filter: 'blur(5px)',
+          filter: 'blur(7px)',
           pointerEvents: 'none' as const,
-          transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] as const },
+          transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] as const },
         }
       : {
           opacity: 0,
-          scale: 0.92,
-          y: -8,
-          filter: 'blur(6px)',
+          scale: 0.93,
+          y: -6,
+          filter: 'blur(8px)',
           pointerEvents: 'none' as const,
-          transition: { duration: 0.24, ease: [0.32, 0, 0.24, 1] as const },
+          transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1] as const },
         },
 };
 
@@ -970,13 +970,11 @@ interface NoteBlockItemProps {
   isNewlyAdded?: boolean;
   isSearchHit?: boolean;
   isReadMode?: boolean;
-  isAnyBlockDragging?: boolean;
+  isDraggedLead?: boolean;
+  isDraggedFollower?: boolean;
   canVirtualizeOffscreen?: boolean;
-  onBlockDragStart?: (blockId?: string, phase?: 'pointer' | 'drag') => void;
-  onBlockDragEnd?: () => void;
-  onGroupBlockDragMove?: (leadBlockId: string, pointerY: number, velocityY: number) => void;
-  groupDragLeadId?: string | null;
-  groupDragY?: MotionValue<number>;
+  registerBlockMotionY?: (blockId: string, mv: MotionValue<number> | null) => void;
+  onBlockDragPointerDown?: (blockId: string, e: React.PointerEvent) => void;
   isSelectMode?: boolean;
   isBlockSelected?: boolean;
   selectedBlockCount?: number;
@@ -1016,7 +1014,7 @@ interface NoteBlockItemProps {
   ) => { nextStart: number; nextEnd: number } | null;
 }
 
-const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
+const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemProps>(({
   block,
   darkMode,
   themeColor,
@@ -1025,13 +1023,11 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   isNewlyAdded = false,
   isSearchHit = false,
   isReadMode = false,
-  isAnyBlockDragging = false,
+  isDraggedLead = false,
+  isDraggedFollower = false,
   canVirtualizeOffscreen = false,
-  onBlockDragStart,
-  onBlockDragEnd,
-  onGroupBlockDragMove,
-  groupDragLeadId = null,
-  groupDragY,
+  registerBlockMotionY,
+  onBlockDragPointerDown,
   isSelectMode = false,
   isBlockSelected = false,
   selectedBlockCount = 0,
@@ -1058,37 +1054,18 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   fontCapsVersion = 0,
   onTextSelect,
   onApplyInlineShortcut,
-}) => {
-  const dragControls = useDragControls();
+}, forwardedRef) => {
   const itemY = useMotionValue(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const isGroupLead = Boolean(
-    groupDragLeadId &&
-      groupDragLeadId === block.id &&
-      isSelectMode &&
-      isBlockSelected &&
-      selectedBlockCount > 1
-  );
-  const isGroupFollower = Boolean(
-    groupDragLeadId &&
-      groupDragLeadId !== block.id &&
-      isSelectMode &&
-      isBlockSelected &&
-      selectedBlockCount > 1
-  );
-  const isVisuallyDragged = isDragging || isGroupFollower;
+  const isDragging = isDraggedLead;
+  const isGroupFollower = isDraggedFollower;
+  const isVisuallyDragged = isDraggedLead || isDraggedFollower;
 
   useEffect(() => {
-    if (!groupDragY || !isGroupFollower) return;
-    itemY.set(groupDragY.get());
-    const unsub = groupDragY.on('change', (v) => {
-      itemY.set(v);
-    });
+    registerBlockMotionY?.(block.id, itemY);
     return () => {
-      unsub();
-      itemY.set(0);
+      registerBlockMotionY?.(block.id, null);
     };
-  }, [groupDragY, isGroupFollower, itemY]);
+  }, [block.id, itemY, registerBlockMotionY]);
 
   const effectiveThemeColor = userThemeColor || themeColor || '#f59e0b';
   const containerRef = useRef<HTMLDivElement>(null);
@@ -4924,46 +4901,27 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   );
 
   return (
-    <Reorder.Item
-      as="div"
-      value={block}
+    <motion.div
+      ref={forwardedRef}
       id={block.id}
       data-block-id={block.id}
       data-onenote-synth-bold={blockFontCaps.needsSynthBold ? 'true' : undefined}
       data-onenote-synth-italic={blockFontCaps.needsSynthItalic ? 'true' : undefined}
-      dragListener={false}
-      dragControls={dragControls}
-      dragMomentum={false}
-      dragElastic={0.04}
-      dragTransition={{ bounceStiffness: 650, bounceDamping: 42 }}
-      layout={(isGroupFollower ? false : 'position') as 'position'}
-      onDragStart={() => {
-        setIsDragging(true);
-        onBlockDragStart?.(block.id, 'drag');
-      }}
-      onDrag={(_e, info) => {
-        if (isSelectMode && isBlockSelected && selectedBlockCount > 1) {
-          onGroupBlockDragMove?.(block.id, info.point.y, info.velocity.y);
-        }
-      }}
-      onDragEnd={() => {
-        setIsDragging(false);
-        onBlockDragEnd?.();
-      }}
-      whileDrag={{
-        scale: 1.01,
-        zIndex: 60,
-        boxShadow: darkMode
-          ? '0 14px 36px rgba(0, 0, 0, 0.55)'
-          : '0 14px 32px rgba(15, 23, 42, 0.16)',
-      }}
       onContextMenu={
         isReadMode || block.type === 'diagram' || block.type === 'drawing'
           ? undefined
           : (e) => onContextMenu?.(e, block)
       }
-      initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 10, scale: 0.97 } : false}
-      animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0, scale: 1 } : undefined}
+      initial={
+        isNewlyAdded && !isWorkspaceEntering
+          ? { opacity: 0, y: 12, scale: 0.96, filter: 'blur(6px)' }
+          : false
+      }
+      animate={
+        isNewlyAdded && !isWorkspaceEntering
+          ? { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }
+          : undefined
+      }
       variants={BLOCK_EXIT_VARIANTS}
       exit="exit"
       className={`relative flex flex-col ${
@@ -4979,21 +4937,27 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       }`}
       style={{
         y: itemY,
+        willChange: isVisuallyDragged ? 'transform' : undefined,
         ...(hasBlockScale
           ? ({ '--onenote-font-scale': String(block.fontSizeScale) } as React.CSSProperties)
           : {}),
       }}
       transition={{
-        layout: isGroupFollower
-          ? { duration: 0 }
-          : { type: 'spring', stiffness: 520, damping: 38, mass: 0.6 },
         opacity:
           isNewlyAdded && !isWorkspaceEntering
-            ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+            ? { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
             : { duration: 0 },
         y:
           isNewlyAdded && !isWorkspaceEntering
-            ? { duration: 0.22, ease: [0.16, 1, 0.3, 1] }
+            ? { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
+            : { duration: 0 },
+        scale:
+          isNewlyAdded && !isWorkspaceEntering
+            ? { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
+            : { duration: 0 },
+        filter:
+          isNewlyAdded && !isWorkspaceEntering
+            ? { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
             : { duration: 0 },
       }}
     >
@@ -5001,25 +4965,25 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow,transform] duration-200 ease-out ${
           isVisuallyDragged
             ? darkMode
-              ? 'bg-slate-950/95 ring-1 ring-white/25'
-              : 'bg-white ring-1 ring-slate-300'
+              ? 'bg-slate-950/95 ring-1 ring-white/25 scale-[1.01]'
+              : 'bg-white ring-1 ring-slate-300 scale-[1.01]'
             : isReadMode || (isSelectMode && isBlockSelected)
             ? ''
             : darkMode
             ? 'hover:bg-white/[0.03]'
             : 'hover:bg-slate-100/70'
-        } ${isGroupFollower ? 'scale-[1.01]' : ''}`}
+        }`}
         style={
           isVisuallyDragged || (isSelectMode && isBlockSelected)
             ? {
                 backgroundColor: darkMode
                   ? `${effectiveThemeColor}18`
                   : `${effectiveThemeColor}14`,
-                boxShadow: isGroupFollower
+                boxShadow: isVisuallyDragged
                   ? `inset 0 0 0 1.5px ${effectiveThemeColor}78, ${
                       darkMode
-                        ? '0 14px 36px rgba(0, 0, 0, 0.55)'
-                        : '0 14px 32px rgba(15, 23, 42, 0.16)'
+                        ? `0 18px 40px -8px rgba(0, 0, 0, 0.6), 0 0 0 1px ${effectiveThemeColor}42`
+                        : `0 16px 36px -8px rgba(15, 23, 42, 0.18), 0 0 0 1px ${effectiveThemeColor}36`
                     }`
                   : `inset 0 0 0 1.5px ${effectiveThemeColor}78, 0 4px 16px -6px ${effectiveThemeColor}32`,
               }
@@ -5083,8 +5047,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               if (e.pointerType === 'mouse' && e.button !== 0) return;
               e.preventDefault();
               e.stopPropagation();
-              onBlockDragStart?.(block.id, 'pointer');
-              dragControls.start(e);
+              onBlockDragPointerDown?.(block.id, e);
             }}
             className={`w-6 h-6 rounded-md flex items-center justify-center cursor-grab active:cursor-grabbing touch-none select-none ${
               darkMode
@@ -5251,8 +5214,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
               if (e.pointerType === 'mouse' && e.button !== 0) return;
               e.preventDefault();
               e.stopPropagation();
-              onBlockDragStart?.(block.id, 'pointer');
-              dragControls.start(e);
+              onBlockDragPointerDown?.(block.id, e);
             }}
             className={`p-0.5 rounded cursor-grab active:cursor-grabbing hover:text-amber-400 hover:bg-white/5 transition touch-none select-none outline-none focus:outline-none focus:ring-0 active:outline-none ${
               isSelectMode && isBlockSelected ? 'text-amber-400' : ''
@@ -8502,9 +8464,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
             />
           </div>
         ))}
-    </Reorder.Item>
+    </motion.div>
   );
-});
+}));
 NoteBlockItem.displayName = 'NoteBlockItem';
 
 interface PageBubbleItemProps {
@@ -9010,11 +8972,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [readModeTransition, setReadModeTransition] = useState<ReadModeTransitionRequest | null>(null);
   const readModeSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const readModeClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [isAnyBlockDragging, setIsAnyBlockDragging] = useState(false);
-  const blockDragSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
-      if (blockDragSettleTimerRef.current) clearTimeout(blockDragSettleTimerRef.current);
       if (readModeSwapTimerRef.current) clearTimeout(readModeSwapTimerRef.current);
       if (readModeClearTimerRef.current) clearTimeout(readModeClearTimerRef.current);
     };
@@ -9100,14 +9059,34 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [selectCopiedFeedback, setSelectCopiedFeedback] = useState<'copy' | 'cut' | null>(null);
   const selectCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSelectedBlockIdRef = useRef<string | null>(null);
-  const draggingBlockIdRef = useRef<string | null>(null);
-  const [activeGroupDragLeadId, setActiveGroupDragLeadId] = useState<string | null>(null);
-  const activeGroupDragLeadIdRef = useRef<string | null>(null);
-  activeGroupDragLeadIdRef.current = activeGroupDragLeadId;
-  const groupDragY = useMotionValue(0);
-  const groupDragSyncRafRef = useRef<number | null>(null);
-  const lastGroupSwapAtRef = useRef<number>(0);
-  const lastGroupDragDirRef = useRef<'up' | 'down' | null>(null);
+  const [activeDragLeadId, setActiveDragLeadId] = useState<string | null>(null);
+  const [activeDragClusterIds, setActiveDragClusterIds] = useState<Set<string>>(() => new Set());
+  const blockMotionYMapRef = useRef<Map<string, MotionValue<number>>>(new Map());
+  const registerBlockMotionY = useCallback(
+    (blockId: string, mv: MotionValue<number> | null) => {
+      if (mv) blockMotionYMapRef.current.set(blockId, mv);
+      else blockMotionYMapRef.current.delete(blockId);
+    },
+    []
+  );
+  const pendingDragSyncRef = useRef(false);
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    leadBlockId: string;
+    clusterIds: Set<string>;
+    startClientY: number;
+    lastClientY: number;
+    prevDesiredDocTop: number;
+    dragDir: 'up' | 'down' | null;
+    lastSwapDir: 'up' | 'down' | null;
+    lastSwapDesiredDocTop: number | null;
+    lastSwapAt: number;
+    started: boolean;
+    anchorDocY: number;
+    startScrollTop: number;
+    cleanupListeners: (() => void) | null;
+    autoScrollRaf: number | null;
+  } | null>(null);
   const blockListRef = useRef<HTMLDivElement | null>(null);
   const pendingBlockFlipRef = useRef<Map<string, number> | null>(null);
   const activeBlockFlipAnimsRef = useRef<Map<string, Animation>>(new Map());
@@ -9143,6 +9122,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     const children = listEl.children;
     for (let i = 0; i < children.length; i++) {
       const child = children[i] as HTMLElement;
+      if (child.dataset?.motionPopId) continue;
       const id = child.dataset?.blockId;
       if (!id || (excludeIds && excludeIds.has(id))) continue;
       const rect = child.getBoundingClientRect();
@@ -9243,12 +9223,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   // Live block reorder draft state (commits a single clean Undo entry on drag end)
   const [draftReorderBlocks, setDraftReorderBlocks] = useState<NoteBlock[] | null>(null);
   const draftReorderBlocksRef = useRef<NoteBlock[] | null>(null);
-  const isBlockDraggingRef = useRef(false);
 
   // Clear any transient drag draft or active canvas scroll glide if the user switches pages
   useEffect(() => {
+    dragSessionRef.current?.cleanupListeners?.();
+    dragSessionRef.current = null;
+    setActiveDragLeadId(null);
+    setActiveDragClusterIds(new Set());
     draftReorderBlocksRef.current = null;
-    isBlockDraggingRef.current = false;
     setDraftReorderBlocks(null);
     canvasGlideCleanupRef.current?.();
     return () => {
@@ -9341,10 +9323,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         window.clearTimeout(scrollStabilizeTimerRef.current);
         scrollStabilizeTimerRef.current = null;
       }
-      if (groupDragSyncRafRef.current !== null) {
-        window.cancelAnimationFrame(groupDragSyncRafRef.current);
-        groupDragSyncRafRef.current = null;
-      }
+      dragSessionRef.current?.cleanupListeners?.();
+      dragSessionRef.current = null;
       removalPadCleanupRef.current?.();
     };
   }, []);
@@ -10844,7 +10824,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       newlyAddedBlockTimerRef.current = setTimeout(() => {
         setNewlyAddedBlockId(null);
         setNewlyAddedBlockIds(new Set());
-      }, 460);
+      }, 520);
       requestAnimationFrame(() => {
         contentLenisRef.current?.resize();
       });
@@ -10924,288 +10904,483 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, isBlockSelectMode, handleCopySelectedBlocks, handleCutSelectedBlocks, handleDeleteSelectedBlocks]);
 
-  // Freeze any residual Lenis wheel inertia at the EXACT current scrollTop WITHOUT calling lenis.stop()
-  // (calling lenis.stop() adds .lenis-stopped { overflow: clip } which immediately resets scrollTop to 0!)
-  const handleBlockDragStart = React.useCallback((blockId?: string, phase: 'pointer' | 'drag' = 'drag') => {
-    if (isReadModeRef.current) return;
-    cancelActiveBlockFlipAnims();
-    pendingBlockFlipRef.current = null;
-    if (blockDragSettleTimerRef.current) {
-      clearTimeout(blockDragSettleTimerRef.current);
-      blockDragSettleTimerRef.current = null;
-    }
-    setIsAnyBlockDragging(true);
-    isBlockDraggingRef.current = true;
-    draggingBlockIdRef.current = blockId || null;
-    const wrapper = contentScrollRef.current;
-    const lenis = contentLenisRef.current;
-    if (wrapper && lenis && lenis.isScrolling === 'smooth') {
-      const currentTop = wrapper.scrollTop;
-      lenis.resize();
-      if (lenis.limit >= currentTop - 2) {
-        lenis.scrollTo(currentTop, { immediate: true, force: true });
-      }
-    }
+  const getBlockSlotMetrics = useCallback((listEl: HTMLElement, el: HTMLElement, listRectTop: number) => {
+    const top =
+      el.offsetParent === listEl
+        ? listRectTop + listEl.clientTop + el.offsetTop
+        : el.getBoundingClientRect().top;
+    return { top, height: el.offsetHeight };
+  }, []);
 
-    const isMultiSelectedDrag = Boolean(
-      blockId &&
-        isBlockSelectModeRef.current &&
-        selectedBlockIdsRef.current.length > 1 &&
-        selectedBlockIdsRef.current.includes(blockId)
-    );
-    if (isMultiSelectedDrag && blockId) {
-      // Arm group drag lock on pointerdown too so single-block Reorder can't split the group on frame 0
-      activeGroupDragLeadIdRef.current = blockId;
-    }
-
-    if (phase === 'drag' && isMultiSelectedDrag && blockId) {
-      activeGroupDragLeadIdRef.current = blockId;
-      setActiveGroupDragLeadId(blockId);
-      groupDragY.set(0);
-      lastGroupSwapAtRef.current = 0;
-      lastGroupDragDirRef.current = null;
-
-      // If selected blocks are scattered (non-contiguous), gather them cleanly into a contiguous stack
-      // anchored at the dragged block's slot so the whole group moves together smoothly.
-      const baseBlocks = draftReorderBlocksRef.current ?? currentPageRef.current?.blocks ?? [];
-      const selSet = new Set(selectedBlockIdsRef.current);
-      const selectedIndices: number[] = [];
-      baseBlocks.forEach((b, i) => {
-        if (selSet.has(b.id)) selectedIndices.push(i);
-      });
-      const isContiguous =
-        selectedIndices.length > 1 &&
-        selectedIndices[selectedIndices.length - 1] - selectedIndices[0] + 1 === selectedIndices.length;
-      if (!isContiguous && selectedIndices.length > 1) {
-        const orderedSelected = baseBlocks.filter((b) => selSet.has(b.id));
-        const nonSelected: NoteBlock[] = [];
-        let insertSlot = 0;
-        let seenLead = false;
-        for (const b of baseBlocks) {
-          if (b.id === blockId) {
-            seenLead = true;
-            continue;
-          }
-          if (selSet.has(b.id)) continue;
-          nonSelected.push(b);
-          if (!seenLead) insertSlot += 1;
-        }
-        const gathered = [
-          ...nonSelected.slice(0, insertSlot),
-          ...orderedSelected,
-          ...nonSelected.slice(insertSlot),
-        ];
-        // Let Reorder.Item's layout spring handle the gather without stacking a Web Animations FLIP on top
-        draftReorderBlocksRef.current = gathered;
-        setDraftReorderBlocks(gathered);
-      }
-    }
-  }, [cancelActiveBlockFlipAnims, groupDragY]);
-
-  const syncGroupDragYFromLead = React.useCallback(
-    (leadBlockId: string) => {
+  const syncActiveDragPositionsAndMaybeSwap = useCallback(
+    (allowSwap: boolean) => {
+      const session = dragSessionRef.current;
+      if (!session || !session.started) return;
       const listEl = blockListRef.current;
-      if (!listEl) return null;
+      if (!listEl) return;
       const leadEl = listEl.querySelector<HTMLElement>(
-        `[data-block-id="${CSS.escape(leadBlockId)}"]`
+        `[data-block-id="${CSS.escape(session.leadBlockId)}"]`
       );
-      if (!leadEl) return null;
-      const listRect = listEl.getBoundingClientRect();
-      const leadRect = leadEl.getBoundingClientRect();
-      // offsetTop ignores CSS transforms, giving the exact visual delta of lead even across swaps
-      const visualDelta = leadRect.top - (listRect.top + leadEl.offsetTop);
-      groupDragY.set(visualDelta);
-      return { listEl, leadEl, leadRect };
-    },
-    [groupDragY]
-  );
+      if (!leadEl) return;
 
-  const handleGroupBlockDragMove = React.useCallback(
-    (leadBlockId: string, _pointerY: number, velocityY: number) => {
-      if (activeGroupDragLeadIdRef.current !== leadBlockId) return;
-      // Always keep followers locked pixel-for-pixel to lead on every frame, even during swap cooldown
-      const synced = syncGroupDragYFromLead(leadBlockId);
-      if (!synced) return;
+      const wrapper = contentScrollRef.current;
+      const scrollTop = wrapper ? wrapper.scrollTop : 0;
+      const listRectTop = listEl.getBoundingClientRect().top;
+      const leadSlot = getBlockSlotMetrics(listEl, leadEl, listRectTop);
 
-      if (velocityY > 8) lastGroupDragDirRef.current = 'down';
-      else if (velocityY < -8) lastGroupDragDirRef.current = 'up';
+      const desiredDocTop =
+        session.anchorDocY +
+        (session.lastClientY - session.startClientY) +
+        (scrollTop - session.startScrollTop);
+      const currentY = desiredDocTop - (leadSlot.top + scrollTop);
 
-      // Cool down between swaps so spring layouts settle cleanly and never ping-pong
-      if (performance.now() - lastGroupSwapAtRef.current < 150) return;
+      session.clusterIds.forEach((id) => {
+        blockMotionYMapRef.current.get(id)?.set(currentY);
+      });
 
-      const { listEl, leadRect } = synced;
+      const docStep = desiredDocTop - session.prevDesiredDocTop;
+      if (docStep > 0.6) session.dragDir = 'down';
+      else if (docStep < -0.6) session.dragDir = 'up';
+      session.prevDesiredDocTop = desiredDocTop;
+
+      if (!allowSwap) return;
+      const now = performance.now();
+      if (now - session.lastSwapAt < 85) return;
 
       const blocks = draftReorderBlocksRef.current ?? currentPageRef.current?.blocks ?? [];
-      const selSet = new Set(selectedBlockIdsRef.current);
-      const selectedBlocks = blocks.filter((b) => selSet.has(b.id));
-      const nonSelectedBlocks = blocks.filter((b) => !selSet.has(b.id));
+      if (blocks.length <= 1) return;
+
+      const dir = session.dragDir;
+      if (!dir) return;
+
+      if (session.clusterIds.size === 1) {
+        const dragIdx = blocks.findIndex((b) => b.id === session.leadBlockId);
+        if (dragIdx === -1) return;
+        const visualTop = leadSlot.top + currentY;
+        const visualBottom = visualTop + leadSlot.height;
+
+        if (
+          dir === 'down' &&
+          dragIdx < blocks.length - 1 &&
+          (session.lastSwapDir !== 'up' ||
+            session.lastSwapDesiredDocTop === null ||
+            desiredDocTop - session.lastSwapDesiredDocTop > 6)
+        ) {
+          const nextEl = listEl.querySelector<HTMLElement>(
+            `[data-block-id="${CSS.escape(blocks[dragIdx + 1].id)}"]`
+          );
+          if (nextEl) {
+            const nextSlot = getBlockSlotMetrics(listEl, nextEl, listRectTop);
+            if (visualBottom > nextSlot.top + nextSlot.height * 0.5) {
+              const nextOrder = [...blocks];
+              [nextOrder[dragIdx], nextOrder[dragIdx + 1]] = [
+                nextOrder[dragIdx + 1],
+                nextOrder[dragIdx],
+              ];
+              session.lastSwapAt = now;
+              session.lastSwapDir = 'down';
+              session.lastSwapDesiredDocTop = desiredDocTop;
+              captureBlockFlipPositions(session.clusterIds);
+              pendingDragSyncRef.current = true;
+              draftReorderBlocksRef.current = nextOrder;
+              setDraftReorderBlocks(nextOrder);
+              return;
+            }
+          }
+        }
+
+        if (
+          dir === 'up' &&
+          dragIdx > 0 &&
+          (session.lastSwapDir !== 'down' ||
+            session.lastSwapDesiredDocTop === null ||
+            session.lastSwapDesiredDocTop - desiredDocTop > 6)
+        ) {
+          const prevEl = listEl.querySelector<HTMLElement>(
+            `[data-block-id="${CSS.escape(blocks[dragIdx - 1].id)}"]`
+          );
+          if (prevEl) {
+            const prevSlot = getBlockSlotMetrics(listEl, prevEl, listRectTop);
+            if (visualTop < prevSlot.top + prevSlot.height * 0.5) {
+              const nextOrder = [...blocks];
+              [nextOrder[dragIdx], nextOrder[dragIdx - 1]] = [
+                nextOrder[dragIdx - 1],
+                nextOrder[dragIdx],
+              ];
+              session.lastSwapAt = now;
+              session.lastSwapDir = 'up';
+              session.lastSwapDesiredDocTop = desiredDocTop;
+              captureBlockFlipPositions(session.clusterIds);
+              pendingDragSyncRef.current = true;
+              draftReorderBlocksRef.current = nextOrder;
+              setDraftReorderBlocks(nextOrder);
+            }
+          }
+        }
+        return;
+      }
+
+      // Multi-select cluster reordering (entire selected group moves in lockstep over unselected neighbors)
+      const selectedBlocks = blocks.filter((b) => session.clusterIds.has(b.id));
+      const nonSelectedBlocks = blocks.filter((b) => !session.clusterIds.has(b.id));
       if (selectedBlocks.length <= 1 || nonSelectedBlocks.length === 0) return;
 
       let currentInsertSlot = 0;
       for (const b of blocks) {
-        if (selSet.has(b.id)) break;
+        if (session.clusterIds.has(b.id)) break;
         currentInsertSlot += 1;
       }
 
-      const leadIdxInCluster = selectedBlocks.findIndex((b) => b.id === leadBlockId);
-      const leadEl = listEl.querySelector<HTMLElement>(
-        `[data-block-id="${CSS.escape(leadBlockId)}"]`
+      const firstClusterEl = listEl.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape(selectedBlocks[0].id)}"]`
       );
-      if (!leadEl || leadIdxInCluster === -1) return;
+      const lastClusterEl = listEl.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape(selectedBlocks[selectedBlocks.length - 1].id)}"]`
+      );
+      const firstSlot = firstClusterEl ? getBlockSlotMetrics(listEl, firstClusterEl, listRectTop) : leadSlot;
+      const lastSlot = lastClusterEl ? getBlockSlotMetrics(listEl, lastClusterEl, listRectTop) : leadSlot;
+      const heightAboveLead = Math.max(0, leadSlot.top - firstSlot.top);
+      const heightBelowLead = Math.max(
+        0,
+        lastSlot.top + lastSlot.height - (leadSlot.top + leadSlot.height)
+      );
 
-      // Use real visual bounding rect of the dragged lead block + sibling heights so
-      // swap detection never drifts from stale offsetTop/layout projection deltas.
-      let heightAboveLead = 0;
-      for (let i = 0; i < leadIdxInCluster; i++) {
-        const el = listEl.querySelector<HTMLElement>(
-          `[data-block-id="${CSS.escape(selectedBlocks[i].id)}"]`
-        );
-        if (el) heightAboveLead += el.offsetHeight;
-      }
-      let heightBelowLead = 0;
-      for (let i = leadIdxInCluster + 1; i < selectedBlocks.length; i++) {
-        const el = listEl.querySelector<HTMLElement>(
-          `[data-block-id="${CSS.escape(selectedBlocks[i].id)}"]`
-        );
-        if (el) heightBelowLead += el.offsetHeight;
-      }
-      const clusterVisualTop = leadRect.top - heightAboveLead;
-      const clusterVisualBottom = leadRect.bottom + heightBelowLead;
+      const clusterVisualTop = leadSlot.top + currentY - heightAboveLead;
+      const clusterVisualBottom = leadSlot.top + leadSlot.height + currentY + heightBelowLead;
 
-      const movingDown =
-        velocityY > 10 || (velocityY >= -5 && lastGroupDragDirRef.current === 'down');
-      const movingUp =
-        velocityY < -10 || (velocityY <= 5 && lastGroupDragDirRef.current === 'up');
-
-      if (movingDown && currentInsertSlot < nonSelectedBlocks.length) {
+      if (
+        dir === 'down' &&
+        currentInsertSlot < nonSelectedBlocks.length &&
+        (session.lastSwapDir !== 'up' ||
+          session.lastSwapDesiredDocTop === null ||
+          desiredDocTop - session.lastSwapDesiredDocTop > 6)
+      ) {
         const nextUnselected = nonSelectedBlocks[currentInsertSlot];
         const nextEl = listEl.querySelector<HTMLElement>(
           `[data-block-id="${CSS.escape(nextUnselected.id)}"]`
         );
         if (nextEl) {
-          const nextRect = nextEl.getBoundingClientRect();
-          const nextTrigger = nextRect.top + nextRect.height * 0.55;
-          if (clusterVisualBottom > nextTrigger) {
-            const nextSlot = currentInsertSlot + 1;
+          const nextSlot = getBlockSlotMetrics(listEl, nextEl, listRectTop);
+          if (clusterVisualBottom > nextSlot.top + nextSlot.height * 0.5) {
+            const nextSlotIdx = currentInsertSlot + 1;
             const nextOrder = [
-              ...nonSelectedBlocks.slice(0, nextSlot),
+              ...nonSelectedBlocks.slice(0, nextSlotIdx),
               ...selectedBlocks,
-              ...nonSelectedBlocks.slice(nextSlot),
+              ...nonSelectedBlocks.slice(nextSlotIdx),
             ];
-            lastGroupSwapAtRef.current = performance.now();
+            session.lastSwapAt = now;
+            session.lastSwapDir = 'down';
+            session.lastSwapDesiredDocTop = desiredDocTop;
+            captureBlockFlipPositions(session.clusterIds);
+            pendingDragSyncRef.current = true;
             draftReorderBlocksRef.current = nextOrder;
             setDraftReorderBlocks(nextOrder);
-            if (groupDragSyncRafRef.current !== null) {
-              window.cancelAnimationFrame(groupDragSyncRafRef.current);
-            }
-            groupDragSyncRafRef.current = window.requestAnimationFrame(() => {
-              groupDragSyncRafRef.current = null;
-              if (activeGroupDragLeadIdRef.current === leadBlockId) {
-                syncGroupDragYFromLead(leadBlockId);
-              }
-            });
             return;
           }
         }
       }
 
-      if (movingUp && currentInsertSlot > 0) {
+      if (
+        dir === 'up' &&
+        currentInsertSlot > 0 &&
+        (session.lastSwapDir !== 'down' ||
+          session.lastSwapDesiredDocTop === null ||
+          session.lastSwapDesiredDocTop - desiredDocTop > 6)
+      ) {
         const prevUnselected = nonSelectedBlocks[currentInsertSlot - 1];
         const prevEl = listEl.querySelector<HTMLElement>(
           `[data-block-id="${CSS.escape(prevUnselected.id)}"]`
         );
         if (prevEl) {
-          const prevRect = prevEl.getBoundingClientRect();
-          const prevTrigger = prevRect.top + prevRect.height * 0.45;
-          if (clusterVisualTop < prevTrigger) {
-            const nextSlot = currentInsertSlot - 1;
+          const prevSlot = getBlockSlotMetrics(listEl, prevEl, listRectTop);
+          if (clusterVisualTop < prevSlot.top + prevSlot.height * 0.5) {
+            const nextSlotIdx = currentInsertSlot - 1;
             const nextOrder = [
-              ...nonSelectedBlocks.slice(0, nextSlot),
+              ...nonSelectedBlocks.slice(0, nextSlotIdx),
               ...selectedBlocks,
-              ...nonSelectedBlocks.slice(nextSlot),
+              ...nonSelectedBlocks.slice(nextSlotIdx),
             ];
-            lastGroupSwapAtRef.current = performance.now();
+            session.lastSwapAt = now;
+            session.lastSwapDir = 'up';
+            session.lastSwapDesiredDocTop = desiredDocTop;
+            captureBlockFlipPositions(session.clusterIds);
+            pendingDragSyncRef.current = true;
             draftReorderBlocksRef.current = nextOrder;
             setDraftReorderBlocks(nextOrder);
-            if (groupDragSyncRafRef.current !== null) {
-              window.cancelAnimationFrame(groupDragSyncRafRef.current);
-            }
-            groupDragSyncRafRef.current = window.requestAnimationFrame(() => {
-              groupDragSyncRafRef.current = null;
-              if (activeGroupDragLeadIdRef.current === leadBlockId) {
-                syncGroupDragYFromLead(leadBlockId);
-              }
-            });
           }
         }
       }
     },
-    [syncGroupDragYFromLead]
+    [captureBlockFlipPositions, getBlockSlotMetrics]
   );
 
-  const handleReorderBlocks = React.useCallback((newOrder: NoteBlock[]) => {
-    if (isReadModeRef.current) return;
-    // During multi-block group drag, handleGroupBlockDragMove exclusively manages group reordering
-    // so dragging the top selected block downward never stalls or splits apart against sibling selected blocks.
-    const dragId = draggingBlockIdRef.current;
-    if (
-      activeGroupDragLeadIdRef.current ||
-      (isBlockSelectModeRef.current &&
-        selectedBlockIdsRef.current.length > 1 &&
-        dragId &&
-        selectedBlockIdsRef.current.includes(dragId))
-    ) {
-      return;
-    }
-    draftReorderBlocksRef.current = newOrder;
-    setDraftReorderBlocks(newOrder);
-  }, []);
-
-  const handleBlockDragEnd = React.useCallback(() => {
-    isBlockDraggingRef.current = false;
-    draggingBlockIdRef.current = null;
-    if (groupDragSyncRafRef.current !== null) {
-      window.cancelAnimationFrame(groupDragSyncRafRef.current);
-      groupDragSyncRafRef.current = null;
-    }
-    activeGroupDragLeadIdRef.current = null;
-    setActiveGroupDragLeadId(null);
-    lastGroupDragDirRef.current = null;
-    groupDragY.set(0);
-    const finalOrder = draftReorderBlocksRef.current;
-    draftReorderBlocksRef.current = null;
-    setDraftReorderBlocks(null);
-
-    if (finalOrder && finalOrder.length > 0) {
-      const prevBlocks = currentPageRef.current?.blocks;
-      const didOrderChange =
-        prevBlocks &&
-        prevBlocks.length === finalOrder.length &&
-        finalOrder.some((b, idx) => prevBlocks[idx]?.id !== b.id);
-      if (didOrderChange) {
-        preserveContentScroll(() => {
-          updateCurrentPage(
-            (page) => ({
-              ...page,
-              blocks: finalOrder,
-              updatedAt: 'Just now',
-            }),
-            { historyKind: 'structural', deferUpstream: true }
-          );
-        });
+  const handleBlockDragPointerDown = React.useCallback(
+    (blockId: string, e: React.PointerEvent) => {
+      if (isReadModeRef.current) return;
+      if (dragSessionRef.current) {
+        dragSessionRef.current.cleanupListeners?.();
+        dragSessionRef.current = null;
       }
-    }
 
-    if (blockDragSettleTimerRef.current) clearTimeout(blockDragSettleTimerRef.current);
-    blockDragSettleTimerRef.current = setTimeout(() => {
-      blockDragSettleTimerRef.current = null;
-      setIsAnyBlockDragging(false);
-    }, 340);
+      const isMultiSelectedDrag = Boolean(
+        isBlockSelectModeRef.current &&
+          selectedBlockIdsRef.current.length > 1 &&
+          selectedBlockIdsRef.current.includes(blockId)
+      );
+      const clusterIds = isMultiSelectedDrag
+        ? new Set(selectedBlockIdsRef.current)
+        : new Set([blockId]);
 
-    requestAnimationFrame(() => {
-      contentLenisRef.current?.resize();
-    });
-  }, [updateCurrentPage, preserveContentScroll, groupDragY]);
+      const wrapper = contentScrollRef.current;
+      const lenis = contentLenisRef.current;
+      if (wrapper && lenis && lenis.isScrolling === 'smooth') {
+        const currentTop = wrapper.scrollTop;
+        lenis.resize();
+        if (lenis.limit >= currentTop - 2) {
+          lenis.scrollTo(currentTop, { immediate: true, force: true });
+        }
+      }
+
+      const session = {
+        pointerId: e.pointerId,
+        leadBlockId: blockId,
+        clusterIds,
+        startClientY: e.clientY,
+        lastClientY: e.clientY,
+        prevDesiredDocTop: 0,
+        dragDir: null as 'up' | 'down' | null,
+        lastSwapDir: null as 'up' | 'down' | null,
+        lastSwapDesiredDocTop: null as number | null,
+        lastSwapAt: 0,
+        started: false,
+        anchorDocY: 0,
+        startScrollTop: wrapper ? wrapper.scrollTop : 0,
+        cleanupListeners: null as (() => void) | null,
+        autoScrollRaf: null as number | null,
+      };
+      dragSessionRef.current = session;
+
+      const prevBodyCursor = document.body.style.cursor;
+      const prevBodyUserSelect = document.body.style.userSelect;
+
+      const ensureAutoScrollLoop = () => {
+        if (session.autoScrollRaf !== null || !session.started) return;
+        const tick = () => {
+          session.autoScrollRaf = null;
+          if (dragSessionRef.current !== session || !session.started) return;
+          const wrap = contentScrollRef.current;
+          if (!wrap) return;
+          const rect = wrap.getBoundingClientRect();
+          const edgeZone = 58;
+          let delta = 0;
+          if (session.lastClientY < rect.top + edgeZone) {
+            const intensity = Math.min(1, (rect.top + edgeZone - session.lastClientY) / edgeZone);
+            delta = -16 * intensity * intensity;
+          } else if (session.lastClientY > rect.bottom - edgeZone) {
+            const intensity = Math.min(1, (session.lastClientY - (rect.bottom - edgeZone)) / edgeZone);
+            delta = 16 * intensity * intensity;
+          }
+          if (Math.abs(delta) < 0.35) return;
+          const maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+          const nextTop = Math.max(0, Math.min(maxScroll, wrap.scrollTop + delta));
+          if (Math.abs(nextTop - wrap.scrollTop) > 0.25) {
+            wrap.scrollTop = nextTop;
+            const activeLenis = contentLenisRef.current;
+            if (activeLenis) {
+              activeLenis.dimensions.resize();
+              activeLenis.animatedScroll = nextTop;
+              activeLenis.targetScroll = nextTop;
+            }
+            syncActiveDragPositionsAndMaybeSwap(true);
+            session.autoScrollRaf = window.requestAnimationFrame(tick);
+          }
+        };
+        session.autoScrollRaf = window.requestAnimationFrame(tick);
+      };
+
+      const activateDrag = () => {
+        if (session.started) return;
+        const listEl = blockListRef.current;
+        const leadEl = listEl?.querySelector<HTMLElement>(
+          `[data-block-id="${CSS.escape(blockId)}"]`
+        );
+        if (!listEl || !leadEl) return;
+
+        session.started = true;
+        cancelActiveBlockFlipAnims();
+        pendingBlockFlipRef.current = null;
+
+        const wrap = contentScrollRef.current;
+        const startScroll = wrap ? wrap.scrollTop : 0;
+        session.startScrollTop = startScroll;
+        // Anchor directly to live visual rect so picking up mid-settle never jumps
+        session.anchorDocY = leadEl.getBoundingClientRect().top + startScroll;
+        session.prevDesiredDocTop = session.anchorDocY;
+
+        // Stop any in-flight drop spring while keeping exact current visual offset
+        const leadMv = blockMotionYMapRef.current.get(blockId);
+        const startOffset = leadMv ? leadMv.get() : 0;
+        session.clusterIds.forEach((id) => {
+          const mv = blockMotionYMapRef.current.get(id);
+          if (mv) {
+            mv.stop();
+            mv.set(startOffset);
+          }
+        });
+
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+        setActiveDragLeadId(blockId);
+        setActiveDragClusterIds(new Set(session.clusterIds));
+
+        // If selected blocks are scattered (non-contiguous), smoothly gather them around the dragged block
+        if (session.clusterIds.size > 1) {
+          const baseBlocks = draftReorderBlocksRef.current ?? currentPageRef.current?.blocks ?? [];
+          const selectedIndices: number[] = [];
+          baseBlocks.forEach((b, i) => {
+            if (session.clusterIds.has(b.id)) selectedIndices.push(i);
+          });
+          const isContiguous =
+            selectedIndices.length > 1 &&
+            selectedIndices[selectedIndices.length - 1] - selectedIndices[0] + 1 === selectedIndices.length;
+          if (!isContiguous && selectedIndices.length > 1) {
+            const orderedSelected = baseBlocks.filter((b) => session.clusterIds.has(b.id));
+            const nonSelected: NoteBlock[] = [];
+            let insertSlot = 0;
+            let seenLead = false;
+            for (const b of baseBlocks) {
+              if (b.id === blockId) {
+                seenLead = true;
+                continue;
+              }
+              if (session.clusterIds.has(b.id)) continue;
+              nonSelected.push(b);
+              if (!seenLead) insertSlot += 1;
+            }
+            const gathered = [
+              ...nonSelected.slice(0, insertSlot),
+              ...orderedSelected,
+              ...nonSelected.slice(insertSlot),
+            ];
+            captureBlockFlipPositions(new Set([blockId]));
+            pendingDragSyncRef.current = true;
+            draftReorderBlocksRef.current = gathered;
+            setDraftReorderBlocks(gathered);
+          }
+        }
+      };
+
+      const finish = () => {
+        if (dragSessionRef.current === session) {
+          dragSessionRef.current = null;
+        }
+        cleanup();
+        if (!session.started) return;
+
+        setActiveDragLeadId(null);
+        setActiveDragClusterIds(new Set());
+
+        const finalOrder = draftReorderBlocksRef.current;
+        draftReorderBlocksRef.current = null;
+        setDraftReorderBlocks(null);
+
+        if (finalOrder && finalOrder.length > 0) {
+          const prevBlocks = currentPageRef.current?.blocks;
+          const didOrderChange =
+            prevBlocks &&
+            prevBlocks.length === finalOrder.length &&
+            finalOrder.some((b, idx) => prevBlocks[idx]?.id !== b.id);
+          if (didOrderChange) {
+            preserveContentScroll(() => {
+              updateCurrentPage(
+                (page) => ({
+                  ...page,
+                  blocks: finalOrder,
+                  updatedAt: 'Just now',
+                }),
+                { historyKind: 'structural', deferUpstream: true }
+              );
+            });
+          }
+        }
+
+        // Smooth spring drop glide into exact resting slot for lead & all followers
+        session.clusterIds.forEach((id) => {
+          const mv = blockMotionYMapRef.current.get(id);
+          if (!mv) return;
+          if (Math.abs(mv.get()) > 0.5) {
+            animate(mv, 0, {
+              type: 'spring',
+              stiffness: 400,
+              damping: 34,
+              mass: 0.72,
+            });
+          } else {
+            mv.set(0);
+          }
+        });
+
+        requestAnimationFrame(() => {
+          contentLenisRef.current?.resize();
+        });
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== session.pointerId) return;
+        session.lastClientY = ev.clientY;
+        if (!session.started) {
+          if (Math.abs(ev.clientY - session.startClientY) < 3) return;
+          activateDrag();
+        }
+        syncActiveDragPositionsAndMaybeSwap(true);
+        ensureAutoScrollLoop();
+      };
+
+      const onPointerEnd = (ev: PointerEvent) => {
+        if (ev.pointerId !== session.pointerId) return;
+        finish();
+      };
+
+      const onWindowBlur = () => {
+        finish();
+      };
+
+      const onWrapperScroll = () => {
+        if (!session.started) return;
+        syncActiveDragPositionsAndMaybeSwap(false);
+      };
+
+      const cleanup = () => {
+        if (session.autoScrollRaf !== null) {
+          window.cancelAnimationFrame(session.autoScrollRaf);
+          session.autoScrollRaf = null;
+        }
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerEnd);
+        window.removeEventListener('pointercancel', onPointerEnd);
+        window.removeEventListener('blur', onWindowBlur);
+        wrapper?.removeEventListener('scroll', onWrapperScroll);
+        if (session.started) {
+          document.body.style.cursor = prevBodyCursor;
+          document.body.style.userSelect = prevBodyUserSelect;
+        }
+      };
+      session.cleanupListeners = cleanup;
+
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerEnd);
+      window.addEventListener('pointercancel', onPointerEnd);
+      window.addEventListener('blur', onWindowBlur);
+      wrapper?.addEventListener('scroll', onWrapperScroll, { passive: true });
+    },
+    [
+      cancelActiveBlockFlipAnims,
+      captureBlockFlipPositions,
+      preserveContentScroll,
+      syncActiveDragPositionsAndMaybeSwap,
+      updateCurrentPage,
+    ]
+  );
 
   const handleMoveBlock = React.useCallback(
     (blockId: string, direction: 'up' | 'down') => {
@@ -11279,8 +11454,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     [captureBlockFlipPositions, prepareRemovalScrollAnchor, stabilizeScrollAfterRemoval, updateCurrentPage]
   );
 
-  // Execute GPU-composited FLIP glide for visible blocks that shifted after a delete/cut/move
+  // Execute synchronous pre-paint drag slot compensation and GPU-composited FLIP glide for siblings
   useLayoutEffect(() => {
+    if (pendingDragSyncRef.current) {
+      pendingDragSyncRef.current = false;
+      syncActiveDragPositionsAndMaybeSwap(false);
+    }
+
     const beforeTops = pendingBlockFlipRef.current;
     pendingBlockFlipRef.current = null;
 
@@ -11319,6 +11499,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
 
       // 3. Kick off pure GPU compositor translate animations (separate from Framer Motion's transform)
+      const flipDuration = dragSessionRef.current?.started ? 320 : 380;
       for (let i = 0; i < deltas.length; i++) {
         const { el, id, dy } = deltas[i];
         const anim = el.animate(
@@ -11327,8 +11508,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             { translate: '0px 0px' },
           ],
           {
-            duration: 310,
-            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            duration: flipDuration,
+            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
           }
         );
         activeBlockFlipAnimsRef.current.set(id, anim);
@@ -11398,14 +11579,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               lenis.scrollTo(targetTop, {
                 immediate: false,
                 force: true,
-                duration: 0.45,
+                duration: 0.48,
                 easing: (t: number) => 1 - Math.pow(1 - t, 3),
               });
             } else {
               wrapper.scrollTo({ top: targetTop, behavior: 'smooth' });
             }
           });
-          glideTimer = window.setTimeout(cleanupPad, 500);
+          glideTimer = window.setTimeout(cleanupPad, 560);
         } else {
           contentLenisRef.current?.resize();
         }
@@ -15685,18 +15866,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     </div>
                   )}
 
-                  {/* Blocks List — Framer Motion Reorder with scroll-safe layoutScroll on contentScrollRef */}
+                  {/* Blocks List — Pointer-tracked GPU reorder with FLIP sibling glides & popLayout exits */}
                   {(() => {
                     const activeBlocks = draftReorderBlocks ?? currentPage.blocks;
                     return (
-                      <Reorder.Group
+                      <div
                         ref={blockListRef}
-                        as="div"
-                        axis="y"
-                        values={activeBlocks}
-                        onReorder={handleReorderBlocks}
                         data-onenote-block-list="true"
                         className="relative space-y-2.5 md:space-y-0"
+                        style={{ overflowAnchor: 'none' }}
                       >
                         <AnimatePresence initial={false} mode="popLayout" custom={blockExitKind}>
                           {(() => {
@@ -15728,6 +15906,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                 runningTopLevelNumbers = 0;
                               }
                               const isSelected = Boolean(selectedSet?.has(block.id));
+                              const isDraggedLead = activeDragLeadId === block.id;
+                              const isDraggedFollower =
+                                Boolean(activeDragLeadId) &&
+                                activeDragLeadId !== block.id &&
+                                activeDragClusterIds.has(block.id);
                               return (
                                 <NoteBlockItem
                                   key={block.id}
@@ -15742,12 +15925,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                   isSearchHit={highlightedSearchBlockId === block.id}
                                   canVirtualizeOffscreen={false}
                                   isReadMode={canvasReadMode}
-                                  isAnyBlockDragging={isAnyBlockDragging}
-                                  onBlockDragStart={handleBlockDragStart}
-                                  onBlockDragEnd={handleBlockDragEnd}
-                                  onGroupBlockDragMove={handleGroupBlockDragMove}
-                                  groupDragLeadId={activeGroupDragLeadId}
-                                  groupDragY={groupDragY}
+                                  isDraggedLead={isDraggedLead}
+                                  isDraggedFollower={isDraggedFollower}
+                                  registerBlockMotionY={registerBlockMotionY}
+                                  onBlockDragPointerDown={handleBlockDragPointerDown}
                                   isSelectMode={isBlockSelectMode}
                                   isBlockSelected={isSelected}
                                   selectedBlockCount={isSelected ? selectedBlockIds.length : 0}
@@ -15779,7 +15960,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                             });
                           })()}
                         </AnimatePresence>
-                      </Reorder.Group>
+                      </div>
                     );
                   })()}
                 </>

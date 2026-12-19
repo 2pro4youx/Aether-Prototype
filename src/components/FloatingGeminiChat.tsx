@@ -310,8 +310,10 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                     <img
                       src={att.dataUrl}
                       alt={att.name}
+                      loading="eager"
+                      decoding="async"
                       onClick={() => onViewAttachment(att)}
-                      className="w-full max-h-48 object-contain cursor-pointer hover:opacity-95 transition"
+                      className="w-full max-h-48 object-contain cursor-pointer transform-gpu transition-opacity duration-200 hover:opacity-95"
                       title="Click to inspect full image"
                     />
                     <div className="flex items-center justify-between px-2 py-1 text-[10px] bg-slate-950/70">
