@@ -285,7 +285,7 @@ const NOTE_IMAGE_TAG_RE = /`?\[\[\s*(?:NOTE_IMAGE|SEND_IMAGE)\s*:\s*([^\]]+?)\s*
 const VALID_NOTE_ASPECT_RATIOS = new Set(['1:1', '3:4', '4:3', '9:16', '16:9']);
 
 const FORBIDDEN_IMAGE_URL_RE =
-  /^(?:\/?assets\/aistudio\/|\/?assets\/|\/?image\.png$|\/?favicon\.(?:png|ico)$|\/?app-icon\.jpg$|\/?apple-touch-icon\.png$|\.{1,2}\/)/i;
+  /(?:(?:^|\/)(?:public\/)?assets\/aistudio\/|(?:^|\/)image_[a-f0-9]{6,}\.(?:png|jpe?g|webp)$|^\/?(?:public\/)?assets\/|^\/?image\.png$|^\/?favicon\.(?:png|ico)$|^\/?app-icon\.jpg$|^\/?apple-touch-icon\.png$|^\.{1,2}\/|^file:\/\/)/i;
 
 const HALLUCINATED_IMAGE_HOST_RE =
   /^https?:\/\/(?:(?:www\.)?example\.(?:com|org|net)|(?:via\.)?placeholder\.com|placehold\.it|dummyimage\.com|your-?domain\.com)\b/i;
@@ -415,7 +415,7 @@ export function buildAvailableSourceImagesPrompt(
 
   return (
     `\n[AVAILABLE REAL VISUALS FROM ATTACHMENTS & WORKSPACE SOURCES]:\n` +
-    `When the user asks to append, add, or embed an image/figure/diagram from their sources or attachments into Aether-Note, you MUST use one of these exact directives (NEVER invent https:// URLs or local paths like /assets/... or image.png):\n` +
+    `When the user asks to append, add, or embed an image/figure/diagram from their sources or attachments into Aether-Note, you MUST use one of these exact directives (NEVER invent https:// URLs or reference app folder files like /assets/..., public/assets/..., or image_*.png):\n` +
     `${lines.join('\n')}\n`
   );
 }
@@ -524,25 +524,30 @@ export async function resolveOneNoteVisualDirectives(
     }
   }
 
-  const findBestDirectImage = (queryHint?: string, preferOrigin?: 'chat' | 'source'): VisualCandidate | null => {
+  const findBestDirectImage = (
+    queryHint?: string,
+    preferOrigin?: 'chat' | 'source',
+    strictOrigin = false
+  ): VisualCandidate | null => {
     if (directImages.length === 0) return null;
-    const pool =
-      preferOrigin && directImages.some((img) => img.origin === preferOrigin)
-        ? directImages.filter((img) => img.origin === preferOrigin)
-        : directImages;
+    const hasPreferred = preferOrigin && directImages.some((img) => img.origin === preferOrigin);
+    if (strictOrigin && preferOrigin && !hasPreferred) return null;
+    const pool = hasPreferred
+      ? directImages.filter((img) => img.origin === preferOrigin)
+      : directImages;
 
     if (queryHint) {
       const idxMatch = queryHint.match(/^(?:image|img|source|attachment)?[\s_#-]*(\d{1,2})$/i);
       if (idxMatch) {
         const oneBased = parseInt(idxMatch[1], 10);
-        if (oneBased >= 1 && oneBased <= directImages.length) {
-          return directImages[oneBased - 1];
+        if (oneBased >= 1 && oneBased <= pool.length) {
+          return pool[oneBased - 1];
         }
       }
 
       let best: VisualCandidate | null = null;
       let bestScore = 0;
-      for (const img of directImages) {
+      for (const img of pool) {
         const s = scoreNameMatch(queryHint, img.name);
         if (s > bestScore) {
           bestScore = s;
@@ -550,6 +555,18 @@ export async function resolveOneNoteVisualDirectives(
         }
       }
       if (best && bestScore >= 25) return best;
+
+      // Only broaden search outside preferred origin when not strictly locked to source/chat
+      if (!strictOrigin && pool !== directImages) {
+        for (const img of directImages) {
+          const s = scoreNameMatch(queryHint, img.name);
+          if (s > bestScore) {
+            bestScore = s;
+            best = img;
+          }
+        }
+        if (best && bestScore >= 35) return best;
+      }
     }
 
     if (options?.userPrompt && pool.length > 1) {
@@ -565,7 +582,7 @@ export async function resolveOneNoteVisualDirectives(
       if (best && bestScore >= 25) return best;
     }
 
-    return pool[0] || directImages[0] || null;
+    return pool[0] || (strictOrigin ? null : directImages[0]) || null;
   };
 
   const findBestDocSource = (
@@ -718,10 +735,11 @@ export async function resolveOneNoteVisualDirectives(
           const directiveKind = sourceImgMatch[1].toUpperCase();
           const targetHint = (sourceImgMatch[2] || '').trim();
           const preferOrigin = directiveKind === 'SOURCE_IMAGE' ? 'source' : 'chat';
+          const strictSource = directiveKind === 'SOURCE_IMAGE';
 
-          // 1. Try matching a direct image (workspace image source or chat image attachment)
-          let picked = findBestDirectImage(targetHint || caption, preferOrigin);
-          if (!picked && !targetHint) {
+          // 1. Try matching a direct image (strictly prioritizing workspace sources for SOURCE_IMAGE)
+          let picked = findBestDirectImage(targetHint || caption, preferOrigin, strictSource);
+          if (!picked && !targetHint && !strictSource) {
             picked = genImages[0] || null;
           }
 
@@ -784,7 +802,8 @@ export async function resolveOneNoteVisualDirectives(
         );
         if (promptExplicitlyRefersToSource && !userAskedToGenerateNew) {
           const unusedSourceImg =
-            directImages.find((img) => !usedDataUrlsInSpec.has(img.dataUrl)) || null;
+            directImages.find((img) => img.origin === 'source' && !usedDataUrlsInSpec.has(img.dataUrl)) ||
+            null;
           if (unusedSourceImg) {
             usedDataUrlsInSpec.add(unusedSourceImg.dataUrl);
             const cap = (caption || unusedSourceImg.name.replace(/\.[^.]+$/, ''))
@@ -792,6 +811,32 @@ export async function resolveOneNoteVisualDirectives(
               .trim() || 'Source Visual';
             rebuilt += `\n![${cap}](${unusedSourceImg.dataUrl})\n`;
             continue;
+          }
+          // If there are no direct source images, extract visuals from the matching source PDF/PPTX/DOCX instead of picking a chat screenshot!
+          const matchedDoc = findBestDocSource(`${rawPrompt} ${caption} ${userPromptText}`);
+          if (matchedDoc) {
+            const requestedPages = parseRequestedPageNumbers(`${rawPrompt} ${caption} ${userPromptText}`);
+            const extracted = await extractSourceDocumentVisuals(
+              {
+                id: matchedDoc.id,
+                title: matchedDoc.title,
+                dataUrl: matchedDoc.dataUrl,
+                mimeType: matchedDoc.mimeType,
+              },
+              {
+                maxImages: 2,
+                pdfPages: requestedPages.length > 0 ? requestedPages : [1],
+              }
+            );
+            if (extracted.length > 0) {
+              for (const vis of extracted) {
+                if (usedDataUrlsInSpec.has(vis.dataUrl)) continue;
+                usedDataUrlsInSpec.add(vis.dataUrl);
+                const cap = (caption || vis.name).replace(/[\[\]()]/g, '').trim() || 'Source Visual';
+                rebuilt += `\n![${cap}](${vis.dataUrl})\n`;
+              }
+              continue;
+            }
           }
         }
 
@@ -836,13 +881,22 @@ export async function resolveOneNoteVisualDirectives(
       const candidateImages: VisualCandidate[] = [];
       if (genImages.length > 0 && !promptExplicitlyRefersToSource) {
         candidateImages.push(...genImages.slice(0, 3));
-      } else if (directImages.length > 0) {
-        const bestMatch = findBestDirectImage(userPromptText);
+      } else if (
+        directImages.some((img) => (promptExplicitlyRefersToSource ? img.origin === 'source' : true))
+      ) {
+        const bestMatch = findBestDirectImage(
+          userPromptText,
+          promptExplicitlyRefersToSource ? 'source' : undefined,
+          promptExplicitlyRefersToSource
+        );
         if (bestMatch) {
           candidateImages.push(bestMatch);
-          // If prompt is plural ("images", "figures", "photos"), include up to 3 direct images
+          // If prompt is plural ("images", "figures", "photos"), include up to 3 matching images
           if (/\b(images|pictures|photos|figures|diagrams|visuals|all)\b/i.test(userPromptText)) {
-            for (const img of directImages) {
+            const matchPool = promptExplicitlyRefersToSource
+              ? directImages.filter((img) => img.origin === 'source')
+              : directImages;
+            for (const img of matchPool) {
               if (candidateImages.length >= 3) break;
               if (!candidateImages.some((c) => c.dataUrl === img.dataUrl)) {
                 candidateImages.push(img);

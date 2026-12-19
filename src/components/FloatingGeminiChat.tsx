@@ -1056,16 +1056,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const emitModeSwitchBlur = useCallback(() => {
     if (typeof window === 'undefined' || !isOneNoteVisible) return;
-    const durationMs = Math.max(
-      280,
-      Math.round((blurTimings.outSec + blurTimings.inSec) * 1000 * 0.9)
-    );
-    window.dispatchEvent(
-      new CustomEvent('aether-eclip5e-mode-switch', {
-        detail: { durationMs },
-      })
-    );
-  }, [isOneNoteVisible, blurTimings.outSec, blurTimings.inSec]);
+    window.dispatchEvent(new CustomEvent('aether-eclip5e-mode-switch'));
+  }, [isOneNoteVisible]);
 
   const handleResetResize = useCallback(() => {
     if (viewMode === 'default') return;
@@ -1905,9 +1897,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       // Carry over attachments from replied-to messages (always) or from the immediately preceding turn
       // when using `annote` or explicitly asking to write/append images or documents to Aether-Note.
       let effectiveAttachments = currentAttachments;
+      const explicitlyRequestsWorkspaceSource =
+        /\b(from\s+(?:the|my|this|that)\s+(?:source|sources|pdf|doc|document|file|paper|deck|slide|slides|notebook)|source\s+(?:image|figure|diagram|visual|file)|in\s+(?:the|my)\s+sources?)\b/i.test(
+          userText
+        );
       const mentionsPriorMedia =
         isAnnoteAction ||
-        (wantsNoteAction &&
+        (!explicitlyRequestsWorkspaceSource &&
+          wantsNoteAction &&
           /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|that|this|above|it)\b/i.test(
             userText
           ));
