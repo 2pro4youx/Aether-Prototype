@@ -55,10 +55,27 @@ export const DashboardModal: React.FC<DashboardModalProps> = ({
         const rect = el.getBoundingClientRect();
         const x = clientX - rect.left;
         const y = clientY - rect.top;
-        const ratio = Math.max(0, Math.min(1, x / (rect.width || 1)));
+        const nx = Math.max(0, Math.min(1, x / (rect.width || 1)));
+        const ny = Math.max(0, Math.min(1, y / (rect.height || 1)));
+        const shiftA = Math.round(
+          (1 - nx) * (1 - ny) * 96 +
+            nx * (1 - ny) * 58 +
+            (1 - nx) * ny * 34 +
+            nx * ny * 6
+        );
+        const shiftB = Math.round(
+          (1 - nx) * (1 - ny) * 14 +
+            nx * (1 - ny) * 62 +
+            (1 - nx) * ny * 76 +
+            nx * ny * 98
+        );
+        const angleDeg = Math.round((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90);
         el.style.setProperty('--pointer-x', `${Math.round(x)}px`);
         el.style.setProperty('--pointer-y', `${Math.round(y)}px`);
-        el.style.setProperty('--pointer-ratio', `${Math.round(ratio * 1000) / 1000}`);
+        el.style.setProperty('--pointer-ratio', `${Math.round(nx * 1000) / 1000}`);
+        el.style.setProperty('--glow-shift-a', `${shiftA}%`);
+        el.style.setProperty('--glow-shift-b', `${shiftB}%`);
+        el.style.setProperty('--glow-angle', `${angleDeg}deg`);
       });
     }
   };

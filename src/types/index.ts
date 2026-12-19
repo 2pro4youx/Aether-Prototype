@@ -410,13 +410,19 @@ export type ColorPaletteId =
   | 'titanium-mono'
   | 'autumn'
   | 'black-night'
-  | 'custom';
+  | 'custom'
+  | `custom:${string}`;
 
 export interface CustomPaletteConfig {
   name: string;
   primary: string;
   accent: string;
   bgDark: string;
+}
+
+export interface SavedCustomPalette extends CustomPaletteConfig {
+  id: string;
+  createdAt?: number;
 }
 
 export interface ColorPalette {

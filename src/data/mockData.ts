@@ -133,9 +133,12 @@ export const DEFAULT_CUSTOM_PALETTE_CONFIG: CustomPaletteConfig = {
   bgDark: '#0a0914',
 };
 
-export function buildCustomPalette(config: CustomPaletteConfig): ColorPalette {
+export function buildCustomPalette(
+  config: CustomPaletteConfig,
+  id: ColorPalette['id'] = 'custom'
+): ColorPalette {
   return {
-    id: 'custom',
+    id,
     name: config.name.trim() || 'Custom Theme',
     description: `Custom ${config.primary.toUpperCase()} & ${config.accent.toUpperCase()} studio palette`,
     primary: config.primary,

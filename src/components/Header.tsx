@@ -352,12 +352,14 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     if (isHeaderHidden) {
       setIsPoppingOut(false);
       if (navRef.current) {
+        navRef.current.classList.remove('glow-hover-active');
         navRef.current.style.setProperty('--pointer-x', '-999px');
         navRef.current.style.setProperty('--pointer-y', '-999px');
       }
     } else if (prevHiddenRef.current) {
       setIsPoppingOut(true);
       if (navRef.current) {
+        navRef.current.classList.remove('glow-hover-active');
         navRef.current.style.setProperty('--pointer-x', '-999px');
         navRef.current.style.setProperty('--pointer-y', '-999px');
       }
@@ -599,8 +601,26 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       ptr.y >= rect.top &&
       ptr.y <= rect.bottom
     ) {
-      nav.style.setProperty('--pointer-x', `${Math.round(ptr.x - rect.left)}px`);
-      nav.style.setProperty('--pointer-y', `${Math.round(ptr.y - rect.top)}px`);
+      const lx = Math.round(ptr.x - rect.left);
+      const ly = Math.round(ptr.y - rect.top);
+      const nx = Math.max(0, Math.min(1, lx / (rect.width || 1)));
+      const ny = Math.max(0, Math.min(1, ly / (rect.height || 1)));
+      const shiftA = Math.round(
+        (1 - nx) * (1 - ny) * 96 +
+          nx * (1 - ny) * 58 +
+          (1 - nx) * ny * 34 +
+          nx * ny * 6
+      );
+      const shiftB = Math.round(
+        (1 - nx) * (1 - ny) * 14 +
+          nx * (1 - ny) * 62 +
+          (1 - nx) * ny * 76 +
+          nx * ny * 98
+      );
+      nav.style.setProperty('--pointer-x', `${lx}px`);
+      nav.style.setProperty('--pointer-y', `${ly}px`);
+      nav.style.setProperty('--glow-shift-a', `${shiftA}%`);
+      nav.style.setProperty('--glow-shift-b', `${shiftB}%`);
     } else {
       nav.style.setProperty('--pointer-x', '-999px');
       nav.style.setProperty('--pointer-y', '-999px');
@@ -1024,6 +1044,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 }}
                 onPointerLeave={() => {
                   lastNavPointerRef.current = null;
+                  if (navRef.current) {
+                    navRef.current.classList.remove('glow-hover-active');
+                    navRef.current.style.setProperty('--pointer-x', '-999px');
+                    navRef.current.style.setProperty('--pointer-y', '-999px');
+                  }
                 }}
                 onPointerDown={
                   canDragHeaderDown

@@ -668,7 +668,7 @@ export function renderOneNoteRichText(
         const rendered = renderOneNoteInlineRichText(bm[2], darkMode);
         if (rendered.hasMath) hasMath = true;
         bulletRows.push(
-          `<div class="flex items-start gap-2.5 leading-relaxed" style="padding-left:${indentLevel * 20}px"><span class="font-bold select-none shrink-0 text-amber-400 font-mono mt-0.5 text-center" style="font-size:${glyphSize};width:14px">${glyph}</span><div class="flex-1 min-w-0">${rendered.html}</div></div>`
+          `<div class="flex items-start gap-2.5 leading-relaxed" style="padding-left:${indentLevel * 20}px"><span class="font-bold select-none shrink-0 font-mono mt-0.5 text-center" style="color:var(--palette-primary,#f59e0b);font-size:${glyphSize};width:14px">${glyph}</span><div class="flex-1 min-w-0">${rendered.html}</div></div>`
         );
         i++;
       }
@@ -690,7 +690,7 @@ export function renderOneNoteRichText(
         const rendered = renderOneNoteInlineRichText(nm[3], darkMode);
         if (rendered.hasMath) hasMath = true;
         numRows.push(
-          `<div class="flex items-start gap-2.5 leading-relaxed" style="padding-left:${indentLevel * 20}px"><span class="text-xs font-mono font-bold text-amber-400 select-none shrink-0 mt-[3px] min-w-[20px] text-right">${escapeHtml(nm[2])}</span><div class="flex-1 min-w-0">${rendered.html}</div></div>`
+          `<div class="flex items-start gap-2.5 leading-relaxed" style="padding-left:${indentLevel * 20}px"><span class="text-xs font-mono font-bold select-none shrink-0 mt-[3px] min-w-[20px] text-right" style="color:var(--palette-primary,#f59e0b)">${escapeHtml(nm[2])}</span><div class="flex-1 min-w-0">${rendered.html}</div></div>`
         );
         i++;
       }
@@ -858,7 +858,7 @@ export function renderLiveDiscordMarkdown(raw: string, darkMode: boolean): strin
   );
 
   // 13. Discord line-level live accents (headings, subtext, quotes, inline bullets, inline numbered items)
-  const accentMarkerColor = darkMode ? '#fbbf24' : '#d97706';
+  const accentMarkerColor = `var(--palette-primary, ${darkMode ? '#fbbf24' : '#d97706'})`;
   html = html.replace(
     /(^|\n)(#{1,6} )([^\n]*)/g,
     (_, br: string, hashes: string, rest: string) =>

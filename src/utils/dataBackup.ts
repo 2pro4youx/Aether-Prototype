@@ -4,6 +4,7 @@ import {
   ColorPaletteId,
   CursorStyleId,
   CustomPaletteConfig,
+  SavedCustomPalette,
   DashboardCardInstance,
   ExamScheduleEntry,
   LibraryItem,
@@ -42,6 +43,7 @@ export interface AetherBackupPreferences {
   darkMode?: boolean;
   activePaletteId?: ColorPaletteId;
   customPaletteConfig?: CustomPaletteConfig;
+  savedCustomPalettes?: SavedCustomPalette[];
   selectedModel?: string;
   enableThinking?: boolean;
   cursorStyle?: CursorStyleId;

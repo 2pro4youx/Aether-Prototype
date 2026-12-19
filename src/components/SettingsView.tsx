@@ -32,9 +32,10 @@ import {
   HardDrive,
   ShieldCheck,
   MousePointerClick,
+  Pencil,
 } from 'lucide-react';
 import { PALETTES } from '../data/mockData';
-import { ColorPaletteId, ColorPalette, CustomPaletteConfig, CursorStyleId } from '../types';
+import { ColorPaletteId, ColorPalette, CustomPaletteConfig, SavedCustomPalette, CursorStyleId } from '../types';
 import { CURSOR_OPTIONS, CursorOption, getCursorGradient, generateCursorSvg, normalizeCursorStyle } from '../utils/cursorUtils';
 import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
@@ -82,6 +83,9 @@ interface SettingsViewProps {
   onSelectPalette: (id: ColorPaletteId) => void;
   customPaletteConfig: CustomPaletteConfig;
   onUpdateCustomPalette: (updates: Partial<CustomPaletteConfig>, activate?: boolean) => void;
+  savedCustomPalettes?: SavedCustomPalette[];
+  onSaveCustomPalette?: (config: CustomPaletteConfig, existingId?: string) => string | void;
+  onDeleteSavedCustomPalette?: (id: string) => void;
   selectedModel: string;
   onChangeModel: (model: string) => void;
   enableThinking: boolean;
@@ -889,6 +893,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   onSelectPalette,
   customPaletteConfig,
   onUpdateCustomPalette,
+  savedCustomPalettes = [],
+  onSaveCustomPalette,
+  onDeleteSavedCustomPalette,
   selectedModel,
   onChangeModel,
   enableThinking,
@@ -1181,7 +1188,24 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     };
   }, []);
 
-  const [isCustomBuilderOpen, setIsCustomBuilderOpen] = useState(activePaletteId === 'custom');
+  const [isCustomBuilderOpen, setIsCustomBuilderOpen] = useState(
+    activePaletteId === 'custom' || activePaletteId.startsWith('custom:')
+  );
+  const [editingSavedPaletteId, setEditingSavedPaletteId] = useState<string | null>(
+    activePaletteId.startsWith('custom:') ? activePaletteId.slice('custom:'.length) : null
+  );
+  const [paletteSaveFeedback, setPaletteSaveFeedback] = useState<string | null>(null);
+  const paletteSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (paletteSaveTimerRef.current) clearTimeout(paletteSaveTimerRef.current);
+    };
+  }, []);
+  const triggerPaletteSaveFeedback = (msg: string) => {
+    setPaletteSaveFeedback(msg);
+    if (paletteSaveTimerRef.current) clearTimeout(paletteSaveTimerRef.current);
+    paletteSaveTimerRef.current = setTimeout(() => setPaletteSaveFeedback(null), 2200);
+  };
   const [apiKeyInput, setApiKeyInput] = useState(() => getActiveGeminiApiKey());
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [isJustReset, setIsJustReset] = useState(false);
@@ -1493,8 +1517,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           <button
             type="button"
             onClick={() => {
-              setIsCustomBuilderOpen((prev) => !prev);
-              if (activePaletteId !== 'custom') {
+              const nextOpen = !isCustomBuilderOpen;
+              setIsCustomBuilderOpen(nextOpen);
+              if (nextOpen && activePaletteId !== 'custom' && !activePaletteId.startsWith('custom:')) {
+                setEditingSavedPaletteId(null);
                 onSelectPalette('custom');
               }
             }}
@@ -1517,7 +1543,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             return (
               <div
                 key={pal.id}
-                onClick={() => onSelectPalette(pal.id)}
+                onClick={() => {
+                  setEditingSavedPaletteId(null);
+                  onSelectPalette(pal.id);
+                }}
                 style={
                   isSelected
                     ? {
@@ -1578,12 +1607,150 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             );
           })}
 
-          {/* 12th Card: Make Your Own Theme (Custom Palette Card) */}
+          {/* User-Saved Custom Palettes */}
+          {savedCustomPalettes.map((savedPal) => {
+            const savedPalId = `custom:${savedPal.id}` as ColorPaletteId;
+            const isSelected = activePaletteId === savedPalId;
+            return (
+              <div
+                key={savedPal.id}
+                onClick={() => {
+                  onSelectPalette(savedPalId);
+                  setEditingSavedPaletteId(savedPal.id);
+                }}
+                style={
+                  isSelected
+                    ? {
+                        borderColor: savedPal.primary,
+                        backgroundColor: darkMode ? `${savedPal.primary}18` : `${savedPal.primary}15`,
+                        boxShadow: `0 0 18px ${savedPal.primary}35`,
+                      }
+                    : {}
+                }
+                className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                  isSelected ? 'ring-1 ring-offset-1 ring-white/40' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                  <div
+                    className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                    style={{
+                      background: `linear-gradient(135deg, ${savedPal.primary}, ${savedPal.accent})`,
+                    }}
+                  >
+                    {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
+                  </div>
+
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <h4
+                        className={`text-[11px] md:text-xs font-bold truncate ${
+                          isSelected
+                            ? darkMode
+                              ? 'text-white'
+                              : 'text-slate-900'
+                            : darkMode
+                            ? 'text-slate-200 group-hover:text-white'
+                            : 'text-slate-800 group-hover:text-slate-950'
+                        }`}
+                      >
+                        {savedPal.name || 'Saved Palette'}
+                      </h4>
+                      <span
+                        className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
+                        style={{
+                          borderColor: `${savedPal.primary}50`,
+                          color: darkMode ? '#ffffff' : savedPal.primary,
+                          backgroundColor: `${savedPal.primary}18`,
+                        }}
+                      >
+                        Saved
+                      </span>
+                    </div>
+                    <p className={`hidden md:block text-[10px] font-mono truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {savedPal.primary.toUpperCase()} · {savedPal.accent.toUpperCase()}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 pl-1.5 shrink-0">
+                  <div className="hidden lg:flex items-center gap-1 mr-1 group-hover:hidden">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/25"
+                      style={{ backgroundColor: savedPal.primary }}
+                      title="Primary"
+                    />
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/25"
+                      style={{ backgroundColor: savedPal.accent }}
+                      title="Accent"
+                    />
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/25"
+                      style={{ backgroundColor: savedPal.bgDark }}
+                      title="Canvas Dark Base"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateCustomPalette(
+                        {
+                          name: savedPal.name,
+                          primary: savedPal.primary,
+                          accent: savedPal.accent,
+                          bgDark: savedPal.bgDark,
+                        },
+                        false
+                      );
+                      setEditingSavedPaletteId(savedPal.id);
+                      setIsCustomBuilderOpen(true);
+                      onSelectPalette(savedPalId);
+                    }}
+                    title="Edit saved palette"
+                    aria-label={`Edit ${savedPal.name}`}
+                    className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
+                      darkMode
+                        ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
+                        : 'border-slate-300 bg-white/80 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                  {onDeleteSavedCustomPalette && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteSavedCustomPalette(savedPal.id);
+                        if (editingSavedPaletteId === savedPal.id) {
+                          setEditingSavedPaletteId(null);
+                        }
+                      }}
+                      title="Delete saved palette"
+                      aria-label={`Delete ${savedPal.name}`}
+                      className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
+                        darkMode
+                          ? 'border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/25'
+                          : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                      }`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          {/* Make Your Own Theme (Custom Palette Studio Draft Card) */}
           {(() => {
             const isCustomSelected = activePaletteId === 'custom';
             return (
               <div
                 onClick={() => {
+                  setEditingSavedPaletteId(null);
                   onSelectPalette('custom');
                   setIsCustomBuilderOpen(true);
                 }}
@@ -1639,11 +1806,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                           backgroundColor: `${customPaletteConfig.primary}18`,
                         }}
                       >
-                        Custom
+                        Studio
                       </span>
                     </div>
                     <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Make your own theme · Click to customize colors
+                      Create & save your own theme
                     </p>
                   </div>
                 </div>
@@ -1671,7 +1838,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         </div>
 
         {/* Custom Theme Palette Builder Studio */}
-        {(isCustomBuilderOpen || activePaletteId === 'custom') && (
+        {(isCustomBuilderOpen || activePaletteId === 'custom' || activePaletteId.startsWith('custom:')) && (
           <div
             className={`mt-1.5 md:mt-2 p-3.5 md:p-5 rounded-xl md:rounded-2xl border space-y-3 md:space-y-4 transition-colors ${
               darkMode
@@ -1929,27 +2096,86 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </span>
               </div>
 
-              {activePaletteId === 'custom' ? (
-                <span
-                  className="px-3 py-1 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm self-start sm:self-auto"
-                  style={{
-                    background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                  }}
-                >
-                  Active Custom Theme
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onSelectPalette('custom')}
-                  className="px-3 py-1 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm self-start sm:self-auto hover:opacity-90 transition cursor-pointer"
-                  style={{
-                    background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                  }}
-                >
-                  Apply Custom Theme
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                {paletteSaveFeedback && (
+                  <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1 px-2">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {paletteSaveFeedback}
+                  </span>
+                )}
+                {onSaveCustomPalette && editingSavedPaletteId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updatedId = onSaveCustomPalette(customPaletteConfig, editingSavedPaletteId);
+                      if (typeof updatedId === 'string') setEditingSavedPaletteId(updatedId);
+                      triggerPaletteSaveFeedback('Updated');
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
+                    style={{
+                      background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                    }}
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    Update Saved
+                  </button>
+                )}
+                {onSaveCustomPalette && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newId = onSaveCustomPalette(customPaletteConfig);
+                      if (typeof newId === 'string') setEditingSavedPaletteId(newId);
+                      triggerPaletteSaveFeedback('Saved to themes');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold shadow-sm transition cursor-pointer flex items-center gap-1.5 ${
+                      editingSavedPaletteId
+                        ? darkMode
+                          ? 'border border-white/20 bg-white/10 text-white hover:bg-white/15'
+                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                        : 'text-slate-950 hover:opacity-90'
+                    }`}
+                    style={
+                      editingSavedPaletteId
+                        ? undefined
+                        : {
+                            background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                          }
+                    }
+                  >
+                    {editingSavedPaletteId ? <Plus className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                    {editingSavedPaletteId ? 'Save as New' : 'Save Palette'}
+                  </button>
+                )}
+                {activePaletteId === 'custom' ? (
+                  <span
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                      darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    Live Draft
+                  </span>
+                ) : activePaletteId.startsWith('custom:') ? (
+                  <span
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                      darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    Active Saved
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onSelectPalette('custom')}
+                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer"
+                    style={{
+                      background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                    }}
+                  >
+                    Apply Draft
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

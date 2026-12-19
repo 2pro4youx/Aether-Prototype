@@ -21,6 +21,7 @@ import {
   ColorPaletteId,
   CursorStyleId,
   CustomPaletteConfig,
+  SavedCustomPalette,
   DashboardCardInstance,
   ExamScheduleEntry,
   LibraryItem,
@@ -110,6 +111,7 @@ export interface PreferencesStatePayload {
   darkMode: boolean;
   activePaletteId: ColorPaletteId;
   customPaletteConfig: CustomPaletteConfig;
+  savedCustomPalettes?: SavedCustomPalette[];
   selectedModel: string;
   enableThinking: boolean;
   cursorStyle: CursorStyleId;

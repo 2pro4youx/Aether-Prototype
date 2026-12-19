@@ -3640,8 +3640,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                 style={{ paddingLeft: `${indentLevel * 20}px` }}
               >
                 <span
-                  className="font-bold select-none shrink-0 text-amber-400 font-mono transition-transform mt-0.5"
+                  className="font-bold select-none shrink-0 font-mono transition-transform mt-0.5"
                   style={{
+                    color: effectiveThemeColor,
                     fontSize: indentLevel === 0 ? '14px' : indentLevel === 1 ? '12px' : '10px',
                     width: '14px',
                     textAlign: 'center',
@@ -6381,8 +6382,9 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
                     style={{ paddingLeft: `${indentLevel * 22}px` }}
                   >
                     <span
-                      className="font-bold select-none shrink-0 text-amber-400 font-mono transition-transform mt-0.5"
+                      className="font-bold select-none shrink-0 font-mono transition-transform mt-0.5"
                       style={{
+                        color: effectiveThemeColor,
                         fontSize: indentLevel === 0 ? '14px' : indentLevel === 1 ? '12px' : '10px',
                         width: '14px',
                         textAlign: 'center',
@@ -8506,6 +8508,7 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
 }) => {
   const displayTitle = page.title?.trim() || 'Untitled Page';
   const blockCount = page.blocks?.length || 0;
+  const [clickPulse, setClickPulse] = useState(0);
 
   return (
     <LiquidGlassTooltip
@@ -8519,9 +8522,15 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
       disabled={tooltipDisabled}
     >
       <button
+        key={clickPulse}
         type="button"
-        onClick={() => onSelect(page.id)}
-        className={`w-8 h-8 rounded-full border transition-all duration-200 flex items-center justify-center text-xs font-mono tabular-nums font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
+        onClick={() => {
+          setClickPulse((n) => n + 1);
+          onSelect(page.id);
+        }}
+        className={`w-8 h-8 rounded-full border transition-all duration-200 active:scale-90 flex items-center justify-center text-xs font-mono tabular-nums font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
+          clickPulse > 0 ? 'onenote-card-click-pop' : ''
+        } ${
           isSelected
             ? 'scale-110 shadow-lg text-white font-extrabold'
             : darkMode
@@ -8529,14 +8538,20 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
             : 'border-slate-300 bg-white/90 text-slate-600 hover:text-slate-900 hover:border-slate-400 shadow-sm'
         }`}
         style={
-          isSelected
-            ? {
-                backgroundColor: `${accentColor}30`,
-                borderColor: accentColor,
-                color: darkMode ? '#ffffff' : accentColor,
-                boxShadow: `0 0 14px ${accentColor}40`,
-              }
-            : undefined
+          {
+            '--palette-primary': accentColor,
+            '--palette-accent': accentColor,
+            '--button-glow-start': accentColor,
+            '--button-glow-end': accentColor,
+            ...(isSelected
+              ? {
+                  backgroundColor: `${accentColor}30`,
+                  borderColor: accentColor,
+                  color: darkMode ? '#ffffff' : accentColor,
+                  boxShadow: `0 0 14px ${accentColor}40`,
+                }
+              : {}),
+          } as React.CSSProperties
         }
         aria-label={`Page ${pageNumber}: ${displayTitle}`}
       >
@@ -8568,6 +8583,7 @@ const PageListItem = React.memo<PageListItemProps>(({
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [tempTitle, setTempTitle] = useState(page.title);
+  const [clickPulse, setClickPulse] = useState(0);
 
   useEffect(() => {
     setTempTitle(page.title);
@@ -8583,23 +8599,39 @@ const PageListItem = React.memo<PageListItemProps>(({
 
   return (
     <div
-      onClick={() => onSelect(page.id)}
-      className={`group/pageitem p-3 rounded-xl cursor-pointer transition select-none liquid-glass-tile onenote-page-tile relative ${
+      key={clickPulse}
+      onClick={() => {
+        setClickPulse((n) => n + 1);
+        onSelect(page.id);
+      }}
+      className={`group/pageitem p-3 rounded-xl cursor-pointer transition-[transform,background-color,border-color,box-shadow,color] duration-200 ease-out active:scale-[0.96] select-none liquid-glass-tile onenote-page-tile relative ${
+        clickPulse > 0 ? 'onenote-card-click-pop' : ''
+      } ${
         isSelected
           ? darkMode
-            ? 'bg-slate-900/80 border border-amber-500/50 text-amber-300 shadow-md font-semibold'
-            : 'bg-white/95 border border-amber-500/50 text-amber-900 shadow-sm font-semibold'
+            ? 'border shadow-md font-semibold'
+            : 'border shadow-sm font-semibold'
           : darkMode
           ? 'hover:bg-slate-900/30 text-slate-300 border border-transparent'
           : 'hover:bg-white/60 text-slate-700 border border-transparent'
       }`}
       style={
-        isSelected
-          ? {
-              borderColor: `${accentColor}80`,
-              boxShadow: `0 0 16px ${accentColor}20`,
-            }
-          : undefined
+        {
+          '--palette-primary': accentColor,
+          '--palette-accent': accentColor,
+          '--button-glow-start': accentColor,
+          '--button-glow-end': accentColor,
+          ...(isSelected
+            ? {
+                backgroundColor: darkMode ? `${accentColor}1f` : `${accentColor}14`,
+                borderColor: `${accentColor}88`,
+                color: darkMode
+                  ? `color-mix(in srgb, ${accentColor} 84%, #ffffff)`
+                  : `color-mix(in srgb, ${accentColor} 78%, #0f172a)`,
+                boxShadow: `0 0 16px ${accentColor}2b, inset 0 1px 0 ${accentColor}22`,
+              }
+            : {}),
+        } as React.CSSProperties
       }
     >
       <div className="flex items-center justify-between gap-1">
@@ -8618,7 +8650,8 @@ const PageListItem = React.memo<PageListItemProps>(({
             }}
             onBlur={handleSave}
             onClick={(e) => e.stopPropagation()}
-            className="w-full text-xs font-semibold bg-transparent border-b border-amber-400 focus:outline-none"
+            style={{ borderBottomColor: accentColor }}
+            className="w-full text-xs font-semibold bg-transparent border-b focus:outline-none"
           />
         ) : (
           <p
@@ -9283,11 +9316,26 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       lastY = y;
       tile.style.setProperty('--pointer-x', `${x}px`);
       tile.style.setProperty('--pointer-y', `${y}px`);
-      if (cachedRect.width > 0) {
-        tile.style.setProperty(
-          '--pointer-ratio',
-          `${Math.round(Math.max(0, Math.min(1, x / cachedRect.width)) * 100) / 100}`
+      if (cachedRect.width > 0 && cachedRect.height > 0) {
+        const nx = Math.max(0, Math.min(1, x / cachedRect.width));
+        const ny = Math.max(0, Math.min(1, y / cachedRect.height));
+        const shiftA = Math.round(
+          (1 - nx) * (1 - ny) * 96 +
+            nx * (1 - ny) * 58 +
+            (1 - nx) * ny * 34 +
+            nx * ny * 6
         );
+        const shiftB = Math.round(
+          (1 - nx) * (1 - ny) * 14 +
+            nx * (1 - ny) * 62 +
+            (1 - nx) * ny * 76 +
+            nx * ny * 98
+        );
+        const angleDeg = Math.round((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90);
+        tile.style.setProperty('--pointer-ratio', `${Math.round(nx * 100) / 100}`);
+        tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
+        tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
+        tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
       }
     };
 
@@ -13040,7 +13088,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     key={section.id}
                     type="button"
                     onClick={() => handleSelectSection(section)}
-                    className={`h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition active:scale-95 ${
+                    className={`h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-[transform,background-color,border-color,box-shadow,color] duration-200 ease-out active:scale-[0.94] ${
+                      isSelected ? 'onenote-card-click-pop' : ''
+                    } ${
                       isSelected
                         ? darkMode
                           ? 'text-white font-bold shadow-sm'
@@ -13054,6 +13104,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         ? {
                             backgroundColor: `${section.color || activePalette.primary}24`,
                             borderColor: `${section.color || activePalette.primary}75`,
+                            boxShadow: `0 0 12px ${section.color || activePalette.primary}30`,
                           }
                         : undefined
                     }
@@ -13517,21 +13568,36 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleSelectSection(section)}
-                        className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition-colors duration-150 flex items-center gap-1.5 md:gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile ${
+                        className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition-[transform,background-color,border-color,box-shadow,color] duration-200 ease-out active:scale-[0.94] flex items-center gap-1.5 md:gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile ${
+                          isSelected ? 'onenote-card-click-pop' : ''
+                        } ${
                           isReadMode ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                         } ${
                             isSelected
                               ? darkMode
-                                ? 'bg-slate-900/90 text-slate-100 shadow-md border'
-                                : 'bg-white text-slate-900 shadow-sm border'
+                                ? 'text-slate-100 shadow-md border'
+                                : 'text-slate-900 shadow-sm border'
                               : darkMode
                               ? 'text-slate-400 hover:text-white hover:bg-slate-900/40 border border-transparent'
                               : 'text-slate-600 hover:text-slate-950 hover:bg-white/60 border border-transparent'
                           }`}
-                          style={{
-                            borderColor: isSelected ? section.color : undefined,
-                            boxShadow: isSelected ? `0 0 14px ${section.color}35` : undefined,
-                          }}
+                          style={
+                            {
+                              '--palette-primary': section.color || activePalette.primary,
+                              '--palette-accent': section.color || activePalette.primary,
+                              '--button-glow-start': section.color || activePalette.primary,
+                              '--button-glow-end': section.color || activePalette.primary,
+                              ...(isSelected
+                                ? {
+                                    backgroundColor: darkMode
+                                      ? `${section.color || activePalette.primary}24`
+                                      : `${section.color || activePalette.primary}18`,
+                                    borderColor: section.color || activePalette.primary,
+                                    boxShadow: `0 0 14px ${section.color || activePalette.primary}38`,
+                                  }
+                                : {}),
+                            } as React.CSSProperties
+                          }
                         >
                           <span
                             className="w-2 h-2 rounded-full shrink-0 shadow-xs pointer-events-none"
@@ -14308,7 +14374,20 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           type="button"
                           onClick={handleAddPage}
                           tabIndex={isReadMode ? -1 : undefined}
-                          className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-semibold flex items-center gap-1 transition shadow-sm cursor-pointer select-none liquid-glass-tile onenote-page-tile"
+                          className="px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all duration-200 active:scale-[0.94] shadow-sm cursor-pointer select-none liquid-glass-tile onenote-page-tile"
+                          style={
+                            {
+                              '--palette-primary': currentSection?.color || activePalette.primary,
+                              '--palette-accent': currentSection?.color || activePalette.primary,
+                              '--button-glow-start': currentSection?.color || activePalette.primary,
+                              '--button-glow-end': currentSection?.color || activePalette.primary,
+                              backgroundColor: `${currentSection?.color || activePalette.primary}22`,
+                              borderColor: `${currentSection?.color || activePalette.primary}55`,
+                              color: darkMode
+                                ? `color-mix(in srgb, ${currentSection?.color || activePalette.primary} 84%, #ffffff)`
+                                : `color-mix(in srgb, ${currentSection?.color || activePalette.primary} 78%, #0f172a)`,
+                            } as React.CSSProperties
+                          }
                           title="Create a new page in this section"
                         >
                           <Plus className="w-3 h-3" />

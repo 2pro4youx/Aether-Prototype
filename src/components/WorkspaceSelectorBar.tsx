@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { Workspace, ColorPalette } from '../types';
+import { useSmoothHoverHorizontalScroll } from '../hooks/useSmoothHoverHorizontalScroll';
 
 interface WorkspaceSelectorBarProps {
   isOpen: boolean;
@@ -52,6 +53,15 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [editDesc, setEditDesc] = useState('');
   const [draggedWorkspaceId, setDraggedWorkspaceId] = useState<string | null>(null);
   const justDraggedRef = useRef(false);
+  const carouselRef = useRef<HTMLDivElement>(null);
+
+  useSmoothHoverHorizontalScroll(carouselRef, {
+    enabled: isOpen,
+    edgeZoneRatio: 0.14,
+    maxHoverSpeed: 5.5,
+    wheelMultiplier: 1.2,
+    lerpFactor: 0.18,
+  });
 
   // Modal to prompt name & description before creating new workspace
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -60,7 +70,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
 
   useEffect(() => {
     if (!isOpen && hoveredWorkspaceId !== null) {
-      setHoveredWorkspaceId(null);
+      // Clear after outer slide-out finishes so the glimpse drawer doesn't trigger a height reflow mid-exit
+      const t = window.setTimeout(() => {
+        setHoveredWorkspaceId(null);
+      }, 280);
+      return () => window.clearTimeout(t);
     }
   }, [isOpen, hoveredWorkspaceId]);
 
@@ -224,8 +238,13 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             </div>
           </div>
 
-          {/* Workspace Cards Carousel / Grid with Drag-and-Drop Reorder & Removal Animation */}
-          <div className="pt-1 pb-2 px-1 md:pt-14 md:pb-16 md:px-12 overflow-x-auto no-scrollbar">
+          {/* Workspace Cards Carousel / Grid with Drag-and-Drop Reorder, Smooth Horizontal Scroll & Removal Animation */}
+          <div
+            ref={carouselRef}
+            data-lenis-prevent
+            data-lenis-prevent-wheel
+            className="pt-1 pb-2 px-1 md:pt-14 md:pb-16 md:px-12 overflow-x-auto no-scrollbar [scroll-behavior:auto] [overflow-anchor:none] overscroll-x-contain"
+          >
             {openWorkspaces.length > 0 && (
               <Reorder.Group
                 axis="x"
@@ -289,7 +308,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         }`}
                         onClick={() => {
                           if (justDraggedRef.current || !isOpen) return;
-                          setHoveredWorkspaceId(null);
                           onSelectWorkspace(ws.id);
                         }}
                         onMouseEnter={() => {

@@ -73,6 +73,7 @@ import {
   ColorPaletteId,
   ColorPalette,
   CustomPaletteConfig,
+  SavedCustomPalette,
   CursorStyleId,
   DashboardCardInstance,
   SyllabusCourse,
@@ -445,13 +446,13 @@ export default function App() {
         windowBlurPhaseRef.current = 'hold';
         setWindowBlurSnapshot('hold', windowBlurTimingsRef.current);
         commit();
-        setIsWorkspaceSwitchPending(false);
         setPendingHeaderTab(null);
         setPendingStudioSurface(null);
         windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
           windowBlurTimersRef.current.raf1 = null;
           windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
             windowBlurTimersRef.current.raf2 = null;
+            setIsWorkspaceSwitchPending(false);
             windowBlurPhaseRef.current = 'in';
             setWindowBlurSnapshot('in', windowBlurTimingsRef.current);
             windowBlurTimersRef.current.inTimer = window.setTimeout(() => {
@@ -2033,9 +2034,61 @@ export default function App() {
     return DEFAULT_CUSTOM_PALETTE_CONFIG;
   });
 
+  const SAVED_CUSTOM_PALETTES_STORAGE_KEY = 'aether_saved_custom_palettes_v1';
+
+  const [savedCustomPalettes, setSavedCustomPalettes] = useState<SavedCustomPalette[]>(() => {
+    try {
+      const saved = localStorage.getItem(SAVED_CUSTOM_PALETTES_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (item): item is SavedCustomPalette =>
+              Boolean(
+                item &&
+                  typeof item.id === 'string' &&
+                  item.id.trim() &&
+                  typeof item.primary === 'string' &&
+                  typeof item.accent === 'string'
+              )
+          );
+        }
+      }
+    } catch {
+      // ignore malformed saved custom palettes
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_CUSTOM_PALETTES_STORAGE_KEY, JSON.stringify(savedCustomPalettes));
+    } catch {
+      // ignore quota errors
+    }
+  }, [savedCustomPalettes]);
+
   useEffect(() => {
     localStorage.setItem('aether_custom_palette', JSON.stringify(customPaletteConfig));
   }, [customPaletteConfig]);
+
+  const resolvePaletteById = useCallback(
+    (
+      id: ColorPaletteId,
+      draft: CustomPaletteConfig,
+      savedList: SavedCustomPalette[]
+    ): ColorPalette => {
+      if (id === 'custom') return buildCustomPalette(draft, 'custom');
+      if (id.startsWith('custom:')) {
+        const targetId = id.slice('custom:'.length);
+        const found = savedList.find((item) => item.id === targetId);
+        if (found) return buildCustomPalette(found, id);
+        return buildCustomPalette(draft, 'custom');
+      }
+      return PALETTES.find((p) => p.id === id) || PALETTES[0];
+    },
+    []
+  );
 
   // Top-to-bottom glowing blur morph animation state on color theme palette change
   const [paletteMorph, setPaletteMorph] = useState<{
@@ -2047,10 +2100,7 @@ export default function App() {
   const handleSelectPalette = useCallback((id: ColorPaletteId) => {
     if (id === activePaletteId) return;
     lastLocalPaletteChangeAtRef.current = Date.now();
-    const nextPalette =
-      id === 'custom'
-        ? buildCustomPalette(customPaletteConfig)
-        : PALETTES.find((p) => p.id === id) || PALETTES[0];
+    const nextPalette = resolvePaletteById(id, customPaletteConfig, savedCustomPalettes);
 
     // Trigger top-to-bottom glowing blur morph animation (only when not on lander page)
     if (activeTabRef.current !== 'lander') {
@@ -2073,7 +2123,7 @@ export default function App() {
     } else {
       setActivePaletteId(id);
     }
-  }, [activePaletteId, customPaletteConfig]);
+  }, [activePaletteId, customPaletteConfig, savedCustomPalettes, resolvePaletteById]);
 
   const handleLanderPaletteChange = useCallback((id: ColorPaletteId) => {
     lastLocalPaletteChangeAtRef.current = Date.now();
@@ -2086,6 +2136,54 @@ export default function App() {
       setCustomPaletteConfig((prev) => ({ ...prev, ...updates }));
       if (activate && activePaletteId !== 'custom') {
         setActivePaletteId('custom');
+      }
+    },
+    [activePaletteId]
+  );
+
+  const handleSaveCustomPalette = useCallback(
+    (config: CustomPaletteConfig, existingId?: string): string => {
+      lastLocalPaletteChangeAtRef.current = Date.now();
+      const sanitized: CustomPaletteConfig = {
+        name: (config.name || '').trim() || 'Custom Palette',
+        primary: /^#[0-9A-Fa-f]{6}$/.test(config.primary) ? config.primary : DEFAULT_CUSTOM_PALETTE_CONFIG.primary,
+        accent: /^#[0-9A-Fa-f]{6}$/.test(config.accent) ? config.accent : DEFAULT_CUSTOM_PALETTE_CONFIG.accent,
+        bgDark: /^#[0-9A-Fa-f]{6}$/.test(config.bgDark) ? config.bgDark : DEFAULT_CUSTOM_PALETTE_CONFIG.bgDark,
+      };
+      const targetId =
+        existingId && savedCustomPalettes.some((p) => p.id === existingId)
+          ? existingId
+          : `pal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+      setSavedCustomPalettes((prev) => {
+        const idx = prev.findIndex((p) => p.id === targetId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...prev[idx], ...sanitized };
+          return next;
+        }
+        return [
+          {
+            id: targetId,
+            ...sanitized,
+            createdAt: Date.now(),
+          },
+          ...prev,
+        ];
+      });
+      setCustomPaletteConfig(sanitized);
+      setActivePaletteId(`custom:${targetId}` as ColorPaletteId);
+      return targetId;
+    },
+    [savedCustomPalettes]
+  );
+
+  const handleDeleteSavedCustomPalette = useCallback(
+    (id: string) => {
+      lastLocalPaletteChangeAtRef.current = Date.now();
+      setSavedCustomPalettes((prev) => prev.filter((p) => p.id !== id));
+      if (activePaletteId === `custom:${id}`) {
+        setActivePaletteId('gold-obsidian');
       }
     },
     [activePaletteId]
@@ -2138,11 +2236,8 @@ export default function App() {
   });
 
   const activePalette = useMemo(
-    () =>
-      activePaletteId === 'custom'
-        ? buildCustomPalette(customPaletteConfig)
-        : PALETTES.find((p) => p.id === activePaletteId) || PALETTES[0],
-    [activePaletteId, customPaletteConfig]
+    () => resolvePaletteById(activePaletteId, customPaletteConfig, savedCustomPalettes),
+    [activePaletteId, customPaletteConfig, savedCustomPalettes, resolvePaletteById]
   );
 
   useEffect(() => {
@@ -2772,7 +2867,7 @@ export default function App() {
       }
     };
 
-    type LastPointerWrite = { lastX: number; lastY: number };
+    type LastPointerWrite = { lastX: number; lastY: number; lastShiftA: number; lastShiftB: number; lastAngle: number };
     const lastWriteMap = new WeakMap<HTMLElement, LastPointerWrite>();
     let activeGlowChain: HTMLElement[] = [];
     let isTileTilted = false;
@@ -2877,7 +2972,7 @@ export default function App() {
         const { tile, rect, x, y } = measurements[i];
         let prev = lastWriteMap.get(tile);
         if (!prev) {
-          prev = { lastX: -9999, lastY: -9999 };
+          prev = { lastX: -9999, lastY: -9999, lastShiftA: -1, lastShiftB: -1, lastAngle: -999 };
           lastWriteMap.set(tile, prev);
         }
 
@@ -2886,8 +2981,42 @@ export default function App() {
           prev.lastY = y;
           tile.style.setProperty('--pointer-x', `${x}px`);
           tile.style.setProperty('--pointer-y', `${y}px`);
+
+          const w = tile.offsetWidth || rect.width || 1;
+          const h = tile.offsetHeight || rect.height || 1;
+          const nx = Math.max(0, Math.min(1, x / w));
+          const ny = Math.max(0, Math.min(1, y / h));
+          // Bilinear 4-corner color interpolation:
+          // TL -> strong primary, TR -> warm primary/accent, BL -> rich accent/primary, BR -> strong accent
+          const shiftA = Math.round(
+            (1 - nx) * (1 - ny) * 96 +
+              nx * (1 - ny) * 58 +
+              (1 - nx) * ny * 34 +
+              nx * ny * 6
+          );
+          const shiftB = Math.round(
+            (1 - nx) * (1 - ny) * 14 +
+              nx * (1 - ny) * 62 +
+              (1 - nx) * ny * 76 +
+              nx * ny * 98
+          );
+          const angleDeg = Math.round(
+            (Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90
+          );
+
+          if (forceFreshWrite || Math.abs(shiftA - prev.lastShiftA) >= 2 || Math.abs(shiftB - prev.lastShiftB) >= 2) {
+            prev.lastShiftA = shiftA;
+            prev.lastShiftB = shiftB;
+            tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
+            tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
+          }
+          if (forceFreshWrite || Math.abs(angleDeg - prev.lastAngle) >= 3) {
+            prev.lastAngle = angleDeg;
+            tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
+          }
+
           if (tile.classList.contains('glow-button') && rect.width > 0) {
-            const ratio = Math.round(Math.max(0, Math.min(1, x / (tile.offsetWidth || rect.width))) * 100) / 100;
+            const ratio = Math.round(nx * 100) / 100;
             tile.style.setProperty('--pointer-ratio', String(ratio));
           }
         }
@@ -3238,6 +3367,7 @@ export default function App() {
       darkMode,
       activePaletteId,
       customPaletteConfig,
+      savedCustomPalettes,
       selectedModel,
       enableThinking,
       cursorStyle,
@@ -3284,6 +3414,7 @@ export default function App() {
       darkMode,
       activePaletteId,
       customPaletteConfig,
+      savedCustomPalettes,
       selectedModel,
       enableThinking,
       cursorStyle,
@@ -3482,6 +3613,10 @@ export default function App() {
       !hasRecentLocalThemeEdit &&
       Boolean(p.customPaletteConfig && typeof p.customPaletteConfig.primary === 'string') &&
       stableStringify(p.customPaletteConfig) !== stableStringify(cur.customPaletteConfig);
+    const savedCustomPalettesChanged =
+      !hasRecentLocalThemeEdit &&
+      Array.isArray(p.savedCustomPalettes) &&
+      stableStringify(p.savedCustomPalettes) !== stableStringify(cur.savedCustomPalettes ?? []);
 
     const hasIncomingPersonalization =
       typeof p.customUserName === 'string' ||
@@ -3518,6 +3653,7 @@ export default function App() {
       if (typeof p.darkMode === 'boolean' && p.darkMode !== cur.darkMode) willUpdateState = true;
       if (typeof p.activePaletteId === 'string' && p.activePaletteId !== cur.activePaletteId) willUpdateState = true;
       if (customPaletteChanged) willUpdateState = true;
+      if (savedCustomPalettesChanged) willUpdateState = true;
     }
     const hasRecentLocalModelEdit = Date.now() - lastLocalModelChangeAtRef.current < 15000;
     if (!hasRecentLocalModelEdit && typeof p.selectedModel === 'string' && p.selectedModel) {
@@ -3542,6 +3678,14 @@ export default function App() {
       }
       if (customPaletteChanged && p.customPaletteConfig) {
         setCustomPaletteConfig({ ...p.customPaletteConfig });
+      }
+      if (savedCustomPalettesChanged && Array.isArray(p.savedCustomPalettes)) {
+        setSavedCustomPalettes(
+          p.savedCustomPalettes.filter(
+            (item): item is SavedCustomPalette =>
+              Boolean(item && typeof item.id === 'string' && typeof item.primary === 'string' && typeof item.accent === 'string')
+          )
+        );
       }
     }
     if (!hasRecentLocalModelEdit && typeof p.selectedModel === 'string' && p.selectedModel) {
@@ -4871,6 +5015,7 @@ export default function App() {
     darkMode,
     activePaletteId,
     customPaletteConfig,
+    savedCustomPalettes,
     selectedModel,
     enableThinking,
     cursorStyle,
@@ -5297,6 +5442,7 @@ export default function App() {
       prev.darkMode !== darkMode ||
       prev.activePaletteId !== activePaletteId ||
       prev.customPaletteConfig !== customPaletteConfig ||
+      prev.savedCustomPalettes !== savedCustomPalettes ||
       prev.selectedModel !== selectedModel ||
       prev.enableThinking !== enableThinking ||
       prev.cursorStyle !== cursorStyle ||
@@ -5309,6 +5455,7 @@ export default function App() {
       darkMode,
       activePaletteId,
       customPaletteConfig,
+      savedCustomPalettes,
       selectedModel,
       enableThinking,
       cursorStyle,
@@ -5381,6 +5528,7 @@ export default function App() {
     darkMode,
     activePaletteId,
     customPaletteConfig,
+    savedCustomPalettes,
     selectedModel,
     enableThinking,
     cursorStyle,
@@ -6483,6 +6631,15 @@ export default function App() {
     }
     scheduleWorkspaceViewMemoryFlush();
 
+    if (
+      !wasNotOpenInStudio &&
+      outgoingId === workspaceId &&
+      activeTabRef.current === 'notebooklm'
+    ) {
+      setIsWorkspaceSelectorOpen(false);
+      return;
+    }
+
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
     setIsWorkspaceSwitchPending(true);
@@ -7348,6 +7505,7 @@ export default function App() {
           darkMode: latestSlicesRef.current.preferences.darkMode,
           activePaletteId: latestSlicesRef.current.preferences.activePaletteId,
           customPaletteConfig: latestSlicesRef.current.preferences.customPaletteConfig,
+          savedCustomPalettes: latestSlicesRef.current.preferences.savedCustomPalettes,
           selectedModel: latestSlicesRef.current.preferences.selectedModel,
           enableThinking: latestSlicesRef.current.preferences.enableThinking,
           cursorStyle: latestSlicesRef.current.preferences.cursorStyle,
@@ -7553,6 +7711,9 @@ export default function App() {
           ...(typeof p.activePaletteId === 'string' ? { activePaletteId: p.activePaletteId } : {}),
           ...(p.customPaletteConfig && typeof p.customPaletteConfig.primary === 'string'
             ? { customPaletteConfig: p.customPaletteConfig }
+            : {}),
+          ...(Array.isArray(p.savedCustomPalettes)
+            ? { savedCustomPalettes: p.savedCustomPalettes }
             : {}),
           ...(typeof p.selectedModel === 'string' && p.selectedModel ? { selectedModel: p.selectedModel } : {}),
           ...(typeof p.enableThinking === 'boolean' ? { enableThinking: p.enableThinking } : {}),
@@ -7837,6 +7998,14 @@ export default function App() {
         if (typeof nextPrefs.activePaletteId === 'string') setActivePaletteId(nextPrefs.activePaletteId);
         if (nextPrefs.customPaletteConfig && typeof nextPrefs.customPaletteConfig.primary === 'string') {
           setCustomPaletteConfig(nextPrefs.customPaletteConfig);
+        }
+        if (Array.isArray(nextPrefs.savedCustomPalettes)) {
+          setSavedCustomPalettes(
+            nextPrefs.savedCustomPalettes.filter(
+              (item): item is SavedCustomPalette =>
+                Boolean(item && typeof item.id === 'string' && typeof item.primary === 'string' && typeof item.accent === 'string')
+            )
+          );
         }
         if (nextPrefs.selectedModel) setSelectedModel(mapClientRestModel(nextPrefs.selectedModel));
         if (typeof nextPrefs.enableThinking === 'boolean') setEnableThinking(nextPrefs.enableThinking);
@@ -8990,6 +9159,9 @@ export default function App() {
                   onSelectPalette={handleSelectPalette}
                   customPaletteConfig={customPaletteConfig}
                   onUpdateCustomPalette={handleUpdateCustomPalette}
+                  savedCustomPalettes={savedCustomPalettes}
+                  onSaveCustomPalette={handleSaveCustomPalette}
+                  onDeleteSavedCustomPalette={handleDeleteSavedCustomPalette}
                   selectedModel={selectedModel}
                   onChangeModel={handleChangeModelGlobal}
                   enableThinking={enableThinking}

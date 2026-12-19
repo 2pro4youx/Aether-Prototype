@@ -708,7 +708,29 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         if (Math.abs(x - st.lastX) >= 3 || Math.abs(y - st.lastY) >= 3) {
           st.lastX = x;
           st.lastY = y;
+          const w = st.rect.width || 1;
+          const h = st.rect.height || 1;
+          const nx = Math.max(0, Math.min(1, x / w));
+          const ny = Math.max(0, Math.min(1, y / h));
+          const shiftA = Math.round(
+            (1 - nx) * (1 - ny) * 96 +
+              nx * (1 - ny) * 58 +
+              (1 - nx) * ny * 34 +
+              nx * ny * 6
+          );
+          const shiftB = Math.round(
+            (1 - nx) * (1 - ny) * 14 +
+              nx * (1 - ny) * 62 +
+              (1 - nx) * ny * 76 +
+              nx * ny * 98
+          );
+          const angleDeg = Math.round((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90);
           orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+          orb.style.setProperty('--glow-shift-a', `${shiftA}%`);
+          orb.style.setProperty('--glow-shift-b', `${shiftB}%`);
+          el.style.setProperty('--glow-shift-a', `${shiftA}%`);
+          el.style.setProperty('--glow-shift-b', `${shiftB}%`);
+          el.style.setProperty('--glow-angle', `${angleDeg}deg`);
           if (orb.style.opacity !== '1') {
             orb.style.opacity = '1';
           }
@@ -732,6 +754,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const orb = orbRef.current;
       if (orb) {
         orb.style.opacity = '0';
+        orb.style.transform = 'translate3d(-9999px, -9999px, 0)';
       }
     },
     []

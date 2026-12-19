@@ -549,7 +549,25 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         if (Math.abs(x - stageRectCacheRef.current.lastX) >= 3 || Math.abs(y - stageRectCacheRef.current.lastY) >= 3) {
           stageRectCacheRef.current.lastX = x;
           stageRectCacheRef.current.lastY = y;
+          const w = rect.width || 1;
+          const h = rect.height || 1;
+          const nx = Math.max(0, Math.min(1, x / w));
+          const ny = Math.max(0, Math.min(1, y / h));
+          const shiftA = Math.round(
+            (1 - nx) * (1 - ny) * 96 +
+              nx * (1 - ny) * 58 +
+              (1 - nx) * ny * 34 +
+              nx * ny * 6
+          );
+          const shiftB = Math.round(
+            (1 - nx) * (1 - ny) * 14 +
+              nx * (1 - ny) * 62 +
+              (1 - nx) * ny * 76 +
+              nx * ny * 98
+          );
           orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+          orb.style.setProperty('--glow-shift-a', `${shiftA}%`);
+          orb.style.setProperty('--glow-shift-b', `${shiftB}%`);
           if (orb.style.opacity !== '1') {
             orb.style.opacity = '1';
           }

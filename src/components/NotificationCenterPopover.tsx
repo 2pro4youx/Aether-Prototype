@@ -97,8 +97,16 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-notif-auto-done',
+    id: 'chg-local-docs-polish',
     tag: 'Latest',
+    title: 'Offline Docs Export, Theme Bullets & Fluid Studio',
+    summary:
+      'Uploaded sources and chat attachments now persist locally, restore on preview/download, and bundle cleanly inside workspace, folder, and full backups. Bullet markers match your active theme, Aether-Note pages inherit section colors with crisp click animations, Workspaces Studio adds smooth horizontal scrolling with stutter-free switching, Scratchpad and Notification Center scrolling are silky smooth, and panel glow seams have been polished.',
+    dateLabel: 'Dec 2026',
+  },
+  {
+    id: 'chg-notif-auto-done',
+    tag: 'Update',
     title: '4-Tab Notification Center & Auto-Done Schedules',
     summary:
       'Added General momentum stats and changelogs alongside real-time Timetable, Exam Schedule, and Task feeds that auto-discard past items. Timetable, Exam Schedule, and Calendar now mark elapsed items as Done in place.',
