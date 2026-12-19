@@ -974,7 +974,7 @@ interface NoteBlockItemProps {
   canVirtualizeOffscreen?: boolean;
   onBlockDragStart?: (blockId?: string, phase?: 'pointer' | 'drag') => void;
   onBlockDragEnd?: () => void;
-  onGroupBlockDragMove?: (leadBlockId: string, velocityY: number) => void;
+  onGroupBlockDragMove?: (leadBlockId: string, pointerY: number, velocityY: number) => void;
   groupDragLeadId?: string | null;
   groupDragY?: MotionValue<number>;
   isSelectMode?: boolean;
@@ -4944,14 +4944,14 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       dragControls={dragControls}
       dragElastic={0.08}
       dragTransition={{ bounceStiffness: 600, bounceDamping: 35 }}
-      layout={(isAnyBlockDragging ? 'position' : false) as 'position'}
+      layout={(isGroupFollower ? false : isAnyBlockDragging ? 'position' : false) as 'position'}
       onDragStart={() => {
         setIsDragging(true);
         onBlockDragStart?.(block.id, 'drag');
       }}
       onDrag={(_e, info) => {
         if (isSelectMode && isBlockSelected && selectedBlockCount > 1) {
-          onGroupBlockDragMove?.(block.id, info.velocity.y);
+          onGroupBlockDragMove?.(block.id, info.point.y, info.velocity.y);
         }
       }}
       onDragEnd={() => {
@@ -9334,6 +9334,74 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     });
   }, []);
 
+  // Smoothly stabilize & clamp canvas scroll position after deleting or cutting blocks
+  // so shrinking page height settles with a calm ease-out glide instead of an abrupt snap.
+  const scrollStabilizeTimerRef = useRef<number | null>(null);
+  const stabilizeScrollAfterRemoval = useCallback((savedTop: number | null) => {
+    const wrapper = contentScrollRef.current;
+    if (!wrapper) return;
+    if (scrollStabilizeTimerRef.current !== null) {
+      window.clearTimeout(scrollStabilizeTimerRef.current);
+      scrollStabilizeTimerRef.current = null;
+    }
+
+    let userScrolled = false;
+    const cancelOnUserInput = () => {
+      userScrolled = true;
+    };
+    wrapper.addEventListener('wheel', cancelOnUserInput, { passive: true, once: true });
+    wrapper.addEventListener('touchmove', cancelOnUserInput, { passive: true, once: true });
+
+    const runStabilize = (durationSec: number) => {
+      if (userScrolled || !wrapper.isConnected) return;
+      const lenis = contentLenisRef.current;
+      const domMax = Math.max(0, wrapper.scrollHeight - wrapper.clientHeight);
+      const currentTop = lenis ? lenis.scroll : wrapper.scrollTop;
+      const desiredTop = savedTop !== null ? Math.min(savedTop, domMax) : Math.min(currentTop, domMax);
+
+      if (lenis) {
+        lenis.dimensions.resize();
+      }
+      if (Math.abs(currentTop - desiredTop) > 2) {
+        if (lenis) {
+          lenis.scrollTo(desiredTop, {
+            immediate: false,
+            force: true,
+            duration: durationSec,
+            easing: (t: number) => 1 - Math.pow(1 - t, 3),
+          });
+        } else {
+          wrapper.scrollTo({ top: desiredTop, behavior: 'smooth' });
+        }
+      } else if (lenis) {
+        lenis.resize();
+      }
+    };
+
+    // Pass 1 right after React layout commit + popLayout removes deleted blocks from flow
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        runStabilize(0.42);
+      });
+    });
+    // Pass 2 after exit & FLIP animations finish to lock final Lenis dimensions & scrollbar cleanly
+    scrollStabilizeTimerRef.current = window.setTimeout(() => {
+      scrollStabilizeTimerRef.current = null;
+      runStabilize(0.3);
+      wrapper.removeEventListener('wheel', cancelOnUserInput);
+      wrapper.removeEventListener('touchmove', cancelOnUserInput);
+    }, 340);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scrollStabilizeTimerRef.current !== null) {
+        window.clearTimeout(scrollStabilizeTimerRef.current);
+        scrollStabilizeTimerRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (isOpen) {
       setIsWorkspaceEntering(true);
@@ -10777,24 +10845,21 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       selectCopiedTimerRef.current = null;
       setSelectCopiedFeedback(null);
     }, 1400);
+    const savedTop = contentScrollRef.current?.scrollTop ?? null;
     setBlockExitKind('cut');
     captureBlockFlipPositions(selSet);
-    preserveContentScroll(() => {
-      updateCurrentPage(
-        (page) => ({
-          ...page,
-          blocks: page.blocks.filter((b) => !selSet.has(b.id)),
-          updatedAt: 'Just now',
-        }),
-        { historyKind: 'structural', deferUpstream: true }
-      );
-    });
+    updateCurrentPage(
+      (page) => ({
+        ...page,
+        blocks: page.blocks.filter((b) => !selSet.has(b.id)),
+        updatedAt: 'Just now',
+      }),
+      { historyKind: 'structural', deferUpstream: true }
+    );
     setSelectedBlockIds([]);
     lastSelectedBlockIdRef.current = null;
-    requestAnimationFrame(() => {
-      contentLenisRef.current?.resize();
-    });
-  }, [captureBlockFlipPositions, preserveContentScroll, updateCurrentPage]);
+    stabilizeScrollAfterRemoval(savedTop);
+  }, [captureBlockFlipPositions, stabilizeScrollAfterRemoval, updateCurrentPage]);
 
   const handlePasteBlocksAt = React.useCallback(
     (afterBlockId: string | 'PAGE_TITLE') => {
@@ -10863,24 +10928,21 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleDeleteSelectedBlocks = React.useCallback(() => {
     const selSet = new Set(selectedBlockIdsRef.current);
     if (selSet.size === 0) return;
+    const savedTop = contentScrollRef.current?.scrollTop ?? null;
     setBlockExitKind('delete');
     captureBlockFlipPositions(selSet);
-    preserveContentScroll(() => {
-      updateCurrentPage(
-        (page) => ({
-          ...page,
-          blocks: page.blocks.filter((b) => !selSet.has(b.id)),
-          updatedAt: 'Just now',
-        }),
-        { historyKind: 'structural', deferUpstream: true }
-      );
-    });
+    updateCurrentPage(
+      (page) => ({
+        ...page,
+        blocks: page.blocks.filter((b) => !selSet.has(b.id)),
+        updatedAt: 'Just now',
+      }),
+      { historyKind: 'structural', deferUpstream: true }
+    );
     setSelectedBlockIds([]);
     lastSelectedBlockIdRef.current = null;
-    requestAnimationFrame(() => {
-      contentLenisRef.current?.resize();
-    });
-  }, [captureBlockFlipPositions, preserveContentScroll, updateCurrentPage]);
+    stabilizeScrollAfterRemoval(savedTop);
+  }, [captureBlockFlipPositions, stabilizeScrollAfterRemoval, updateCurrentPage]);
 
   // Keyboard shortcuts while Select Mode is active (Esc to exit, Ctrl/Cmd+C copy, Ctrl/Cmd+X cut, Delete/Backspace remove)
   useEffect(() => {
@@ -10938,13 +11000,18 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     }
 
-    if (
-      phase === 'drag' &&
+    const isMultiSelectedDrag = Boolean(
       blockId &&
-      isBlockSelectModeRef.current &&
-      selectedBlockIdsRef.current.length > 1 &&
-      selectedBlockIdsRef.current.includes(blockId)
-    ) {
+        isBlockSelectModeRef.current &&
+        selectedBlockIdsRef.current.length > 1 &&
+        selectedBlockIdsRef.current.includes(blockId)
+    );
+    if (isMultiSelectedDrag && blockId) {
+      // Arm group drag lock on pointerdown too so single-block Reorder can't split the group on frame 0
+      activeGroupDragLeadIdRef.current = blockId;
+    }
+
+    if (phase === 'drag' && isMultiSelectedDrag && blockId) {
       activeGroupDragLeadIdRef.current = blockId;
       setActiveGroupDragLeadId(blockId);
       groupDragY.set(0);
@@ -10981,7 +11048,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ...orderedSelected,
           ...nonSelected.slice(insertSlot),
         ];
-        captureBlockFlipPositions(new Set([blockId]));
+        // Exclude all selected blocks so Web Animations FLIP never fights itemY on lead/followers
+        captureBlockFlipPositions(selSet);
         draftReorderBlocksRef.current = gathered;
         setDraftReorderBlocks(gathered);
       }
@@ -10989,12 +11057,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   }, [cancelActiveBlockFlipAnims, captureBlockFlipPositions, groupDragY]);
 
   const handleGroupBlockDragMove = React.useCallback(
-    (leadBlockId: string, velocityY: number) => {
+    (leadBlockId: string, _pointerY: number, velocityY: number) => {
       if (activeGroupDragLeadIdRef.current !== leadBlockId) return;
-      if (velocityY > 2) lastGroupDragDirRef.current = 'down';
-      else if (velocityY < -2) lastGroupDragDirRef.current = 'up';
+      if (velocityY > 8) lastGroupDragDirRef.current = 'down';
+      else if (velocityY < -8) lastGroupDragDirRef.current = 'up';
 
-      if (performance.now() - lastGroupSwapAtRef.current < 75) return;
+      // Cool down between swaps so spring layouts settle cleanly and never ping-pong
+      if (performance.now() - lastGroupSwapAtRef.current < 150) return;
 
       const listEl = blockListRef.current;
       if (!listEl) return;
@@ -11005,27 +11074,42 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const nonSelectedBlocks = blocks.filter((b) => !selSet.has(b.id));
       if (selectedBlocks.length <= 1 || nonSelectedBlocks.length === 0) return;
 
-      // Count how many non-selected blocks currently sit above the selected cluster
       let currentInsertSlot = 0;
       for (const b of blocks) {
         if (selSet.has(b.id)) break;
         currentInsertSlot += 1;
       }
 
-      const firstSel = selectedBlocks[0];
-      const lastSel = selectedBlocks[selectedBlocks.length - 1];
-      const firstSelEl = listEl.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(firstSel.id)}"]`);
-      const lastSelEl = listEl.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(lastSel.id)}"]`);
-      if (!firstSelEl || !lastSelEl) return;
+      const leadIdxInCluster = selectedBlocks.findIndex((b) => b.id === leadBlockId);
+      const leadEl = listEl.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape(leadBlockId)}"]`
+      );
+      if (!leadEl || leadIdxInCluster === -1) return;
 
-      const currentDragY = groupDragY.get();
-      const clusterVisualTop = firstSelEl.offsetTop + currentDragY;
-      const clusterVisualBottom = lastSelEl.offsetTop + lastSelEl.offsetHeight + currentDragY;
+      // Use real visual bounding rect of the dragged lead block + sibling heights so
+      // swap detection never drifts from stale offsetTop/layout projection deltas.
+      const leadRect = leadEl.getBoundingClientRect();
+      let heightAboveLead = 0;
+      for (let i = 0; i < leadIdxInCluster; i++) {
+        const el = listEl.querySelector<HTMLElement>(
+          `[data-block-id="${CSS.escape(selectedBlocks[i].id)}"]`
+        );
+        if (el) heightAboveLead += el.offsetHeight;
+      }
+      let heightBelowLead = 0;
+      for (let i = leadIdxInCluster + 1; i < selectedBlocks.length; i++) {
+        const el = listEl.querySelector<HTMLElement>(
+          `[data-block-id="${CSS.escape(selectedBlocks[i].id)}"]`
+        );
+        if (el) heightBelowLead += el.offsetHeight;
+      }
+      const clusterVisualTop = leadRect.top - heightAboveLead;
+      const clusterVisualBottom = leadRect.bottom + heightBelowLead;
 
       const movingDown =
-        velocityY > 2 || (velocityY >= 0 && lastGroupDragDirRef.current === 'down');
+        velocityY > 10 || (velocityY >= -5 && lastGroupDragDirRef.current === 'down');
       const movingUp =
-        velocityY < -2 || (velocityY <= 0 && lastGroupDragDirRef.current === 'up');
+        velocityY < -10 || (velocityY <= 5 && lastGroupDragDirRef.current === 'up');
 
       if (movingDown && currentInsertSlot < nonSelectedBlocks.length) {
         const nextUnselected = nonSelectedBlocks[currentInsertSlot];
@@ -11033,8 +11117,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           `[data-block-id="${CSS.escape(nextUnselected.id)}"]`
         );
         if (nextEl) {
-          const nextMid = nextEl.offsetTop + nextEl.offsetHeight * 0.5;
-          if (clusterVisualBottom > nextMid) {
+          const nextRect = nextEl.getBoundingClientRect();
+          const nextTrigger = nextRect.top + nextRect.height * 0.55;
+          if (clusterVisualBottom > nextTrigger) {
             const nextSlot = currentInsertSlot + 1;
             const nextOrder = [
               ...nonSelectedBlocks.slice(0, nextSlot),
@@ -11055,8 +11140,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           `[data-block-id="${CSS.escape(prevUnselected.id)}"]`
         );
         if (prevEl) {
-          const prevMid = prevEl.offsetTop + prevEl.offsetHeight * 0.5;
-          if (clusterVisualTop < prevMid) {
+          const prevRect = prevEl.getBoundingClientRect();
+          const prevTrigger = prevRect.top + prevRect.height * 0.45;
+          if (clusterVisualTop < prevTrigger) {
             const nextSlot = currentInsertSlot - 1;
             const nextOrder = [
               ...nonSelectedBlocks.slice(0, nextSlot),
@@ -11070,14 +11156,23 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
       }
     },
-    [groupDragY]
+    []
   );
 
   const handleReorderBlocks = React.useCallback((newOrder: NoteBlock[]) => {
     if (isReadModeRef.current) return;
     // During multi-block group drag, handleGroupBlockDragMove exclusively manages group reordering
-    // so dragging the top selected block downward never stalls against sibling selected blocks.
-    if (activeGroupDragLeadIdRef.current) return;
+    // so dragging the top selected block downward never stalls or splits apart against sibling selected blocks.
+    const dragId = draggingBlockIdRef.current;
+    if (
+      activeGroupDragLeadIdRef.current ||
+      (isBlockSelectModeRef.current &&
+        selectedBlockIdsRef.current.length > 1 &&
+        dragId &&
+        selectedBlockIdsRef.current.includes(dragId))
+    ) {
+      return;
+    }
     draftReorderBlocksRef.current = newOrder;
     setDraftReorderBlocks(newOrder);
   }, []);
@@ -11107,7 +11202,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               blocks: finalOrder,
               updatedAt: 'Just now',
             }),
-            { historyKind: 'structural' }
+            { historyKind: 'structural', deferUpstream: true }
           );
         });
       }
@@ -11180,6 +11275,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleDeleteBlock = React.useCallback(
     (blockId: string) => {
+      const savedTop = contentScrollRef.current?.scrollTop ?? null;
       setBlockExitKind('delete');
       captureBlockFlipPositions(new Set([blockId]));
       updateCurrentPage(
@@ -11190,11 +11286,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }),
         { historyKind: 'structural', deferUpstream: true }
       );
-      requestAnimationFrame(() => {
-        contentLenisRef.current?.resize();
-      });
+      stabilizeScrollAfterRemoval(savedTop);
     },
-    [captureBlockFlipPositions, updateCurrentPage]
+    [captureBlockFlipPositions, stabilizeScrollAfterRemoval, updateCurrentPage]
   );
 
   // Execute GPU-composited FLIP glide for visible blocks that shifted after a delete/cut/move
