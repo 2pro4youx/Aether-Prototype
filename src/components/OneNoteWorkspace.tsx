@@ -648,18 +648,27 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     };
   }, []);
 
-  // Only subscribe to global close broadcasts while this specific inserter is open (0 listeners at rest)
+  // Collapse open or hovered inserter immediately when another opens or a block drag starts
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !isHovered) return;
     const onOtherOpen = (ev: Event) => {
       const detail = (ev as CustomEvent<string>).detail;
+      if (detail === '__drag_lock__') {
+        if (leaveTimerRef.current) {
+          window.clearTimeout(leaveTimerRef.current);
+          leaveTimerRef.current = null;
+        }
+        setIsOpen(false);
+        setIsHovered(false);
+        return;
+      }
       if (detail !== inserterId) {
         setIsOpen(false);
       }
     };
     window.addEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
     return () => window.removeEventListener(INSERTER_OPEN_EVENT, onOtherOpen);
-  }, [isOpen, inserterId]);
+  }, [isOpen, isHovered, inserterId]);
 
   // Guarantee hover state always clears when pointer moves outside the inserter, leaves the main canvas/window, or scrolls
   useEffect(() => {
@@ -776,6 +785,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   return (
     <div
       ref={rootRef}
+      data-onenote-inserter="true"
       className={`${pasteMode ? 'block pl-2 md:pl-[70px]' : 'hidden md:block pl-[70px]'} group/inserter relative w-full pr-2 select-none ${
         isOpen ? 'z-40' : isHovered ? 'z-20' : ''
       }`}
@@ -998,19 +1008,14 @@ const BLOCK_EXIT_VARIANTS = {
           height: 0,
           marginTop: 0,
           marginBottom: 0,
-          scale: 0.97,
-          x: 20,
-          filter: 'blur(2.5px)',
+          scale: 0.96,
+          x: 24,
+          filter: 'blur(4px)',
           overflow: 'hidden' as const,
           pointerEvents: 'none' as const,
           transition: {
-            opacity: { duration: 0.14, ease: [0.4, 0, 0.2, 1] as const },
-            x: { duration: 0.16, ease: [0.2, 1, 0.3, 1] as const },
-            scale: { duration: 0.16, ease: [0.2, 1, 0.3, 1] as const },
-            filter: { duration: 0.14, ease: 'easeOut' as const },
-            height: { duration: 0.19, ease: [0.16, 1, 0.3, 1] as const },
-            marginTop: { duration: 0.19, ease: [0.16, 1, 0.3, 1] as const },
-            marginBottom: { duration: 0.19, ease: [0.16, 1, 0.3, 1] as const },
+            duration: 0.22,
+            ease: [0.22, 1, 0.36, 1] as const,
           },
         }
       : {
@@ -1018,17 +1023,13 @@ const BLOCK_EXIT_VARIANTS = {
           height: 0,
           marginTop: 0,
           marginBottom: 0,
-          scale: 0.96,
-          filter: 'blur(3px)',
+          scale: 0.95,
+          filter: 'blur(4.5px)',
           overflow: 'hidden' as const,
           pointerEvents: 'none' as const,
           transition: {
-            opacity: { duration: 0.16, ease: [0.4, 0, 0.2, 1] as const },
-            scale: { duration: 0.18, ease: [0.2, 1, 0.3, 1] as const },
-            filter: { duration: 0.16, ease: 'easeOut' as const },
-            height: { duration: 0.21, ease: [0.16, 1, 0.3, 1] as const },
-            marginTop: { duration: 0.21, ease: [0.16, 1, 0.3, 1] as const },
-            marginBottom: { duration: 0.21, ease: [0.16, 1, 0.3, 1] as const },
+            duration: 0.26,
+            ease: [0.22, 1, 0.36, 1] as const,
           },
         },
 };
@@ -5022,13 +5023,11 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           duration: isNewlyAdded && !isWorkspaceEntering ? 0.21 : 0,
           ease: [0.2, 1, 0.3, 1],
         }}
-        className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow,transform,backdrop-filter] duration-150 ease-out ${
+        className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow] duration-150 ease-out ${
           isVisuallyDragged
-            ? `${
-                darkMode
-                  ? 'bg-slate-950/35 ring-1 ring-white/25'
-                  : 'bg-white/45 ring-1 ring-slate-300'
-              } ${selectedBlockCount > 1 ? 'scale-[1.004]' : 'scale-[1.008]'}`
+            ? darkMode
+              ? 'bg-slate-950/35 ring-1 ring-white/25'
+              : 'bg-white/45 ring-1 ring-slate-300'
             : isReadMode || (isSelectMode && isBlockSelected)
             ? ''
             : darkMode
@@ -5043,8 +5042,8 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                   : `${effectiveThemeColor}14`,
                 ...(isVisuallyDragged
                   ? {
-                      backdropFilter: 'blur(3.5px)',
-                      WebkitBackdropFilter: 'blur(3.5px)',
+                      backdropFilter: 'blur(2.5px)',
+                      WebkitBackdropFilter: 'blur(2.5px)',
                     }
                   : {}),
                 boxShadow: isVisuallyDragged
@@ -9194,6 +9193,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     startScrollTop: number;
     cleanupListeners: (() => void) | null;
     autoScrollRaf: number | null;
+    moveRaf: number | null;
   } | null>(null);
   const blockListRef = useRef<HTMLDivElement | null>(null);
   const pendingBlockFlipRef = useRef<Map<string, number> | null>(null);
@@ -9464,7 +9464,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     scrollStabilizeTimerRef.current = window.setTimeout(() => {
       scrollStabilizeTimerRef.current = null;
       contentLenisRef.current?.resize();
-    }, 250);
+    }, 300);
   }, []);
 
   useEffect(() => {
@@ -11255,13 +11255,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const currentY = desiredDocTop - (leadSlot.top + scrollTop);
 
       session.clusterIds.forEach((id) => {
-        blockMotionYMapRef.current.get(id)?.set(currentY);
+        const mv = blockMotionYMapRef.current.get(id);
+        // Use jump() instead of set() so swap slot offsets never poison release spring velocity
+        mv?.jump(currentY);
         if (flushDomTransform) {
           const innerEl = listEl.querySelector<HTMLElement>(
             `[data-block-id="${CSS.escape(id)}"]`
           );
           if (innerEl) {
-            innerEl.style.transform = `translate3d(0px, ${currentY}px, 0px)`;
+            innerEl.style.transform = `translateY(${currentY}px) translateZ(0)`;
           }
         }
       });
@@ -11552,11 +11554,21 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         startScrollTop: wrapper ? wrapper.scrollTop : 0,
         cleanupListeners: null as (() => void) | null,
         autoScrollRaf: null as number | null,
+        moveRaf: null as number | null,
       };
       dragSessionRef.current = session;
 
       const prevBodyCursor = document.body.style.cursor;
       const prevBodyUserSelect = document.body.style.userSelect;
+
+      const scheduleMoveSync = () => {
+        if (session.moveRaf !== null || !session.started) return;
+        session.moveRaf = window.requestAnimationFrame(() => {
+          session.moveRaf = null;
+          if (dragSessionRef.current !== session || !session.started) return;
+          syncActiveDragPositionsAndMaybeSwap(true, true);
+        });
+      };
 
       const ensureAutoScrollLoop = () => {
         if (session.autoScrollRaf !== null || !session.started) return;
@@ -11595,6 +11607,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       const activateDrag = () => {
         if (session.started) return;
+        window.dispatchEvent(new CustomEvent(INSERTER_OPEN_EVENT, { detail: '__drag_lock__' }));
         const listEl = blockListRef.current;
         const leadInnerEl = listEl?.querySelector<HTMLElement>(
           `[data-block-id="${CSS.escape(blockId)}"]`
@@ -11622,7 +11635,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           const mv = blockMotionYMapRef.current.get(id);
           if (mv) {
             mv.stop();
-            mv.set(startOffset);
+            mv.jump(startOffset);
           }
         });
 
@@ -11709,13 +11722,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   blocks: finalOrder,
                   updatedAt: 'Just now',
                 }),
-                { historyKind: 'structural' }
+                { historyKind: 'structural', deferUpstream: true }
               );
             });
           }
         }
 
-        // Smooth critically-damped spring settle into slot while drag outline fades out immediately
+        // Smooth spring settle into slot while drag outline fades out immediately
         const mySettleGen = ++settlingGenRef.current;
         const animPromises: Promise<unknown>[] = [];
         let hasAnimatedOffset = false;
@@ -11727,13 +11740,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             hasAnimatedOffset = true;
             const controls = animate(mv, 0, {
               type: 'spring',
-              stiffness: 360,
-              damping: 36,
-              mass: 0.8,
+              stiffness: 300,
+              damping: 27,
+              mass: 0.84,
             });
             animPromises.push(Promise.resolve(controls));
           } else {
-            mv.set(0);
+            mv.jump(0);
           }
         });
 
@@ -11746,7 +11759,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             setSettlingDragIds(new Set());
           };
           Promise.all(animPromises).then(clearSettling, clearSettling);
-          window.setTimeout(clearSettling, 320);
+          window.setTimeout(clearSettling, 420);
         } else {
           setSettlingLeadId(null);
           setSettlingDragIds(new Set());
@@ -11773,7 +11786,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           if (Math.abs(ev.clientY - session.startClientY) < 3) return;
           activateDrag();
         }
-        syncActiveDragPositionsAndMaybeSwap(true);
+        scheduleMoveSync();
         ensureAutoScrollLoop();
       };
 
@@ -11792,6 +11805,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       };
 
       const cleanup = () => {
+        if (session.moveRaf !== null) {
+          window.cancelAnimationFrame(session.moveRaf);
+          session.moveRaf = null;
+        }
         if (session.autoScrollRaf !== null) {
           window.cancelAnimationFrame(session.autoScrollRaf);
           session.autoScrollRaf = null;
@@ -11843,7 +11860,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             updatedAt: 'Just now',
           };
         },
-        { historyKind: 'structural' }
+        { historyKind: 'structural', deferUpstream: true }
       );
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -11903,7 +11920,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           blocks: page.blocks.filter((b) => b.id !== blockId),
           updatedAt: 'Just now',
         }),
-        { historyKind: 'structural' }
+        { historyKind: 'structural', deferUpstream: true }
       );
       stabilizeScrollAfterRemoval();
     },
@@ -11974,7 +11991,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
 
       // 3. Kick off pure GPU compositor translate animations (independent from Motion's transform)
-      const flipDuration = session?.started ? 250 : 210;
+      const flipDuration = session?.started ? 300 : 340;
       for (let i = 0; i < deltas.length; i++) {
         const { innerEl, id, dy } = deltas[i];
         const anim = innerEl.animate(
@@ -11984,7 +12001,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ],
           {
             duration: flipDuration,
-            easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
           }
         );
         activeBlockFlipAnimsRef.current.set(id, anim);
@@ -12035,7 +12052,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           let cleaned = false;
           let glideRaf: number | null = null;
           let safetyTimer: number | null = null;
-          const durationMs = 230;
+          const durationMs = 270;
           const startTime = performance.now();
 
           const cleanupPad = () => {

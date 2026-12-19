@@ -2724,8 +2724,9 @@ html:not(.lenis) {
 }
 
 /* Freeze sibling hover & inserter height expansions during active drag-reordering */
-[data-onenote-block-list="true"][data-onenote-reordering="true"] [data-block-slot-id]:not([data-dragging-block="true"]) {
-  pointer-events: none;
+[data-onenote-block-list="true"][data-onenote-reordering="true"] [data-block-slot-id]:not([data-dragging-block="true"]),
+[data-onenote-block-list="true"][data-onenote-reordering="true"] [data-onenote-inserter="true"] {
+  pointer-events: none !important;
 }
 
 /* =========================================================================
