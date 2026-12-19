@@ -127,6 +127,8 @@ export interface BackupSummary {
   workspaceCount: number;
   notebookCount: number;
   sourceCount: number;
+  attachmentCount?: number;
+  embeddedFileCount?: number;
   conversationCount: number;
   folderCount: number;
   libraryItemCount: number;
@@ -177,11 +179,58 @@ export function summarizeBackupData(
   const workspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
   let notebookCount = 0;
   let sourceCount = 0;
+  let attachmentCount = 0;
+  let embeddedFileCount = 0;
   let conversationCount = 0;
   for (const ws of workspaces) {
     if (Array.isArray(ws.notebooks)) notebookCount += ws.notebooks.length;
-    if (Array.isArray(ws.sources)) sourceCount += ws.sources.length;
-    if (Array.isArray(ws.conversations)) conversationCount += ws.conversations.length;
+    if (Array.isArray(ws.sources)) {
+      sourceCount += ws.sources.length;
+      for (const s of ws.sources) {
+        if (!s.isExpired && s.dataUrl) embeddedFileCount += 1;
+      }
+    }
+    if (Array.isArray(ws.chatMessages)) {
+      for (const msg of ws.chatMessages) {
+        if (!Array.isArray(msg.attachments)) continue;
+        for (const att of msg.attachments) {
+          attachmentCount += 1;
+          if (att?.dataUrl) embeddedFileCount += 1;
+        }
+      }
+    }
+    if (Array.isArray(ws.conversations)) {
+      conversationCount += ws.conversations.length;
+      for (const conv of ws.conversations) {
+        if (!Array.isArray(conv.messages)) continue;
+        for (const msg of conv.messages) {
+          if (!Array.isArray(msg.attachments)) continue;
+          for (const att of msg.attachments) {
+            attachmentCount += 1;
+            if (att?.dataUrl) embeddedFileCount += 1;
+          }
+        }
+      }
+    }
+  }
+  const seenFloatAtt = new Set<string>();
+  const countFloatList = (list: FloatingChatMessage[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    for (const msg of list) {
+      if (!Array.isArray(msg.attachments)) continue;
+      for (const att of msg.attachments) {
+        if (!att?.id || seenFloatAtt.has(att.id)) continue;
+        seenFloatAtt.add(att.id);
+        attachmentCount += 1;
+        if (att.dataUrl) embeddedFileCount += 1;
+      }
+    }
+  };
+  countFloatList(data.floatingChat?.messages);
+  if (data.floatingChat?.byWorkspace) {
+    for (const list of Object.values(data.floatingChat.byWorkspace)) {
+      countFloatList(list);
+    }
   }
 
   const pers = data.preferences?.personalization;
@@ -207,6 +256,8 @@ export function summarizeBackupData(
     workspaceCount: workspaces.length,
     notebookCount,
     sourceCount,
+    attachmentCount,
+    embeddedFileCount,
     conversationCount,
     folderCount: Array.isArray(data.folders) ? data.folders.length : 0,
     libraryItemCount: Array.isArray(data.libraryItems) ? data.libraryItems.length : 0,

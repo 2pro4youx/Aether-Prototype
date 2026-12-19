@@ -87,8 +87,16 @@ interface LibraryViewProps {
   onExportWorkspace?: (
     workspaceId: string,
     options?: WorkspaceExportOptions
-  ) => { filename: string; sizeBytes: number } | null;
-  onExportFolder?: (folderName: string) => { filename: string; sizeBytes: number } | null;
+  ) =>
+    | { filename: string; sizeBytes: number }
+    | null
+    | Promise<{ filename: string; sizeBytes: number } | null>;
+  onExportFolder?: (
+    folderName: string
+  ) =>
+    | { filename: string; sizeBytes: number }
+    | null
+    | Promise<{ filename: string; sizeBytes: number } | null>;
   onImportLibraryPackage?: (
     backup: AetherBackupFileV1,
     options?: { targetFolder?: string; conflictMode?: 'merge' | 'duplicate' }
@@ -590,14 +598,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     }, 1600);
   };
 
-  const handleExportFolderClick = (e: React.MouseEvent, folderName: string) => {
+  const handleExportFolderClick = async (e: React.MouseEvent, folderName: string) => {
     e.stopPropagation();
     if (!onExportFolder) return;
-    const res = onExportFolder(folderName);
+    const res = await onExportFolder(folderName);
     if (res) triggerExportFeedback(`folder:${folderName}`);
   };
 
-  const handleExportItemClick = (e: React.MouseEvent, item: LibraryItem) => {
+  const handleExportItemClick = async (e: React.MouseEvent, item: LibraryItem) => {
     e.stopPropagation();
     if (item.type === 'workspace' && item.workspaceId && onExportWorkspace) {
       const targetWs = workspaces.find((w) => w.id === item.workspaceId);
@@ -612,7 +620,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         setWorkspaceExportTarget({ workspace: targetWs, itemId: item.id });
         return;
       }
-      const res = onExportWorkspace(item.workspaceId);
+      const res = await onExportWorkspace(item.workspaceId);
       if (res) triggerExportFeedback(`item:${item.id}`);
       return;
     }
@@ -631,7 +639,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     triggerExportFeedback(`item:${item.id}`);
   };
 
-  const handleConfirmWorkspaceExport = () => {
+  const handleConfirmWorkspaceExport = async () => {
     if (!workspaceExportTarget || !onExportWorkspace) return;
     const anySelected =
       exportOptions.includeGeminiChats ||
@@ -640,7 +648,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       exportOptions.includeAetherNotes;
     if (!anySelected) return;
 
-    const res = onExportWorkspace(workspaceExportTarget.workspace.id, exportOptions);
+    const res = await onExportWorkspace(workspaceExportTarget.workspace.id, exportOptions);
     if (res) {
       triggerExportFeedback(`item:${workspaceExportTarget.itemId}`);
       setExportCompleteInfo(res.filename);

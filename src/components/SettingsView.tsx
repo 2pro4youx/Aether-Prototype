@@ -113,7 +113,9 @@ interface SettingsViewProps {
   workspaceCount?: number;
   folderCount?: number;
   taskCount?: number;
-  onExportData?: () => { filename: string; sizeBytes: number; summary: BackupSummary };
+  onExportData?: () =>
+    | { filename: string; sizeBytes: number; summary: BackupSummary }
+    | Promise<{ filename: string; sizeBytes: number; summary: BackupSummary }>;
   onImportData?: (
     backup: AetherBackupFileV1,
     mode: 'merge' | 'replace'
@@ -939,26 +941,29 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     summary: BackupSummary;
   } | null>(null);
   const [isImportingData, setIsImportingData] = useState(false);
+  const [isExportingData, setIsExportingData] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
 
-  const handleExportClick = () => {
-    if (!onExportData) return;
+  const handleExportClick = async () => {
+    if (!onExportData || isExportingData) return;
     setBackupFeedback(null);
+    setIsExportingData(true);
     try {
-      const res = onExportData();
+      const res = await onExportData();
+      const filesCount = res.summary.embeddedFileCount ?? 0;
       setBackupFeedback({
         type: 'success',
         message: `Exported ${res.filename} (${formatBackupSize(res.sizeBytes)}) · ${res.summary.workspaceCount} workspace${
           res.summary.workspaceCount === 1 ? '' : 's'
-        }, ${res.summary.cardLayoutCount} dashboard card${
+        }, ${res.summary.sourceCount} source${
+          res.summary.sourceCount === 1 ? '' : 's'
+        }${filesCount > 0 ? ` (${filesCount} file${filesCount === 1 ? '' : 's'} bundled)` : ''}, ${res.summary.cardLayoutCount} dashboard card${
           res.summary.cardLayoutCount === 1 ? '' : 's'
         }, ${res.summary.taskCount} task${
           res.summary.taskCount === 1 ? '' : 's'
-        }, ${res.summary.auditCount} audit${
-          res.summary.auditCount === 1 ? '' : 's'
         } & settings`,
       });
     } catch (err) {
@@ -966,6 +971,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         type: 'error',
         message: err instanceof Error ? err.message : 'Unable to export backup file.',
       });
+    } finally {
+      setIsExportingData(false);
     }
   };
 
@@ -3573,14 +3580,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               {onExportData && (
                 <button
                   type="button"
-                  onClick={handleExportClick}
-                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition flex items-center gap-1.5 shadow-sm cursor-pointer hover:brightness-110 active:scale-[0.98]"
+                  disabled={isExportingData}
+                  onClick={() => void handleExportClick()}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition flex items-center gap-1.5 shadow-sm cursor-pointer hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                   style={{
                     background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                   }}
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Export Data (.json)</span>
+                  <span>{isExportingData ? 'Bundling Docs...' : 'Export Data (.json)'}</span>
                 </button>
               )}
               {onImportData && (
@@ -3632,6 +3640,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
                     {pendingImport.summary.workspaceCount} Workspaces
                   </span>
+                  {(pendingImport.summary.sourceCount > 0 || (pendingImport.summary.embeddedFileCount ?? 0) > 0) && (
+                    <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
+                      {pendingImport.summary.sourceCount} Sources{(pendingImport.summary.embeddedFileCount ?? 0) > 0 ? ` (${pendingImport.summary.embeddedFileCount} files)` : ''}
+                    </span>
+                  )}
                   <span className={`px-2 py-0.5 rounded-md ${darkMode ? 'bg-white/10' : 'bg-white border border-slate-200'}`}>
                     {pendingImport.summary.libraryItemCount} Library Items
                   </span>

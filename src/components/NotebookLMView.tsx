@@ -972,6 +972,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const [resolvedPreviewDataUrl, setResolvedPreviewDataUrl] = useState<string | undefined>(undefined);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
   const [retainedViewingAttachment, clearRetainedViewingAttachment] = useRetainedModalItem(viewingAttachment);
+  const [resolvedAttachmentDataUrl, setResolvedAttachmentDataUrl] = useState<string | undefined>(undefined);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
 
   // Synchronize all workspace-scoped view states immediately when workspaceId changes
@@ -1279,6 +1280,30 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   }, [retainedPreviewSource?.id, retainedPreviewSource?.dataUrl, retainedPreviewSource?.isExpired]);
 
   const effectivePreviewDataUrl = retainedPreviewSource?.dataUrl || resolvedPreviewDataUrl;
+
+  // Hydrate attachment binary dataUrl from IndexedDB when viewing compacted chat attachments
+  useEffect(() => {
+    let cancelled = false;
+    if (!retainedViewingAttachment) {
+      setResolvedAttachmentDataUrl(undefined);
+      return;
+    }
+    if (retainedViewingAttachment.dataUrl) {
+      setResolvedAttachmentDataUrl(retainedViewingAttachment.dataUrl);
+      return;
+    }
+    setResolvedAttachmentDataUrl(undefined);
+    void getSourceBinary(retainedViewingAttachment.id).then((cachedUrl) => {
+      if (!cancelled && cachedUrl) {
+        setResolvedAttachmentDataUrl(cachedUrl);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [retainedViewingAttachment?.id, retainedViewingAttachment?.dataUrl]);
+
+  const effectiveAttachmentDataUrl = retainedViewingAttachment?.dataUrl || resolvedAttachmentDataUrl;
 
   const handleReuploadFile = (targetSource: NotebookSource, file: File) => {
     if (!onReuploadSource) return;
@@ -4977,9 +5002,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl) && (
+                {sanitizeSafeDownloadUrl(effectiveAttachmentDataUrl) && (
                   <a
-                    href={sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl)}
+                    href={sanitizeSafeDownloadUrl(effectiveAttachmentDataUrl)}
                     download={retainedViewingAttachment.name}
                     className="p-1.5 rounded-lg border border-white/10 hover:bg-white/10 transition text-xs flex items-center gap-1 cursor-pointer"
                     title="Download file"
@@ -5011,7 +5036,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             <UniversalDocumentViewer
               title={retainedViewingAttachment.name}
               mimeType={retainedViewingAttachment.type}
-              dataUrl={retainedViewingAttachment.dataUrl}
+              dataUrl={effectiveAttachmentDataUrl}
               textContent={retainedViewingAttachment.textContent}
               isImage={retainedViewingAttachment.isImage}
               darkMode={darkMode}

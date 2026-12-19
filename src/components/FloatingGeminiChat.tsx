@@ -67,7 +67,7 @@ import {
   getCleanMimeType,
   extractUploadedDocumentText,
 } from '../utils/documentParser';
-import { getMultipleSourceBinaries } from '../utils/localFileStore';
+import { getMultipleSourceBinaries, getSourceBinary } from '../utils/localFileStore';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -654,7 +654,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [savedManualIds, setSavedManualIds] = useState<Record<string, boolean>>({});
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
   const [retainedViewingAttachment, clearRetainedViewingAttachment] = useRetainedModalItem(viewingAttachment);
+  const [resolvedAttachmentDataUrl, setResolvedAttachmentDataUrl] = useState<string | undefined>(undefined);
   const [isViewerExpanded, setIsViewerExpanded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!retainedViewingAttachment) {
+      setResolvedAttachmentDataUrl(undefined);
+      return;
+    }
+    if (retainedViewingAttachment.dataUrl) {
+      setResolvedAttachmentDataUrl(retainedViewingAttachment.dataUrl);
+      return;
+    }
+    setResolvedAttachmentDataUrl(undefined);
+    void getSourceBinary(retainedViewingAttachment.id).then((cachedUrl) => {
+      if (!cancelled && cachedUrl) {
+        setResolvedAttachmentDataUrl(cachedUrl);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [retainedViewingAttachment?.id, retainedViewingAttachment?.dataUrl]);
+
+  const effectiveAttachmentDataUrl = retainedViewingAttachment?.dataUrl || resolvedAttachmentDataUrl;
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isProcessingFiles, setIsProcessingFiles] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
@@ -3427,9 +3451,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl) && (
+                {sanitizeSafeDownloadUrl(effectiveAttachmentDataUrl) && (
                   <a
-                    href={sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl)}
+                    href={sanitizeSafeDownloadUrl(effectiveAttachmentDataUrl)}
                     download={retainedViewingAttachment.name}
                     className="p-1.5 rounded-lg border border-white/15 hover:bg-white/10 transition text-xs flex items-center gap-1 cursor-pointer"
                     title="Download file"
@@ -3461,7 +3485,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             <UniversalDocumentViewer
               title={retainedViewingAttachment.name}
               mimeType={retainedViewingAttachment.type}
-              dataUrl={retainedViewingAttachment.dataUrl}
+              dataUrl={effectiveAttachmentDataUrl}
               textContent={retainedViewingAttachment.textContent}
               isImage={retainedViewingAttachment.isImage}
               darkMode={darkMode}

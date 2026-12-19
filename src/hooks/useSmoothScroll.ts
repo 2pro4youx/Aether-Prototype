@@ -329,6 +329,27 @@ export function useSmoothScroll(enabled: boolean = true) {
 
         // 1) Scrolling over Dashboard background, card headers, borders, or non-scrollable regions -> Page scroll
         if (!cardScrollEl) {
+          // If cursor is over a non-Dashboard-marked textarea that genuinely overflows in this direction, yield cleanly
+          if (targetEl.tagName === 'TEXTAREA') {
+            const ta = targetEl as HTMLTextAreaElement;
+            const taMax = Math.max(0, ta.scrollHeight - ta.clientHeight);
+            const isPageMomActive =
+              (intentMode === 'page' && now - lastPageScrollAt < 650) ||
+              Math.abs(lenis.velocity || 0) > 0.15;
+            if (!isPageMomActive && taMax > 3) {
+              const canTaScroll =
+                (deltaY > 0 && ta.scrollTop < taMax - 0.5) ||
+                (deltaY < 0 && ta.scrollTop > 0.5);
+              if (canTaScroll) {
+                intentMode = 'card';
+                lockedCardEl = ta;
+                lastCardScrollAt = now;
+                driveCardSmoothScroll(ta, deltaY);
+                if (wheelEv.cancelable) wheelEv.preventDefault();
+                return false;
+              }
+            }
+          }
           return continuePageScroll();
         }
 
@@ -382,7 +403,6 @@ export function useSmoothScroll(enabled: boolean = true) {
           node.hasAttribute('data-lenis-prevent') ||
           node.hasAttribute('data-onenote-root') ||
           node.classList.contains('lenis-prevent') ||
-          node.tagName === 'TEXTAREA' ||
           node.tagName === 'SELECT'
         );
       },

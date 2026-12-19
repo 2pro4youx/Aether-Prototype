@@ -150,6 +150,9 @@ import {
   getMultipleSourceBinaries,
   getCachedSourceBinarySync,
   deleteSourceBinary,
+  persistAllUploadedBinaries,
+  hydrateWorkspacesWithLocalBinaries,
+  hydrateFloatingChatWithLocalBinaries,
 } from './utils/localFileStore';
 import {
   MANUAL_DELETED_SOURCE_EXCERPT,
@@ -1418,13 +1421,22 @@ export default function App() {
     return {};
   });
   useEffect(() => {
+    void persistAllUploadedBinaries([], floatingChatMessages, undefined);
     try {
       localStorage.setItem('aether_floating_chat_v1', JSON.stringify(floatingChatMessages));
     } catch {
-      // ignore quota issues
+      // Fallback: strip large inline base64 attachments so text always persists in localStorage
+      const compact = floatingChatMessages.slice(-60).map((m) => ({
+        ...m,
+        attachments: m.attachments?.map((att) =>
+          att?.dataUrl && att.dataUrl.length > 32_000 ? { ...att, dataUrl: undefined } : att
+        ),
+      }));
+      safeSetLocalStorage('aether_floating_chat_v1', JSON.stringify(compact));
     }
   }, [floatingChatMessages]);
   useEffect(() => {
+    void persistAllUploadedBinaries([], undefined, floatingChatByWorkspace);
     const saved = safeSetLocalStorage(
       'aether_floating_chat_by_workspace_v1',
       JSON.stringify(floatingChatByWorkspace)
@@ -1559,6 +1571,7 @@ export default function App() {
   }, []);
 
   const persistWorkspacesToLocalStorage = useCallback((wsList: Workspace[]) => {
+    void persistAllUploadedBinaries(wsList);
     try {
       localStorage.setItem('aether_workspaces_v2', JSON.stringify(wsList));
       return;
@@ -1672,39 +1685,103 @@ export default function App() {
     };
   }, [persistWorkspacesToLocalStorage]);
 
-  // Hydrate any locally cached uploaded PDF/document binaries from IndexedDB on mount
+  // Backfill & hydrate ALL locally cached uploaded PDF/document/source binaries from IndexedDB on mount
   const hydratedBinariesRef = useRef(false);
   useEffect(() => {
     if (hydratedBinariesRef.current) return;
     hydratedBinariesRef.current = true;
-    const missingIds: string[] = [];
-    for (const w of workspacesRef.current) {
-      for (const s of w.sources) {
-        if (!s.isExpired && !s.dataUrl && (s.type === 'pdf' || Boolean(s.mimeType) || s.isImage)) {
-          missingIds.push(s.id);
+    const snapshotWs = workspacesRef.current;
+    const snapshotFloatMsgs = latestSlicesRef.current.floatingChat.messages;
+    const snapshotFloatByWs = latestSlicesRef.current.floatingChat.byWorkspace;
+
+    void persistAllUploadedBinaries(snapshotWs, snapshotFloatMsgs, snapshotFloatByWs).then(async () => {
+      const wsResult = await hydrateWorkspacesWithLocalBinaries(workspacesRef.current);
+      if (wsResult.changed) {
+        const wsIdToData = new Map(wsResult.workspaces.map((w) => [w.id, w]));
+        suppressNextSyncRef.current.workspaces = true;
+        setWorkspaces((prev) =>
+          prev.map((w) => {
+            const hydrated = wsIdToData.get(w.id);
+            if (!hydrated) return w;
+            const srcMap = new Map(hydrated.sources.map((s) => [s.id, s.dataUrl]));
+            const cmMap = new Map(
+              (hydrated.chatMessages || []).flatMap((m) =>
+                (m.attachments || []).filter((a) => a.dataUrl).map((a) => [a.id, a.dataUrl!])
+              )
+            );
+            const convAttMap = new Map(
+              (hydrated.conversations || []).flatMap((c) =>
+                (c.messages || []).flatMap((m) =>
+                  (m.attachments || []).filter((a) => a.dataUrl).map((a) => [a.id, a.dataUrl!])
+                )
+              )
+            );
+            let changed = false;
+            const nextSources = w.sources.map((s) => {
+              if (!s.dataUrl && !s.isExpired) {
+                const url = srcMap.get(s.id);
+                if (url) {
+                  changed = true;
+                  return { ...s, dataUrl: url };
+                }
+              }
+              return s;
+            });
+            const nextChatMessages = (w.chatMessages || []).map((m) => {
+              if (!m.attachments?.length) return m;
+              let mChanged = false;
+              const nextAtts = m.attachments.map((a) => {
+                if (!a.dataUrl) {
+                  const url = cmMap.get(a.id);
+                  if (url) {
+                    mChanged = true;
+                    changed = true;
+                    return { ...a, dataUrl: url };
+                  }
+                }
+                return a;
+              });
+              return mChanged ? { ...m, attachments: nextAtts } : m;
+            });
+            const nextConvs = (w.conversations || []).map((c) => {
+              let cChanged = false;
+              const nextMsgs = (c.messages || []).map((m) => {
+                if (!m.attachments?.length) return m;
+                let mChanged = false;
+                const nextAtts = m.attachments.map((a) => {
+                  if (!a.dataUrl) {
+                    const url = convAttMap.get(a.id);
+                    if (url) {
+                      mChanged = true;
+                      cChanged = true;
+                      changed = true;
+                      return { ...a, dataUrl: url };
+                    }
+                  }
+                  return a;
+                });
+                return mChanged ? { ...m, attachments: nextAtts } : m;
+              });
+              return cChanged ? { ...c, messages: nextMsgs } : c;
+            });
+            return changed
+              ? { ...w, sources: nextSources, chatMessages: nextChatMessages, conversations: nextConvs }
+              : w;
+          })
+        );
+      }
+
+      const floatResult = await hydrateFloatingChatWithLocalBinaries(
+        latestSlicesRef.current.floatingChat.messages,
+        latestSlicesRef.current.floatingChat.byWorkspace
+      );
+      if (floatResult.changed) {
+        suppressNextSyncRef.current.floatingChat = true;
+        setFloatingChatMessages(floatResult.messages);
+        if (floatResult.byWorkspace) {
+          setFloatingChatByWorkspace(floatResult.byWorkspace);
         }
       }
-    }
-    if (missingIds.length === 0) return;
-    void getMultipleSourceBinaries(missingIds).then((map) => {
-      if (map.size === 0) return;
-      suppressNextSyncRef.current.workspaces = true;
-      setWorkspaces((prev) =>
-        prev.map((w) => {
-          let changed = false;
-          const nextSources = w.sources.map((s) => {
-            if (!s.dataUrl && !s.isExpired) {
-              const cached = map.get(s.id);
-              if (cached) {
-                changed = true;
-                return { ...s, dataUrl: cached };
-              }
-            }
-            return s;
-          });
-          return changed ? { ...w, sources: nextSources } : w;
-        })
-      );
     });
   }, []);
 
@@ -6649,10 +6726,10 @@ export default function App() {
   // - Filters strictly to the 4 user-chosen categories (Gemini chats, Aether-Notebook chats, sources, Aether-Notes)
   // - Eclipse chats stay strictly private and unsharable
   const handleExportWorkspace = useCallback(
-    (
+    async (
       workspaceId: string,
       options?: WorkspaceExportOptions
-    ): { filename: string; sizeBytes: number } | null => {
+    ): Promise<{ filename: string; sizeBytes: number } | null> => {
       const ws = workspacesRef.current.find((w) => w.id === workspaceId);
       if (!ws) return null;
 
@@ -6663,7 +6740,7 @@ export default function App() {
         includeAetherNotes: true,
       };
 
-      const filteredWorkspace: Workspace = {
+      const filteredRawWorkspace: Workspace = {
         ...ws,
         folder: 'Assorted Workspaces',
         conversations: opts.includeGeminiChats ? ws.conversations || [] : [],
@@ -6671,6 +6748,8 @@ export default function App() {
         sources: opts.includeNotebookSources ? ws.sources || [] : [],
         notebooks: opts.includeAetherNotes ? ws.notebooks || [] : [],
       };
+      const hydratedRes = await hydrateWorkspacesWithLocalBinaries([filteredRawWorkspace]);
+      const filteredWorkspace = hydratedRes.workspaces[0] || filteredRawWorkspace;
 
       const matchingLibraryItems = libraryItemsRef.current
         .filter((it) => it.workspaceId === ws.id || it.id === `item-ws-${ws.id}`)
@@ -6679,7 +6758,7 @@ export default function App() {
           folder: 'Assorted Workspaces',
         }));
 
-      const { backup } = buildBackupFile(
+      const { backup, summary } = buildBackupFile(
         {
           workspaces: [filteredWorkspace],
           activeWorkspaceId: ws.id,
@@ -6724,7 +6803,7 @@ export default function App() {
       const res = downloadScopedBackupJson(backup, `workspace-${ws.name}`);
       logAudit(
         'Workspace Exported',
-        `Exported standalone workspace "${ws.name}" (${includedParts.join(', ') || 'Metadata only'}) to ${res.filename}`,
+        `Exported standalone workspace "${ws.name}" (${includedParts.join(', ') || 'Metadata only'}${summary.embeddedFileCount ? `, ${summary.embeddedFileCount} embedded file(s)` : ''}) to ${res.filename}`,
         'system'
       );
       return res;
@@ -6732,17 +6811,19 @@ export default function App() {
     []
   );
 
-  // Export an entire Folder (including all nested branch subfolders, workspaces & assets) as an importable Aether JSON package
+  // Export an entire Folder (including all nested branch subfolders, workspaces, docs & assets) as an importable Aether JSON package
   const handleExportFolder = useCallback(
-    (folderName: string): { filename: string; sizeBytes: number } | null => {
+    async (folderName: string): Promise<{ filename: string; sizeBytes: number } | null> => {
       const isStarred = folderName === 'Starred';
       const prefix = `${folderName} / `;
       const matchesFolder = (f?: string) =>
         Boolean(f && (f === folderName || f.startsWith(prefix)));
 
-      const folderWorkspaces = isStarred
+      const rawFolderWorkspaces = isStarred
         ? workspacesRef.current.filter((w) => Boolean(w.starred))
         : workspacesRef.current.filter((w) => matchesFolder(w.folder || 'Assorted Workspaces'));
+      const hydratedFolderRes = await hydrateWorkspacesWithLocalBinaries(rawFolderWorkspaces);
+      const folderWorkspaces = hydratedFolderRes.workspaces;
 
       const wsIds = new Set(folderWorkspaces.map((w) => w.id));
       const folderLibraryItems = isStarred
@@ -6773,7 +6854,7 @@ export default function App() {
         }
       }
 
-      const { backup } = buildBackupFile(
+      const { backup, summary } = buildBackupFile(
         {
           workspaces: folderWorkspaces,
           activeWorkspaceId: folderWorkspaces[0]?.id || '',
@@ -6806,7 +6887,7 @@ export default function App() {
       const res = downloadScopedBackupJson(backup, `folder-${folderName}`);
       logAudit(
         'Folder Exported',
-        `Exported folder "${folderName}" (${folderWorkspaces.length} workspace(s)) to ${res.filename}`,
+        `Exported folder "${folderName}" (${folderWorkspaces.length} workspace(s)${summary.embeddedFileCount ? `, ${summary.embeddedFileCount} embedded file(s)` : ''}) to ${res.filename}`,
         'system'
       );
       return res;
@@ -6961,6 +7042,9 @@ export default function App() {
           remappedWsInt
         );
 
+        // Persist all imported source & attachment binaries into IndexedDB local store first
+        await persistAllUploadedBinaries(preparedWorkspaces, undefined, remappedFloatingByWs, true);
+
         // Persist immediately locally and update React state (which triggers normal cloud sync cleanly)
         workspacesRef.current = nextWorkspaces;
         foldersRef.current = nextFolders;
@@ -7066,12 +7150,12 @@ export default function App() {
     [createModalTargetFolder, handleCreateNewWorkspace]
   );
 
-  // Export complete local + synced user snapshot as a JSON backup (API keys excluded)
-  const handleExportData = useCallback((): {
+  // Export complete local + synced user snapshot (including all IndexedDB PDFs, docs & sources) as a JSON backup (API keys excluded)
+  const handleExportData = useCallback(async (): Promise<{
     filename: string;
     sizeBytes: number;
     summary: BackupSummary;
-  } => {
+  }> => {
     let studyMatrixDeleted = false;
     let calendarViewMode: 'compact' | 'legacy' | 'modern-left' | 'modern-right' | undefined;
     let timetableLunchWindow: { startTime: string; endTime: string } | undefined;
@@ -7218,6 +7302,15 @@ export default function App() {
     const customOneNoteFonts = loadSavedCustomFonts();
     const workspaceViewMemory = getAllWorkspaceViewMemory();
 
+    // Hydrate every uploaded PDF, document, image & source binary from local IndexedDB so exports carry everything with you
+    const [hydratedWsResult, hydratedFloatResult] = await Promise.all([
+      hydrateWorkspacesWithLocalBinaries(workspacesRef.current),
+      hydrateFloatingChatWithLocalBinaries(
+        latestSlicesRef.current.floatingChat.messages,
+        latestSlicesRef.current.floatingChat.byWorkspace
+      ),
+    ]);
+
     const { backup, summary } = buildBackupFile(
       {
         userProfile: {
@@ -7227,7 +7320,7 @@ export default function App() {
           ...(photoURL ? { photoURL } : {}),
           authMode,
         },
-        workspaces: workspacesRef.current,
+        workspaces: hydratedWsResult.workspaces,
         activeWorkspaceId: activeWorkspaceIdRef.current,
         workspaceViewMemory,
         folders: foldersRef.current,
@@ -7247,7 +7340,10 @@ export default function App() {
           timelineGraphView,
           ...(breakdownMode ? { breakdownMode } : {}),
         },
-        floatingChat: latestSlicesRef.current.floatingChat,
+        floatingChat: {
+          messages: hydratedFloatResult.messages,
+          ...(hydratedFloatResult.byWorkspace ? { byWorkspace: hydratedFloatResult.byWorkspace } : {}),
+        },
         preferences: {
           darkMode: latestSlicesRef.current.preferences.darkMode,
           activePaletteId: latestSlicesRef.current.preferences.activePaletteId,
@@ -7281,7 +7377,7 @@ export default function App() {
     const { filename, sizeBytes } = downloadBackupJson(backup);
     logAudit(
       'Data Backup Exported',
-      `Exported full backup (${summary.workspaceCount} workspace(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.learnedMemoryCount} learned trait(s), profile & personalisations, settings & analytics) to ${filename}`,
+      `Exported full backup (${summary.workspaceCount} workspace(s), ${summary.sourceCount} source(s), ${summary.embeddedFileCount || 0} embedded doc(s)/file(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.learnedMemoryCount} learned trait(s), profile & personalisations, settings & analytics) to ${filename}`,
       'system'
     );
     return { filename, sizeBytes, summary };
@@ -7534,6 +7630,14 @@ export default function App() {
         // Mark this imported backup as the fresh authoritative sync BEFORE updating React state / pushing to cloud
         setLocalModifiedAt(freshImportTs);
         setPendingBackupImport({ importedAt: freshImportTs, mode });
+
+        // Persist all imported source & attachment binaries into IndexedDB local store first
+        await persistAllUploadedBinaries(
+          nextWorkspaces,
+          nextFloatingMessages,
+          nextFloatingByWorkspace,
+          true
+        );
 
         // Immediately write all imported slices to localStorage
         persistWorkspacesToLocalStorage(nextWorkspaces);

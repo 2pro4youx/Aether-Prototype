@@ -111,7 +111,7 @@ import {
   ParsedOneNoteSpec,
   SavedOneNotePageRef,
 } from '../utils/onenoteNoteWriter';
-import { getMultipleSourceBinaries } from '../utils/localFileStore';
+import { getMultipleSourceBinaries, getSourceBinary } from '../utils/localFileStore';
 
 interface GeminiWorkspaceProps {
   workspaceId?: string;
@@ -323,7 +323,31 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
   const [retainedViewingAttachment, clearRetainedViewingAttachment] = useRetainedModalItem(viewingAttachment);
+  const [resolvedAttachmentDataUrl, setResolvedAttachmentDataUrl] = useState<string | undefined>(undefined);
   const [isViewerExpanded, setIsViewerExpanded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!retainedViewingAttachment) {
+      setResolvedAttachmentDataUrl(undefined);
+      return;
+    }
+    if (retainedViewingAttachment.dataUrl) {
+      setResolvedAttachmentDataUrl(retainedViewingAttachment.dataUrl);
+      return;
+    }
+    setResolvedAttachmentDataUrl(undefined);
+    void getSourceBinary(retainedViewingAttachment.id).then((cachedUrl) => {
+      if (!cancelled && cachedUrl) {
+        setResolvedAttachmentDataUrl(cachedUrl);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [retainedViewingAttachment?.id, retainedViewingAttachment?.dataUrl]);
+
+  const effectiveAttachmentDataUrl = retainedViewingAttachment?.dataUrl || resolvedAttachmentDataUrl;
 
   const pendingPromptIdRef = useRef<string | null>(null);
   const wasLoadingRef = useRef(false);
@@ -3297,9 +3321,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl) && (
+                {sanitizeSafeDownloadUrl(effectiveAttachmentDataUrl) && (
                   <a
-                    href={sanitizeSafeDownloadUrl(retainedViewingAttachment.dataUrl)}
+                    href={sanitizeSafeDownloadUrl(effectiveAttachmentDataUrl)}
                     download={retainedViewingAttachment.name}
                     className="p-1.5 rounded-lg border hover:bg-white/10 transition text-xs flex items-center gap-1 cursor-pointer"
                     title="Download file"
@@ -3341,7 +3365,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
             <UniversalDocumentViewer
               title={retainedViewingAttachment.name}
               mimeType={retainedViewingAttachment.type}
-              dataUrl={retainedViewingAttachment.dataUrl}
+              dataUrl={effectiveAttachmentDataUrl}
               textContent={retainedViewingAttachment.textContent}
               isImage={retainedViewingAttachment.isImage}
               darkMode={darkMode}

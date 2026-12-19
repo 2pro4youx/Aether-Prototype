@@ -331,11 +331,12 @@ export const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
           >
             <textarea
               ref={textareaRef}
+              data-dashboard-scroll="true"
               value={activeNote.content}
               onChange={(e) => handleContentChange(e.target.value)}
               placeholder="Jot down formulas, fleeting ideas, reminders, or quick snippets..."
               spellCheck
-              className={`w-full flex-1 resize-none bg-transparent p-3.5 text-xs sm:text-[13px] leading-relaxed font-sans outline-none overflow-y-auto no-scrollbar ${
+              className={`w-full flex-1 resize-none bg-transparent p-3.5 text-xs sm:text-[13px] leading-relaxed font-sans outline-none overflow-y-auto overscroll-contain no-scrollbar ${
                 darkMode
                   ? 'text-slate-100 placeholder-slate-500'
                   : 'text-slate-800 placeholder-slate-400'
