@@ -543,6 +543,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         if (stageRectCacheRef.current.el !== el || !stageRectCacheRef.current.rect) {
           stageRectCacheRef.current = { el, rect: el.getBoundingClientRect(), lastX: -9999, lastY: -9999 };
         }
+        if (document.documentElement.hasAttribute('data-window-transitioning')) return;
         const rect = stageRectCacheRef.current.rect!;
         const x = Math.round(clientX - rect.left);
         const y = Math.round(clientY - rect.top);
@@ -559,17 +560,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               (1 - nx) * ny * 34 +
               nx * ny * 6
           );
-          const shiftB = Math.round(
-            (1 - nx) * (1 - ny) * 14 +
-              nx * (1 - ny) * 62 +
-              (1 - nx) * ny * 76 +
-              nx * ny * 98
-          );
+          const steppedShiftA = Math.round(shiftA / 8) * 8;
           orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
-          orb.style.setProperty('--glow-shift-a', `${shiftA}%`);
-          orb.style.setProperty('--glow-shift-b', `${shiftB}%`);
-          if (orb.style.opacity !== '1') {
-            orb.style.opacity = '1';
+          if (orb.dataset.lastShiftA !== String(steppedShiftA)) {
+            orb.dataset.lastShiftA = String(steppedShiftA);
+            orb.style.setProperty('--glow-shift-a', `${steppedShiftA}%`);
+          }
+          if (orb.dataset.orbActive !== 'true') {
+            orb.dataset.orbActive = 'true';
           }
         }
       });
@@ -584,7 +582,8 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
     stageRectCacheRef.current = { el: null, rect: null, lastX: -9999, lastY: -9999 };
     const orb = stageGlowRef.current;
     if (orb) {
-      orb.style.opacity = '0';
+      orb.dataset.orbActive = 'false';
+      orb.style.transform = 'translate3d(-9999px, -9999px, 0)';
     }
   }, []);
 

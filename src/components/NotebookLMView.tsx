@@ -83,6 +83,7 @@ import {
   focusOneNotePage,
 } from '../utils/onenoteNoteWriter';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { getThemeBubbleDimStyle } from '../utils/contrastUtils';
 import { usePromptHistoryNavigation } from '../hooks/usePromptHistoryNavigation';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import {
@@ -197,10 +198,7 @@ const NotebookChatMessageRow: React.FC<NotebookChatMessageRowProps> = React.memo
         }`}
         style={
           m.role === 'user'
-            ? {
-                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                color: '#ffffff',
-              }
+            ? getThemeBubbleDimStyle(activePalette.primary, activePalette.accent)
             : undefined
         }
       >
@@ -703,6 +701,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           st.lastX = -9999;
           st.lastY = -9999;
         }
+        if (document.documentElement.hasAttribute('data-window-transitioning')) return;
         const x = Math.round(clientX - st.rect.left);
         const y = Math.round(clientY - st.rect.top);
         if (Math.abs(x - st.lastX) >= 3 || Math.abs(y - st.lastY) >= 3) {
@@ -718,21 +717,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               (1 - nx) * ny * 34 +
               nx * ny * 6
           );
-          const shiftB = Math.round(
-            (1 - nx) * (1 - ny) * 14 +
-              nx * (1 - ny) * 62 +
-              (1 - nx) * ny * 76 +
-              nx * ny * 98
-          );
-          const angleDeg = Math.round((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90);
+          const steppedShiftA = Math.round(shiftA / 8) * 8;
           orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
-          orb.style.setProperty('--glow-shift-a', `${shiftA}%`);
-          orb.style.setProperty('--glow-shift-b', `${shiftB}%`);
-          el.style.setProperty('--glow-shift-a', `${shiftA}%`);
-          el.style.setProperty('--glow-shift-b', `${shiftB}%`);
-          el.style.setProperty('--glow-angle', `${angleDeg}deg`);
-          if (orb.style.opacity !== '1') {
-            orb.style.opacity = '1';
+          if (orb.dataset.lastShiftA !== String(steppedShiftA)) {
+            orb.dataset.lastShiftA = String(steppedShiftA);
+            orb.style.setProperty('--glow-shift-a', `${steppedShiftA}%`);
+          }
+          if (orb.dataset.orbActive !== 'true') {
+            orb.dataset.orbActive = 'true';
           }
         }
       });
@@ -753,7 +745,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       st.lastY = -9999;
       const orb = orbRef.current;
       if (orb) {
-        orb.style.opacity = '0';
+        orb.dataset.orbActive = 'false';
         orb.style.transform = 'translate3d(-9999px, -9999px, 0)';
       }
     },

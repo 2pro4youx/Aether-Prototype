@@ -54,6 +54,7 @@ import {
   PERSONALIZATION_EVENT,
 } from '../utils/personalization';
 import { useChatSmoothScroll } from '../hooks/useSmoothScroll';
+import { getThemeBubbleDimStyle } from '../utils/contrastUtils';
 import { usePromptHistoryNavigation } from '../hooks/usePromptHistoryNavigation';
 import {
   getWorkspaceViewMemory,
@@ -263,7 +264,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
       <div
         className={`${isWideLayout ? 'max-w-[92%] p-4' : 'max-w-[88%] p-3.5'} min-w-0 overflow-hidden rounded-2xl shadow-sm ${
           m.role === 'user'
-            ? 'text-slate-950 font-semibold rounded-tr-none shadow-md'
+            ? 'font-medium rounded-tr-none shadow-md'
             : darkMode
             ? 'bg-slate-900/80 text-slate-100 border border-white/14 rounded-tl-none shadow-md'
             : 'bg-white/95 text-slate-900 border border-slate-200/90 rounded-tl-none shadow-sm'
@@ -271,7 +272,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
         style={
           m.role === 'user'
             ? {
-                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                ...getThemeBubbleDimStyle(activePalette.primary, activePalette.accent),
                 boxShadow: `0 4px 14px ${activePalette.primary}35`,
               }
             : undefined
@@ -282,7 +283,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
           <div
             className={`mb-2 px-2.5 py-1.5 rounded-xl border-l-2 text-[10px] leading-snug ${
               m.role === 'user'
-                ? 'bg-slate-950/15 border-slate-950/60 text-slate-950/90'
+                ? 'bg-slate-950/25 border-white/70 text-slate-100/95'
                 : darkMode
                 ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
                 : 'bg-slate-100 border-amber-500 text-slate-700'
@@ -469,7 +470,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
           <span
             className={
               m.role === 'user'
-                ? 'text-slate-950/75'
+                ? 'text-slate-100/80'
                 : darkMode
                 ? 'text-slate-400'
                 : 'text-slate-500'
@@ -510,7 +511,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               onClick={() => onReplyToMessage(m)}
               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition cursor-pointer ${
                 m.role === 'user'
-                  ? 'text-slate-950/75 hover:text-slate-950 hover:bg-black/10'
+                  ? 'text-slate-100/80 hover:text-white hover:bg-black/20'
                   : darkMode
                   ? 'text-slate-300 hover:text-white hover:bg-white/10'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
@@ -525,7 +526,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               onClick={() => onCopyMessage(m.id, m.text)}
               className={`p-0.5 rounded cursor-pointer ${
                 m.role === 'user'
-                  ? 'hover:bg-black/10 text-slate-950/75 hover:text-slate-950'
+                  ? 'hover:bg-black/20 text-slate-100/80 hover:text-white'
                   : 'hover:bg-white/10 text-slate-400 hover:text-white'
               }`}
               title="Copy text"
@@ -541,7 +542,7 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               onClick={() => onDeleteMessage(m.id)}
               className={`p-0.5 rounded cursor-pointer ${
                 m.role === 'user'
-                  ? 'hover:bg-black/10 text-slate-950/75 hover:text-rose-900'
+                  ? 'hover:bg-black/20 text-slate-100/80 hover:text-rose-200'
                   : 'hover:bg-rose-500/10 text-slate-400 hover:text-rose-400'
               }`}
               title="Delete message"
@@ -1337,54 +1338,69 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
-  // Passively record Eclipse scroll position per workspace on the real mounted scroll node & Lenis instance
+  // Passively record Eclipse scroll position per workspace without double-firing or forcing layout reads per wheel tick
   useEffect(() => {
     if (!isOpen || hidden || !chatScrollNode) return;
     const wsKeySnapshot = activeWsKey;
+    let rafId: number | null = null;
+    let pendingTop: number | null = null;
+    let lastFlushTs = 0;
 
-    const syncAwayFromBottom = (scrollTopVal?: number) => {
+    const flushScroll = (force: boolean) => {
+      rafId = null;
       const top =
-        typeof scrollTopVal === 'number'
-          ? scrollTopVal
+        pendingTop !== null
+          ? pendingTop
           : chatLenisRef.current
           ? chatLenisRef.current.scroll
           : chatScrollNode.scrollTop;
+      pendingTop = null;
+
       const domMax = Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
       const maxScroll = chatLenisRef.current
         ? Math.max(domMax, chatLenisRef.current.limit)
         : domMax;
-      setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
+      const away = maxScroll > 24 && maxScroll - top > 48;
+      setIsAwayFromBottom((prev) => (prev === away ? prev : away));
+
+      const now = performance.now();
+      if (!isRestoringScrollRef.current && (force || now - lastFlushTs >= 120)) {
+        lastFlushTs = now;
+        patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
+      }
     };
 
-    const onChatScroll = () => {
-      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
-      syncAwayFromBottom(top);
-      if (isRestoringScrollRef.current) return;
-      patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
+    const scheduleScrollRead = (scrollTopVal?: number) => {
+      if (typeof scrollTopVal === 'number') {
+        pendingTop = scrollTopVal;
+      }
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => flushScroll(false));
+      }
     };
-
-    chatScrollNode.addEventListener('scroll', onChatScroll, { passive: true });
 
     const lenis = chatLenisRef.current;
+    const onNativeScroll = () => scheduleScrollRead();
     const unsubLenis = lenis
-      ? lenis.on('scroll', (e: { scroll: number }) => {
-          syncAwayFromBottom(e.scroll);
-          if (!isRestoringScrollRef.current) {
-            patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(e.scroll)) });
-          }
-        })
+      ? lenis.on('scroll', (e: { scroll: number }) => scheduleScrollRead(e.scroll))
       : undefined;
 
-    const raf = requestAnimationFrame(() => syncAwayFromBottom());
+    if (!lenis) {
+      chatScrollNode.addEventListener('scroll', onNativeScroll, { passive: true });
+    }
+
+    rafId = requestAnimationFrame(() => flushScroll(true));
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (rafId !== null) cancelAnimationFrame(rafId);
       if (!isRestoringScrollRef.current) {
         const finalTop = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
         patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(finalTop)) });
         scheduleWorkspaceViewMemoryFlush();
       }
-      chatScrollNode.removeEventListener('scroll', onChatScroll);
+      if (!lenis) {
+        chatScrollNode.removeEventListener('scroll', onNativeScroll);
+      }
       if (typeof unsubLenis === 'function') unsubLenis();
     };
   }, [isOpen, hidden, chatScrollNode, activeWsKey, chatLenisRef, smoothScroll, messages.length]);
@@ -2839,31 +2855,29 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
               </AnimatePresence>
 
-              {/* Message List (glides smoothly beneath the floating prompt dock with dynamic dissolve) */}
+              {/* Message List (outer wrapper holds static fade mask so inner scroller stays GPU-composited at 60-120fps) */}
               <div
-                ref={handleChatScrollRef}
                 style={{ '--gemini-dock-h': `${dockHeight}px` } as React.CSSProperties}
-                className="flex-1 overflow-y-auto px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar relative z-10 perf-contain-panel gemini-chat-backdrop-mask"
+                className="flex-1 min-h-0 flex flex-col relative z-10 gemini-chat-backdrop-mask"
               >
-                <motion.div
-                  ref={chatContentRef}
-                  key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}`}
-                  initial={
-                    (chatResetNonceByWs[activeWsKey] || 0) > 0 || syncSwitchNonce > 0
-                      ? { opacity: 0, y: 6, scale: 0.985, filter: 'blur(6px)' }
-                      : false
-                  }
-                  animate={{
-                    opacity: 1,
-                    y: 0,
-                    scale: 1,
-                    filter: 'blur(0px)',
-                    transitionEnd: { filter: 'none' },
-                  }}
-                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                  style={{ paddingBottom: `${dockHeight + 22}px` }}
-                  className="space-y-3"
+                <div
+                  ref={handleChatScrollRef}
+                  data-chat-scroll-container="true"
+                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar perf-contain-panel"
                 >
+                  <motion.div
+                    ref={chatContentRef}
+                    key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}`}
+                    initial={
+                      (chatResetNonceByWs[activeWsKey] || 0) > 0 || syncSwitchNonce > 0
+                        ? { opacity: 0, y: 6, scale: 0.985 }
+                        : false
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    style={{ paddingBottom: `${dockHeight + 22}px` }}
+                    className="space-y-3"
+                  >
                 <AnimatePresence initial={false}>
                   {messages.map((m) => {
                     const canManualSave =
@@ -2910,7 +2924,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   </motion.div>
                 )}
                 <div ref={messagesEndRef} />
-                </motion.div>
+                  </motion.div>
+                </div>
               </div>
 
               {/* Hidden File Inputs for Eclipse Attachment Dropdown */}

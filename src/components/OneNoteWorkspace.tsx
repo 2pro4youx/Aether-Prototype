@@ -9314,28 +9314,35 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (!forceFreshRect && x === lastX && y === lastY) return;
       lastX = x;
       lastY = y;
+      if (document.documentElement.hasAttribute('data-window-transitioning')) return;
       tile.style.setProperty('--pointer-x', `${x}px`);
       tile.style.setProperty('--pointer-y', `${y}px`);
       if (cachedRect.width > 0 && cachedRect.height > 0) {
         const nx = Math.max(0, Math.min(1, x / cachedRect.width));
         const ny = Math.max(0, Math.min(1, y / cachedRect.height));
         const shiftA = Math.round(
-          (1 - nx) * (1 - ny) * 96 +
+          ((1 - nx) * (1 - ny) * 96 +
             nx * (1 - ny) * 58 +
             (1 - nx) * ny * 34 +
-            nx * ny * 6
-        );
+            nx * ny * 6) / 6
+        ) * 6;
         const shiftB = Math.round(
-          (1 - nx) * (1 - ny) * 14 +
+          ((1 - nx) * (1 - ny) * 14 +
             nx * (1 - ny) * 62 +
             (1 - nx) * ny * 76 +
-            nx * ny * 98
-        );
-        const angleDeg = Math.round((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90);
+            nx * ny * 98) / 6
+        ) * 6;
+        const angleDeg = Math.round(((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90) / 10) * 10;
+        if (tile.dataset.lastShiftA !== String(shiftA)) {
+          tile.dataset.lastShiftA = String(shiftA);
+          tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
+          tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
+        }
+        if (tile.dataset.lastAngle !== String(angleDeg)) {
+          tile.dataset.lastAngle = String(angleDeg);
+          tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
+        }
         tile.style.setProperty('--pointer-ratio', `${Math.round(nx * 100) / 100}`);
-        tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
-        tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
-        tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
       }
     };
 

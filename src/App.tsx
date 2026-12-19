@@ -2943,18 +2943,23 @@ export default function App() {
 
       if (chain.length === 0) return;
 
+      const isTransitioning = document.documentElement.hasAttribute('data-window-transitioning');
+
       // PHASE 1 (Batched READS — zero read/write interleaving):
       // Read live viewport rects & local layout dimensions for the 1–3 hovered surfaces so
       // sliding drawers (e.g. Workspace dropdown), lifted/scaled cards, and morphing headers NEVER drift.
       const measurements: Array<{
         tile: HTMLElement;
         rect: DOMRect;
+        w: number;
+        h: number;
         x: number;
         y: number;
       }> = [];
 
       for (let i = 0; i < chain.length; i++) {
         const tile = chain[i];
+        if (isTransitioning && tile.tagName !== 'NAV') continue;
         const rect = tile.getBoundingClientRect();
         const layoutW = tile.offsetWidth;
         const layoutH = tile.offsetHeight;
@@ -2963,13 +2968,20 @@ export default function App() {
         const invScaleY = rect.height > 0 && layoutH > 0 ? layoutH / rect.height : 1;
         const x = Math.round((clientX - rect.left) * invScaleX);
         const y = Math.round((clientY - rect.top) * invScaleY);
-        measurements.push({ tile, rect, x, y });
+        measurements.push({
+          tile,
+          rect,
+          w: layoutW || rect.width || 1,
+          h: layoutH || rect.height || 1,
+          x,
+          y,
+        });
       }
 
-      // PHASE 2 (Batched WRITES):
+      // PHASE 2 (Batched WRITES — zero layout reads):
       // Update EVERY hovered glow surface in the ancestor chain in lockstep
       for (let i = 0; i < measurements.length; i++) {
-        const { tile, rect, x, y } = measurements[i];
+        const { tile, rect, w, h, x, y } = measurements[i];
         let prev = lastWriteMap.get(tile);
         if (!prev) {
           prev = { lastX: -9999, lastY: -9999, lastShiftA: -1, lastShiftB: -1, lastAngle: -999 };
@@ -2982,42 +2994,45 @@ export default function App() {
           tile.style.setProperty('--pointer-x', `${x}px`);
           tile.style.setProperty('--pointer-y', `${y}px`);
 
-          const w = tile.offsetWidth || rect.width || 1;
-          const h = tile.offsetHeight || rect.height || 1;
-          const nx = Math.max(0, Math.min(1, x / w));
-          const ny = Math.max(0, Math.min(1, y / h));
-          // Bilinear 4-corner color interpolation:
-          // TL -> strong primary, TR -> warm primary/accent, BL -> rich accent/primary, BR -> strong accent
-          const shiftA = Math.round(
-            (1 - nx) * (1 - ny) * 96 +
-              nx * (1 - ny) * 58 +
-              (1 - nx) * ny * 34 +
-              nx * ny * 6
-          );
-          const shiftB = Math.round(
-            (1 - nx) * (1 - ny) * 14 +
-              nx * (1 - ny) * 62 +
-              (1 - nx) * ny * 76 +
-              nx * ny * 98
-          );
-          const angleDeg = Math.round(
-            (Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90
-          );
+          // Only apply inherited color-shift CSS vars on the innermost hovered element or small containers
+          // to avoid subtree style recalculations on large Dashboard / workspace wrappers
+          const canShiftColor = i === 0 || tile.childElementCount <= 8;
+          if (canShiftColor) {
+            const nx = Math.max(0, Math.min(1, x / w));
+            const ny = Math.max(0, Math.min(1, y / h));
+            // Bilinear 4-corner color interpolation:
+            // TL -> strong primary, TR -> warm primary/accent, BL -> rich accent/primary, BR -> strong accent
+            const shiftA = Math.round(
+              (1 - nx) * (1 - ny) * 96 +
+                nx * (1 - ny) * 58 +
+                (1 - nx) * ny * 34 +
+                nx * ny * 6
+            );
+            const shiftB = Math.round(
+              (1 - nx) * (1 - ny) * 14 +
+                nx * (1 - ny) * 62 +
+                (1 - nx) * ny * 76 +
+                nx * ny * 98
+            );
+            const angleDeg = Math.round(
+              (Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90
+            );
 
-          if (forceFreshWrite || Math.abs(shiftA - prev.lastShiftA) >= 2 || Math.abs(shiftB - prev.lastShiftB) >= 2) {
-            prev.lastShiftA = shiftA;
-            prev.lastShiftB = shiftB;
-            tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
-            tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
-          }
-          if (forceFreshWrite || Math.abs(angleDeg - prev.lastAngle) >= 3) {
-            prev.lastAngle = angleDeg;
-            tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
-          }
+            if (forceFreshWrite || Math.abs(shiftA - prev.lastShiftA) >= 6 || Math.abs(shiftB - prev.lastShiftB) >= 6) {
+              prev.lastShiftA = shiftA;
+              prev.lastShiftB = shiftB;
+              tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
+              tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
+            }
+            if (forceFreshWrite || Math.abs(angleDeg - prev.lastAngle) >= 10) {
+              prev.lastAngle = angleDeg;
+              tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
+            }
 
-          if (tile.classList.contains('glow-button') && rect.width > 0) {
-            const ratio = Math.round(nx * 100) / 100;
-            tile.style.setProperty('--pointer-ratio', String(ratio));
+            if (tile.classList.contains('glow-button') && rect.width > 0) {
+              const ratio = Math.round(nx * 100) / 100;
+              tile.style.setProperty('--pointer-ratio', String(ratio));
+            }
           }
         }
       }

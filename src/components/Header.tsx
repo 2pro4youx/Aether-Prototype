@@ -606,21 +606,24 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       const nx = Math.max(0, Math.min(1, lx / (rect.width || 1)));
       const ny = Math.max(0, Math.min(1, ly / (rect.height || 1)));
       const shiftA = Math.round(
-        (1 - nx) * (1 - ny) * 96 +
+        ((1 - nx) * (1 - ny) * 96 +
           nx * (1 - ny) * 58 +
           (1 - nx) * ny * 34 +
-          nx * ny * 6
-      );
+          nx * ny * 6) / 6
+      ) * 6;
       const shiftB = Math.round(
-        (1 - nx) * (1 - ny) * 14 +
+        ((1 - nx) * (1 - ny) * 14 +
           nx * (1 - ny) * 62 +
           (1 - nx) * ny * 76 +
-          nx * ny * 98
-      );
+          nx * ny * 98) / 6
+      ) * 6;
       nav.style.setProperty('--pointer-x', `${lx}px`);
       nav.style.setProperty('--pointer-y', `${ly}px`);
-      nav.style.setProperty('--glow-shift-a', `${shiftA}%`);
-      nav.style.setProperty('--glow-shift-b', `${shiftB}%`);
+      if (nav.dataset.lastShiftA !== String(shiftA)) {
+        nav.dataset.lastShiftA = String(shiftA);
+        nav.style.setProperty('--glow-shift-a', `${shiftA}%`);
+        nav.style.setProperty('--glow-shift-b', `${shiftB}%`);
+      }
     } else {
       nav.style.setProperty('--pointer-x', '-999px');
       nav.style.setProperty('--pointer-y', '-999px');
