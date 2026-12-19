@@ -636,6 +636,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
   const [viewMode, setViewMode] = useState<'default' | 'vertical' | 'horizontal'>('default');
+  const [targetViewMode, setTargetViewMode] = useState<'default' | 'vertical' | 'horizontal'>('default');
+  const [oneNoteDockedMode, setOneNoteDockedMode] = useState<'default' | 'vertical' | 'horizontal'>('default');
+  const targetViewModeRef = useRef<'default' | 'vertical' | 'horizontal'>('default');
   const isHorizontallyExpanded = viewMode === 'horizontal';
   const isVerticallyMaximized = viewMode === 'vertical' || viewMode === 'horizontal';
   const [viewportTick, setViewportTick] = useState(0);
@@ -652,6 +655,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const chatScrollWrapperRef = useRef<HTMLDivElement | null>(null);
   const viewModeScrollAnchorRef = useRef<{ distFromBottom: number; activeUntil: number } | null>(null);
   const sizeAnimTimerRef = useRef<number | null>(null);
+  const orientationPhaseTimersRef = useRef<number[]>([]);
   const captureViewModeAnchorRef = useRef<() => void>(() => {});
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -1004,15 +1008,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const isResized = isWidthResized;
   const isWideLayout = isDesktop && activeWidth >= 460;
 
-  // Sync live CSS variable & docked attribute ONLY when Eclipse is extended (width-resized or
-  // vertically maximized) in Aether-Note; dispatch synchronous before/after hooks so Aether-Note
-  // performs a single layout pass and glides smoothly on the GPU alongside Eclipse's spring.
+  const isOneNoteOrientationDocked = isOpenInOneNote && oneNoteDockedMode !== 'default';
+  const oneNoteOrientationWidth =
+    oneNoteDockedMode === 'horizontal'
+      ? Math.min(halfViewportMaxWidth, horizontalExpandedWidth)
+      : DEFAULT_PANEL_WIDTH;
+
+  // Sync live CSS variable & docked attribute strictly from oneNoteDockedMode so
+  // Aether-Note orientation changes NEVER fire on the same frames as Eclipse Agent size springs.
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     window.dispatchEvent(new CustomEvent('aether-eclip5e-before-dock'));
-    if (isDockedInOneNote) {
-      const insetPx = Math.round(activeWidth + DOCKED_EDGE_GAP + 14);
+    if (isOneNoteOrientationDocked) {
+      const insetPx = Math.round(oneNoteOrientationWidth + DOCKED_EDGE_GAP + 14);
       root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
       root.setAttribute('data-eclip5e-docked', 'true');
     } else {
@@ -1020,7 +1029,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       root.removeAttribute('data-eclip5e-docked');
     }
     window.dispatchEvent(new CustomEvent('aether-eclip5e-after-dock'));
-  }, [isDockedInOneNote, activeWidth]);
+  }, [isOneNoteOrientationDocked, oneNoteOrientationWidth]);
 
   useEffect(() => {
     return () => {
@@ -1038,6 +1047,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     [blurTransitionSpeed]
   );
 
+  const clearOrientationPhaseTimers = useCallback(() => {
+    if (orientationPhaseTimersRef.current.length === 0) return;
+    for (const id of orientationPhaseTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    orientationPhaseTimersRef.current = [];
+  }, []);
+
   const beginSizeTransitionFlags = useCallback(() => {
     if (panelRef.current) {
       panelRef.current.dataset.sizeAnimating = 'true';
@@ -1054,7 +1071,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (typeof document !== 'undefined') {
         document.documentElement.removeAttribute('data-eclip5e-resizing');
       }
-    }, 760);
+    }, 520);
   }, []);
 
   const emitModeSwitchBlur = useCallback(() => {
@@ -1062,25 +1079,147 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     window.dispatchEvent(new CustomEvent('aether-eclip5e-mode-switch'));
   }, [isOneNoteVisible]);
 
+  // Execute Eclipse Agent size change and Aether-Note orientation resize in separate, non-overlapping phases
+  const runSeparatedOrientationTransition = useCallback(
+    (nextMode: 'default' | 'vertical' | 'horizontal') => {
+      clearOrientationPhaseTimers();
+      targetViewModeRef.current = nextMode;
+      setTargetViewMode(nextMode);
+
+      if (!isOpenInOneNote || !isDesktop) {
+        setOneNoteDockedMode('default');
+        if (viewMode !== nextMode) {
+          captureViewModeAnchorRef.current();
+          beginSizeTransitionFlags();
+          setViewMode(nextMode);
+        }
+        return;
+      }
+
+      const blurOutCommitMs = Math.max(70, Math.round(blurTimings.outDelayMs * 0.72));
+      const blurInSettledMs =
+        Math.round(Math.max(0.2, +(blurTimings.inSec * 0.56).toFixed(3)) * 1000) + 75;
+      const totalOneNoteSwitchMs = blurOutCommitMs + blurInSettledMs;
+
+      if (nextMode !== 'default') {
+        // Expanding / widening inside Aether-Note:
+        // Phase 1: Resize Aether-Note orientation first (Eclipse remains completely still)
+        if (oneNoteDockedMode !== nextMode) {
+          measureDockedMetrics();
+          emitModeSwitchBlur();
+          const commitTimer = window.setTimeout(() => {
+            setOneNoteDockedMode(nextMode);
+          }, blurOutCommitMs);
+          orientationPhaseTimersRef.current.push(commitTimer);
+
+          // Phase 2: Resize Eclipse Agent only after Aether-Note orientation finishes settling
+          const eclipseTimer = window.setTimeout(() => {
+            captureViewModeAnchorRef.current();
+            beginSizeTransitionFlags();
+            setViewMode(nextMode);
+          }, totalOneNoteSwitchMs);
+          orientationPhaseTimersRef.current.push(eclipseTimer);
+        } else if (viewMode !== nextMode) {
+          captureViewModeAnchorRef.current();
+          beginSizeTransitionFlags();
+          setViewMode(nextMode);
+        }
+      } else {
+        // Collapsing back to Default inside Aether-Note:
+        // Phase 1: Shrink Eclipse Agent first (Aether-Note stays still)
+        const eclipseShrinkWaitMs = viewMode !== 'default' ? 280 : 0;
+        if (viewMode !== 'default') {
+          captureViewModeAnchorRef.current();
+          beginSizeTransitionFlags();
+          setViewMode('default');
+        }
+
+        // Phase 2: Restore Aether-Note orientation only after Eclipse shrinks cleanly
+        if (oneNoteDockedMode !== 'default') {
+          const noteTimer = window.setTimeout(() => {
+            emitModeSwitchBlur();
+            const commitTimer = window.setTimeout(() => {
+              setOneNoteDockedMode('default');
+            }, blurOutCommitMs);
+            orientationPhaseTimersRef.current.push(commitTimer);
+          }, eclipseShrinkWaitMs);
+          orientationPhaseTimersRef.current.push(noteTimer);
+        }
+      }
+    },
+    [
+      clearOrientationPhaseTimers,
+      isOpenInOneNote,
+      isDesktop,
+      viewMode,
+      oneNoteDockedMode,
+      blurTimings.outDelayMs,
+      blurTimings.inSec,
+      measureDockedMetrics,
+      emitModeSwitchBlur,
+      beginSizeTransitionFlags,
+    ]
+  );
+
+  // Restore or sync Aether-Note orientation cleanly if Eclipse opens/closes/hides while enlarged
+  useEffect(() => {
+    if (!isOpenInOneNote) {
+      clearOrientationPhaseTimers();
+      if (!isOneNoteVisible || !isDesktop) {
+        setOneNoteDockedMode('default');
+      } else if (oneNoteDockedMode !== 'default') {
+        const exitWaitMs = Math.round(blurTimings.eclipseOutSec * 1000) + 40;
+        const restoreTimer = window.setTimeout(() => {
+          setOneNoteDockedMode('default');
+        }, exitWaitMs);
+        orientationPhaseTimersRef.current.push(restoreTimer);
+        return () => window.clearTimeout(restoreTimer);
+      }
+      return;
+    }
+
+    if (viewMode !== 'default' && oneNoteDockedMode !== viewMode && targetViewMode === viewMode) {
+      const enterWaitMs = Math.round(blurTimings.eclipseInSec * 1000) + 45;
+      const syncTimer = window.setTimeout(() => {
+        emitModeSwitchBlur();
+        const commitTimer = window.setTimeout(() => {
+          setOneNoteDockedMode(viewMode);
+        }, Math.max(70, Math.round(blurTimings.outDelayMs * 0.72)));
+        orientationPhaseTimersRef.current.push(commitTimer);
+      }, enterWaitMs);
+      orientationPhaseTimersRef.current.push(syncTimer);
+      return () => window.clearTimeout(syncTimer);
+    }
+  }, [
+    isOpenInOneNote,
+    isOneNoteVisible,
+    isDesktop,
+    viewMode,
+    oneNoteDockedMode,
+    targetViewMode,
+    blurTimings.eclipseOutSec,
+    blurTimings.eclipseInSec,
+    blurTimings.outDelayMs,
+    clearOrientationPhaseTimers,
+    emitModeSwitchBlur,
+  ]);
+
   const handleResetResize = useCallback(() => {
-    if (viewMode === 'default') return;
-    captureViewModeAnchorRef.current();
-    beginSizeTransitionFlags();
-    emitModeSwitchBlur();
-    setViewMode('default');
-  }, [viewMode, beginSizeTransitionFlags, emitModeSwitchBlur]);
+    if (
+      targetViewModeRef.current === 'default' &&
+      viewMode === 'default' &&
+      oneNoteDockedMode === 'default'
+    ) {
+      return;
+    }
+    runSeparatedOrientationTransition('default');
+  }, [viewMode, oneNoteDockedMode, runSeparatedOrientationTransition]);
 
   const handleCycleViewMode = useCallback(() => {
-    captureViewModeAnchorRef.current();
-    beginSizeTransitionFlags();
-    emitModeSwitchBlur();
-    if (isOneNoteVisible) {
-      measureDockedMetrics();
-    }
-    setViewMode((prev) =>
-      prev === 'default' ? 'vertical' : prev === 'vertical' ? 'horizontal' : 'default'
-    );
-  }, [isOneNoteVisible, measureDockedMetrics, beginSizeTransitionFlags, emitModeSwitchBlur]);
+    const cur = targetViewModeRef.current;
+    const next = cur === 'default' ? 'vertical' : cur === 'vertical' ? 'horizontal' : 'default';
+    runSeparatedOrientationTransition(next);
+  }, [runSeparatedOrientationTransition]);
 
   const firstName = extractFirstName(userName);
   const welcomeGreetingText = firstName
@@ -1778,17 +1917,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     chatScrollNode.addEventListener('pointerdown', cancelAnchor, { passive: true });
 
     let ro: ResizeObserver | null = null;
+    let roRaf: number | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
-        if (viewModeScrollAnchorRef.current) {
-          applyViewModeScrollAnchor(false);
-        }
+        if (!viewModeScrollAnchorRef.current || roRaf !== null) return;
+        roRaf = requestAnimationFrame(() => {
+          roRaf = null;
+          if (viewModeScrollAnchorRef.current) {
+            applyViewModeScrollAnchor(false);
+          }
+        });
       });
       ro.observe(chatScrollNode);
       if (contentEl) ro.observe(contentEl);
     }
 
     return () => {
+      if (roRaf !== null) cancelAnimationFrame(roRaf);
       chatScrollNode.removeEventListener('wheel', cancelAnchor);
       chatScrollNode.removeEventListener('touchstart', cancelAnchor);
       chatScrollNode.removeEventListener('pointerdown', cancelAnchor);
@@ -1801,8 +1946,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (sizeAnimTimerRef.current !== null) {
         window.clearTimeout(sizeAnimTimerRef.current);
       }
+      clearOrientationPhaseTimers();
     };
-  }, []);
+  }, [clearOrientationPhaseTimers]);
 
   // Auto-size Eclip5e multi-line textarea smoothly (resets cleanly to 1 row after send; skips reflow during empty resize)
   useEffect(() => {
@@ -2442,8 +2588,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     transition: {
                       duration: blurTimings.eclipseInSec,
                       ease: [0.22, 1, 0.36, 1],
-                      width: { type: 'spring', stiffness: 360, damping: 28, mass: 0.78 },
-                      height: { type: 'spring', stiffness: 330, damping: 27, mass: 0.82 },
+                      width: { type: 'spring', stiffness: 430, damping: 32, mass: 0.66 },
+                      height: { type: 'spring', stiffness: 400, damping: 31, mass: 0.68 },
                     },
                   }
                 : {
@@ -2705,14 +2851,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         handleCycleViewMode();
                       }}
                       className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                        viewMode !== 'default'
+                        targetViewMode !== 'default'
                           ? ''
                           : darkMode
                           ? 'hover:bg-white/10 hover:text-white text-slate-300'
                           : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
                       }`}
                       style={
-                        viewMode !== 'default'
+                        targetViewMode !== 'default'
                           ? {
                               backgroundColor: `${activePalette.primary}22`,
                               color: activePalette.primary,
@@ -2720,17 +2866,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           : undefined
                       }
                       title={
-                        viewMode === 'default'
+                        targetViewMode === 'default'
                           ? 'View mode: Default (click for Vertical)'
-                          : viewMode === 'vertical'
+                          : targetViewMode === 'vertical'
                           ? 'View mode: Vertical (click for Vertical + Horizontal 38%)'
                           : 'View mode: Vertical + Horizontal 38% (click for Default)'
                       }
                       aria-label="View mode"
-                      aria-pressed={viewMode !== 'default'}
+                      aria-pressed={targetViewMode !== 'default'}
                     >
                       <AnimatePresence mode="wait" initial={false}>
-                        {viewMode === 'vertical' ? (
+                        {targetViewMode === 'vertical' ? (
                           <motion.span
                             key="eclipse-view-vertical"
                             initial={{ opacity: 0, scale: 0.72 }}
@@ -2754,7 +2900,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               <path d="M12 3V21" />
                             </svg>
                           </motion.span>
-                        ) : viewMode === 'horizontal' ? (
+                        ) : targetViewMode === 'horizontal' ? (
                           <motion.span
                             key="eclipse-view-horizontal"
                             initial={{ opacity: 0, scale: 0.72 }}

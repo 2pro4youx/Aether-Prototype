@@ -190,8 +190,8 @@ body {
   ) !important;
   -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
   backdrop-filter: blur(22px) saturate(1.6) !important;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.25) !important;
 }
 
 .dark .workspace-studio-panel {
@@ -203,8 +203,8 @@ body {
   ) !important;
   -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
   backdrop-filter: blur(22px) saturate(1.6) !important;
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.25) !important;
 }
 
 /* Pre-rasterized GPU spotlight disc for Workspace Studio background (0 gradient repaints on cursor move) */
@@ -502,24 +502,52 @@ nav.liquid-glass::before {
   border-radius: 9999px !important;
 }
 
-/* Keep the header pill spotlight sleek and localized instead of flooding the entire capsule */
+/* Keep the header pill spotlight vivid and directly responsive to global Glow Intensity tuning */
 nav.liquid-glass::before {
   background: radial-gradient(
-    185px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
+    240px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
     color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 36%, transparent) 40%,
-    transparent 68%
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 42%, transparent) 44%,
+    transparent 74%
   );
 }
 
 nav.liquid-glass:hover::before,
 nav.liquid-glass.glow-hover-active::before {
-  opacity: calc(var(--tile-glow-opacity, 0.24) * 0.62);
+  opacity: min(0.95, calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.55));
 }
 
 .dark nav.liquid-glass:hover::before,
 .dark nav.liquid-glass.glow-hover-active::before {
-  opacity: calc(var(--tile-glow-opacity, 0.28) * 0.56);
+  opacity: min(0.95, calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.5));
+}
+
+nav.liquid-glass:hover,
+nav.liquid-glass.glow-hover-active {
+  border-color: color-mix(
+    in srgb,
+    var(--palette-primary, #f59e0b) min(75%, calc(32% * var(--glow-opacity-multiplier, 0.95))),
+    rgba(255, 255, 255, 0.72)
+  );
+  box-shadow:
+    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 2px 0 rgba(255, 255, 255, 0.22),
+    0 16px 38px -8px rgba(0, 0, 0, 0.22),
+    0 0 26px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) min(72%, calc(28% * var(--glow-opacity-multiplier, 0.95))), transparent);
+}
+
+.dark nav.liquid-glass:hover,
+.dark nav.liquid-glass.glow-hover-active {
+  border-color: color-mix(
+    in srgb,
+    var(--palette-primary, #f59e0b) min(80%, calc(36% * var(--glow-opacity-multiplier, 0.95))),
+    rgba(255, 255, 255, 0.22)
+  );
+  box-shadow:
+    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 2px 0 rgba(0, 0, 0, 0.42),
+    0 18px 44px -8px rgba(0, 0, 0, 0.65),
+    0 0 28px -2px color-mix(in srgb, var(--palette-primary, #f59e0b) min(78%, calc(32% * var(--glow-opacity-multiplier, 0.95))), transparent);
 }
 
 /* Suppress phantom hover glow while header pops out of its hidden top-edge state */
@@ -2055,8 +2083,8 @@ html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"] 
     inset 0 1px 1px rgba(255, 255, 255, 0.82),
     inset 0 -1px 2px rgba(15, 23, 42, 0.04),
     0 10px 26px -10px rgba(15, 23, 42, 0.14);
-  --tile-glow-opacity: 0.32;
-  --tile-border-glow-opacity: 0.72;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.52);
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.42);
   transition:
     transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
     border-color 0.2s ease,
@@ -2071,8 +2099,8 @@ html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"] 
     inset 0 1px 1px rgba(255, 255, 255, 0.18),
     inset 0 -1px 2px rgba(0, 0, 0, 0.36),
     0 12px 28px -10px rgba(0, 0, 0, 0.48);
-  --tile-glow-opacity: 0.40;
-  --tile-border-glow-opacity: 0.82;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.52);
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.38);
 }
 
 .creator-studio-tile::after {
@@ -2794,8 +2822,8 @@ html:not(.lenis) {
 .onenote-section-tile,
 .gemini-chat-tile,
 .gemini-button-tile {
-  --tile-glow-opacity: 0.45 !important;
-  --tile-border-glow-opacity: 0.9 !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 2.0) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.65) !important;
   cursor: pointer;
   overflow: clip;
 }
@@ -2804,8 +2832,8 @@ html:not(.lenis) {
 .dark .onenote-section-tile,
 .dark .gemini-chat-tile,
 .dark .gemini-button-tile {
-  --tile-glow-opacity: 0.55 !important;
-  --tile-border-glow-opacity: 0.95 !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.95) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.48) !important;
 }
 
 @keyframes onenoteCardClickPop {
@@ -2827,8 +2855,8 @@ html:not(.lenis) {
 
 /* Floating Gemini Assistant Tile (Eclipse) - GPU-Optimized Liquid Glass Spotlight & Edge Glow */
 .floating-gemini-tile {
-  --tile-glow-opacity: 0.50 !important;
-  --tile-border-glow-opacity: 0.92 !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 2.15) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.75) !important;
   position: relative;
   isolation: isolate;
   contain: layout style;
@@ -2854,18 +2882,18 @@ html:not(.lenis) {
 }
 
 .dark .floating-gemini-tile {
-  --tile-glow-opacity: 0.60 !important;
-  --tile-border-glow-opacity: 0.98 !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 2.05) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.55) !important;
 }
 
 .workspace-studio-panel.floating-gemini-tile {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.25) !important;
 }
 
 .dark .workspace-studio-panel.floating-gemini-tile {
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.15) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 0.95) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.25) !important;
 }
 
 .floating-gemini-tile:hover {
@@ -2904,8 +2932,8 @@ html:not(.lenis) {
 .eclipse-chat-window.acrylic-glass-panel {
   -webkit-backdrop-filter: blur(12px) saturate(1.25);
   backdrop-filter: blur(12px) saturate(1.25);
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.35) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 1.95) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.65) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 20px 44px -12px rgba(0, 0, 0, 0.24) !important;
@@ -2914,8 +2942,8 @@ html:not(.lenis) {
 .dark .eclipse-chat-window.acrylic-glass-panel {
   -webkit-backdrop-filter: blur(12px) saturate(1.28);
   backdrop-filter: blur(12px) saturate(1.28);
-  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.45) !important;
-  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.35) !important;
+  --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.29) * var(--glow-opacity-multiplier, 0.95) * 1.95) !important;
+  --tile-border-glow-opacity: calc(var(--base-glow-border, 0.66) * var(--glow-opacity-multiplier, 0.95) * 1.5) !important;
   background-image: linear-gradient(
     145deg,
     rgba(255, 255, 255, 0.05) 0%,
@@ -2957,6 +2985,9 @@ html:not(.lenis) {
 .eclipse-chat-window[data-size-animating="true"] {
   will-change: width, height;
   box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.42) !important;
+}
+.eclipse-chat-window[data-size-animating="true"] .liquidglass {
+  display: none !important;
 }
 .eclipse-chat-window[data-size-animating="true"] .eclipse-scroll-surface {
   pointer-events: none;

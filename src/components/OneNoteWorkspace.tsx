@@ -9732,7 +9732,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const alreadyHidden = canvasPhaseRef.current === 'out' || canvasPhaseRef.current === 'hold';
       const baseOutDelay =
         kind === 'eclipse'
-          ? Math.round(t.outDelayMs * 1.3)
+          ? Math.max(70, Math.round(t.outDelayMs * 0.72))
           : kind === 'notebook'
           ? nt.notebookOutDelayMs
           : kind === 'section'
@@ -9765,7 +9765,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           const latestNt = noteSwitchTimingsRef.current;
           const revealMs =
             kind === 'eclipse'
-              ? Math.round(Math.max(0.32, +(latestT.inSec * 1.75).toFixed(3)) * 1000) + 60
+              ? Math.round(Math.max(0.2, +(latestT.inSec * 0.56).toFixed(3)) * 1000) + 45
               : kind === 'notebook'
               ? latestNt.notebookInCleanupMs
               : kind === 'section'
@@ -9782,8 +9782,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     [clearCanvasTransitionTimers]
   );
 
-  // Trigger the exact same smooth blur-out -> hold -> blur-in transition used for page & workspace switching
-  // whenever Eclipse Agent changes display modes, stretched slightly so focus glides back right as Eclipse finishes resizing.
+  // Trigger smooth blur-out -> hold -> blur-in transition on Aether-Note orientation changes independently from Eclipse Agent resize
   useEffect(() => {
     if (!isOpen) return;
     let clearFlagTimer: number | null = null;
@@ -9794,9 +9793,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (clearFlagTimer !== null) window.clearTimeout(clearFlagTimer);
       const t = blurTimingsRef.current;
       const eclipseTotalMs =
-        Math.round(t.outDelayMs * 1.3) +
-        Math.round(Math.max(0.32, +(t.inSec * 1.75).toFixed(3)) * 1000) +
-        160;
+        Math.max(70, Math.round(t.outDelayMs * 0.72)) +
+        Math.round(Math.max(0.2, +(t.inSec * 0.56).toFixed(3)) * 1000) +
+        90;
       clearFlagTimer = window.setTimeout(() => {
         clearFlagTimer = null;
         eclip5eModeBlurActiveRef.current = false;
@@ -16464,7 +16463,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     ? {
                         duration:
                           lastTransition === 'eclipse'
-                            ? Math.max(0.14, +(blurTimings.outSec * 1.3).toFixed(3))
+                            ? Math.max(0.08, +(blurTimings.outSec * 0.72).toFixed(3))
                             : lastTransition === 'notebook'
                             ? noteSwitchTimings.notebookOutSec
                             : lastTransition === 'section'
@@ -16475,7 +16474,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     : {
                         duration:
                           lastTransition === 'eclipse'
-                            ? Math.max(0.32, +(blurTimings.inSec * 1.75).toFixed(3))
+                            ? Math.max(0.2, +(blurTimings.inSec * 0.56).toFixed(3))
                             : lastTransition === 'notebook'
                             ? noteSwitchTimings.notebookInSec
                             : lastTransition === 'section'
