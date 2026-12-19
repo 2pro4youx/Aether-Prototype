@@ -645,7 +645,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const dockOverlayRef = useRef<HTMLDivElement | null>(null);
-  const dockHeightRef = useRef<number>(96);
+  const dockFormRef = useRef<HTMLFormElement | null>(null);
+  const dockHeightRef = useRef<number>(84);
   const chatScrollWrapperRef = useRef<HTMLDivElement | null>(null);
   const viewModeScrollAnchorRef = useRef<{ distFromBottom: number; activeUntil: number } | null>(null);
   const sizeAnimTimerRef = useRef<number | null>(null);
@@ -1056,16 +1057,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const emitModeSwitchBlur = useCallback(() => {
     if (typeof window === 'undefined' || !isOneNoteVisible) return;
-    const durationMs = Math.max(
-      280,
-      Math.round((blurTimings.outSec + blurTimings.inSec) * 1000 * 0.9)
-    );
-    window.dispatchEvent(
-      new CustomEvent('aether-eclip5e-mode-switch', {
-        detail: { durationMs },
-      })
-    );
-  }, [isOneNoteVisible, blurTimings.outSec, blurTimings.inSec]);
+    window.dispatchEvent(new CustomEvent('aether-eclip5e-mode-switch'));
+  }, [isOneNoteVisible]);
 
   const handleResetResize = useCallback(() => {
     if (viewMode === 'default') return;
@@ -1140,7 +1133,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [input, setInput] = useState('');
   const [loadingByWorkspace, setLoadingByWorkspace] = useState<Record<string, boolean>>({});
   const isLoading = Boolean(loadingByWorkspace[activeWsKey]);
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllersByWsRef = useRef<Record<string, AbortController>>({});
   const isRestoringScrollRef = useRef(false);
 
@@ -1172,7 +1164,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     scrollToElementTop,
     scrollToPosition,
   } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
-    enabled: smoothScroll && isOpen && !hidden && Boolean(chatScrollNode),
+    enabled: smoothScroll && isOpen && Boolean(chatScrollNode),
     deps: [messages.length, isLoading, activeWsKey],
     resetKey: activeWsKey,
   });
@@ -1733,17 +1725,22 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  // Track live floating dock height directly on the DOM so resizing never triggers full React re-renders mid-animation
+  // Track live visible floating dock height (excluding overlay top padding & floating "Latest" pill) directly on the DOM
   useLayoutEffect(() => {
     if (!isOpen || hidden) return;
     const node = dockOverlayRef.current;
+    const form = dockFormRef.current;
     if (!node) return;
     const updateDockHeight = () => {
-      const next = Math.max(88, Math.ceil(node.getBoundingClientRect().height));
+      const nodeRect = node.getBoundingClientRect();
+      const formRect = form?.getBoundingClientRect();
+      const next = formRect
+        ? Math.max(48, Math.ceil(nodeRect.bottom - formRect.top))
+        : Math.max(64, Math.ceil(nodeRect.height));
       if (Math.abs(dockHeightRef.current - next) > 1 || !chatContentRef.current?.style.paddingBottom) {
         dockHeightRef.current = next;
         if (chatContentRef.current) {
-          chatContentRef.current.style.paddingBottom = `${next + 22}px`;
+          chatContentRef.current.style.paddingBottom = `${next + 8}px`;
         }
         if (chatScrollWrapperRef.current) {
           chatScrollWrapperRef.current.style.setProperty('--gemini-dock-h', `${next}px`);
@@ -1758,7 +1755,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     updateDockHeight();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateDockHeight);
-    ro.observe(node);
+    ro.observe(form || node);
     return () => ro.disconnect();
   }, [isOpen, hidden, chatScrollNode, chatContentRef, chatLenisRef, applyViewModeScrollAnchor, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
 
@@ -1905,9 +1902,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       // Carry over attachments from replied-to messages (always) or from the immediately preceding turn
       // when using `annote` or explicitly asking to write/append images or documents to Aether-Note.
       let effectiveAttachments = currentAttachments;
+      const explicitlyRequestsWorkspaceSource =
+        /\b(from\s+(?:the|my|this|that)\s+(?:source|sources|pdf|doc|document|file|paper|deck|slide|slides|notebook)|source\s+(?:image|figure|diagram|visual|file)|in\s+(?:the|my)\s+sources?)\b/i.test(
+          userText
+        );
       const mentionsPriorMedia =
         isAnnoteAction ||
-        (wantsNoteAction &&
+        (!explicitlyRequestsWorkspaceSource &&
+          wantsNoteAction &&
           /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|that|this|above|it)\b/i.test(
             userText
           ));
@@ -3029,7 +3031,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     }
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    style={{ paddingBottom: `${dockHeightRef.current + 22}px` }}
+                    style={{ paddingBottom: `${dockHeightRef.current + 8}px` }}
                     className="space-y-3"
                   >
                 <AnimatePresence initial={false}>
@@ -3077,7 +3079,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     <span>{enableWebSearch ? `${eclipseName} is searching & thinking...` : `${eclipseName} is thinking...`}</span>
                   </motion.div>
                 )}
-                <div ref={messagesEndRef} />
                   </motion.div>
                 </div>
               </div>
@@ -3154,6 +3155,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </AnimatePresence>
 
                 <form
+                  ref={dockFormRef}
                   onSubmit={(e) => handleSend(e)}
                   className={`pointer-events-auto w-full max-w-2xl mx-auto rounded-2xl gemini-prompt-dock overflow-visible transition-colors ${
                     darkMode

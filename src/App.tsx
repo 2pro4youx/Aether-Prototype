@@ -371,9 +371,6 @@ export default function App() {
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
   const [surfaceTransitionMode, setSurfaceTransitionMode] = useState<'slide' | 'frost'>('frost');
-  const keepStudiosWarm = activeTab === 'notebooklm';
-  const oneNotePresence = useDelayedPresence(isOneNoteOpen, 220, keepStudiosWarm);
-  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, 220, keepStudiosWarm);
 
   // Unified Aether-Note smooth blur-out -> hold -> blur-in state machine for every window & studio change
   // Supports 'full' (blur-out -> hold -> blur-in) and 'reveal-only' (mid-part hold -> blur-in when opening a workspace)
@@ -384,6 +381,12 @@ export default function App() {
   );
   const windowBlurTimingsRef = useRef(windowBlurTimings);
   windowBlurTimingsRef.current = windowBlurTimings;
+
+  // Defer releasing closed studio trees until after blur-in completes so switching to Dashboard never stutters mid-reveal
+  const keepStudiosWarm = activeTab === 'notebooklm';
+  const studioExitDelayMs = Math.max(220, windowBlurTimings.inCleanupMs + 80);
+  const oneNotePresence = useDelayedPresence(isOneNoteOpen, studioExitDelayMs, keepStudiosWarm);
+  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, studioExitDelayMs, keepStudiosWarm);
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
@@ -446,13 +449,13 @@ export default function App() {
         windowBlurPhaseRef.current = 'hold';
         setWindowBlurSnapshot('hold', windowBlurTimingsRef.current);
         commit();
-        setPendingHeaderTab(null);
-        setPendingStudioSurface(null);
+        setPendingHeaderTab((prev) => (prev !== null ? null : prev));
+        setPendingStudioSurface((prev) => (prev !== null ? null : prev));
+        setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
         windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
           windowBlurTimersRef.current.raf1 = null;
           windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
             windowBlurTimersRef.current.raf2 = null;
-            setIsWorkspaceSwitchPending(false);
             windowBlurPhaseRef.current = 'in';
             setWindowBlurSnapshot('in', windowBlurTimingsRef.current);
             windowBlurTimersRef.current.inTimer = window.setTimeout(() => {

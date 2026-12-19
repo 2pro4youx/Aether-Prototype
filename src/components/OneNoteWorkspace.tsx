@@ -939,6 +939,28 @@ BlockInserterLine.displayName = 'BlockInserterLine';
 // Track recent canvas scroll timestamp so stationary cursor crossing block gaps during scroll never triggers hover layout/re-render storms
 let lastOneNoteCanvasScrollAt = 0;
 
+const BLOCK_EXIT_VARIANTS = {
+  exit: (kind: 'delete' | 'cut' = 'delete') =>
+    kind === 'cut'
+      ? {
+          opacity: 0,
+          scale: 0.93,
+          x: 26,
+          y: -10,
+          filter: 'blur(5px)',
+          pointerEvents: 'none' as const,
+          transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] as const },
+        }
+      : {
+          opacity: 0,
+          scale: 0.92,
+          y: -8,
+          filter: 'blur(6px)',
+          pointerEvents: 'none' as const,
+          transition: { duration: 0.24, ease: [0.32, 0, 0.24, 1] as const },
+        },
+};
+
 interface NoteBlockItemProps {
   block: NoteBlock;
   darkMode: boolean;
@@ -2199,7 +2221,7 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
   const [sideImgLoadError, setSideImgLoadError] = useState(false);
 
   const isLegacyBundledAssetUrl = (url?: string) =>
-    Boolean(url && /(?:^|\/)assets\/aistudio\//i.test(url.trim()));
+    Boolean(url && /(?:^|\/)(?:public\/)?assets\/aistudio\//i.test(url.trim()));
 
   const validMainImageUrl =
     block.imageUrl && !isLegacyBundledAssetUrl(block.imageUrl) ? block.imageUrl : '';
@@ -4948,15 +4970,10 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
           ? undefined
           : (e) => onContextMenu?.(e, block)
       }
-      initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 8 } : false}
-      animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0 } : undefined}
-      exit={{
-        opacity: 0,
-        scale: 0.96,
-        y: -4,
-        pointerEvents: 'none',
-        transition: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
-      }}
+      initial={isNewlyAdded && !isWorkspaceEntering ? { opacity: 0, y: 10, scale: 0.97 } : false}
+      animate={isNewlyAdded && !isWorkspaceEntering ? { opacity: 1, y: 0, scale: 1 } : undefined}
+      variants={BLOCK_EXIT_VARIANTS}
+      exit="exit"
       className={`relative flex flex-col ${
         isDragging
           ? 'z-50'
@@ -4969,7 +4986,6 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         isSearchHit ? ' onenote-search-hit-active' : ''
       }`}
       style={{
-        position: 'relative',
         y: itemY,
         ...(hasBlockScale
           ? ({ '--onenote-font-scale': String(block.fontSizeScale) } as React.CSSProperties)
@@ -5035,32 +5051,53 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
       {!isReadMode && (
       <div className="flex md:hidden items-center justify-between gap-2 px-0.5 select-none">
         <div className="flex items-center gap-1">
-          {isSelectMode && (
-            <button
-              type="button"
-              data-select-checkbox="true"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleBlockSelect?.(block.id, e.shiftKey);
-              }}
-              className="w-5 h-5 rounded-md border flex items-center justify-center transition cursor-pointer"
-              style={
-                isBlockSelected
-                  ? {
-                      backgroundColor: effectiveThemeColor,
-                      borderColor: effectiveThemeColor,
-                      color: '#ffffff',
-                    }
-                  : {
-                      borderColor: darkMode ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.25)',
-                      backgroundColor: darkMode ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.8)',
-                    }
-              }
-              aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
-            >
-              {isBlockSelected && <Check className="w-3 h-3 stroke-[3]" />}
-            </button>
-          )}
+          <AnimatePresence initial={false}>
+            {isSelectMode && (
+              <motion.button
+                key="mobile-select-cb"
+                type="button"
+                data-select-checkbox="true"
+                initial={{ opacity: 0, scale: 0.6 }}
+                animate={{ opacity: 1, scale: isBlockSelected ? 1.05 : 1 }}
+                exit={{ opacity: 0, scale: 0.6 }}
+                whileTap={{ scale: 0.88 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 28, mass: 0.6 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleBlockSelect?.(block.id, e.shiftKey);
+                }}
+                className="w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer"
+                style={
+                  isBlockSelected
+                    ? {
+                        backgroundColor: effectiveThemeColor,
+                        borderColor: effectiveThemeColor,
+                        color: '#ffffff',
+                      }
+                    : {
+                        borderColor: darkMode ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.25)',
+                        backgroundColor: darkMode ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.8)',
+                      }
+                }
+                aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
+              >
+                <AnimatePresence initial={false}>
+                  {isBlockSelected && (
+                    <motion.span
+                      key="check"
+                      initial={{ scale: 0, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={{ scale: 0, opacity: 0 }}
+                      transition={{ type: 'spring', stiffness: 600, damping: 26 }}
+                      className="flex items-center justify-center"
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.button>
+            )}
+          </AnimatePresence>
           <button
             data-lenis-prevent-touch
             data-select-drag-handle="true"
@@ -5195,34 +5232,56 @@ const NoteBlockItem: React.FC<NoteBlockItemProps> = React.memo(({
         } transition-opacity duration-200 flex-col items-center gap-1 shrink-0 pt-0.5 text-slate-500 relative z-30`}
       >
         <div className="flex items-center gap-0.5 h-5">
-          {isSelectMode && (
-            <button
-              type="button"
-              data-select-checkbox="true"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleBlockSelect?.(block.id, e.shiftKey);
-              }}
-              className="w-4 h-4 mr-0.5 rounded-[5px] border flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-105 active:scale-95"
-              style={
-                isBlockSelected
-                  ? {
-                      backgroundColor: effectiveThemeColor,
-                      borderColor: effectiveThemeColor,
-                      color: '#ffffff',
-                      boxShadow: `0 0 10px ${effectiveThemeColor}65`,
-                    }
-                  : {
-                      borderColor: darkMode ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.28)',
-                      backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.85)',
-                    }
-              }
-              title={isBlockSelected ? 'Deselect block (Shift+click for range)' : 'Select block (Shift+click for range)'}
-              aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
-            >
-              {isBlockSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-            </button>
-          )}
+          <AnimatePresence initial={false}>
+            {isSelectMode && (
+              <motion.button
+                key="desktop-select-cb"
+                type="button"
+                data-select-checkbox="true"
+                initial={{ opacity: 0, scale: 0.6, width: 0, marginRight: 0 }}
+                animate={{ opacity: 1, scale: isBlockSelected ? 1.06 : 1, width: 16, marginRight: 2 }}
+                exit={{ opacity: 0, scale: 0.6, width: 0, marginRight: 0 }}
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.88 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 28, mass: 0.6 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleBlockSelect?.(block.id, e.shiftKey);
+                }}
+                className="w-4 h-4 rounded-[5px] border flex items-center justify-center transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer shrink-0 overflow-hidden"
+                style={
+                  isBlockSelected
+                    ? {
+                        backgroundColor: effectiveThemeColor,
+                        borderColor: effectiveThemeColor,
+                        color: '#ffffff',
+                        boxShadow: `0 0 10px ${effectiveThemeColor}65`,
+                      }
+                    : {
+                        borderColor: darkMode ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.28)',
+                        backgroundColor: darkMode ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.85)',
+                      }
+                }
+                title={isBlockSelected ? 'Deselect block (Shift+click for range)' : 'Select block (Shift+click for range)'}
+                aria-label={isBlockSelected ? 'Deselect block' : 'Select block'}
+              >
+                <AnimatePresence initial={false}>
+                  {isBlockSelected && (
+                    <motion.span
+                      key="check"
+                      initial={{ scale: 0, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={{ scale: 0, opacity: 0 }}
+                      transition={{ type: 'spring', stiffness: 600, damping: 26 }}
+                      className="flex items-center justify-center"
+                    >
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.button>
+            )}
+          </AnimatePresence>
           <button
             data-lenis-prevent-touch
             data-select-drag-handle="true"
@@ -8858,6 +8917,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const contentInnerRef = useRef<HTMLDivElement>(null);
+  const eclip5eModeBlurActiveRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -8890,57 +8950,20 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       }
     };
 
-    let blurAnim: Animation | null = null;
-    let lastBlurAt = 0;
-
-    const triggerModeSwitchBlur = (durationMs = 420) => {
-      const inner = contentInnerRef.current;
-      if (!inner || typeof inner.animate !== 'function') return;
-      const now = performance.now();
-      if (now - lastBlurAt < 40) return;
-      lastBlurAt = now;
-      if (blurAnim) {
-        blurAnim.cancel();
-        blurAnim = null;
-      }
-      const prevWillChange = inner.style.willChange;
-      inner.style.willChange = prevWillChange.includes('transform')
-        ? 'transform, filter, opacity'
-        : 'filter, opacity';
-      const anim = inner.animate(
-        [
-          { filter: 'blur(0px)', opacity: 1 },
-          { filter: 'blur(10px)', opacity: 0.62, offset: 0.34 },
-          { filter: 'blur(0px)', opacity: 1 },
-        ],
-        {
-          duration: Math.max(240, durationMs),
-          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        }
-      );
-      blurAnim = anim;
-      const cleanupBlur = () => {
-        if (blurAnim === anim) {
-          blurAnim = null;
-          if (!currentCleanup) {
-            inner.style.willChange = '';
-          }
-        }
-      };
-      anim.addEventListener('finish', cleanupBlur, { once: true });
-      anim.addEventListener('cancel', cleanupBlur, { once: true });
-    };
-
-    const handleModeSwitch = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ durationMs?: number }>).detail;
-      triggerModeSwitchBlur(detail?.durationMs);
-    };
-
     const handleAfterDock = () => {
       const inner = contentInnerRef.current;
       const col = getColumnEl();
       if (beforeCenterX === null || !inner || !col) {
         beforeCenterX = null;
+        return;
+      }
+      // If a full page-style mode-switch blur-out -> hold -> blur-in is already running, let it
+      // reposition cleanly during 'hold' with zero competing translate3d/offsetWidth reflow.
+      if (eclip5eModeBlurActiveRef.current) {
+        beforeCenterX = null;
+        inner.style.transition = '';
+        inner.style.transform = '';
+        inner.style.willChange = '';
         return;
       }
       inner.style.transition = 'none';
@@ -8953,13 +8976,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (Math.abs(dx) < 2) {
         inner.style.transition = '';
         inner.style.transform = '';
-        if (!blurAnim) {
-          inner.style.willChange = '';
-        }
+        inner.style.willChange = '';
         return;
       }
 
-      inner.style.willChange = blurAnim ? 'transform, filter, opacity' : 'transform';
+      inner.style.willChange = 'transform';
       inner.style.transform = `translate3d(${dx}px, 0, 0)`;
       void inner.offsetWidth;
       inner.style.transition = 'transform 420ms cubic-bezier(0.22, 1.24, 0.36, 1)';
@@ -8972,9 +8993,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
         inner.style.transition = '';
         inner.style.transform = '';
-        if (!blurAnim) {
-          inner.style.willChange = '';
-        }
+        inner.style.willChange = '';
         inner.removeEventListener('transitionend', onTransitionEnd);
         if (currentCleanup === clearGlide) currentCleanup = null;
       };
@@ -8990,17 +9009,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
     window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
     window.addEventListener('aether-eclip5e-after-dock', handleAfterDock);
-    window.addEventListener('aether-eclip5e-mode-switch', handleModeSwitch);
     return () => {
       window.removeEventListener('aether-eclip5e-before-dock', handleBeforeDock);
       window.removeEventListener('aether-eclip5e-after-dock', handleAfterDock);
-      window.removeEventListener('aether-eclip5e-mode-switch', handleModeSwitch);
       if (glideTimer !== null) window.clearTimeout(glideTimer);
       if (currentCleanup) currentCleanup();
-      if (blurAnim) {
-        blurAnim.cancel();
-        blurAnim = null;
-      }
     };
   }, [isOpen]);
   const pagesScrollRef = useRef<HTMLDivElement>(null);
@@ -9102,8 +9115,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     ...(getWorkspaceViewMemory(workspaceId).oneNote?.sectionLastPageById || {}),
   });
 
-  // Track explicitly newly inserted block so ONLY that block runs entrance glide (zero jitter on page switches)
+  // Track explicitly newly inserted block(s) so ONLY those blocks run entrance glide (zero jitter on page switches)
   const [newlyAddedBlockId, setNewlyAddedBlockId] = useState<string | null>(null);
+  const [newlyAddedBlockIds, setNewlyAddedBlockIds] = useState<Set<string>>(() => new Set());
+  const [blockExitKind, setBlockExitKind] = useState<'delete' | 'cut'>('delete');
   const newlyAddedBlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Cross-section & cross-page Search state
@@ -9490,7 +9505,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const blurTimingsRef = useRef(blurTimings);
   blurTimingsRef.current = blurTimings;
 
-  const [lastTransition, setLastTransition] = useState<'none' | 'section' | 'page' | 'notebook'>('none');
+  const [lastTransition, setLastTransition] = useState<'none' | 'section' | 'page' | 'notebook' | 'eclipse'>('none');
   const [canvasPhase, setCanvasPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
   const canvasPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
   canvasPhaseRef.current = canvasPhase;
@@ -9528,12 +9543,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   }, []);
 
   const scheduleBlurOutCommit = useCallback(
-    (kind: 'page' | 'section' | 'notebook', commit: () => void) => {
+    (kind: 'page' | 'section' | 'notebook' | 'eclipse', commit: () => void) => {
       clearCanvasTransitionTimers();
       const t = blurTimingsRef.current;
 
       const alreadyHidden = canvasPhaseRef.current === 'out' || canvasPhaseRef.current === 'hold';
-      const delayMs = alreadyHidden ? t.alreadyHiddenDelayMs : t.outDelayMs;
+      const baseOutDelay = kind === 'eclipse' ? Math.round(t.outDelayMs * 1.3) : t.outDelayMs;
+      const delayMs = alreadyHidden ? t.alreadyHiddenDelayMs : baseOutDelay;
       setCanvasPhase('out');
 
       pendingSwitchTimerRef.current = setTimeout(() => {
@@ -9551,7 +9567,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             setCanvasPhase('in');
             const latestT = blurTimingsRef.current;
             const revealMs =
-              kind === 'notebook'
+              kind === 'eclipse'
+                ? Math.round(Math.max(0.32, +(latestT.inSec * 1.75).toFixed(3)) * 1000) + 60
+                : kind === 'notebook'
                 ? latestT.inNotebookCleanupMs
                 : kind === 'section'
                 ? latestT.inSectionCleanupMs
@@ -9567,6 +9585,34 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     },
     [clearCanvasTransitionTimers]
   );
+
+  // Trigger the exact same smooth blur-out -> hold -> 2x RAF -> blur-in transition used for page & workspace switching
+  // whenever Eclipse Agent changes display modes, stretched slightly so focus glides back right as Eclipse finishes resizing.
+  useEffect(() => {
+    if (!isOpen) return;
+    let clearFlagTimer: number | null = null;
+    const handleEclipseModeSwitch = () => {
+      eclip5eModeBlurActiveRef.current = true;
+      setLastTransition('eclipse');
+      scheduleBlurOutCommit('eclipse', () => {});
+      if (clearFlagTimer !== null) window.clearTimeout(clearFlagTimer);
+      const t = blurTimingsRef.current;
+      const eclipseTotalMs =
+        Math.round(t.outDelayMs * 1.3) +
+        Math.round(Math.max(0.32, +(t.inSec * 1.75).toFixed(3)) * 1000) +
+        160;
+      clearFlagTimer = window.setTimeout(() => {
+        clearFlagTimer = null;
+        eclip5eModeBlurActiveRef.current = false;
+      }, eclipseTotalMs);
+    };
+    window.addEventListener('aether-eclip5e-mode-switch', handleEclipseModeSwitch);
+    return () => {
+      window.removeEventListener('aether-eclip5e-mode-switch', handleEclipseModeSwitch);
+      if (clearFlagTimer !== null) window.clearTimeout(clearFlagTimer);
+      eclip5eModeBlurActiveRef.current = false;
+    };
+  }, [isOpen, scheduleBlurOutCommit]);
 
   const triggerPagesSidebarBlur = useCallback((kind: 'section' | 'notebook') => {
     const key = ++fxNonceRef.current;
@@ -10731,6 +10777,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       selectCopiedTimerRef.current = null;
       setSelectCopiedFeedback(null);
     }, 1400);
+    setBlockExitKind('cut');
     captureBlockFlipPositions(selSet);
     preserveContentScroll(() => {
       updateCurrentPage(
@@ -10753,6 +10800,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     (afterBlockId: string | 'PAGE_TITLE') => {
       if (copiedBlocksClipboard.length === 0) return;
       const freshClones = copiedBlocksClipboard.map((src) => cloneNoteBlockWithFreshIds(src));
+      const freshIds = new Set(freshClones.map((b) => b.id));
+      captureBlockFlipPositions();
       preserveContentScroll(() => {
         updateCurrentPage(
           (page) => {
@@ -10777,18 +10826,18 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         );
       });
       setSelectedBlockIds(freshClones.map((b) => b.id));
-      if (freshClones.length === 1) {
-        setNewlyAddedBlockId(freshClones[0].id);
-        if (newlyAddedBlockTimerRef.current) clearTimeout(newlyAddedBlockTimerRef.current);
-        newlyAddedBlockTimerRef.current = setTimeout(() => {
-          setNewlyAddedBlockId(null);
-        }, 420);
-      }
+      setNewlyAddedBlockId(freshClones.length === 1 ? freshClones[0].id : null);
+      setNewlyAddedBlockIds(freshIds);
+      if (newlyAddedBlockTimerRef.current) clearTimeout(newlyAddedBlockTimerRef.current);
+      newlyAddedBlockTimerRef.current = setTimeout(() => {
+        setNewlyAddedBlockId(null);
+        setNewlyAddedBlockIds(new Set());
+      }, 460);
       requestAnimationFrame(() => {
         contentLenisRef.current?.resize();
       });
     },
-    [copiedBlocksClipboard, preserveContentScroll, updateCurrentPage]
+    [copiedBlocksClipboard, captureBlockFlipPositions, preserveContentScroll, updateCurrentPage]
   );
 
   const handlePasteFromSelectToolbar = React.useCallback(() => {
@@ -10814,6 +10863,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const handleDeleteSelectedBlocks = React.useCallback(() => {
     const selSet = new Set(selectedBlockIdsRef.current);
     if (selSet.size === 0) return;
+    setBlockExitKind('delete');
     captureBlockFlipPositions(selSet);
     preserveContentScroll(() => {
       updateCurrentPage(
@@ -10931,11 +10981,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ...orderedSelected,
           ...nonSelected.slice(insertSlot),
         ];
+        captureBlockFlipPositions(new Set([blockId]));
         draftReorderBlocksRef.current = gathered;
         setDraftReorderBlocks(gathered);
       }
     }
-  }, [cancelActiveBlockFlipAnims, groupDragY]);
+  }, [cancelActiveBlockFlipAnims, captureBlockFlipPositions, groupDragY]);
 
   const handleGroupBlockDragMove = React.useCallback(
     (leadBlockId: string, velocityY: number) => {
@@ -11066,7 +11117,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     blockDragSettleTimerRef.current = setTimeout(() => {
       blockDragSettleTimerRef.current = null;
       setIsAnyBlockDragging(false);
-    }, 220);
+    }, 340);
 
     requestAnimationFrame(() => {
       contentLenisRef.current?.resize();
@@ -11129,6 +11180,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const handleDeleteBlock = React.useCallback(
     (blockId: string) => {
+      setBlockExitKind('delete');
       captureBlockFlipPositions(new Set([blockId]));
       updateCurrentPage(
         (page) => ({
@@ -11195,7 +11247,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           { translate: '0px 0px' },
         ],
         {
-          duration: 240,
+          duration: 310,
           easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
         }
       );
@@ -11208,7 +11260,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       anim.onfinish = cleanup;
       anim.oncancel = cleanup;
     }
-  }, [currentPage?.blocks]);
+  }, [currentPage?.blocks, draftReorderBlocks]);
 
   const handleUpdatePageTitle = React.useCallback(
     (newTitle: string) => {
@@ -15092,11 +15144,17 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                 : undefined,
                           }}
                         />
-                        <span className="tabular-nums whitespace-nowrap">
+                        <motion.span
+                          key={selectedBlockIds.length}
+                          initial={{ scale: 0.88, opacity: 0.65 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+                          className="tabular-nums whitespace-nowrap inline-block"
+                        >
                           {selectedBlockIds.length > 0
                             ? `${selectedBlockIds.length} selected`
                             : 'Select blocks'}
-                        </span>
+                        </motion.span>
                       </button>
 
                       <div
@@ -15286,11 +15344,19 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   canvasPhase === 'hold'
                     ? { duration: 0 }
                     : canvasPhase === 'out'
-                    ? { duration: blurTimings.outSec, ease: [0.32, 0, 0.24, 1] }
+                    ? {
+                        duration:
+                          lastTransition === 'eclipse'
+                            ? Math.max(0.14, +(blurTimings.outSec * 1.3).toFixed(3))
+                            : blurTimings.outSec,
+                        ease: [0.32, 0, 0.24, 1],
+                      }
                     : canvasPhase === 'in'
                     ? {
                         duration:
-                          lastTransition === 'notebook'
+                          lastTransition === 'eclipse'
+                            ? Math.max(0.32, +(blurTimings.inSec * 1.75).toFixed(3))
+                            : lastTransition === 'notebook'
                             ? blurTimings.inNotebookSec
                             : lastTransition === 'section'
                             ? blurTimings.inSectionSec
@@ -15481,7 +15547,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         data-onenote-block-list="true"
                         className="relative space-y-2.5 md:space-y-0"
                       >
-                        <AnimatePresence initial={false} mode="popLayout">
+                        <AnimatePresence initial={false} mode="popLayout" custom={blockExitKind}>
                           {(() => {
                             let runningTopLevelNumbers = 0;
                             const selectedSet =
@@ -15519,7 +15585,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                   themeColor={currentSection?.color || activePalette.primary}
                                   userThemeColor={activePalette.primary}
                                   isWorkspaceEntering={isWorkspaceEntering}
-                                  isNewlyAdded={block.id === newlyAddedBlockId}
+                                  isNewlyAdded={
+                                    block.id === newlyAddedBlockId || newlyAddedBlockIds.has(block.id)
+                                  }
                                   isSearchHit={highlightedSearchBlockId === block.id}
                                   canVirtualizeOffscreen={false}
                                   isReadMode={canvasReadMode}
