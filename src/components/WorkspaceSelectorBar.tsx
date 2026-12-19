@@ -120,6 +120,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   };
 
   const handleCloseCard = (e: React.MouseEvent, wsId: string) => {
+    e.preventDefault();
     e.stopPropagation();
     if (hoveredWorkspaceId === wsId) {
       setHoveredWorkspaceId(null);
@@ -140,7 +141,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
             className={`fixed inset-0 pointer-events-auto backdrop-blur-[5px] ${
               darkMode ? 'bg-slate-950/46' : 'bg-slate-900/24'
@@ -152,16 +153,16 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             />
           </motion.div>
 
-          {/* Outer Slide Wrapper: pure GPU transform (zero outer blur animation, no inner layout jitter) */}
+          {/* Outer Slide Wrapper: slow, smooth GPU glide into frame */}
           <motion.div
             initial={{ y: '-100%' }}
             animate={{
               y: 0,
-              transition: { duration: 0.26, ease: [0.16, 1, 0.3, 1] },
+              transition: { duration: 0.56, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               y: '-100%',
-              transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
+              transition: { duration: 0.34, ease: [0.32, 0, 0.24, 1] },
             }}
             style={{ willChange: 'transform' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
@@ -285,10 +286,12 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         }}
                         exit={{
                           opacity: 0,
-                          scale: 0.78,
-                          y: -28,
-                          filter: 'blur(6px)',
-                          transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+                          scale: 0.9,
+                          y: -10,
+                          transition: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                        }}
+                        transition={{
+                          layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
                         }}
                         whileHover={{
                           y: -6,
@@ -313,8 +316,10 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         className={`relative group shrink-0 select-none ${
                           isDragged ? 'cursor-grabbing z-50' : 'cursor-grab active:cursor-grabbing'
                         }`}
-                        onClick={() => {
+                        onClick={(e) => {
                           if (justDraggedRef.current || !isOpen) return;
+                          const target = e.target as HTMLElement | null;
+                          if (target?.closest('[data-ws-card-action="true"], button')) return;
                           onSelectWorkspace(ws.id);
                         }}
                         onMouseEnter={() => {
@@ -366,8 +371,10 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
 
                           {/* Actions: Edit pencil, Close tab, and Active Badge */}
                           <div
+                            data-ws-card-action="true"
                             className="flex items-center gap-0.5 md:gap-1 relative z-20 shrink-0"
                             onPointerDown={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button

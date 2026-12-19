@@ -1798,10 +1798,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!activeWorkspaceId && workspaces.length > 0) {
-      setActiveWorkspaceId(workspaces[0].id);
+    if (!activeWorkspaceId && activeTab === 'notebooklm' && workspaces.length > 0) {
+      const firstOpen = workspaces.find((w) => !w.isClosed);
+      if (firstOpen) {
+        setActiveWorkspaceId(firstOpen.id);
+      }
     }
-  }, [activeWorkspaceId, workspaces]);
+  }, [activeWorkspaceId, workspaces, activeTab]);
 
   const lastSavedActiveWsIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1811,12 +1814,16 @@ export default function App() {
   }, [activeWorkspaceId]);
 
   const activeWorkspace = useMemo(() => {
+    if (!activeWorkspaceId) {
+      return activeTab === 'notebooklm'
+        ? workspaces.find((w) => !w.isClosed) || workspaces[0] || null
+        : null;
+    }
     return (
       workspaces.find((w) => w.id === activeWorkspaceId) ||
-      workspaces[0] ||
-      null
+      (activeTab === 'notebooklm' ? workspaces.find((w) => !w.isClosed) || workspaces[0] || null : null)
     );
-  }, [workspaces, activeWorkspaceId]);
+  }, [workspaces, activeWorkspaceId, activeTab]);
 
   const sources = activeWorkspace?.sources ?? EMPTY_SOURCES;
   const oneNoteNotebooks = activeWorkspace?.notebooks ?? EMPTY_NOTEBOOKS;
@@ -6416,31 +6423,24 @@ export default function App() {
     logAudit('Workspace Updated', `Modified settings for workspace`, 'system');
   }, []);
 
-  // Close workspace tab (saved in Library, not deleted)
+  // Close workspace tab (saved in Library, not deleted — never auto-opens another workspace)
   const handleCloseWorkspace = useCallback((workspaceId: string) => {
     const currentList = workspacesRef.current;
     const closingWs = currentList.find((w) => w.id === workspaceId);
     if (closingWs?.mode !== 'onenote-only') {
       patchWorkspaceViewMemory(workspaceId, { activeSurface: 'notebooklm' });
     }
-    const nextList = currentList.map((w) => (w.id === workspaceId ? { ...w, isClosed: true } : w));
-    const stillOpen = nextList.filter((w) => !w.isClosed);
 
     setWorkspaces((prev) =>
       prev.map((w) => (w.id === workspaceId ? { ...w, isClosed: true } : w))
     );
 
     if (activeWorkspaceIdRef.current === workspaceId) {
-      const nextActive = stillOpen[0];
-      const nextId = nextActive?.id || nextList[0]?.id || '';
-      setActiveWorkspaceId(nextId);
-      if (nextActive && nextActive.mode !== 'onenote-only') {
-        const nextSurface = getWorkspaceViewMemory(nextActive.id).activeSurface || 'notebooklm';
-        setIsOneNoteOpen(nextSurface === 'onenote');
-        setIsGeminiWorkspaceOpen(nextSurface === 'gemini');
-      } else {
-        setIsOneNoteOpen(false);
-        setIsGeminiWorkspaceOpen(false);
+      setActiveWorkspaceId('');
+      setIsOneNoteOpen(false);
+      setIsGeminiWorkspaceOpen(false);
+      if (activeTabRef.current === 'notebooklm') {
+        setActiveTab('dashboard');
       }
     }
     logAudit('Workspace Closed', `Closed workspace tab (saved in Library)`, 'system');
@@ -6505,14 +6505,15 @@ export default function App() {
         savePreviouslySyncedWsIds(activeUid, prevSynced);
       }
     }
-    setWorkspaces((prev) => {
-      const next = prev.filter((w) => w.id !== workspaceId);
-      if (activeWorkspaceId === workspaceId) {
-        const stillOpen = next.filter((w) => !w.isClosed);
-        setActiveWorkspaceId(stillOpen[0]?.id || next[0]?.id || '');
+    setWorkspaces((prev) => prev.filter((w) => w.id !== workspaceId));
+    if (activeWorkspaceIdRef.current === workspaceId) {
+      setActiveWorkspaceId('');
+      setIsOneNoteOpen(false);
+      setIsGeminiWorkspaceOpen(false);
+      if (activeTabRef.current === 'notebooklm') {
+        setActiveTab('dashboard');
       }
-      return next;
-    });
+    }
     setLibraryItems((prev) => prev.filter((it) => it.workspaceId !== workspaceId));
     setFloatingChatByWorkspace((prev) => {
       if (!(workspaceId in prev)) return prev;
@@ -6521,7 +6522,7 @@ export default function App() {
       return next;
     });
     logAudit('Workspace Deleted', `Permanently deleted workspace from Library`, 'system');
-  }, [activeWorkspaceId, markWorkspaceDeleted]);
+  }, [markWorkspaceDeleted, logAudit]);
 
   // Remove workspace from folder (moves back to Assorted Workspaces)
   const handleRemoveWorkspaceFromFolder = useCallback((workspaceId: string) => {
@@ -9109,6 +9110,7 @@ export default function App() {
                 ) : (
                   <NotebookLMView
                     workspaceId={activeWorkspace?.id}
+                    workspaceName={activeWorkspace?.name}
                     chatMessages={activeWorkspace?.chatMessages}
                     onUpdateChatMessages={handleUpdateActiveChatMessages}
                     sources={sources}

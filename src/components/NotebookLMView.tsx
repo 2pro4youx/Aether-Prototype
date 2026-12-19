@@ -109,6 +109,7 @@ interface NotebookLMViewProps {
   oneNoteNotebooks?: OneNoteNotebook[];
   onUpdateOneNoteNotebooks?: (notebooks: OneNoteNotebook[]) => void;
   workspaceId?: string;
+  workspaceName?: string;
   chatMessages?: ChatMessage[];
   onUpdateChatMessages?: (msgs: ChatMessage[]) => void;
   onToggleSource: (id: string) => void;
@@ -550,6 +551,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   oneNoteNotebooks,
   onUpdateOneNoteNotebooks,
   workspaceId,
+  workspaceName,
   chatMessages,
   onUpdateChatMessages,
   onToggleSource,
@@ -2462,7 +2464,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
-                Frontier AI & Quantum Systems Research
+                {workspaceName?.trim()
+                  ? `${workspaceName.trim()} · Aether Notebook`
+                  : 'Aether Notebook'}
               </h1>
               <span
                 className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 transition-colors"

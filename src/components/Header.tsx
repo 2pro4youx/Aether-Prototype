@@ -380,8 +380,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
   const isWorkspaceHeader = isStudioMode && !showLegacyBar;
   const canDragHeaderDown = isStudioMode || Boolean(canDragBack && onDragBack);
-  // Strictly visible ONLY on the main header bar when no workspace/studio bar is active
-  const showNotificationBell = !isStudioMode && activeTab !== 'lander';
+  // Visible on the main header bar (including Lander when logged in) when no workspace/studio bar is active
+  const showNotificationBell = !isStudioMode && (activeTab !== 'lander' || isAuthenticated);
   const headerVariantKey = isWorkspaceHeader
     ? 'workspace'
     : isStudioMode
