@@ -265,6 +265,7 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false
     let raf1: number | null = null;
     let raf2: number | null = null;
     let exitTimer: ReturnType<typeof setTimeout> | null = null;
+    let dormantTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (isOpen) {
       setShouldRender(true);
@@ -276,6 +277,11 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false
       });
     } else {
       setIsVisible(false);
+      // Park closed heavy surfaces into dormant (content-visibility: hidden) quickly so outgoing
+      // transitions never pay layout/paint costs before unmount
+      dormantTimer = setTimeout(() => {
+        setIsDormant(true);
+      }, 60);
       exitTimer = setTimeout(() => {
         if (keepWarm) {
           setIsDormant(true);
@@ -289,13 +295,15 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false
     return () => {
       if (raf1 !== null) cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
+      if (dormantTimer !== null) clearTimeout(dormantTimer);
       if (exitTimer !== null) clearTimeout(exitTimer);
     };
   }, [isOpen, exitDelayMs, keepWarm]);
 
-  // If user leaves Studio while a closed surface was warm-cached, release it cleanly
+  // If user leaves Studio while a closed surface was warm-cached, release it cleanly AFTER reveal settles
   useEffect(() => {
     if (!keepWarm && !isOpen && shouldRender) {
+      setIsDormant(true);
       const timer = setTimeout(() => {
         setIsDormant(false);
         setShouldRender(false);
@@ -382,10 +390,11 @@ export default function App() {
   const windowBlurTimingsRef = useRef(windowBlurTimings);
   windowBlurTimingsRef.current = windowBlurTimings;
 
-  // Keep studio trees warm briefly during frost switches without stalling Dashboard reveal
+  // Keep studio trees warm briefly during frost switches and defer teardown until after reveal finishes
   const keepStudiosWarm = activeTab === 'notebooklm';
-  const oneNotePresence = useDelayedPresence(isOneNoteOpen, 220, keepStudiosWarm);
-  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, 220, keepStudiosWarm);
+  const delayedUnmountMs = Math.max(480, windowBlurTimings.inCleanupMs + 140);
+  const oneNotePresence = useDelayedPresence(isOneNoteOpen, delayedUnmountMs, keepStudiosWarm);
+  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, delayedUnmountMs, keepStudiosWarm);
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
@@ -9298,7 +9307,7 @@ export default function App() {
           enableThinking={enableThinking}
           activePalette={activePalette}
           darkMode={darkMode}
-          hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSelectorOpen || isWorkspaceSwitchPending}
+          hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSwitchPending}
           windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
             isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
           }`}

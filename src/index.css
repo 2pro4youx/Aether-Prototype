@@ -184,12 +184,12 @@ body {
 .workspace-studio-panel {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.46) 0%,
-    rgba(248, 250, 252, 0.30) 55%,
-    rgba(255, 255, 255, 0.38) 100%
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(248, 250, 252, 0.44) 55%,
+    rgba(255, 255, 255, 0.54) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(26px) saturate(1.7) brightness(0.99) !important;
-  backdrop-filter: blur(26px) saturate(1.7) brightness(0.99) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.5) brightness(0.99) !important;
+  backdrop-filter: blur(16px) saturate(1.5) brightness(0.99) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.14) * var(--glow-opacity-multiplier, 0.95) * 0.62) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.34) * var(--glow-opacity-multiplier, 0.95) * 0.62) !important;
 }
@@ -197,14 +197,21 @@ body {
 .dark .workspace-studio-panel {
   background: linear-gradient(
     180deg,
-    rgba(20, 29, 50, 0.38) 0%,
-    rgba(11, 18, 34, 0.28) 55%,
-    rgba(15, 23, 42, 0.38) 100%
+    rgba(20, 29, 50, 0.56) 0%,
+    rgba(11, 18, 34, 0.44) 55%,
+    rgba(15, 23, 42, 0.54) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(26px) saturate(1.75) brightness(0.99) !important;
-  backdrop-filter: blur(26px) saturate(1.75) brightness(0.99) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.55) brightness(0.99) !important;
+  backdrop-filter: blur(16px) saturate(1.55) brightness(0.99) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.16) * var(--glow-opacity-multiplier, 0.95) * 0.58) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.38) * var(--glow-opacity-multiplier, 0.95) * 0.58) !important;
+}
+
+/* Skip giant panel-wide mask-composite spotlight repaints on the 1720px studio shell while keeping card glows crisp */
+.workspace-studio-panel::before,
+.workspace-studio-panel::after {
+  display: none !important;
+  content: none !important;
 }
 
 /* Elements that must not tilt in 3D */
@@ -1056,22 +1063,24 @@ body.glow-tuning-active .liquid-glass-tile::after {
 /* Dynamic theme-reactive Ambient Topographic Background Canvas (GPU-cached layer, zero scroll repaints) */
 .bg-topo {
   transform: translateZ(0);
-  contain: strict;
+  contain: layout style paint;
   background-image:
     radial-gradient(ellipse 80% 55% at 50% 0%, var(--palette-shadow) 0%, transparent 65%),
-    radial-gradient(ellipse 60% 45% at 85% 95%, color-mix(in srgb, var(--palette-accent, #dc2626) 8%, transparent) 0%, transparent 70%);
-  background-size: 100% 100%, 100% 100%;
-  background-position: center top, right bottom;
-  background-repeat: no-repeat, no-repeat;
+    radial-gradient(ellipse 60% 45% at 85% 95%, color-mix(in srgb, var(--palette-accent, #dc2626) 9%, transparent) 0%, transparent 70%),
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--palette-primary, #f59e0b) 6%, rgba(15, 23, 42, 0.045)) 1px, transparent 0);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
+  background-position: center top, right bottom, 0 0;
+  background-repeat: no-repeat, no-repeat, repeat;
 }
 
 .dark .bg-topo {
   background-image:
     radial-gradient(ellipse 85% 60% at 50% 0%, var(--palette-shadow) 0%, transparent 68%),
-    radial-gradient(ellipse 65% 50% at 15% 90%, color-mix(in srgb, var(--palette-accent, #dc2626) 10%, transparent) 0%, transparent 72%);
-  background-size: 100% 100%, 100% 100%;
-  background-position: center top, left bottom;
-  background-repeat: no-repeat, no-repeat;
+    radial-gradient(ellipse 65% 50% at 15% 90%, color-mix(in srgb, var(--palette-accent, #dc2626) 11%, transparent) 0%, transparent 72%),
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--palette-primary, #f59e0b) 7%, rgba(255, 255, 255, 0.04)) 1px, transparent 0);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
+  background-position: center top, left bottom, 0 0;
+  background-repeat: no-repeat, no-repeat, repeat;
 }
 
 /* Custom scrollbars */
@@ -1766,9 +1775,7 @@ html[data-window-transitioning="true"] .hyprland-slide .liquid-glass-tile,
 html[data-window-transitioning="true"] .hyprland-slide .liquidglass,
 html[data-window-transitioning="true"] .hyprland-slide .acrylic-glass-panel,
 html[data-window-transitioning="true"] .hyprland-slide .creation-frost-panel,
-html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"],
-html[data-window-transitioning="true"] .workspace-studio-panel,
-html[data-window-transitioning="true"] .workspace-studio-panel [class*="backdrop-blur"] {
+html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -2611,35 +2618,29 @@ html:not(.lenis) {
   }
 }
 
-/* Sidebar Frosted Blur Loading Animation — synchronized in lockstep with page content */
+/* Sidebar Frosted Load Animation — crisp GPU opacity/translate without stacked blur passes */
 @keyframes onenoteSidebarBlurLoad {
   0% {
     opacity: 0;
-    filter: blur(6px);
-    transform: translate3d(0, 5px, 0) scale(0.988);
-  }
-  60% {
-    opacity: 0.94;
-    filter: blur(1.2px);
+    transform: translate3d(0, 4px, 0);
   }
   100% {
     opacity: 1;
-    filter: blur(0px);
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .onenote-sidebar-blur-load {
-  animation: onenoteSidebarBlurLoad 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform, filter;
+  animation: onenoteSidebarBlurLoad 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
 }
 
 @keyframes onenoteSidebarBlurVeil {
   0% {
     opacity: 0;
   }
-  20% {
-    opacity: 1;
+  25% {
+    opacity: 0.9;
   }
   100% {
     opacity: 0;
@@ -2651,10 +2652,10 @@ html:not(.lenis) {
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   background: transparent;
-  animation: onenoteSidebarBlurVeil 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteSidebarBlurVeil 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: opacity;
   contain: strict;
 }
@@ -2720,6 +2721,11 @@ html:not(.lenis) {
   outline: 1.5px solid color-mix(in srgb, var(--palette-primary, #f59e0b) 55%, transparent);
   outline-offset: 2px;
   animation: onenoteSearchHitPulse 1.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Freeze sibling hover & inserter height expansions during active drag-reordering */
+[data-onenote-block-list="true"][data-onenote-reordering="true"] [data-block-slot-id]:not([data-dragging-block="true"]) {
+  pointer-events: none;
 }
 
 /* =========================================================================

@@ -135,26 +135,33 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-[370] pointer-events-none overflow-hidden">
-          {/* Background Frosted Dim Backdrop */}
+          {/* Background Frosted Dim Backdrop + Subtle Ambient Back Texture */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-950/38 pointer-events-auto"
-          />
+            className={`fixed inset-0 pointer-events-auto backdrop-blur-[5px] ${
+              darkMode ? 'bg-slate-950/46' : 'bg-slate-900/24'
+            }`}
+          >
+            <div
+              className="absolute inset-0 bg-topo opacity-65 pointer-events-none"
+              aria-hidden="true"
+            />
+          </motion.div>
 
-          {/* Outer Slide Wrapper: Pure GPU Y-translation (no opacity/scale reduction) so liquid-glass backdrop-filter stays live on every frame */}
+          {/* Outer Slide Wrapper: Pure GPU Y-translation (zero spring bounce stall over live backdrop-filter) */}
           <motion.div
             initial={{ y: '-100%' }}
             animate={{
               y: 0,
-              transition: { type: 'spring', stiffness: 320, damping: 32, mass: 0.82 },
+              transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
             }}
             exit={{
               y: '-100%',
-              transition: { duration: 0.24, ease: [0.32, 0, 0.67, 0] },
+              transition: { duration: 0.18, ease: [0.4, 0, 1, 1] },
             }}
             style={{ willChange: 'transform' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
@@ -263,7 +270,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       <Reorder.Item
                         key={ws.id}
                         value={ws}
-                        layout
+                        layout="position"
                         initial={{ opacity: 0, scale: 0.9, y: -12 }}
                         animate={{
                           opacity: 1,
