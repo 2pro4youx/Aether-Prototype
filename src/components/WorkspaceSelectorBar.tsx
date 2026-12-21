@@ -519,8 +519,8 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
                     transition={{
-                      height: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
-                      opacity: { duration: 0.18, ease: 'easeOut' },
+                      height: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                      opacity: { duration: 0.12, ease: 'easeOut' },
                     }}
                     style={{ willChange: 'height, opacity' }}
                     className="overflow-hidden hidden md:block"

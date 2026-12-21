@@ -1225,6 +1225,7 @@ export default function App() {
       setWorkspaces([]);
       setExpiredSourcesNotice([]);
       setActiveWorkspaceId('');
+      pendingClosedActiveWsIdRef.current = null;
       setLibraryItems([]);
       setFolders(['Assorted Workspaces']);
       liveWorkspaceSecondsRef.current = {};
@@ -1574,6 +1575,9 @@ export default function App() {
     return localStorage.getItem('aether_active_workspace_v2') || '';
   });
   const [isWorkspaceSelectorOpen, setIsWorkspaceSelectorOpen] = useState(false);
+  const isWorkspaceSelectorOpenRef = useRef(isWorkspaceSelectorOpen);
+  isWorkspaceSelectorOpenRef.current = isWorkspaceSelectorOpen;
+  const pendingClosedActiveWsIdRef = useRef<string | null>(null);
 
   // Clean up legacy duplicate localStorage keys once on mount instead of on every save
   useEffect(() => {
@@ -2847,7 +2851,7 @@ export default function App() {
               if (hudInputRef.current) {
                 hudInputRef.current.value = String(cur);
                 const pct = Math.round(((cur - 0.15) / 2.35) * 100);
-                hudInputRef.current.style.background = `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${pct}%, rgba(100, 116, 139, 0.25) ${pct}%)`;
+                hudInputRef.current.style.background = `linear-gradient(to right, var(--palette-primary, #f59e0b) 0%, var(--palette-accent, #ef4444) ${pct}%, rgba(100, 116, 139, 0.25) ${pct}%)`;
               }
             });
           }
@@ -6441,11 +6445,22 @@ export default function App() {
     );
 
     if (activeWorkspaceIdRef.current === workspaceId) {
-      setActiveWorkspaceId('');
-      setIsOneNoteOpen(false);
-      setIsGeminiWorkspaceOpen(false);
-      if (activeTabRef.current === 'notebooklm') {
-        setActiveTab('dashboard');
+      // Persist cleared active workspace immediately so reloads never reopen a closed tab
+      lastSavedActiveWsIdRef.current = '';
+      safeSetLocalStorage('aether_active_workspace_v2', '');
+
+      if (isWorkspaceSelectorOpenRef.current) {
+        // Defer background workspace teardown & Dashboard mount until Studio closes or switches
+        // so card removal & Studio blur stay completely hitch-free.
+        pendingClosedActiveWsIdRef.current = workspaceId;
+      } else {
+        pendingClosedActiveWsIdRef.current = null;
+        setActiveWorkspaceId('');
+        setIsOneNoteOpen(false);
+        setIsGeminiWorkspaceOpen(false);
+        if (activeTabRef.current === 'notebooklm') {
+          setActiveTab('dashboard');
+        }
       }
     }
     logAudit('Workspace Closed', `Closed workspace tab (saved in Library)`, 'system');
@@ -6512,6 +6527,7 @@ export default function App() {
     }
     setWorkspaces((prev) => prev.filter((w) => w.id !== workspaceId));
     if (activeWorkspaceIdRef.current === workspaceId) {
+      pendingClosedActiveWsIdRef.current = null;
       setActiveWorkspaceId('');
       setIsOneNoteOpen(false);
       setIsGeminiWorkspaceOpen(false);
@@ -6676,6 +6692,7 @@ export default function App() {
       return;
     }
 
+    pendingClosedActiveWsIdRef.current = null;
     setSurfaceTransitionMode('frost');
     setIsWorkspaceSelectorOpen(false);
     setIsWorkspaceSwitchPending(true);
@@ -6811,6 +6828,7 @@ export default function App() {
       }
       scheduleWorkspaceViewMemoryFlush();
 
+      pendingClosedActiveWsIdRef.current = null;
       setSurfaceTransitionMode('frost');
       setIsWorkspaceSelectorOpen(false);
       setIsWorkspaceSwitchPending(true);
@@ -8182,11 +8200,42 @@ export default function App() {
     [expiredSourcesNotice, activeWorkspace?.id]
   );
 
-  const handleCloseWorkspaceSelector = useCallback(() => setIsWorkspaceSelectorOpen(false), []);
-  const handleToggleWorkspaceSelector = useCallback(
-    () => setIsWorkspaceSelectorOpen((prev) => !prev),
-    []
-  );
+  const finalizeWorkspaceSelectorClose = useCallback(() => {
+    const closedActiveId = pendingClosedActiveWsIdRef.current;
+    setIsWorkspaceSelectorOpen(false);
+    if (!closedActiveId) return;
+    pendingClosedActiveWsIdRef.current = null;
+    if (
+      activeTabRef.current === 'notebooklm' ||
+      isOneNoteOpenRef.current ||
+      isGeminiOpenRef.current
+    ) {
+      setSurfaceTransitionMode('frost');
+      setIsWorkspaceSwitchPending(true);
+      scheduleWindowBlurCommit(
+        () => {
+          setActiveWorkspaceId('');
+          setIsOneNoteOpen(false);
+          setIsGeminiWorkspaceOpen(false);
+          if (activeTabRef.current === 'notebooklm') {
+            setActiveTab('dashboard');
+          }
+        },
+        { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
+      );
+    } else {
+      setActiveWorkspaceId('');
+    }
+  }, [scheduleWindowBlurCommit]);
+
+  const handleCloseWorkspaceSelector = finalizeWorkspaceSelectorClose;
+  const handleToggleWorkspaceSelector = useCallback(() => {
+    if (isWorkspaceSelectorOpenRef.current) {
+      finalizeWorkspaceSelectorClose();
+    } else {
+      setIsWorkspaceSelectorOpen(true);
+    }
+  }, [finalizeWorkspaceSelectorClose]);
   const handleOpenCreateModal = useCallback(() => {
     setCreateModalTargetFolder(null);
     setIsCreateModalOpen(true);
@@ -8663,12 +8712,17 @@ export default function App() {
         previousTabBeforeWorkspaceRef.current =
           cur === 'lander' || cur === 'settings' ? 'dashboard' : cur;
       }
+      const closedActiveId = pendingClosedActiveWsIdRef.current;
+      pendingClosedActiveWsIdRef.current = null;
       setSurfaceTransitionMode('frost');
       setIsWorkspaceSwitchPending(true);
       scheduleWindowBlurCommit(
         () => {
           if (tab === 'library') {
             setLibraryFolderSignal(null);
+          }
+          if (closedActiveId && tab !== 'notebooklm') {
+            setActiveWorkspaceId('');
           }
           setActiveTab(tab);
           if (tab === 'notebooklm') {
@@ -9567,7 +9621,7 @@ export default function App() {
                       hudBadgeRef.current.textContent = `${Math.round(clamped * 100)}%`;
                     }
                     const pct = Math.round(((clamped - 0.15) / 2.35) * 100);
-                    (e.target as HTMLInputElement).style.background = `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${pct}%, rgba(100, 116, 139, 0.25) ${pct}%)`;
+                    (e.target as HTMLInputElement).style.background = `linear-gradient(to right, var(--palette-primary, #f59e0b) 0%, var(--palette-accent, #ef4444) ${pct}%, rgba(100, 116, 139, 0.25) ${pct}%)`;
                   }}
                   onChange={(e) => {
                     const val = parseFloat(e.target.value);
@@ -9586,7 +9640,7 @@ export default function App() {
                   }}
                   className="glow-opacity-slider w-full h-2 bg-slate-200/60 dark:bg-slate-700/60 rounded-full appearance-none cursor-pointer focus:outline-none"
                   style={{
-                    background: `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${Math.round(
+                    background: `linear-gradient(to right, var(--palette-primary, #f59e0b) 0%, var(--palette-accent, #ef4444) ${Math.round(
                       ((glowMultiplier - 0.15) / 2.35) * 100
                     )}%, rgba(100, 116, 139, 0.25) ${Math.round(
                       ((glowMultiplier - 0.15) / 2.35) * 100

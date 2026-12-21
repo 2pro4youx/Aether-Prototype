@@ -617,7 +617,7 @@ body.glow-tuning-active .liquid-glass-tile::after {
   position: fixed;
   bottom: 2.5rem;
   left: 50%;
-  z-index: 50;
+  z-index: 380;
   user-select: none;
   transition: 
     opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1),
