@@ -5955,7 +5955,8 @@ export default function App() {
     priority: 'low' | 'medium' | 'high',
     dueAt?: string | null,
     highlighted?: boolean,
-    repeatDays?: WeekdayShort[]
+    repeatDays?: WeekdayShort[],
+    repeatTimes?: Partial<Record<WeekdayShort, string>>
   ) => {
     const newTask: TaskItem = {
       id: `task-${Date.now()}`,
@@ -5967,6 +5968,7 @@ export default function App() {
       dueAt: dueAt || null,
       ...(highlighted ? { highlighted: true } : {}),
       ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
+      ...(repeatTimes && Object.keys(repeatTimes).length > 0 ? { repeatTimes } : {}),
     };
     setTasks((prev) => [newTask, ...prev]);
     logAudit('Chore Added', `Created new task in category ${category}`, 'task');
@@ -9489,7 +9491,14 @@ export default function App() {
           enableThinking={enableThinking}
           activePalette={activePalette}
           darkMode={darkMode}
-          hidden={isGeminiWorkspaceOpen || activeTab === 'lander' || isMetaverseEdit || isWorkspaceSwitchPending}
+          hidden={
+            isGeminiWorkspaceOpen ||
+            isWorkspaceSelectorOpen ||
+            isCreateModalOpen ||
+            activeTab === 'lander' ||
+            isMetaverseEdit ||
+            isWorkspaceSwitchPending
+          }
           windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
             isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
           }`}

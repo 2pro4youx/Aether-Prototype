@@ -1063,6 +1063,9 @@ interface NoteBlockItemProps {
   isSelectMode?: boolean;
   isBlockSelected?: boolean;
   selectedBlockCount?: number;
+  isMobileHoldControlsVisible?: boolean;
+  onActivateMobileHold?: (blockId: string) => void;
+  onDismissMobileHold?: () => void;
   pasteMode?: boolean;
   pasteCount?: number;
   onToggleBlockSelect?: (blockId: string, shiftKey?: boolean) => void;
@@ -1117,6 +1120,9 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
   isSelectMode = false,
   isBlockSelected = false,
   selectedBlockCount = 0,
+  isMobileHoldControlsVisible = false,
+  onActivateMobileHold,
+  onDismissMobileHold,
   pasteMode = false,
   pasteCount = 0,
   onToggleBlockSelect,
@@ -4988,6 +4994,80 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
     [block.id, onUpdateBlock]
   );
 
+  // Mobile press-and-hold ("holded") reveal for compact block controls (< 768px)
+  const mobileHoldTimerRef = useRef<number | null>(null);
+  const mobileHoldOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const mobileHoldTriggeredAtRef = useRef<number>(0);
+
+  const clearMobileHoldTimer = useCallback(() => {
+    if (mobileHoldTimerRef.current !== null) {
+      window.clearTimeout(mobileHoldTimerRef.current);
+      mobileHoldTimerRef.current = null;
+    }
+    mobileHoldOriginRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mobileHoldTimerRef.current !== null) {
+        window.clearTimeout(mobileHoldTimerRef.current);
+        mobileHoldTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleMobileBlockPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isReadMode || isDragging || !onActivateMobileHold) return;
+      const isNarrowViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+      if (e.pointerType === 'mouse' && (!isNarrowViewport || e.button !== 0)) return;
+      if (!isNarrowViewport && e.pointerType === 'mouse') return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest?.(
+          '[data-mobile-block-controls], [data-select-checkbox], [data-select-drag-handle], [data-split-menu-trigger], [data-diagram-block], [data-drawing-block]'
+        )
+      ) {
+        return;
+      }
+
+      clearMobileHoldTimer();
+      mobileHoldOriginRef.current = { x: e.clientX, y: e.clientY };
+      mobileHoldTimerRef.current = window.setTimeout(() => {
+        mobileHoldTimerRef.current = null;
+        mobileHoldOriginRef.current = null;
+        mobileHoldTriggeredAtRef.current = Date.now();
+        onActivateMobileHold(block.id);
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(12);
+          }
+        } catch {
+          // ignore vibration errors
+        }
+      }, 360);
+    },
+    [block.id, clearMobileHoldTimer, isDragging, isReadMode, onActivateMobileHold]
+  );
+
+  const handleMobileBlockPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const origin = mobileHoldOriginRef.current;
+      if (!origin || mobileHoldTimerRef.current === null) return;
+      const dx = e.clientX - origin.x;
+      const dy = e.clientY - origin.y;
+      if (dx * dx + dy * dy > 100) {
+        clearMobileHoldTimer();
+      }
+    },
+    [clearMobileHoldTimer]
+  );
+
+  const shouldShowMobileControls =
+    !isReadMode &&
+    (isMobileHoldControlsVisible || isSelectMode || isVisuallyDragged || isParallelMenuOpen);
+
   return (
     <motion.div
       ref={forwardedRef}
@@ -4998,7 +5078,18 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
       onContextMenu={
         isReadMode || block.type === 'diagram' || block.type === 'drawing'
           ? undefined
-          : (e) => onContextMenu?.(e, block)
+          : (e) => {
+              if (
+                typeof window !== 'undefined' &&
+                window.innerWidth < 768 &&
+                Date.now() - mobileHoldTriggeredAtRef.current < 1000
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+              }
+              onContextMenu?.(e, block);
+            }
       }
       className={`relative flex flex-col ${
         isDragging
@@ -5020,6 +5111,10 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
       }}
     >
       <motion.div
+        onPointerDown={handleMobileBlockPointerDown}
+        onPointerMove={handleMobileBlockPointerMove}
+        onPointerUp={clearMobileHoldTimer}
+        onPointerCancel={clearMobileHoldTimer}
         initial={
           isNewlyAdded && !isWorkspaceEntering
             ? { opacity: 0, y: 8, scale: 0.98, filter: 'blur(2.5px)' }
@@ -5065,6 +5160,13 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                     }`
                   : `inset 0 0 0 1.5px ${effectiveThemeColor}78, 0 4px 16px -6px ${effectiveThemeColor}32`,
               }
+            : isMobileHoldControlsVisible && !isReadMode
+            ? {
+                backgroundColor: darkMode
+                  ? `${effectiveThemeColor}12`
+                  : `${effectiveThemeColor}0f`,
+                boxShadow: `inset 0 0 0 1px ${effectiveThemeColor}42`,
+              }
             : undefined
         }
       >
@@ -5081,9 +5183,18 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         </div>
       )}
 
-      {/* Mobile Compact Block Controls (< 768px ONLY — frees 100% horizontal width for content) */}
-      {!isReadMode && (
-      <div className="flex md:hidden items-center justify-between gap-2 px-0.5 select-none">
+      {/* Mobile Compact Block Controls (< 768px ONLY — hidden until block is held, select mode, drag, or split menu) */}
+      <AnimatePresence initial={false}>
+      {shouldShowMobileControls && (
+      <motion.div
+        key="mobile-block-controls"
+        data-mobile-block-controls="true"
+        initial={{ opacity: 0, height: 0, y: -4, filter: 'blur(4px)' }}
+        animate={{ opacity: 1, height: 'auto', y: 0, filter: 'blur(0px)' }}
+        exit={{ opacity: 0, height: 0, y: -4, filter: 'blur(4px)' }}
+        transition={{ duration: 0.2, ease: FLOW_EASE }}
+        className="flex md:hidden items-center justify-between gap-2 px-0.5 select-none overflow-hidden"
+      >
         <div className="flex items-center gap-1">
           <AnimatePresence initial={false}>
             {isSelectMode && (
@@ -5239,9 +5350,28 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
+          {isMobileHoldControlsVisible && !isSelectMode && onDismissMobileHold && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDismissMobileHold();
+              }}
+              className={`w-6 h-6 rounded-md flex items-center justify-center transition active:scale-90 ${
+                darkMode
+                  ? 'text-slate-400 active:bg-white/10 active:text-white'
+                  : 'text-slate-500 active:bg-slate-200 active:text-slate-900'
+              }`}
+              aria-label="Hide block controls"
+              title="Done"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
-      </div>
+      </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Desktop Outer Skirt Controls (>= 768px ONLY): Keep exact width reserved in Read Mode (opacity-0 invisible) so text NEVER shifts horizontally */}
         <div
@@ -5448,6 +5578,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                 <motion.div
                   ref={parallelMenuRef}
                   data-lenis-prevent
+                  data-split-menu-popover="true"
                   initial={{
                     opacity: 0,
                     filter: 'blur(12px)',
@@ -7422,7 +7553,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                       return next;
                     });
                   }}
-                  className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border cursor-pointer ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border cursor-pointer ${
                     isTableMultiSelectMode || selectedTableCells.length > 0
                       ? 'font-semibold shadow-xs'
                       : darkMode
@@ -7439,9 +7570,10 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                       : undefined
                   }
                   title="Multi-select cells (click & drag, Shift+click, or Ctrl/Cmd+click)"
+                  aria-label="Multi-select cells"
                 >
-                  <CheckSquare className="w-3 h-3" style={{ color: effectiveThemeColor }} />
-                  <span>
+                  <CheckSquare className="w-3 h-3 shrink-0" style={{ color: effectiveThemeColor }} />
+                  <span className="mobile-hide-icon-text adaptive-icon-label">
                     {selectedTableCells.length > 0
                       ? `Selected (${selectedTableCells.length})`
                       : isTableMultiSelectMode
@@ -7475,15 +7607,16 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                       tableColWidths: undefined,
                     });
                   }}
-                  className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
                     darkMode
                       ? 'bg-slate-800/80 border-slate-700 text-slate-200 hover:text-white hover:bg-slate-700'
                       : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100 shadow-xs'
                   }`}
                   title="Add new column to table"
+                  aria-label="Add column"
                 >
-                  <Plus className="w-3 h-3" style={{ color: effectiveThemeColor }} />
-                  <span>Column</span>
+                  <Plus className="w-3 h-3 shrink-0" style={{ color: effectiveThemeColor }} />
+                  <span className="mobile-hide-icon-text adaptive-icon-label">Column</span>
                 </button>
                 <button
                   type="button"
@@ -7498,15 +7631,16 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                       ...(nextRowHeights ? { tableRowHeights: nextRowHeights } : {}),
                     });
                   }}
-                  className={`px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded text-[11px] font-sans flex items-center gap-1 transition border ${
                     darkMode
                       ? 'bg-slate-800/80 border-slate-700 text-slate-200 hover:text-white hover:bg-slate-700'
                       : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100 shadow-xs'
                   }`}
                   title="Add new row to table"
+                  aria-label="Add row"
                 >
-                  <Plus className="w-3 h-3" style={{ color: effectiveThemeColor }} />
-                  <span>Row</span>
+                  <Plus className="w-3 h-3 shrink-0" style={{ color: effectiveThemeColor }} />
+                  <span className="mobile-hide-icon-text adaptive-icon-label">Row</span>
                 </button>
               </div>
               )}
@@ -7569,32 +7703,36 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                     <button
                       type="button"
                       onClick={handleCopySelectedCells}
-                      className={`px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 transition cursor-pointer ${
+                      className={`adaptive-icon-btn px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 transition cursor-pointer ${
                         darkMode
                           ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-200'
                           : 'border-slate-300 bg-white hover:bg-slate-100 text-slate-700'
                       }`}
                       title="Copy selected cells as tab-separated values"
+                      aria-label="Copy selected cells"
                     >
                       {copiedTableCellsNotice ? (
-                        <Check className="w-3 h-3 text-emerald-400" />
+                        <Check className="w-3 h-3 shrink-0 text-emerald-400" />
                       ) : (
-                        <Copy className="w-3 h-3" />
+                        <Copy className="w-3 h-3 shrink-0" />
                       )}
-                      <span>{copiedTableCellsNotice ? 'Copied' : 'Copy'}</span>
+                      <span className="mobile-hide-icon-text adaptive-icon-label">
+                        {copiedTableCellsNotice ? 'Copied' : 'Copy'}
+                      </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleClearCellsContent(selectedTableCells)}
-                      className={`px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 transition cursor-pointer ${
+                      className={`adaptive-icon-btn px-2 py-0.5 rounded border text-[10.5px] flex items-center gap-1 transition cursor-pointer ${
                         darkMode
                           ? 'border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
                           : 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800'
                       }`}
                       title="Clear text in all selected cells"
+                      aria-label="Clear selected cells text"
                     >
-                      <Eraser className="w-3 h-3" />
-                      <span>Clear Text</span>
+                      <Eraser className="w-3 h-3 shrink-0" />
+                      <span className="mobile-hide-icon-text adaptive-icon-label">Clear Text</span>
                     </button>
                     <button
                       type="button"
@@ -12905,6 +13043,40 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     [highlighterMode]
   );
 
+  // Mobile press-and-hold block controls reveal (one active block at a time)
+  const [mobileHeldBlockId, setMobileHeldBlockId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMobileHeldBlockId(null);
+  }, [currentPage?.id, canvasReadMode]);
+
+  useEffect(() => {
+    if (!mobileHeldBlockId) return;
+    const handleOutside = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.(`[data-block-id="${mobileHeldBlockId}"]`)) return;
+      if (target?.closest?.('[data-split-menu-popover="true"]')) return;
+      setMobileHeldBlockId(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileHeldBlockId(null);
+    };
+    window.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mobileHeldBlockId]);
+
+  const handleActivateMobileHold = useCallback((blockId: string) => {
+    setMobileHeldBlockId(blockId);
+  }, []);
+
+  const handleDismissMobileHold = useCallback(() => {
+    setMobileHeldBlockId(null);
+  }, []);
+
   // Right-click formatting context menu state (selection-aware!)
   const [blockContextMenu, setBlockContextMenu] = useState<{
     x: number;
@@ -14195,15 +14367,16 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     type="button"
                     onClick={handleAddSection}
                     tabIndex={isReadMode ? -1 : undefined}
-                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap transition active:scale-95 ${
+                    className={`adaptive-icon-btn h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap transition active:scale-95 ${
                       darkMode
                         ? 'bg-white/[0.03] border-white/12 text-slate-300'
                         : 'bg-white border-slate-200 text-slate-700'
                     }`}
                     title="Add new section"
+                    aria-label="Add new section"
                   >
-                    <Plus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                    <span>Section</span>
+                    <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                    <span className="mobile-hide-icon-text">Section</span>
                   </button>
                 </div>
               </div>
@@ -14240,15 +14413,16 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setMobilePagesOpen(true)}
-                className={`md:hidden flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
+                className={`adaptive-icon-btn md:hidden flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-semibold shrink-0 ${
                   darkMode
                     ? 'bg-slate-900/50 border-white/15 text-slate-200'
                     : 'bg-white/80 border-slate-300 text-slate-800 shadow-xs'
                 }`}
                 aria-label="Open Pages Drawer"
+                title="Open Pages"
               >
-                <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                <span>Pages</span>
+                <PanelLeftOpen className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <span className="mobile-hide-icon-text">Pages</span>
               </button>
 
               {/* Custom Webpage-Fitted Liquid Glass Notebook Dropdown Container */}
@@ -14566,14 +14740,16 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onCloseBack}
-                  className={`md:hidden px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition flex items-center gap-0.5 shrink-0 ${
+                  className={`adaptive-icon-btn md:hidden px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition flex items-center gap-0.5 shrink-0 ${
                     darkMode
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/30 hover:bg-amber-500/30'
                       : 'bg-amber-500/15 text-amber-900 border-amber-500/40 hover:bg-amber-500/25 shadow-sm'
                   }`}
+                  aria-label="Back to workspace"
+                  title="Back"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
+                  <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span className="mobile-hide-icon-text">Back</span>
                 </button>
               )}
             </div>
@@ -14753,13 +14929,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       type="button"
                       onClick={handleAddSection}
                       tabIndex={isReadMode ? -1 : undefined}
-                      className={`px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border cursor-pointer ${
+                      className={`adaptive-icon-btn px-2 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs transition flex items-center gap-1 md:gap-1.5 shrink-0 select-none liquid-glass-tile onenote-section-tile border cursor-pointer ${
                         darkMode ? 'text-slate-200 hover:text-white hover:bg-white/10 border-white/15' : 'text-slate-700 hover:text-slate-950 hover:bg-white/80 border-slate-300'
                       }`}
                       title="Add new section tab"
+                      aria-label="Add new section"
                     >
-                      <Plus className="w-3 h-3 md:w-3.5 md:h-3.5" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
-                      <span className="text-[11px] font-bold">Section</span>
+                      <Plus className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0" style={{ color: activePalette.id === 'black-night' ? '#f1f5f9' : activePalette.primary }} />
+                      <span className="text-[11px] font-bold mobile-hide-icon-text">Section</span>
                     </button>
                   </div>
                 </div>
@@ -14786,378 +14963,450 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
         {/* 2-Column Body: Pages Navigation (Page Tile) + Rich Block Canvas (Main Body Tile) */}
         <div className="flex-1 min-h-0 flex overflow-hidden relative z-10 pt-0">
-          {/* UNIFIED MOBILE NAVIGATOR DRAWER: PAGES + NOTEBOOKS (< 768px ONLY) */}
-          <AnimatePresence>
-            {mobilePagesOpen && (
-              <div className="fixed inset-0 z-[220] md:hidden flex">
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  onClick={() => setMobilePagesOpen(false)}
-                  className="fixed inset-0 bg-black/65 backdrop-blur-sm"
-                />
-                <motion.div
-                  initial={{ x: '-100%' }}
-                  animate={{ x: 0 }}
-                  exit={{ x: '-100%' }}
-                  transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                  className={`relative z-10 w-[86vw] max-w-[330px] h-full flex flex-col border-r shadow-2xl ${
-                    darkMode
-                      ? 'bg-slate-950/98 border-white/15 text-slate-200'
-                      : 'bg-white/98 border-slate-200 text-slate-800'
-                  }`}
-                  style={{
-                    paddingTop: 'env(safe-area-inset-top, 0px)',
-                    paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-                  }}
-                >
-                  {/* Drawer Header */}
-                  <div
-                    className={`px-3.5 py-3 border-b flex items-center justify-between gap-2 shrink-0 ${
-                      darkMode ? 'border-white/10' : 'border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Book className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
-                      <span className="text-sm font-bold truncate">
-                        {currentNotebook?.title || 'Notebooks'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
+          {/* UNIFIED PORTALED MOBILE NAVIGATOR DRAWER: NOTEBOOKS + SECTIONS + PAGES (< 768px ONLY) */}
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <AnimatePresence>
+                {mobilePagesOpen && (
+                  <div className="fixed inset-0 z-[235] md:hidden flex">
+                    <motion.div
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
                       onClick={() => setMobilePagesOpen(false)}
-                      className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                      className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+                    />
+                    <motion.div
+                      initial={{ x: '-100%' }}
+                      animate={{ x: 0 }}
+                      exit={{ x: '-100%' }}
+                      transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+                      className={`relative z-10 w-[86vw] max-w-[340px] h-full flex flex-col border-r shadow-2xl ${
                         darkMode
-                          ? 'border-white/10 bg-white/5 text-slate-300'
-                          : 'border-slate-200 bg-slate-100 text-slate-600'
+                          ? 'bg-slate-950/98 border-white/15 text-slate-200'
+                          : 'bg-white/98 border-slate-200 text-slate-800'
                       }`}
-                      aria-label="Close Navigator Drawer"
+                      style={{
+                        paddingTop: 'env(safe-area-inset-top, 0px)',
+                        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                      }}
                     >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  {/* Segmented Switcher: Pages | Notebooks */}
-                  <div className="px-3 pt-2.5 pb-2 shrink-0">
-                    <div
-                      className={`grid grid-cols-2 p-1 rounded-xl border ${
-                        darkMode
-                          ? 'bg-white/[0.04] border-white/10'
-                          : 'bg-slate-100 border-slate-200'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setMobileNavTab('pages')}
-                        className={`h-8 rounded-lg text-xs font-bold transition ${
-                          mobileNavTab === 'pages'
-                            ? darkMode
-                              ? 'bg-slate-800 text-white shadow-sm'
-                              : 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-400'
+                      {/* Drawer Header */}
+                      <div
+                        className={`px-3.5 py-3 border-b flex items-center justify-between gap-2 shrink-0 ${
+                          darkMode ? 'border-white/10' : 'border-slate-200'
                         }`}
                       >
-                        Pages ({currentSection?.pages.length || 0})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMobileNavTab('notebooks')}
-                        className={`h-8 rounded-lg text-xs font-bold transition ${
-                          mobileNavTab === 'notebooks'
-                            ? darkMode
-                              ? 'bg-slate-800 text-white shadow-sm'
-                              : 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        Notebooks ({notebooks.length})
-                      </button>
-                    </div>
-                  </div>
-
-                  {mobileNavTab === 'pages' ? (
-                    <>
-                      {/* Active Section Info + Rename/Delete + New Page */}
-                      <div className="px-3 pb-2.5 space-y-2 shrink-0">
-                        {currentSection && (
-                          <div
-                            className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 ${
-                              darkMode
-                                ? 'bg-white/[0.03] border-white/10'
-                                : 'bg-slate-50 border-slate-200/80'
-                            }`}
-                          >
-                            {editingSectionId === currentSection.id ? (
-                              <input
-                                autoFocus
-                                type="text"
-                                value={editingSectionTitle}
-                                onChange={(e) => setEditingSectionTitle(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') handleSaveRenameSection(currentSection.id);
-                                  if (e.key === 'Escape') setEditingSectionId(null);
-                                }}
-                                onBlur={() => handleSaveRenameSection(currentSection.id)}
-                                className="flex-1 min-w-0 bg-transparent border-b border-amber-400 text-[15px] font-bold focus:outline-none"
-                              />
-                            ) : (
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                                  style={{ backgroundColor: currentSection.color || activePalette.primary }}
-                                />
-                                <span className="text-xs font-bold truncate">{currentSection.title}</span>
-                              </div>
-                            )}
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStartRenameSection(currentSection.id, currentSection.title)}
-                                className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                                  darkMode ? 'text-slate-400 active:bg-white/10' : 'text-slate-500 active:bg-slate-200'
-                                }`}
-                                aria-label="Rename section"
-                                title="Rename section"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              {(currentNotebook?.sections?.length || 0) > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setSectionToDelete(currentSection)}
-                                  className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-400 active:bg-rose-500/20"
-                                  aria-label="Delete section"
-                                  title="Delete section"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {!isReadMode && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleAddPage();
-                              setMobilePagesOpen(false);
-                            }}
-                            disabled={!currentNotebook || !currentSection}
-                            className="w-full h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition active:scale-[0.98] disabled:opacity-40"
-                            style={{
-                              backgroundColor: `${activePalette.primary}22`,
-                              borderColor: `${activePalette.primary}50`,
-                              color: darkMode ? '#ffffff' : activePalette.primary,
-                            }}
-                          >
-                            <Plus className="w-4 h-4" />
-                            <span>New Page</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Scrollable Pages List */}
-                      <div className="relative flex-1 overflow-y-auto px-3 pb-4 custom-scrollbar">
-                        {pagesSidebarBlurFx && (
-                          <div
-                            key={`mobile-pages-blur-veil-${pagesSidebarBlurFx.key}`}
-                            className="onenote-sidebar-blur-veil"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <motion.div
-                          initial={false}
-                          animate={
-                            (lastTransition === 'section' || lastTransition === 'notebook') &&
-                            canvasPhase === 'out'
-                              ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.985 }
-                              : (lastTransition === 'section' || lastTransition === 'notebook') &&
-                                canvasPhase === 'hold'
-                              ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.985 }
-                              : (lastTransition === 'section' || lastTransition === 'notebook') &&
-                                canvasPhase === 'in'
-                              ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-                              : { opacity: 1, filter: 'none', y: 0, scale: 1 }
-                          }
-                          transition={
-                            canvasPhase === 'hold' ||
-                            canvasPhase === 'idle' ||
-                            !(lastTransition === 'section' || lastTransition === 'notebook')
-                              ? { duration: 0 }
-                              : canvasPhase === 'out'
-                              ? {
-                                  duration:
-                                    lastTransition === 'notebook'
-                                      ? noteSwitchTimings.notebookOutSec
-                                      : noteSwitchTimings.sectionOutSec,
-                                  ease: [0.32, 0, 0.24, 1],
-                                }
-                              : {
-                                  duration:
-                                    lastTransition === 'notebook'
-                                      ? noteSwitchTimings.notebookInSec
-                                      : noteSwitchTimings.sectionInSec,
-                                  ease: [0.22, 1, 0.36, 1],
-                                }
-                          }
-                          style={{
-                            willChange:
-                              (lastTransition === 'section' || lastTransition === 'notebook') &&
-                              canvasPhase !== 'idle'
-                                ? 'opacity, filter, transform'
-                                : 'auto',
-                          }}
-                        >
-                          <div
-                            key={`${selectedNotebookId}-${selectedSectionId}`}
-                            className={`space-y-1.5 ${
-                              canvasPhase === 'idle' &&
-                              (lastTransition === 'section' ||
-                                lastTransition === 'notebook' ||
-                                pagesSidebarBlurFx?.kind === 'section' ||
-                                pagesSidebarBlurFx?.kind === 'notebook')
-                                ? 'onenote-sidebar-blur-load'
-                                : ''
-                            }`}
-                          >
-                            {currentSection?.pages.map((page) => (
-                            <PageListItem
-                              key={page.id}
-                              page={page}
-                              isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
-                              darkMode={darkMode}
-                              accentColor={currentSection?.color || activePalette.primary}
-                              onSelect={(id) => {
-                                handleSelectPage(id);
-                                setMobilePagesOpen(false);
-                              }}
-                              onDelete={isReadMode ? undefined : (p) => setPageToDelete(p)}
-                              onRename={isReadMode ? undefined : handleRenamePage}
-                            />
-                            ))}
-                          </div>
-                        </motion.div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      {/* New Notebook CTA */}
-                      <div className="px-3 pb-2.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => {
-                            handleAddNotebook();
-                            setMobileNavTab('pages');
-                          }}
-                          className="w-full h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition active:scale-[0.98]"
-                          style={{
-                            backgroundColor: `${activePalette.primary}22`,
-                            borderColor: `${activePalette.primary}50`,
-                            color: darkMode ? '#ffffff' : activePalette.primary,
-                          }}
+                          onClick={() =>
+                            setMobileNavTab((prev) => (prev === 'notebooks' ? 'pages' : 'notebooks'))
+                          }
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                          title="Switch between Notebooks and Pages"
                         >
-                          <FolderPlus className="w-4 h-4" />
-                          <span>New Notebook</span>
+                          <Book className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+                          <div className="min-w-0 flex-1">
+                            <span className="text-sm font-bold truncate block">
+                              {currentNotebook?.title || 'Notebooks'}
+                            </span>
+                            <span className="text-[10px] font-mono opacity-60 truncate block">
+                              {currentSection?.title || 'Section'} · {currentPage?.title || 'Page'}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMobilePagesOpen(false)}
+                          className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                            darkMode
+                              ? 'border-white/10 bg-white/5 text-slate-300'
+                              : 'border-slate-200 bg-slate-100 text-slate-600'
+                          }`}
+                          aria-label="Close Navigator Drawer"
+                        >
+                          <X className="w-4 h-4" />
                         </button>
                       </div>
 
-                      {/* Scrollable Notebooks List */}
-                      <div className="flex-1 overflow-y-auto px-3 pb-4 space-y-2 custom-scrollbar">
-                        {notebooks.map((nb) => {
-                          const isSelected = nb.id === selectedNotebookId;
-                          const isEditing = editingNotebookId === nb.id;
-                          return (
-                            <div
-                              key={nb.id}
-                              className={`p-3 rounded-xl border transition flex items-center gap-2.5 ${
-                                isSelected
-                                  ? darkMode
-                                    ? 'bg-white/10 border-white/20 text-white'
-                                    : 'bg-slate-100 border-slate-300 text-slate-950'
-                                  : darkMode
-                                  ? 'bg-white/[0.03] border-white/8 text-slate-300'
-                                  : 'bg-white border-slate-200 text-slate-700'
-                              }`}
-                              style={
-                                isSelected
-                                  ? {
-                                      backgroundColor: `${activePalette.primary}1c`,
-                                      borderColor: `${activePalette.primary}60`,
-                                    }
-                                  : undefined
-                              }
-                            >
-                              {isEditing ? (
-                                <input
-                                  autoFocus
-                                  type="text"
-                                  value={editingNotebookTitle}
-                                  onChange={(e) => setEditingNotebookTitle(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') handleSaveRenameNotebook(nb.id);
-                                    if (e.key === 'Escape') setEditingNotebookId(null);
-                                  }}
-                                  onBlur={() => handleSaveRenameNotebook(nb.id)}
-                                  className="flex-1 min-w-0 px-2 py-1 text-[15px] font-semibold rounded bg-white/10 border border-amber-400 focus:outline-none"
-                                />
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    handleSelectNotebook(nb);
-                                    setMobileNavTab('pages');
-                                  }}
-                                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
-                                >
-                                  <Book
-                                    className="w-4 h-4 shrink-0"
-                                    style={{ color: isSelected ? activePalette.primary : undefined }}
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-xs font-bold truncate">{nb.title}</p>
-                                    <p className="text-[10px] font-mono opacity-65">
-                                      {nb.sections.length} {nb.sections.length === 1 ? 'section' : 'sections'}
-                                    </p>
-                                  </div>
-                                </button>
-                              )}
+                      {/* Segmented Switcher: Pages & Sections | Notebooks */}
+                      <div className="px-3 pt-2.5 pb-2 shrink-0">
+                        <div
+                          className={`grid grid-cols-2 p-1 rounded-xl border ${
+                            darkMode
+                              ? 'bg-white/[0.04] border-white/10'
+                              : 'bg-slate-100 border-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setMobileNavTab('pages')}
+                            className={`h-8 rounded-lg text-xs font-bold transition ${
+                              mobileNavTab === 'pages'
+                                ? darkMode
+                                  ? 'bg-slate-800 text-white shadow-sm'
+                                  : 'bg-white text-slate-900 shadow-sm'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            Sections & Pages ({currentSection?.pages.length || 0})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMobileNavTab('notebooks')}
+                            className={`h-8 rounded-lg text-xs font-bold transition ${
+                              mobileNavTab === 'notebooks'
+                                ? darkMode
+                                  ? 'bg-slate-800 text-white shadow-sm'
+                                  : 'bg-white text-slate-900 shadow-sm'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            Notebooks ({notebooks.length})
+                          </button>
+                        </div>
+                      </div>
 
-                              {!isEditing && (
+                      {mobileNavTab === 'pages' ? (
+                        <>
+                          {/* Section Switcher Pills inside Drawer */}
+                          {currentNotebook && (
+                            <div className="px-3 pb-2 shrink-0">
+                              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                                {(currentNotebook.sections || []).map((section) => {
+                                  const active = section.id === (pendingNavHighlight?.sectionId ?? selectedSectionId);
+                                  return (
+                                    <button
+                                      key={section.id}
+                                      type="button"
+                                      onClick={() => handleSelectSection(section)}
+                                      className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition ${
+                                        active
+                                          ? darkMode
+                                            ? 'text-white font-bold shadow-xs'
+                                            : 'text-slate-950 font-bold shadow-xs'
+                                          : darkMode
+                                          ? 'bg-white/[0.03] border-white/10 text-slate-400'
+                                          : 'bg-slate-100/80 border-slate-200 text-slate-600'
+                                      }`}
+                                      style={
+                                        active
+                                          ? {
+                                              backgroundColor: `${section.color || activePalette.primary}26`,
+                                              borderColor: `${section.color || activePalette.primary}75`,
+                                            }
+                                          : undefined
+                                      }
+                                    >
+                                      <span
+                                        className="w-2 h-2 rounded-full shrink-0"
+                                        style={{ backgroundColor: section.color || activePalette.primary }}
+                                      />
+                                      <span className="max-w-[120px] truncate">{section.title}</span>
+                                    </button>
+                                  );
+                                })}
+                                {!isReadMode && (
+                                  <button
+                                    type="button"
+                                    onClick={handleAddSection}
+                                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                                      darkMode
+                                        ? 'bg-white/[0.04] border-white/12 text-slate-300'
+                                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                                    }`}
+                                    aria-label="Add new section"
+                                    title="Add new section"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Active Section Info + Rename/Delete + New Page */}
+                          <div className="px-3 pb-2.5 space-y-2 shrink-0">
+                            {currentSection && (
+                              <div
+                                className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 ${
+                                  darkMode
+                                    ? 'bg-white/[0.03] border-white/10'
+                                    : 'bg-slate-50 border-slate-200/80'
+                                }`}
+                              >
+                                {editingSectionId === currentSection.id ? (
+                                  <input
+                                    autoFocus
+                                    type="text"
+                                    value={editingSectionTitle}
+                                    onChange={(e) => setEditingSectionTitle(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') handleSaveRenameSection(currentSection.id);
+                                      if (e.key === 'Escape') setEditingSectionId(null);
+                                    }}
+                                    onBlur={() => handleSaveRenameSection(currentSection.id)}
+                                    className="flex-1 min-w-0 bg-transparent border-b border-amber-400 text-[15px] font-bold focus:outline-none"
+                                  />
+                                ) : (
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: currentSection.color || activePalette.primary }}
+                                    />
+                                    <span className="text-xs font-bold truncate">{currentSection.title}</span>
+                                  </div>
+                                )}
                                 <div className="flex items-center gap-1 shrink-0">
                                   <button
                                     type="button"
-                                    onClick={() => handleStartRenameNotebook(nb.id, nb.title)}
-                                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                                    onClick={() => handleStartRenameSection(currentSection.id, currentSection.title)}
+                                    className={`w-7 h-7 rounded-lg flex items-center justify-center ${
                                       darkMode ? 'text-slate-400 active:bg-white/10' : 'text-slate-500 active:bg-slate-200'
                                     }`}
-                                    aria-label={`Rename ${nb.title}`}
+                                    aria-label="Rename section"
+                                    title="Rename section"
                                   >
                                     <Pencil className="w-3.5 h-3.5" />
                                   </button>
-                                  {notebooks.length > 1 && (
+                                  {(currentNotebook?.sections?.length || 0) > 1 && (
                                     <button
                                       type="button"
-                                      onClick={() => setNotebookToDelete(nb)}
-                                      className="w-8 h-8 rounded-lg flex items-center justify-center text-rose-400 active:bg-rose-500/20"
-                                      aria-label={`Delete ${nb.title}`}
+                                      onClick={() => setSectionToDelete(currentSection)}
+                                      className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-400 active:bg-rose-500/20"
+                                      aria-label="Delete section"
+                                      title="Delete section"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
-                  )}
-                </motion.div>
-              </div>
+                              </div>
+                            )}
+
+                            {!isReadMode && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleAddPage();
+                                  setMobilePagesOpen(false);
+                                }}
+                                disabled={!currentNotebook || !currentSection}
+                                className="w-full h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition active:scale-[0.98] disabled:opacity-40"
+                                style={{
+                                  backgroundColor: `${activePalette.primary}22`,
+                                  borderColor: `${activePalette.primary}50`,
+                                  color: darkMode ? '#ffffff' : activePalette.primary,
+                                }}
+                              >
+                                <Plus className="w-4 h-4" />
+                                <span>New Page</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Scrollable Pages List */}
+                          <div className="relative flex-1 overflow-y-auto px-3 pb-4 custom-scrollbar">
+                            {pagesSidebarBlurFx && (
+                              <div
+                                key={`mobile-pages-blur-veil-${pagesSidebarBlurFx.key}`}
+                                className="onenote-sidebar-blur-veil"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <motion.div
+                              initial={false}
+                              animate={
+                                (lastTransition === 'section' || lastTransition === 'notebook') &&
+                                canvasPhase === 'out'
+                                  ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.985 }
+                                  : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                                    canvasPhase === 'hold'
+                                  ? { opacity: 0, filter: 'blur(7px)', y: 5, scale: 0.985 }
+                                  : (lastTransition === 'section' || lastTransition === 'notebook') &&
+                                    canvasPhase === 'in'
+                                  ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+                                  : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+                              }
+                              transition={
+                                canvasPhase === 'hold' ||
+                                canvasPhase === 'idle' ||
+                                !(lastTransition === 'section' || lastTransition === 'notebook')
+                                  ? { duration: 0 }
+                                  : canvasPhase === 'out'
+                                  ? {
+                                      duration:
+                                        lastTransition === 'notebook'
+                                          ? noteSwitchTimings.notebookOutSec
+                                          : noteSwitchTimings.sectionOutSec,
+                                      ease: [0.32, 0, 0.24, 1],
+                                    }
+                                  : {
+                                      duration:
+                                        lastTransition === 'notebook'
+                                          ? noteSwitchTimings.notebookInSec
+                                          : noteSwitchTimings.sectionInSec,
+                                      ease: [0.22, 1, 0.36, 1],
+                                    }
+                              }
+                              style={{
+                                willChange:
+                                  (lastTransition === 'section' || lastTransition === 'notebook') &&
+                                  canvasPhase !== 'idle'
+                                    ? 'opacity, filter, transform'
+                                    : 'auto',
+                              }}
+                            >
+                              <div
+                                key={`${selectedNotebookId}-${selectedSectionId}`}
+                                className={`space-y-1.5 ${
+                                  canvasPhase === 'idle' &&
+                                  (lastTransition === 'section' ||
+                                    lastTransition === 'notebook' ||
+                                    pagesSidebarBlurFx?.kind === 'section' ||
+                                    pagesSidebarBlurFx?.kind === 'notebook')
+                                    ? 'onenote-sidebar-blur-load'
+                                    : ''
+                                }`}
+                              >
+                                {currentSection?.pages.map((page) => (
+                                  <PageListItem
+                                    key={page.id}
+                                    page={page}
+                                    isSelected={(pendingNavHighlight?.pageId ?? selectedPageId) === page.id}
+                                    darkMode={darkMode}
+                                    accentColor={currentSection?.color || activePalette.primary}
+                                    onSelect={(id) => {
+                                      handleSelectPage(id);
+                                      setMobilePagesOpen(false);
+                                    }}
+                                    onDelete={isReadMode ? undefined : (p) => setPageToDelete(p)}
+                                    onRename={isReadMode ? undefined : handleRenamePage}
+                                  />
+                                ))}
+                              </div>
+                            </motion.div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {/* New Notebook CTA */}
+                          <div className="px-3 pb-2.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleAddNotebook();
+                                setMobileNavTab('pages');
+                              }}
+                              className="w-full h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition active:scale-[0.98]"
+                              style={{
+                                backgroundColor: `${activePalette.primary}22`,
+                                borderColor: `${activePalette.primary}50`,
+                                color: darkMode ? '#ffffff' : activePalette.primary,
+                              }}
+                            >
+                              <FolderPlus className="w-4 h-4" />
+                              <span>New Notebook</span>
+                            </button>
+                          </div>
+
+                          {/* Scrollable Notebooks List */}
+                          <div className="flex-1 overflow-y-auto px-3 pb-4 space-y-2 custom-scrollbar">
+                            {notebooks.map((nb) => {
+                              const isSelected = nb.id === selectedNotebookId;
+                              const isEditing = editingNotebookId === nb.id;
+                              return (
+                                <div
+                                  key={nb.id}
+                                  className={`p-3 rounded-xl border transition flex items-center gap-2.5 ${
+                                    isSelected
+                                      ? darkMode
+                                        ? 'bg-white/10 border-white/20 text-white'
+                                        : 'bg-slate-100 border-slate-300 text-slate-950'
+                                      : darkMode
+                                      ? 'bg-white/[0.03] border-white/8 text-slate-300'
+                                      : 'bg-white border-slate-200 text-slate-700'
+                                  }`}
+                                  style={
+                                    isSelected
+                                      ? {
+                                          backgroundColor: `${activePalette.primary}1c`,
+                                          borderColor: `${activePalette.primary}60`,
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  {isEditing ? (
+                                    <input
+                                      autoFocus
+                                      type="text"
+                                      value={editingNotebookTitle}
+                                      onChange={(e) => setEditingNotebookTitle(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveRenameNotebook(nb.id);
+                                        if (e.key === 'Escape') setEditingNotebookId(null);
+                                      }}
+                                      onBlur={() => handleSaveRenameNotebook(nb.id)}
+                                      className="flex-1 min-w-0 px-2 py-1 text-[15px] font-semibold rounded bg-white/10 border border-amber-400 focus:outline-none"
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleSelectNotebook(nb);
+                                        setMobileNavTab('pages');
+                                      }}
+                                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left"
+                                    >
+                                      <Book
+                                        className="w-4 h-4 shrink-0"
+                                        style={{ color: isSelected ? activePalette.primary : undefined }}
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-xs font-bold truncate">{nb.title}</p>
+                                        <p className="text-[10px] font-mono opacity-65">
+                                          {nb.sections.length} {nb.sections.length === 1 ? 'section' : 'sections'}
+                                        </p>
+                                      </div>
+                                    </button>
+                                  )}
+
+                                  {!isEditing && (
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStartRenameNotebook(nb.id, nb.title)}
+                                        className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                                          darkMode ? 'text-slate-400 active:bg-white/10' : 'text-slate-500 active:bg-slate-200'
+                                        }`}
+                                        aria-label={`Rename ${nb.title}`}
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
+                                      {notebooks.length > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setNotebookToDelete(nb)}
+                                          className="w-8 h-8 rounded-lg flex items-center justify-center text-rose-400 active:bg-rose-500/20"
+                                          aria-label={`Delete ${nb.title}`}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </motion.div>
+                  </div>
+                )}
+              </AnimatePresence>,
+              document.body
             )}
-          </AnimatePresence>
 
           {/* Interactive Liquid Glass Pages Sidebar Tile (Aether-Notebook Smooth Spring Motion + Dual Crossfade) */}
           <motion.div
@@ -15555,7 +15804,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           type="button"
                           onClick={handleAddPage}
                           tabIndex={isReadMode ? -1 : undefined}
-                          className="px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all duration-200 active:scale-[0.94] shadow-sm cursor-pointer select-none liquid-glass-tile onenote-page-tile"
+                          className="adaptive-icon-btn px-2 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-all duration-200 active:scale-[0.94] shadow-sm cursor-pointer select-none liquid-glass-tile onenote-page-tile"
                           style={
                             {
                               '--palette-primary': currentSection?.color || activePalette.primary,
@@ -15570,9 +15819,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                             } as React.CSSProperties
                           }
                           title="Create a new page in this section"
+                          aria-label="New Page"
                         >
-                          <Plus className="w-3 h-3" />
-                          <span>Page</span>
+                          <Plus className="w-3 h-3 shrink-0" />
+                          <span className="mobile-hide-icon-text">Page</span>
                         </button>
                       </div>
                     </div>
@@ -15960,7 +16210,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleHighlighterToggleClick}
-                  className={`px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border ${
+                  className={`adaptive-icon-btn px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition flex items-center gap-1.5 shrink-0 select-none border ${
                     highlighterMode !== 'off'
                       ? darkMode
                         ? 'bg-amber-400/20 text-amber-200 border-amber-400/50 shadow-[0_0_14px_rgba(251,191,36,0.25)]'
@@ -15970,9 +16220,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       : 'liquid-glass-tile onenote-section-tile text-slate-700 hover:text-slate-950 hover:bg-white/60 border-slate-200/90 shadow-xs'
                   }`}
                   title="Highlighter Pen — select text to highlight live in ink color (Esc to stop)"
+                  aria-label="Highlighter Pen"
                 >
                   <Highlighter className="w-3.5 h-3.5 shrink-0" style={{ color: highlighterColor }} />
-                  <span>Highlighter</span>
+                  <span className="mobile-hide-icon-text">Highlighter</span>
                   <span
                     className="w-2.5 h-2.5 rounded-full border border-black/25 shrink-0"
                     style={{ backgroundColor: highlighterColor }}
@@ -16739,6 +16990,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                     isSelectMode={isBlockSelectMode}
                                     isBlockSelected={isSelected}
                                     selectedBlockCount={isSelected ? selectedBlockIds.length : 0}
+                                    isMobileHoldControlsVisible={mobileHeldBlockId === block.id}
+                                    onActivateMobileHold={handleActivateMobileHold}
+                                    onDismissMobileHold={handleDismissMobileHold}
                                     pasteMode={isBlockSelectMode && copiedBlocksClipboard.length > 0}
                                     pasteCount={copiedBlocksClipboard.length}
                                     onToggleBlockSelect={handleToggleBlockSelect}
@@ -16847,69 +17101,90 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               )}
             </div>
 
-            {/* MOBILE THUMB-ZONE BOTTOM INSERT BLOCK DOCK (< 768px ONLY; hidden in Read Mode for full-height reading) */}
+            {/* MOBILE THUMB-ZONE BOTTOM DOCK (< 768px ONLY; insert blocks live exclusively inside + sheet) */}
             {!isReadMode && currentNotebook && currentPage && (
               <div className="block md:hidden shrink-0 z-30">
                 <div>
                   <div
-                    className={`border-t backdrop-blur-md px-2.5 pt-2 flex items-center gap-1.5 ${
+                    className={`border-t backdrop-blur-md px-3 pt-2 flex items-center justify-between gap-2 ${
                       darkMode
                         ? 'bg-slate-950/92 border-white/10'
                         : 'bg-white/95 border-slate-200/80'
                     }`}
                     style={{ paddingBottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))' }}
                   >
-                    <button
-                      type="button"
-                      data-onenote-highlighter-ui="true"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={handleHighlighterToggleClick}
-                      tabIndex={isReadMode ? -1 : undefined}
-                      className={`h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1 shrink-0 transition active:scale-95 ${
-                        highlighterMode !== 'off'
-                          ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
-                          : darkMode
-                          ? 'bg-white/[0.04] border-white/10 text-slate-200'
-                          : 'bg-slate-50 border-slate-200 text-slate-800'
-                      }`}
-                      title="Toggle Highlighter Pen"
-                    >
-                      <Highlighter className="w-3.5 h-3.5" style={{ color: highlighterColor }} />
-                    </button>
-                    <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                      {INLINE_BLOCK_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.type}
-                          type="button"
-                          onClick={() => handleAddBlock(opt.type)}
-                          tabIndex={isReadMode ? -1 : undefined}
-                          className={`h-9 px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition active:scale-95 ${
-                            darkMode
-                              ? 'bg-white/[0.04] border-white/10 text-slate-200 active:bg-white/12'
-                              : 'bg-slate-50 border-slate-200 text-slate-800 active:bg-slate-200'
-                          }`}
-                        >
-                          <span className={`${opt.accentClass} flex items-center justify-center shrink-0`}>
-                            {opt.renderIcon()}
-                          </span>
-                          <span>{opt.label}</span>
-                        </button>
-                      ))}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-onenote-highlighter-ui="true"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleHighlighterToggleClick}
+                        tabIndex={isReadMode ? -1 : undefined}
+                        className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                          highlighterMode !== 'off'
+                            ? 'bg-amber-400/20 border-amber-400/50 text-amber-200'
+                            : darkMode
+                            ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        }`}
+                        title="Toggle Highlighter Pen"
+                        aria-label="Toggle Highlighter Pen"
+                      >
+                        <Highlighter className="w-4 h-4" style={{ color: highlighterColor }} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleUndo}
+                        disabled={!historyState.canUndo}
+                        className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                          !historyState.canUndo
+                            ? 'opacity-35 cursor-not-allowed'
+                            : ''
+                        } ${
+                          darkMode
+                            ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        }`}
+                        title="Undo"
+                        aria-label="Undo"
+                      >
+                        <Undo2 className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleRedo}
+                        disabled={!historyState.canRedo}
+                        className={`h-9 w-9 rounded-xl border flex items-center justify-center shrink-0 transition active:scale-95 ${
+                          !historyState.canRedo
+                            ? 'opacity-35 cursor-not-allowed'
+                            : ''
+                        } ${
+                          darkMode
+                            ? 'bg-white/[0.04] border-white/10 text-slate-200'
+                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        }`}
+                        title="Redo"
+                        aria-label="Redo"
+                      >
+                        <Redo2 className="w-4 h-4" />
+                      </button>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => setMobileInsertSheetOpen(true)}
                       tabIndex={isReadMode ? -1 : undefined}
-                      className="h-9 px-3 rounded-xl shrink-0 flex items-center gap-1 text-xs font-bold text-white shadow-md transition active:scale-95"
+                      className="h-10 w-10 rounded-xl shrink-0 flex items-center justify-center text-white shadow-md transition active:scale-95"
                       style={{
                         backgroundColor: activePalette.primary,
                         boxShadow: `0 4px 14px -2px ${activePalette.primary}70`,
                       }}
-                      aria-label="Open all insert block options"
+                      title="Insert Block"
+                      aria-label="Open insert block menu"
                     >
-                      <Plus className="w-4 h-4 stroke-[2.5]" />
-                      <span>Add</span>
+                      <Plus className="w-5 h-5 stroke-[2.5]" />
                     </button>
                   </div>
                 </div>

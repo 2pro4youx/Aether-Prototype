@@ -63,6 +63,7 @@ export interface TaskItem {
   dueAt?: string | null; // ISO timestamp; null/undefined = No time until completion
   highlighted?: boolean;
   repeatDays?: WeekdayShort[]; // Recurring weekdays (all 7 = Every day)
+  repeatTimes?: Partial<Record<WeekdayShort, string>>; // Optional per-day HH:MM times
   lastCompletedDateKey?: string; // YYYY-MM-DD of most recent completion
 }
 

@@ -74,7 +74,8 @@ interface DashboardProps {
     priority: 'low' | 'medium' | 'high',
     dueAt?: string | null,
     highlighted?: boolean,
-    repeatDays?: WeekdayShort[]
+    repeatDays?: WeekdayShort[],
+    repeatTimes?: Partial<Record<WeekdayShort, string>>
   ) => void;
   onUpdateTask: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
   onDeleteTask: (taskId: string) => void;
@@ -1046,6 +1047,12 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       enterMetaverseEdit();
     }
   };
+
+  useEffect(() => {
+    if (isMobileViewport && isMetaverseEdit) {
+      exitMetaverseEdit();
+    }
+  }, [isMobileViewport, isMetaverseEdit]);
 
   const startResize = (
     e: React.PointerEvent<HTMLElement>,
@@ -2176,7 +2183,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           onClick={toggleMetaverseEdit}
           aria-pressed={isMetaverseEdit}
           title={isMetaverseEdit ? 'Exit Metaverse mode and fit cards to closest ratio' : 'Enter Metaverse freeform layout mode'}
-          className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 self-start md:self-auto transition-all duration-300 cursor-pointer focus:outline-none ${
+          className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase hidden md:inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 self-start md:self-auto transition-all duration-300 cursor-pointer focus:outline-none ${
             isMetaverseEdit
               ? 'z-[220] text-white'
               : `liquid-glass shadow-inner ${
@@ -2935,7 +2942,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       }
                       onAddTask={
                         card.isolated
-                          ? (title, category, priority, dueAt, highlighted, repeatDays) =>
+                          ? (title, category, priority, dueAt, highlighted, repeatDays, repeatTimes) =>
                               updateIsolatedCard(card.id, (c) => ({
                                 ...c,
                                 tasks: [
@@ -2949,6 +2956,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                     dueAt: dueAt ?? null,
                                     ...(highlighted ? { highlighted: true } : {}),
                                     ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
+                                    ...(repeatTimes && Object.keys(repeatTimes).length > 0 ? { repeatTimes } : {}),
                                   },
                                   ...(c.tasks ?? []),
                                 ],

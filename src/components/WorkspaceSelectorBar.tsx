@@ -225,11 +225,12 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   borderColor: `${activePalette.primary}50`,
                   color: darkMode ? '#ffffff' : activePalette.primary,
                 }}
-                className="px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg md:rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 transition hover:scale-105 active:scale-95 shadow-sm cursor-pointer relative z-20"
+                className="adaptive-icon-btn px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg md:rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 transition hover:scale-105 active:scale-95 shadow-sm cursor-pointer relative z-20"
+                title="Create New Workspace"
+                aria-label="New Workspace"
               >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span className="md:hidden">New</span>
-                <span className="hidden md:inline">New Workspace</span>
+                <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                <span className="mobile-hide-icon-text">New Workspace</span>
               </button>
 
               <button
@@ -469,9 +470,9 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       )}
                     </div>
 
-                    <span className="text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5 md:gap-1 relative z-20">
-                      <span>Open</span>
-                      <ArrowRight className="w-3 h-3" />
+                    <span className="adaptive-icon-btn text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5 md:gap-1 relative z-20">
+                      <span className="mobile-hide-icon-text">Open</span>
+                      <ArrowRight className="w-3 h-3 shrink-0" />
                     </span>
                   </div>
                 </div>

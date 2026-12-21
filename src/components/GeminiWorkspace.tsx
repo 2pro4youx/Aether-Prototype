@@ -1641,11 +1641,12 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                                       href={sanitizeSafeDownloadUrl(att.dataUrl)}
                                       download={att.name}
                                       onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 font-semibold transition"
+                                      className="adaptive-icon-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 font-semibold transition"
                                       title="Download image"
+                                      aria-label="Download image"
                                     >
-                                      <Download className="w-3 h-3" />
-                                      <span>Save</span>
+                                      <Download className="w-3 h-3 shrink-0" />
+                                      <span className="mobile-hide-icon-text">Save</span>
                                     </a>
                                   )}
                                 </div>
@@ -1788,27 +1789,29 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         setReplyingTo(msg);
                         setTimeout(() => textareaRef.current?.focus(), 30);
                       }}
-                      className="flex items-center gap-1 hover:text-white transition cursor-pointer"
+                      className="adaptive-icon-btn flex items-center gap-1 hover:text-white transition cursor-pointer"
                       title="Reply to this message"
+                      aria-label="Reply"
                     >
-                      <Reply className="w-3 h-3" />
-                      <span>Reply</span>
+                      <Reply className="w-3 h-3 shrink-0" />
+                      <span className="mobile-hide-icon-text">Reply</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleCopyRef.current(msg.id, msg.content)}
-                      className="flex items-center gap-1 hover:text-white transition cursor-pointer"
+                      className="adaptive-icon-btn flex items-center gap-1 hover:text-white transition cursor-pointer"
                       title="Copy message text"
+                      aria-label="Copy message text"
                     >
                       {copiedMsgId === msg.id ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span className="text-emerald-400">Copied</span>
+                          <Check className="w-3 h-3 shrink-0 text-emerald-400" />
+                          <span className="mobile-hide-icon-text text-emerald-400">Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy</span>
+                          <Copy className="w-3 h-3 shrink-0" />
+                          <span className="mobile-hide-icon-text">Copy</span>
                         </>
                       )}
                     </button>
@@ -3017,7 +3020,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                       type="button"
                       disabled={!hasGeminiApiKey}
                       onClick={() => fileInputRef.current?.click()}
-                      className={`h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`adaptive-icon-btn h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                         attachments.length > 0
                           ? 'border-transparent shadow-xs'
                           : darkMode
@@ -3030,9 +3033,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         color: attachments.length > 0 ? activePalette.primary : undefined,
                       }}
                       title="Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)"
+                      aria-label="Upload attachments"
                     >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
-                      <span>Upload</span>
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
+                      <span className="mobile-hide-icon-text">Upload</span>
                       {attachments.length > 0 && (
                         <span
                           className="w-4 h-4 rounded-full text-slate-950 font-bold text-[9px] flex items-center justify-center"

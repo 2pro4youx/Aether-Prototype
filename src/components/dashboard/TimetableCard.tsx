@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo, useEffect } from 'react';
+import React, { useState, useRef, useMemo, useEffect, useId } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   CalendarRange,
@@ -262,6 +262,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   notificationsEnabled = true,
   onToggleNotifications,
 }) => {
+  const instanceId = useId();
   const [now, setNow] = useState<Date>(() => new Date());
   const todayShort = getWeekdayShort(now);
   const [selectedDay, setSelectedDay] = useState<WeekdayShort>(todayShort);
@@ -283,6 +284,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const [subject, setSubject] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
+  const [useCustomTimePerDay, setUseCustomTimePerDay] = useState(false);
+  const [perDayTimes, setPerDayTimes] = useState<
+    Partial<Record<WeekdayShort, { startTime: string; endTime: string }>>
+  >({});
   const [room, setRoom] = useState('');
   const [kind, setKind] = useState<TimetableSlot['kind']>('Lecture');
   const [notes, setNotes] = useState('');
@@ -310,6 +315,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     return { startTime: '13:10', endTime: '13:15', enabled: true };
   });
   const [showEditLunchModal, setShowEditLunchModal] = useState(false);
+  const [lunchSyncPulse, setLunchSyncPulse] = useState(0);
   const [draftLunchStart, setDraftLunchStart] = useState(lunchWindow.startTime);
   const [draftLunchEnd, setDraftLunchEnd] = useState(lunchWindow.endTime);
   const [draftLunchPerDay, setDraftLunchPerDay] = useState<
@@ -453,6 +459,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setRoom('');
     setStartTime('');
     setEndTime('');
+    setUseCustomTimePerDay(false);
+    setPerDayTimes({});
     setKind('Lecture');
     setNotes('');
     setAccentColor(undefined);
@@ -466,6 +474,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setSubject('');
     setStartTime('');
     setEndTime('');
+    setUseCustomTimePerDay(false);
+    setPerDayTimes({});
     setRoom('');
     setKind('Lecture');
     setNotes('');
@@ -478,12 +488,23 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setEditingSlotId(slot.id);
     setEditingSeriesId(slot.seriesId || null);
     if (slot.seriesId) {
+      const seriesSlots = slots.filter((s) => s.seriesId === slot.seriesId);
       const siblingDays = WEEKDAYS.filter((d) =>
-        slots.some((s) => s.seriesId === slot.seriesId && s.day === d)
+        seriesSlots.some((s) => s.day === d)
       );
       setSelectedSlotDays(siblingDays.length > 0 ? siblingDays : [slot.day]);
+      const dayTimeMap: Partial<Record<WeekdayShort, { startTime: string; endTime: string }>> = {};
+      const timeSignatures = new Set<string>();
+      seriesSlots.forEach((s) => {
+        dayTimeMap[s.day] = { startTime: s.startTime || '', endTime: s.endTime || '' };
+        timeSignatures.add(`${s.startTime || ''}|${s.endTime || ''}`);
+      });
+      setPerDayTimes(dayTimeMap);
+      setUseCustomTimePerDay(siblingDays.length > 1 && timeSignatures.size > 1);
     } else {
       setSelectedSlotDays([slot.day]);
+      setPerDayTimes({ [slot.day]: { startTime: slot.startTime || '', endTime: slot.endTime || '' } });
+      setUseCustomTimePerDay(false);
     }
     setSubject(slot.subject);
     setStartTime(slot.startTime || '');
@@ -503,6 +524,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         if (prev.length === 1) return prev;
         return prev.filter((d) => d !== targetDay);
       }
+      setPerDayTimes((cur) =>
+        cur[targetDay] ? cur : { ...cur, [targetDay]: { startTime, endTime } }
+      );
       return WEEKDAYS.filter((d) => d === targetDay || prev.includes(d));
     });
   };
@@ -513,7 +537,21 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setKind('Task');
     setHighlighted(Boolean(task.highlighted));
     if (task.repeatDays && task.repeatDays.length > 0) {
-      setSelectedSlotDays(WEEKDAYS.filter((d) => task.repeatDays!.includes(d)));
+      const orderedDays = WEEKDAYS.filter((d) => task.repeatDays!.includes(d));
+      setSelectedSlotDays(orderedDays);
+      if (task.repeatTimes) {
+        const nextMap: Partial<Record<WeekdayShort, { startTime: string; endTime: string }>> = {};
+        const sigs = new Set<string>();
+        orderedDays.forEach((d) => {
+          const t = task.repeatTimes?.[d] || '';
+          nextMap[d] = { startTime: t, endTime: '' };
+          if (t) sigs.add(t);
+        });
+        const firstT = orderedDays.map((d) => task.repeatTimes?.[d]).find(Boolean) || '';
+        setStartTime(firstT);
+        setPerDayTimes(nextMap);
+        setUseCustomTimePerDay(orderedDays.length > 1 && sigs.size > 1);
+      }
     } else if (task.dueAt) {
       const dt = new Date(task.dueAt);
       if (!Number.isNaN(dt.getTime())) {
@@ -521,6 +559,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         const hh = String(dt.getHours()).padStart(2, '0');
         const mm = String(dt.getMinutes()).padStart(2, '0');
         setStartTime(`${hh}:${mm}`);
+        setUseCustomTimePerDay(false);
       }
     }
   };
@@ -544,10 +583,22 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         ? editingSeriesId || `series-${Date.now()}`
         : undefined;
 
-    const baseFields = {
+    const resolveTimesForDay = (dayKey: WeekdayShort) => {
+      if (useCustomTimePerDay && targetDays.length > 1) {
+        const entry = perDayTimes[dayKey];
+        return {
+          startTime: (entry?.startTime ?? startTime).trim(),
+          endTime: (entry?.endTime ?? endTime).trim(),
+        };
+      }
+      return {
+        startTime: startTime.trim(),
+        endTime: endTime.trim(),
+      };
+    };
+
+    const sharedFields = {
       subject: subject.trim(),
-      startTime: startTime.trim(),
-      endTime: endTime.trim(),
       room: room.trim() || undefined,
       kind,
       notes: notes.trim() || undefined,
@@ -576,7 +627,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             ...(prevForDay || {}),
             id: prevForDay?.id || `tt-${Date.now()}-${idx}`,
             day: d,
-            ...baseFields,
+            ...resolveTimesForDay(d),
+            ...sharedFields,
           });
         });
         nextList = [...remaining, ...updatedSeriesSlots];
@@ -584,14 +636,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         const editedPrimaryDay = targetDays[0];
         const updatedSlots = slots.map((s) =>
           s.id === editingSlotId
-            ? sanitizeSlotFields({ ...s, day: editedPrimaryDay, ...baseFields })
+            ? sanitizeSlotFields({ ...s, day: editedPrimaryDay, ...resolveTimesForDay(editedPrimaryDay), ...sharedFields })
             : s
         );
         const extraSlots = targetDays.slice(1).map((d, idx) =>
           sanitizeSlotFields({
             id: `tt-${Date.now()}-${idx + 1}`,
             day: d,
-            ...baseFields,
+            ...resolveTimesForDay(d),
+            ...sharedFields,
           })
         );
         nextList = [...updatedSlots, ...extraSlots];
@@ -601,7 +654,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         sanitizeSlotFields({
           id: `tt-${Date.now()}-${idx}`,
           day: d,
-          ...baseFields,
+          ...resolveTimesForDay(d),
+          ...sharedFields,
         })
       );
       nextList = [...slots, ...createdSlots];
@@ -845,7 +899,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             day: repeatDay,
             date: repeatLabel,
             title: task.title,
-            startTime: '',
+            startTime: task.repeatTimes?.[repeatDay] || '',
             endTime: '',
             room: task.category || undefined,
             kind: 'Task',
@@ -1051,7 +1105,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         day: selectedDay,
         date: selectedWeekdayDateKey,
         title: task.title,
-        startTime: '',
+        startTime: task.repeatTimes?.[selectedDay] || '',
         endTime: '',
         room: task.category || undefined,
         kind: 'Task',
@@ -1164,10 +1218,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
+          <motion.button
             type="button"
             onClick={openPauseModal}
-            className={`adaptive-icon-btn h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition whitespace-nowrap cursor-pointer ${
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+            className={`adaptive-icon-btn h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               hasAnyPause
                 ? 'border-current'
                 : darkMode
@@ -1196,12 +1253,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               style={{ color: activePalette.primary }}
             />
             <span className="adaptive-icon-label">{hasAnyPause ? 'Paused' : 'Pause'}</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             onClick={() => setShowCalendarSyncModal(true)}
-            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               showSyncedInTimetable
                 ? 'border-current'
                 : darkMode
@@ -1222,13 +1282,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           >
             <CalendarIcon className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
             <span className="adaptive-icon-label-wide">Google Sync</span>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isDecoding}
-            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               darkMode
                 ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                 : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
@@ -1242,13 +1305,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               <Upload className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
             )}
             <span className="adaptive-icon-label-wide">{isDecoding ? 'Decoding...' : 'Upload Photo'}</span>
-          </button>
+          </motion.button>
 
           {onToggleNotifications && (
-            <button
+            <motion.button
               type="button"
               onClick={onToggleNotifications}
-              className={`w-8 h-8 rounded-xl text-xs font-semibold border flex items-center justify-center transition cursor-pointer shrink-0 active:scale-95 ${
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.92 }}
+              transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+              className={`w-8 h-8 rounded-xl text-xs font-semibold border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 notificationsEnabled
                   ? ''
                   : darkMode
@@ -1281,21 +1347,24 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               ) : (
                 <BellOff className="w-3.5 h-3.5 shrink-0" />
               )}
-            </button>
+            </motion.button>
           )}
 
-          <button
+          <motion.button
             type="button"
             onClick={openAddSlot}
+            whileHover={{ scale: 1.06, y: -1 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ type: 'spring', stiffness: 500, damping: 28 }}
             style={{
               background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
-            className="w-8 h-8 rounded-xl text-slate-950 flex items-center justify-center font-bold shadow-md hover:scale-105 active:scale-95 transition shrink-0"
+            className="w-8 h-8 rounded-xl text-slate-950 flex items-center justify-center font-bold shadow-md shrink-0 cursor-pointer"
             title="Add timetable block"
             aria-label="Add timetable block"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-          </button>
+          </motion.button>
         </div>
       </div>
 
@@ -1324,7 +1393,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         </div>
       )}
 
-      {/* Day Filter Tabs (No Week Sort, No Scrollbar) */}
+      {/* Day Filter Tabs with sliding spring glass indicator */}
       <div
         className={`grid grid-cols-7 gap-0.5 sm:gap-1 p-1 rounded-xl border shrink-0 ${
           darkMode ? 'bg-slate-900/20 border-white/10' : 'bg-white/25 border-slate-200/60'
@@ -1336,11 +1405,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           const dayDateKey = getCurrentWeekDateKeyForWeekday(d);
           const dayPaused = isTimetablePausedForDay(pauseState, dayDateKey, d, now);
           return (
-            <button
+            <motion.button
               key={d}
               type="button"
               onClick={() => setSelectedDay(d)}
-              className={`px-0.5 sm:px-1 py-1.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition flex flex-col sm:flex-row items-center justify-center gap-0.5 min-w-0 leading-none ${
+              whileTap={{ scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+              className={`relative overflow-hidden px-0.5 sm:px-1 py-1.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition-colors flex flex-col sm:flex-row items-center justify-center gap-0.5 min-w-0 leading-none cursor-pointer ${
                 dayPaused ? 'opacity-65' : ''
               } ${
                 active
@@ -1349,34 +1420,38 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   ? 'text-slate-400 hover:text-white'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
-              style={
-                active
-                  ? {
-                      backgroundColor: `${activePalette.primary}25`,
-                      color: activePalette.primary,
-                    }
-                  : {}
-              }
+              style={active ? { color: activePalette.primary } : undefined}
               title={dayPaused ? `${d} — Timetable paused` : d}
             >
-              <span className="truncate">{d}</span>
+              {active && (
+                <motion.span
+                  layoutId={`tt-day-pill-${instanceId}`}
+                  transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                  className="absolute inset-0 rounded-lg pointer-events-none"
+                  style={{
+                    backgroundColor: `${activePalette.primary}25`,
+                    boxShadow: `inset 0 0 0 1px ${activePalette.primary}45`,
+                  }}
+                />
+              )}
+              <span className="relative z-10 truncate">{d}</span>
               {dayPaused ? (
                 <PauseCircle
-                  className="w-2.5 h-2.5 shrink-0"
+                  className="relative z-10 w-2.5 h-2.5 shrink-0"
                   style={{ color: activePalette.primary }}
                 />
               ) : (
                 countForDay > 0 && (
                   <>
                     <span
-                      className="sm:hidden w-1 h-1 rounded-full"
+                      className="relative z-10 sm:hidden w-1 h-1 rounded-full"
                       style={{ backgroundColor: active ? activePalette.primary : 'currentColor', opacity: 0.75 }}
                     />
-                    <span className="hidden sm:inline text-[10px] opacity-80 tabular-nums">({countForDay})</span>
+                    <span className="relative z-10 hidden sm:inline text-[10px] opacity-80 tabular-nums">({countForDay})</span>
                   </>
                 )
               )}
-            </button>
+            </motion.button>
           );
         })}
       </div>
@@ -1417,13 +1492,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 {pendingTaskSuggestions.map((t) => {
                   const selected = subject.trim().toLowerCase() === t.title.trim().toLowerCase();
                   return (
-                    <button
+                    <motion.button
                       key={t.id}
                       type="button"
                       onClick={() => applyTaskPresetToSlot(t)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border whitespace-nowrap transition ${
+                      whileHover={{ y: -1 }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={{ type: 'spring', stiffness: 480, damping: 30 }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border whitespace-nowrap transition-colors cursor-pointer ${
                         selected
-                          ? 'text-slate-950 border-transparent font-semibold'
+                          ? 'text-slate-950 border-transparent font-semibold shadow-sm'
                           : darkMode
                           ? 'bg-slate-900/70 border-white/10 text-slate-300 hover:border-white/25'
                           : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -1437,7 +1515,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       }
                     >
                       {t.title}
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -1506,27 +1584,32 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     },
                   ] as const
                 ).map((preset) => (
-                  <button
+                  <motion.button
                     key={preset.label}
                     type="button"
                     onClick={() => setSelectedSlotDays([...preset.days])}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition border ${
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+                    className={`relative overflow-hidden px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors border cursor-pointer ${
                       preset.active
                         ? 'text-slate-950 border-transparent'
                         : darkMode
                         ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
                         : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900'
                     }`}
-                    style={
-                      preset.active
-                        ? {
-                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                          }
-                        : undefined
-                    }
                   >
-                    {preset.label}
-                  </button>
+                    {preset.active && (
+                      <motion.span
+                        layoutId={`tt-days-preset-${instanceId}`}
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-0 rounded-md pointer-events-none"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      />
+                    )}
+                    <span className="relative z-10">{preset.label}</span>
+                  </motion.button>
                 ))}
               </div>
             </div>
@@ -1535,11 +1618,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               {WEEKDAYS.map((wd) => {
                 const active = selectedSlotDays.includes(wd);
                 return (
-                  <button
+                  <motion.button
                     key={wd}
                     type="button"
                     onClick={() => toggleSelectedSlotDay(wd)}
-                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.91 }}
+                    animate={{ scale: active ? 1.02 : 1 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                       active
                         ? ''
                         : darkMode
@@ -1552,77 +1639,239 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                             borderColor: `${activePalette.primary}70`,
                             backgroundColor: `${activePalette.primary}22`,
                             color: activePalette.primary,
+                            boxShadow: `0 0 12px -4px ${activePalette.primary}55`,
                           }
                         : undefined
                     }
                   >
                     {wd}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
+
+            <AnimatePresence initial={false}>
+            {selectedSlotDays.length > 1 && (
+              <motion.div
+                key="tt-perday-bar"
+                initial={{ opacity: 0, height: 0, y: -4, filter: 'blur(4px)' }}
+                animate={{ opacity: 1, height: 'auto', y: 0, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, height: 0, y: -4, filter: 'blur(4px)' }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div
+                  className={`pt-2 border-t flex items-center justify-between gap-2 ${
+                    darkMode ? 'border-white/10' : 'border-slate-200/80'
+                  }`}
+                >
+                  <span className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                    {useCustomTimePerDay
+                      ? 'Set a separate time for each selected day'
+                      : 'Same time on all selected days'}
+                  </span>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                    onClick={() => {
+                      const next = !useCustomTimePerDay;
+                      if (next) {
+                        const seeded: Partial<Record<WeekdayShort, { startTime: string; endTime: string }>> = {};
+                        selectedSlotDays.forEach((d) => {
+                          seeded[d] = perDayTimes[d] || { startTime, endTime };
+                        });
+                        setPerDayTimes(seeded);
+                      }
+                      setUseCustomTimePerDay(next);
+                    }}
+                    className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition-all cursor-pointer ${
+                      useCustomTimePerDay
+                        ? 'text-slate-950 border-transparent shadow-sm'
+                        : darkMode
+                        ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900'
+                    }`}
+                    style={
+                      useCustomTimePerDay
+                        ? {
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {useCustomTimePerDay ? 'Custom per day' : 'Different time per day'}
+                  </motion.button>
+                </div>
+              </motion.div>
+            )}
+            </AnimatePresence>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div>
-              <label
-                className={`block text-xs font-medium mb-1 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
+          <AnimatePresence mode="wait" initial={false}>
+          {useCustomTimePerDay && selectedSlotDays.length > 1 ? (
+            <motion.div
+              key="tt-perday-times"
+              initial={{ opacity: 0, y: 8, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+              exit={{ opacity: 0, y: -6, filter: 'blur(4px)' }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-2.5"
+            >
+              <div
+                className={`p-2.5 rounded-xl border space-y-1.5 max-h-44 overflow-y-auto ${
+                  darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                Start Time <span className="opacity-60">(Optional)</span>
-              </label>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-            <div>
-              <label
-                className={`block text-xs font-medium mb-1 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
-                }`}
-              >
-                End Time <span className="opacity-60">(Optional)</span>
-              </label>
-              <input
-                type="time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
-                }`}
-              />
-            </div>
-            <div className="col-span-2 sm:col-span-1">
-              <label
-                className={`block text-xs font-medium mb-1 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
-                }`}
-              >
-                Room / Tag
-              </label>
-              <input
-                type="text"
-                value={room}
-                onChange={(e) => setRoom(e.target.value)}
-                placeholder="Room or Category"
-                className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
-                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
-                }`}
-              />
-            </div>
-          </div>
+                <AnimatePresence initial={false}>
+                {WEEKDAYS.filter((d) => selectedSlotDays.includes(d)).map((wd, rowIdx) => {
+                  const times = perDayTimes[wd] || { startTime, endTime };
+                  return (
+                    <motion.div
+                      key={wd}
+                      layout="position"
+                      initial={{ opacity: 0, x: -8, scale: 0.97 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: 8, scale: 0.96 }}
+                      transition={{ duration: 0.18, delay: Math.min(rowIdx * 0.025, 0.14), ease: [0.22, 1, 0.36, 1] }}
+                      className="grid grid-cols-[2.75rem_1fr_1fr] items-center gap-2"
+                    >
+                      <span
+                        className="text-xs font-bold"
+                        style={{ color: activePalette.primary }}
+                      >
+                        {wd}
+                      </span>
+                      <input
+                        type="time"
+                        aria-label={`${wd} Start Time`}
+                        value={times.startTime}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPerDayTimes((prev) => ({
+                            ...prev,
+                            [wd]: { startTime: val, endTime: prev[wd]?.endTime ?? endTime },
+                          }));
+                        }}
+                        className={`w-full px-2 py-1.5 rounded-lg text-xs border focus:outline-none transition-colors ${
+                          darkMode
+                            ? 'bg-slate-900 border-white/10 text-slate-100 focus:border-white/25'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-slate-500'
+                        }`}
+                      />
+                      <input
+                        type="time"
+                        aria-label={`${wd} End Time`}
+                        value={times.endTime}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPerDayTimes((prev) => ({
+                            ...prev,
+                            [wd]: { startTime: prev[wd]?.startTime ?? startTime, endTime: val },
+                          }));
+                        }}
+                        className={`w-full px-2 py-1.5 rounded-lg text-xs border focus:outline-none transition-colors ${
+                          darkMode
+                            ? 'bg-slate-900 border-white/10 text-slate-100 focus:border-white/25'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-slate-500'
+                        }`}
+                      />
+                    </motion.div>
+                  );
+                })}
+                </AnimatePresence>
+              </div>
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${
+                    darkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}
+                >
+                  Room / Tag
+                </label>
+                <input
+                  type="text"
+                  value={room}
+                  onChange={(e) => setRoom(e.target.value)}
+                  placeholder="Room or Category"
+                  className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                  }`}
+                />
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="tt-uniform-times"
+              initial={{ opacity: 0, y: 8, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+              exit={{ opacity: 0, y: -6, filter: 'blur(4px)' }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="grid grid-cols-2 sm:grid-cols-3 gap-3"
+            >
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${
+                    darkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}
+                >
+                  Start Time <span className="opacity-60">(Optional)</span>
+                </label>
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100'
+                      : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                />
+              </div>
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${
+                    darkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}
+                >
+                  End Time <span className="opacity-60">(Optional)</span>
+                </label>
+                <input
+                  type="time"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100'
+                      : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                />
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label
+                  className={`block text-xs font-medium mb-1 ${
+                    darkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}
+                >
+                  Room / Tag
+                </label>
+                <input
+                  type="text"
+                  value={room}
+                  onChange={(e) => setRoom(e.target.value)}
+                  placeholder="Room or Category"
+                  className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                  }`}
+                />
+              </div>
+            </motion.div>
+          )}
+          </AnimatePresence>
 
           {/* Block Type */}
           <div>
@@ -1637,27 +1886,33 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               {SLOT_KINDS.map((k) => {
                 const active = kind === k;
                 return (
-                  <button
+                  <motion.button
                     key={k}
                     type="button"
                     onClick={() => setKind(k)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 32 }}
+                    className={`relative overflow-hidden px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                       active
                         ? 'text-slate-950 border-transparent'
                         : darkMode
                         ? 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white'
                         : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900'
                     }`}
-                    style={
-                      active
-                        ? {
-                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                          }
-                        : undefined
-                    }
                   >
-                    {k}
-                  </button>
+                    {active && (
+                      <motion.span
+                        layoutId={`tt-slot-kind-${instanceId}`}
+                        transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                        className="absolute inset-0 rounded-lg pointer-events-none"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      />
+                    )}
+                    <span className="relative z-10">{k}</span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1701,12 +1956,14 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                <button
+                <motion.button
                   type="button"
                   onClick={() => setAccentColor(undefined)}
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition border ${
+                  whileTap={{ scale: 0.92 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition border cursor-pointer ${
                     !accentColor
-                      ? 'border-transparent text-slate-950'
+                      ? 'border-transparent text-slate-950 shadow-sm'
                       : darkMode
                       ? 'border-white/10 text-slate-300 hover:text-white'
                       : 'border-slate-300 text-slate-600 hover:text-slate-900'
@@ -1720,18 +1977,28 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   }
                 >
                   Theme
-                </button>
+                </motion.button>
                 {SLOT_ACCENT_SWATCHES.map((swatch) => {
                   const selected = accentColor === swatch;
                   return (
-                    <button
+                    <motion.button
                       key={swatch}
                       type="button"
                       onClick={() => setAccentColor(selected ? undefined : swatch)}
-                      className={`w-4 h-4 rounded-full transition-transform ${
-                        selected ? 'scale-115 ring-2 ring-white/90' : 'opacity-75 hover:opacity-100'
+                      whileHover={{ scale: 1.22 }}
+                      whileTap={{ scale: 0.88 }}
+                      animate={{
+                        scale: selected ? 1.18 : 1,
+                        opacity: selected ? 1 : 0.78,
+                      }}
+                      transition={{ type: 'spring', stiffness: 500, damping: 28 }}
+                      className={`w-4 h-4 rounded-full cursor-pointer ${
+                        selected ? 'ring-2 ring-white/90' : ''
                       }`}
-                      style={{ backgroundColor: swatch }}
+                      style={{
+                        backgroundColor: swatch,
+                        boxShadow: selected ? `0 0 10px ${swatch}80` : undefined,
+                      }}
                       aria-label={`Select accent color ${swatch}`}
                     />
                   );
@@ -1741,10 +2008,22 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           </div>
 
           {/* Priority Highlight Toggle */}
-          <div
-            className={`px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
-              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
-            }`}
+          <motion.div
+            animate={
+              highlighted
+                ? {
+                    borderColor: `${accentColor || activePalette.primary}65`,
+                    backgroundColor: darkMode
+                      ? `${accentColor || activePalette.primary}14`
+                      : `${accentColor || activePalette.primary}10`,
+                  }
+                : {
+                    borderColor: darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(226,232,240,1)',
+                    backgroundColor: darkMode ? 'rgba(2,6,23,0.6)' : 'rgba(248,250,252,1)',
+                  }
+            }
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3"
           >
             <div className="min-w-0">
               <p
@@ -1768,7 +2047,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               aria-checked={highlighted}
               aria-label="Toggle priority highlight"
               onClick={() => setHighlighted((prev) => !prev)}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ring-1 ring-inset ${
                 highlighted
                   ? 'ring-transparent'
                   : darkMode
@@ -1784,20 +2063,22 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   : undefined
               }
             >
-              <span
+              <motion.span
                 aria-hidden="true"
-                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                  highlighted ? 'translate-x-[19px]' : 'translate-x-[3px]'
-                }`}
+                initial={false}
+                animate={{ x: highlighted ? 19 : 3 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm"
               />
             </button>
-          </div>
+          </motion.div>
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {!editingSlotId && !activeDayLunch.enabled && (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => {
                     setLunchWindow((prev) => ({
                       ...prev,
@@ -1813,7 +2094,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     }));
                     closeSlotModal();
                   }}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
                     darkMode
                       ? 'border-white/15 text-slate-200 hover:bg-white/10'
                       : 'border-slate-300 text-slate-700 hover:bg-slate-100'
@@ -1821,16 +2102,17 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 >
                   <Utensils className="w-3 h-3" style={{ color: activePalette.primary }} />
                   <span>Restore Lunch ({selectedDay})</span>
-                </button>
+                </motion.button>
               )}
               {!editingSlotId && (
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.95 }}
                   onClick={() => {
                     closeSlotModal();
                     openEditLunchModal();
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 ${
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
                     darkMode
                       ? 'border-white/15 text-slate-300 hover:text-white hover:bg-white/10'
                       : 'border-slate-300 text-slate-600 hover:bg-slate-100'
@@ -1838,28 +2120,31 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 >
                   <Utensils className="w-3 h-3" style={{ color: activePalette.primary }} />
                   <span>Weekly Lunch</span>
-                </button>
+                </motion.button>
               )}
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={closeSlotModal}
-                className={`px-4 py-2 rounded-xl text-xs transition ${
+                className={`px-4 py-2 rounded-xl text-xs transition cursor-pointer ${
                   darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Cancel
               </button>
-              <button
+              <motion.button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-95 transition-opacity cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                 }}
               >
                 {editingSlotId ? 'Save Changes' : 'Save Block'}
-              </button>
+              </motion.button>
             </div>
           </div>
         </form>
@@ -1950,8 +2235,11 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   style={{ borderColor: `${activePalette.primary}45` }}
                 />
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
                 onClick={() => {
                   const s = draftLunchStart.trim() || '13:10';
                   const end = draftLunchEnd.trim() || '13:15';
@@ -1963,29 +2251,35 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     uniform[wd] = { startTime: s, endTime: end, enabled: true };
                   }
                   setDraftLunchPerDay(uniform);
+                  setLunchSyncPulse((c) => c + 1);
                 }}
-                className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl text-[11px] font-bold text-slate-950 shadow hover:opacity-90 transition whitespace-nowrap"
+                className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl text-[11px] font-bold text-slate-950 shadow hover:opacity-95 transition-opacity whitespace-nowrap cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                 }}
               >
                 Apply to Every Day
-              </button>
+              </motion.button>
             </div>
           </div>
 
           {/* Per-Day Weekly Schedule */}
           <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
-            {WEEKDAYS.map((wd) => {
+            {WEEKDAYS.map((wd, idx) => {
               const entry = draftLunchPerDay[wd];
               const dayEnabled = entry.enabled !== false;
               const isSelected = wd === selectedDay;
               return (
-                <div
+                <motion.div
                   key={wd}
-                  className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 transition ${
-                    dayEnabled ? '' : 'opacity-55'
-                  } ${
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: dayEnabled ? 1 : 0.55, y: 0 }}
+                  transition={{
+                    duration: 0.2,
+                    delay: idx * 0.025,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className={`relative overflow-hidden px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
                     darkMode
                       ? 'bg-slate-950/50 border-white/10'
                       : 'bg-white border-slate-200'
@@ -2001,7 +2295,20 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       : undefined
                   }
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  {lunchSyncPulse > 0 && (
+                    <motion.span
+                      key={`lunch-wave-${lunchSyncPulse}`}
+                      aria-hidden="true"
+                      initial={{ opacity: 0.42 }}
+                      animate={{ opacity: 0 }}
+                      transition={{ duration: 0.48, delay: idx * 0.035, ease: [0.22, 1, 0.36, 1] }}
+                      className="pointer-events-none absolute inset-0 rounded-xl"
+                      style={{
+                        background: `linear-gradient(90deg, ${activePalette.primary}30, ${activePalette.accent}18, transparent)`,
+                      }}
+                    />
+                  )}
+                  <div className="relative z-10 flex items-center gap-2.5 min-w-0">
                     <button
                       type="button"
                       role="switch"
@@ -2013,7 +2320,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           [wd]: { ...prev[wd], enabled: !dayEnabled },
                         }))
                       }
-                      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
+                      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ring-1 ring-inset ${
                         dayEnabled
                           ? 'ring-transparent'
                           : darkMode
@@ -2028,11 +2335,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           : undefined
                       }
                     >
-                      <span
+                      <motion.span
                         aria-hidden="true"
-                        className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                          dayEnabled ? 'translate-x-[14px]' : 'translate-x-[2px]'
-                        }`}
+                        initial={false}
+                        animate={{ x: dayEnabled ? 14 : 2 }}
+                        transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                        className="inline-block h-3 w-3 rounded-full bg-white shadow-sm"
                       />
                     </button>
                     <span
@@ -2045,7 +2353,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="relative z-10 flex items-center gap-1.5 shrink-0">
                     <input
                       type="time"
                       disabled={!dayEnabled}
@@ -2080,14 +2388,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       }`}
                     />
                   </div>
-                </div>
+                </motion.div>
               );
             })}
           </div>
 
           <div className="pt-1 flex items-center justify-between gap-2">
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.94 }}
               onClick={() => {
                 setDraftLunchStart('13:10');
                 setDraftLunchEnd('13:15');
@@ -2099,34 +2408,38 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   resetMap[wd] = { startTime: '13:10', endTime: '13:15', enabled: true };
                 }
                 setDraftLunchPerDay(resetMap);
+                setLunchSyncPulse((c) => c + 1);
               }}
-              className={`px-3 py-1.5 rounded-xl text-[11px] font-medium transition ${
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-medium transition cursor-pointer ${
                 darkMode
                   ? 'text-slate-400 hover:text-white hover:bg-white/10'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
               }`}
             >
               Reset (13:10–13:15)
-            </button>
+            </motion.button>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowEditLunchModal(false)}
-                className={`px-3.5 py-2 rounded-xl text-xs transition ${
+                className={`px-3.5 py-2 rounded-xl text-xs transition cursor-pointer ${
                   darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Cancel
               </button>
-              <button
+              <motion.button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-95 transition-opacity cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                 }}
               >
                 Save Weekly Lunch
-              </button>
+              </motion.button>
             </div>
           </div>
         </form>
@@ -2199,30 +2512,36 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   ? draftPausedAll
                   : !draftPausedAll && draftPausedUntil === preset.until;
                 return (
-                  <button
+                  <motion.button
                     key={preset.label}
                     type="button"
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 32 }}
                     onClick={() => {
                       setDraftPausedAll(preset.all);
                       setDraftPausedUntil(preset.until);
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                    className={`relative overflow-hidden px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                       isSelected
                         ? 'text-slate-950 border-transparent'
                         : darkMode
                         ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
                         : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900'
                     }`}
-                    style={
-                      isSelected
-                        ? {
-                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                          }
-                        : undefined
-                    }
                   >
-                    {preset.label}
-                  </button>
+                    {isSelected && (
+                      <motion.span
+                        layoutId={`tt-pause-preset-${instanceId}`}
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-0 rounded-lg pointer-events-none"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      />
+                    )}
+                    <span className="relative z-10">{preset.label}</span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -2254,11 +2573,18 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       : 'bg-slate-50 border-slate-300 text-slate-900'
                   }`}
                 />
+                <AnimatePresence initial={false}>
                 {draftPausedUntil && !draftPausedAll && (
-                  <button
+                  <motion.button
+                    key="tt-clear-pause-date"
                     type="button"
+                    initial={{ opacity: 0, scale: 0.75 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.75 }}
+                    whileTap={{ scale: 0.9 }}
+                    transition={{ type: 'spring', stiffness: 480, damping: 28 }}
                     onClick={() => setDraftPausedUntil('')}
-                    className={`p-1.5 rounded-lg border text-xs ${
+                    className={`p-1.5 rounded-lg border text-xs cursor-pointer ${
                       darkMode
                         ? 'border-white/10 text-slate-400 hover:text-white'
                         : 'border-slate-300 text-slate-500 hover:text-slate-900'
@@ -2266,8 +2592,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     title="Clear date"
                   >
                     <X className="w-3.5 h-3.5" />
-                  </button>
+                  </motion.button>
                 )}
+                </AnimatePresence>
               </div>
             </div>
 
@@ -2307,27 +2634,39 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               >
                 Pause Specific Weekdays
               </span>
+              <AnimatePresence initial={false}>
               {draftPausedDays.length > 0 && (
-                <button
+                <motion.button
+                  key="tt-clear-pause-days"
                   type="button"
+                  initial={{ opacity: 0, x: 6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 6 }}
+                  whileTap={{ scale: 0.94 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   onClick={() => setDraftPausedDays([])}
-                  className="text-[11px] font-semibold opacity-80 hover:opacity-100"
+                  className="text-[11px] font-semibold opacity-80 hover:opacity-100 cursor-pointer"
                   style={{ color: activePalette.primary }}
                 >
                   Clear days
-                </button>
+                </motion.button>
               )}
+              </AnimatePresence>
             </div>
             <div className="grid grid-cols-7 gap-1">
               {WEEKDAYS.map((wd) => {
                 const active = draftPausedDays.includes(wd);
                 return (
-                  <button
+                  <motion.button
                     key={wd}
                     type="button"
                     disabled={draftPausedAll}
+                    whileHover={draftPausedAll ? undefined : { y: -1 }}
+                    whileTap={draftPausedAll ? undefined : { scale: 0.91 }}
+                    animate={{ scale: active ? 1.02 : 1 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
                     onClick={() => toggleDraftPauseDay(wd)}
-                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition disabled:opacity-45 cursor-pointer ${
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition-colors disabled:opacity-45 cursor-pointer ${
                       active
                         ? ''
                         : darkMode
@@ -2340,12 +2679,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                             borderColor: `${activePalette.primary}70`,
                             backgroundColor: `${activePalette.primary}22`,
                             color: activePalette.primary,
+                            boxShadow: `0 0 12px -4px ${activePalette.primary}55`,
                           }
                         : undefined
                     }
                   >
                     {wd}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -2353,8 +2693,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
           <div className="pt-1 flex items-center justify-between gap-2">
             {hasAnyPause ? (
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.95 }}
                 onClick={handleResumeTimetable}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
                   darkMode
@@ -2364,7 +2706,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               >
                 <PlayCircle className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
                 <span>Resume All</span>
-              </button>
+              </motion.button>
             ) : (
               <span />
             )}
@@ -2372,21 +2714,24 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setShowPauseModal(false)}
-                className={`px-3.5 py-2 rounded-xl text-xs transition ${
+                className={`px-3.5 py-2 rounded-xl text-xs transition cursor-pointer ${
                   darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 Cancel
               </button>
-              <button
+              <motion.button
                 type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition cursor-pointer"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-95 transition-opacity cursor-pointer"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                 }}
               >
                 Apply Pause
-              </button>
+              </motion.button>
             </div>
           </div>
         </form>
@@ -2492,28 +2837,33 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               ).map((tab) => {
                 const active = syncTab === tab.id;
                 return (
-                  <button
+                  <motion.button
                     key={tab.id}
                     type="button"
+                    whileTap={{ scale: 0.94 }}
                     onClick={() => setSyncTab(tab.id)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                    className={`relative overflow-hidden px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                       active
                         ? ''
                         : darkMode
                         ? 'text-slate-400 hover:text-white'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: `${activePalette.primary}25`,
-                            color: activePalette.primary,
-                          }
-                        : {}
-                    }
+                    style={active ? { color: activePalette.primary } : undefined}
                   >
-                    {tab.label}
-                  </button>
+                    {active && (
+                      <motion.span
+                        layoutId={`tt-sync-tab-${instanceId}`}
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-0 rounded-lg pointer-events-none"
+                        style={{
+                          backgroundColor: `${activePalette.primary}25`,
+                          boxShadow: `inset 0 0 0 1px ${activePalette.primary}40`,
+                        }}
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -3512,13 +3862,22 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           })}
         </AnimatePresence>
 
+        <AnimatePresence mode="wait" initial={false}>
         {filteredSlots.length === 0 && inlineSyncedForSelectedDay.length === 0 && (
-          <div className="flex flex-col items-center justify-center text-center py-6 sm:py-10 px-3">
+          <motion.div
+            key={`tt-empty-${selectedDay}`}
+            initial={{ opacity: 0, y: 6, filter: 'blur(4px)' }}
+            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+            exit={{ opacity: 0, y: -4, filter: 'blur(4px)' }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col items-center justify-center text-center py-6 sm:py-10 px-3"
+          >
             <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               {`No timetable sessions for ${selectedDay} yet.`}
             </p>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
         </>
         )}
       </div>

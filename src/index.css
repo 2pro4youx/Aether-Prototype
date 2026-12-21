@@ -4006,5 +4006,22 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   }
 }
 
+.onenote-table-block {
+  container-type: inline-size;
+  container-name: onenote-table;
+}
+
+@container onenote-table (max-width: 520px) {
+  .onenote-table-block .adaptive-icon-label,
+  .onenote-table-block .mobile-hide-icon-text {
+    display: none !important;
+  }
+  .onenote-table-block .adaptive-icon-btn {
+    gap: 0 !important;
+    padding-left: 0.45rem !important;
+    padding-right: 0.45rem !important;
+  }
+}
+
 
 

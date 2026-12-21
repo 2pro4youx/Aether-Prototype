@@ -44,7 +44,8 @@ interface TasksCardProps {
     priority: 'low' | 'medium' | 'high',
     dueAt?: string | null,
     highlighted?: boolean,
-    repeatDays?: WeekdayShort[]
+    repeatDays?: WeekdayShort[],
+    repeatTimes?: Partial<Record<WeekdayShort, string>>
   ) => void;
   onDeleteTask: (taskId: string) => void;
   onUpdateTask?: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
@@ -130,6 +131,9 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'medium' | 'high'>('medium');
   const [newTaskHighlighted, setNewTaskHighlighted] = useState(false);
   const [newTaskRepeatDays, setNewTaskRepeatDays] = useState<WeekdayShort[]>([]);
+  const [useCustomRepeatTimes, setUseCustomRepeatTimes] = useState(false);
+  const [defaultRepeatTime, setDefaultRepeatTime] = useState('');
+  const [newTaskRepeatTimes, setNewTaskRepeatTimes] = useState<Partial<Record<WeekdayShort, string>>>({});
   const [enableDeadline, setEnableDeadline] = useState(false);
   const [newTaskDueAt, setNewTaskDueAt] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -252,6 +256,9 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskPriority('medium');
     setNewTaskHighlighted(false);
     setNewTaskRepeatDays([]);
+    setUseCustomRepeatTimes(false);
+    setDefaultRepeatTime('');
+    setNewTaskRepeatTimes({});
     setEnableDeadline(false);
     setNewTaskDueAt('');
   };
@@ -263,6 +270,9 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskPriority('medium');
     setNewTaskHighlighted(false);
     setNewTaskRepeatDays([]);
+    setUseCustomRepeatTimes(false);
+    setDefaultRepeatTime('');
+    setNewTaskRepeatTimes({});
     setEnableDeadline(false);
     setNewTaskDueAt('');
     setShowAddTaskModal(true);
@@ -274,7 +284,18 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskCategory(task.category || 'Study');
     setNewTaskPriority(task.priority);
     setNewTaskHighlighted(Boolean(task.highlighted));
-    setNewTaskRepeatDays(task.repeatDays ? WEEKDAYS.filter((d) => task.repeatDays!.includes(d)) : []);
+    const orderedDays = task.repeatDays ? WEEKDAYS.filter((d) => task.repeatDays!.includes(d)) : [];
+    setNewTaskRepeatDays(orderedDays);
+    const savedTimes = task.repeatTimes || {};
+    const populatedTimes: Partial<Record<WeekdayShort, string>> = {};
+    orderedDays.forEach((d) => {
+      if (savedTimes[d]) populatedTimes[d] = savedTimes[d];
+    });
+    const nonEmptyTimes = Object.values(populatedTimes).filter(Boolean) as string[];
+    const uniqueTimes = new Set(nonEmptyTimes);
+    setNewTaskRepeatTimes(populatedTimes);
+    setDefaultRepeatTime(nonEmptyTimes[0] || '');
+    setUseCustomRepeatTimes(orderedDays.length > 1 && uniqueTimes.size > 1);
     if (task.dueAt) {
       const dt = new Date(task.dueAt);
       if (!Number.isNaN(dt.getTime())) {
@@ -308,6 +329,21 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     const finalDueAt =
       enableDeadline && newTaskDueAt ? new Date(newTaskDueAt).toISOString() : null;
     const orderedRepeatDays = WEEKDAYS.filter((d) => newTaskRepeatDays.includes(d));
+    const resolvedRepeatTimes: Partial<Record<WeekdayShort, string>> = {};
+    if (orderedRepeatDays.length > 0) {
+      orderedRepeatDays.forEach((wd) => {
+        const t =
+          useCustomRepeatTimes && orderedRepeatDays.length > 1
+            ? (newTaskRepeatTimes[wd] ?? defaultRepeatTime).trim()
+            : orderedRepeatDays.length === 1
+            ? (newTaskRepeatTimes[wd] ?? defaultRepeatTime).trim()
+            : defaultRepeatTime.trim();
+        if (t) resolvedRepeatTimes[wd] = t;
+      });
+    }
+    const finalRepeatTimes =
+      Object.keys(resolvedRepeatTimes).length > 0 ? resolvedRepeatTimes : undefined;
+
     if (editingTaskId && onUpdateTask) {
       onUpdateTask(editingTaskId, {
         title: newTaskTitle.trim(),
@@ -317,6 +353,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
         dueAt: finalDueAt,
         highlighted: newTaskHighlighted,
         repeatDays: orderedRepeatDays.length > 0 ? orderedRepeatDays : undefined,
+        repeatTimes: finalRepeatTimes,
       });
     } else {
       onAddTask(
@@ -325,7 +362,8 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
         newTaskPriority,
         finalDueAt,
         newTaskHighlighted,
-        orderedRepeatDays.length > 0 ? orderedRepeatDays : undefined
+        orderedRepeatDays.length > 0 ? orderedRepeatDays : undefined,
+        finalRepeatTimes
       );
     }
     closeTaskModal();
@@ -641,9 +679,26 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                             <span
                               className="inline-flex items-center gap-1 font-medium"
                               style={{ color: activePalette.primary }}
+                              title={
+                                task.repeatTimes && Object.keys(task.repeatTimes).length > 0
+                                  ? WEEKDAYS.filter((d) => task.repeatDays?.includes(d) && task.repeatTimes?.[d])
+                                      .map((d) => `${d} ${task.repeatTimes![d]}`)
+                                      .join(', ')
+                                  : undefined
+                              }
                             >
                               <Repeat className="w-3 h-3 shrink-0" />
-                              <span>{repeatLabel}</span>
+                              <span>
+                                {repeatLabel}
+                                {(() => {
+                                  if (!task.repeatTimes) return '';
+                                  const todayWd = JS_DAY_TO_WEEKDAY[new Date(nowMs).getDay()];
+                                  const todayTime = task.repeatTimes[todayWd];
+                                  if (todayTime) return ` · ${todayTime}`;
+                                  const firstCustom = WEEKDAYS.map((d) => task.repeatTimes?.[d]).find(Boolean);
+                                  return firstCustom ? ` · ${firstCustom}` : '';
+                                })()}
+                              </span>
                             </span>
                           </>
                         )}
@@ -1005,6 +1060,117 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                 );
               })}
             </div>
+
+            {newTaskRepeatDays.length > 0 && (
+              <div
+                className={`pt-2.5 mt-1 border-t space-y-2 ${
+                  darkMode ? 'border-white/10' : 'border-slate-200/80'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={`text-[11px] font-medium flex items-center gap-1.5 ${
+                      darkMode ? 'text-slate-300' : 'text-slate-700'
+                    }`}
+                  >
+                    <Clock className="w-3 h-3" style={{ color: activePalette.primary }} />
+                    <span>
+                      {newTaskRepeatDays.length > 1
+                        ? 'Repeat Time'
+                        : `Time on ${newTaskRepeatDays[0]}`}
+                    </span>
+                  </span>
+                  {newTaskRepeatDays.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !useCustomRepeatTimes;
+                        if (next) {
+                          const seeded: Partial<Record<WeekdayShort, string>> = {};
+                          newTaskRepeatDays.forEach((d) => {
+                            seeded[d] = newTaskRepeatTimes[d] || defaultRepeatTime || '';
+                          });
+                          setNewTaskRepeatTimes(seeded);
+                        }
+                        setUseCustomRepeatTimes(next);
+                      }}
+                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition cursor-pointer ${
+                        useCustomRepeatTimes
+                          ? 'text-slate-950 border-transparent'
+                          : darkMode
+                          ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                          : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900'
+                      }`}
+                      style={
+                        useCustomRepeatTimes
+                          ? {
+                              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            }
+                          : undefined
+                      }
+                    >
+                      {useCustomRepeatTimes ? 'Custom per day' : 'Different time per day'}
+                    </button>
+                  )}
+                </div>
+
+                {useCustomRepeatTimes && newTaskRepeatDays.length > 1 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-0.5">
+                    {WEEKDAYS.filter((d) => newTaskRepeatDays.includes(d)).map((wd) => (
+                      <div
+                        key={wd}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${
+                          darkMode ? 'bg-slate-900/70 border-white/10' : 'bg-white border-slate-200'
+                        }`}
+                      >
+                        <span
+                          className="text-[11px] font-bold w-8 shrink-0"
+                          style={{ color: activePalette.primary }}
+                        >
+                          {wd}
+                        </span>
+                        <input
+                          type="time"
+                          value={newTaskRepeatTimes[wd] ?? defaultRepeatTime}
+                          onChange={(e) =>
+                            setNewTaskRepeatTimes((prev) => ({ ...prev, [wd]: e.target.value }))
+                          }
+                          className={`flex-1 min-w-0 px-2 py-1 rounded-md text-xs border focus:outline-none ${
+                            darkMode
+                              ? 'bg-slate-950 border-white/10 text-slate-100'
+                              : 'bg-slate-50 border-slate-300 text-slate-900'
+                          }`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <input
+                    type="time"
+                    value={
+                      newTaskRepeatDays.length === 1
+                        ? (newTaskRepeatTimes[newTaskRepeatDays[0]] ?? defaultRepeatTime)
+                        : defaultRepeatTime
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDefaultRepeatTime(val);
+                      if (newTaskRepeatDays.length === 1) {
+                        setNewTaskRepeatTimes((prev) => ({
+                          ...prev,
+                          [newTaskRepeatDays[0]]: val,
+                        }));
+                      }
+                    }}
+                    className={`w-full px-3 py-1.5 rounded-lg text-xs border focus:outline-none ${
+                      darkMode
+                        ? 'bg-slate-900 border-white/15 text-slate-100'
+                        : 'bg-white border-slate-300 text-slate-900'
+                    }`}
+                  />
+                )}
+              </div>
+            )}
           </div>
 
           {/* Priority Highlight Toggle */}
