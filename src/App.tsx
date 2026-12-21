@@ -5947,7 +5947,8 @@ export default function App() {
     title: string,
     category: string,
     priority: 'low' | 'medium' | 'high',
-    dueAt?: string | null
+    dueAt?: string | null,
+    highlighted?: boolean
   ) => {
     const newTask: TaskItem = {
       id: `task-${Date.now()}`,
@@ -5957,6 +5958,7 @@ export default function App() {
       completed: false,
       dueDate: dueAt ? 'Timed' : 'No time until completion',
       dueAt: dueAt || null,
+      ...(highlighted ? { highlighted: true } : {}),
     };
     setTasks((prev) => [newTask, ...prev]);
     logAudit('Chore Added', `Created new task in category ${category}`, 'task');
@@ -7349,7 +7351,7 @@ export default function App() {
   }> => {
     let studyMatrixDeleted = false;
     let calendarViewMode: 'compact' | 'legacy' | 'modern-left' | 'modern-right' | undefined;
-    let timetableLunchWindow: { startTime: string; endTime: string } | undefined;
+    let timetableLunchWindow: { startTime: string; endTime: string; enabled?: boolean } | undefined;
     let breakdownMode: 'workspaces' | 'folders' | undefined;
     let canvasQuality: 'eco' | 'balanced' | 'high' | 'ultra' | undefined;
     let notebookIncludeOneNote: boolean | undefined;
@@ -7385,6 +7387,7 @@ export default function App() {
           timetableLunchWindow = {
             startTime: String(parsedLunch.startTime),
             endTime: String(parsedLunch.endTime),
+            ...(typeof parsedLunch.enabled === 'boolean' ? { enabled: parsedLunch.enabled } : {}),
           };
         }
       }

@@ -89,7 +89,7 @@ export interface AetherBackupData {
     timetableSlots: TimetableSlot[];
     localCalendarEvents: CalendarEventEntry[];
     calendarViewMode?: 'compact' | 'legacy' | 'modern-left' | 'modern-right';
-    timetableLunchWindow?: { startTime: string; endTime: string };
+    timetableLunchWindow?: { startTime: string; endTime: string; enabled?: boolean };
   };
   analytics: {
     dailyStudySeconds: Record<string, number>;
@@ -553,7 +553,11 @@ export function parseAndValidateBackupFile(rawText: string):
       : null;
   const timetableLunchWindow =
     rawLunch && typeof rawLunch.startTime === 'string' && typeof rawLunch.endTime === 'string'
-      ? { startTime: rawLunch.startTime, endTime: rawLunch.endTime }
+      ? {
+          startTime: rawLunch.startTime,
+          endTime: rawLunch.endTime,
+          ...(typeof rawLunch.enabled === 'boolean' ? { enabled: rawLunch.enabled } : {}),
+        }
       : undefined;
 
   const timelineGraphView =

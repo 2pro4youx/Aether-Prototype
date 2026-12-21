@@ -177,6 +177,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const [endTime, setEndTime] = useState('');
   const [room, setRoom] = useState('');
   const [kind, setKind] = useState<TimetableSlot['kind']>('Lecture');
+  const [highlighted, setHighlighted] = useState(false);
 
   const [isDecoding, setIsDecoding] = useState(false);
   const [decodingPhaseIdx, setDecodingPhaseIdx] = useState(0);
@@ -186,7 +187,11 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const [courseAliases, setCourseAliases] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [lunchWindow, setLunchWindow] = useState<{ startTime: string; endTime: string }>(() => {
+  const [lunchWindow, setLunchWindow] = useState<{
+    startTime: string;
+    endTime: string;
+    enabled: boolean;
+  }>(() => {
     try {
       const raw = localStorage.getItem('aether_timetable_lunch_window_v1');
       if (raw) {
@@ -195,13 +200,14 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           return {
             startTime: String(parsed.startTime),
             endTime: String(parsed.endTime),
+            enabled: parsed.enabled !== false,
           };
         }
       }
     } catch {
       // Ignore storage errors
     }
-    return { startTime: '13:10', endTime: '13:15' };
+    return { startTime: '13:10', endTime: '13:15', enabled: true };
   });
   const [showEditLunchModal, setShowEditLunchModal] = useState(false);
   const [draftLunchStart, setDraftLunchStart] = useState(lunchWindow.startTime);
@@ -217,9 +223,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   useEffect(() => {
     const onLunchWindowSync = (e: Event) => {
-      const next = (e as CustomEvent<{ startTime?: string; endTime?: string }>).detail;
+      const next = (
+        e as CustomEvent<{ startTime?: string; endTime?: string; enabled?: boolean }>
+      ).detail;
       if (next?.startTime && next?.endTime) {
-        setLunchWindow({ startTime: String(next.startTime), endTime: String(next.endTime) });
+        setLunchWindow({
+          startTime: String(next.startTime),
+          endTime: String(next.endTime),
+          enabled: next.enabled !== false,
+        });
       }
     };
     window.addEventListener('aether-timetable-lunch-window-changed', onLunchWindowSync);
@@ -279,6 +291,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setStartTime('');
     setEndTime('');
     setKind('Lecture');
+    setHighlighted(false);
   };
 
   const openAddSlot = () => {
@@ -289,6 +302,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setEndTime('');
     setRoom('');
     setKind('Lecture');
+    setHighlighted(false);
     setShowAdd(true);
   };
 
@@ -300,6 +314,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setEndTime(slot.endTime || '');
     setRoom(slot.room || '');
     setKind(slot.kind);
+    setHighlighted(Boolean(slot.highlighted));
     setShowAdd(true);
   };
 
@@ -320,10 +335,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
       endTime: endTime.trim(),
       room: room.trim() || undefined,
       kind,
+      highlighted: highlighted ? true : undefined,
     };
 
     const nextList = editingSlotId
-      ? slots.map((s) => (s.id === editingSlotId ? { ...s, ...slotFields } : s))
+      ? slots.map((s) => {
+          if (s.id !== editingSlotId) return s;
+          const nextSlot: TimetableSlot = { ...s, ...slotFields };
+          if (!highlighted) delete nextSlot.highlighted;
+          return nextSlot;
+        })
       : [...slots, { id: `tt-${Date.now()}`, ...slotFields }];
 
     onChangeSlots(sortTimetableSlots(nextList));
@@ -467,6 +488,19 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   const handleDeleteSlot = (id: string) => {
     onChangeSlots(slots.filter((s) => s.id !== id));
+  };
+
+  const handleToggleSlotHighlight = (id: string) => {
+    onChangeSlots(
+      slots.map((s) => {
+        if (s.id !== id) return s;
+        if (s.highlighted) {
+          const { highlighted: _removed, ...rest } = s;
+          return rest;
+        }
+        return { ...s, highlighted: true };
+      })
+    );
   };
 
   // Build syncable candidates from Calendar events and Tasks.
@@ -1122,25 +1156,99 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             </div>
           </div>
 
-          <div className="pt-2 flex justify-end gap-2">
+          {/* Priority Highlight Toggle */}
+          <div
+            className={`px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="min-w-0">
+              <p
+                className={`text-xs font-medium ${
+                  darkMode ? 'text-slate-200' : 'text-slate-800'
+                }`}
+              >
+                Priority Highlight
+              </p>
+              <p
+                className={`text-[11px] ${
+                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Color this class block with your active theme palette
+              </p>
+            </div>
             <button
               type="button"
-              onClick={closeSlotModal}
-              className={`px-4 py-2 rounded-xl text-xs transition ${
-                darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+              role="switch"
+              aria-checked={highlighted}
+              aria-label="Toggle priority highlight"
+              onClick={() => setHighlighted((prev) => !prev)}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
+                highlighted
+                  ? 'ring-transparent'
+                  : darkMode
+                  ? 'bg-white/10 ring-white/15'
+                  : 'bg-slate-900/12 ring-slate-300/80'
               }`}
+              style={
+                highlighted
+                  ? {
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      boxShadow: `0 0 12px -2px ${activePalette.primary}65`,
+                    }
+                  : undefined
+              }
             >
-              Cancel
+              <span
+                aria-hidden="true"
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  highlighted ? 'translate-x-[19px]' : 'translate-x-[3px]'
+                }`}
+              />
             </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition"
-              style={{
-                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-              }}
-            >
-              {editingSlotId ? 'Save Changes' : 'Save Block'}
-            </button>
+          </div>
+
+          <div className="pt-2 flex items-center justify-between gap-2">
+            <div>
+              {!editingSlotId && lunchWindow.enabled === false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLunchWindow((prev) => ({ ...prev, enabled: true }));
+                    closeSlotModal();
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 ${
+                    darkMode
+                      ? 'border-white/15 text-slate-200 hover:bg-white/10'
+                      : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Utensils className="w-3 h-3" style={{ color: activePalette.primary }} />
+                  <span>Restore Lunch Break</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={closeSlotModal}
+                className={`px-4 py-2 rounded-xl text-xs transition ${
+                  darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                }}
+              >
+                {editingSlotId ? 'Save Changes' : 'Save Block'}
+              </button>
+            </div>
           </div>
         </form>
       </DashboardModal>
@@ -1161,7 +1269,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             e.preventDefault();
             const nextStart = draftLunchStart.trim() || '13:10';
             const nextEnd = draftLunchEnd.trim() || '13:15';
-            setLunchWindow({ startTime: nextStart, endTime: nextEnd });
+            setLunchWindow({ startTime: nextStart, endTime: nextEnd, enabled: true });
             setShowEditLunchModal(false);
           }}
           className="space-y-4"
@@ -1809,6 +1917,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         <AnimatePresence mode="popLayout" initial={false}>
           {(() => {
             const showLunchBar =
+              lunchWindow.enabled !== false &&
               filteredSlots.length > 0 &&
               (!q || 'lunch break'.includes(q) || lunchWindow.startTime.includes(q));
             const rawInsertIdx = filteredSlots.findIndex(
@@ -1837,36 +1946,28 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 className="dashboard-item-motion"
               >
                 <div
-                  className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
-                    isLunchDone ? 'opacity-60' : ''
-                  }`}
+                  className="group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3"
                   style={{
                     borderColor: isLunchNow
                       ? activePalette.primary
-                      : isLunchDone
-                      ? undefined
                       : `${activePalette.primary}60`,
-                    background: isLunchDone
-                      ? undefined
-                      : `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
+                    background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
                     boxShadow: isLunchNow
                       ? `0 0 16px -4px ${activePalette.primary}55`
-                      : isLunchDone
-                      ? undefined
                       : `inset 0 1px 0 ${activePalette.primary}20`,
                   }}
                 >
                   <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                     <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
                       <div
-                        style={!isLunchDone ? { color: activePalette.primary } : undefined}
-                        className={`truncate ${isLunchDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''}`}
+                        style={{ color: activePalette.primary }}
+                        className="truncate"
                       >
                         {lunchWindow.startTime}–{lunchWindow.endTime}
                       </div>
                       <div
                         className="text-[10px] sm:text-[11px] font-medium opacity-80"
-                        style={!isLunchDone ? { color: activePalette.accent } : undefined}
+                        style={{ color: activePalette.accent }}
                       >
                         Break
                       </div>
@@ -1888,8 +1989,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                         className={`text-xs sm:text-sm font-semibold truncate ${
                           isLunchDone
                             ? darkMode
-                              ? 'line-through text-slate-400'
-                              : 'line-through text-slate-500'
+                              ? 'line-through text-slate-200/85'
+                              : 'line-through text-slate-800/85'
                             : darkMode
                             ? 'text-slate-100'
                             : 'text-slate-900'
@@ -1907,9 +2008,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       )}
                       {isLunchDone && (
                         <span
-                          className={`text-[10px] sm:text-[11px] font-semibold shrink-0 ${
-                            darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
+                          className="text-[10px] sm:text-[11px] font-semibold shrink-0 opacity-85"
+                          style={{ color: activePalette.primary }}
                         >
                           Done
                         </span>
@@ -1920,12 +2020,22 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     <button
                       type="button"
+                      onClick={() => setLunchWindow((prev) => ({ ...prev, enabled: false }))}
+                      className="p-1 rounded-lg opacity-65 group-hover/item:opacity-100 hover:bg-white/10 transition"
+                      style={{ color: activePalette.primary }}
+                      title="Remove lunch break"
+                      aria-label="Remove lunch break"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         setDraftLunchStart(lunchWindow.startTime);
                         setDraftLunchEnd(lunchWindow.endTime);
                         setShowEditLunchModal(true);
                       }}
-                      className="p-1 rounded-lg opacity-80 hover:opacity-100 transition"
+                      className="p-1 rounded-lg opacity-80 hover:opacity-100 hover:bg-white/10 transition"
                       style={{ color: activePalette.primary }}
                       title="Edit lunch times"
                       aria-label="Edit lunch times"
@@ -1946,6 +2056,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               const slotEval = evaluateTimetableSlotStatus(slot, now);
               const isNow = slotEval.status === 'live';
               const isDone = slotEval.status === 'elapsed';
+              const isHighlighted = Boolean(slot.highlighted);
               const timeLabel =
                 slot.startTime && slot.endTime
                   ? `${slot.startTime}–${slot.endTime}`
@@ -1967,19 +2078,48 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 >
                   <div
                     className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
-                      isDone ? 'opacity-60' : ''
+                      isDone && !isHighlighted ? 'opacity-60' : ''
                     }`}
-                    style={isNow ? { borderColor: activePalette.primary } : {}}
+                    style={
+                      isHighlighted
+                        ? {
+                            borderColor: isNow
+                              ? activePalette.primary
+                              : `${activePalette.primary}60`,
+                            background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
+                            boxShadow: isNow
+                              ? `0 0 16px -4px ${activePalette.primary}55`
+                              : `inset 0 1px 0 ${activePalette.primary}20`,
+                          }
+                        : isNow
+                        ? { borderColor: activePalette.primary }
+                        : {}
+                    }
                   >
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                       <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
                         <div
-                          style={!isDone ? { color: activePalette.primary } : undefined}
-                          className={`truncate ${isDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''}`}
+                          style={!isDone || isHighlighted ? { color: activePalette.primary } : undefined}
+                          className={`truncate ${
+                            isDone && !isHighlighted
+                              ? darkMode
+                                ? 'text-slate-400'
+                                : 'text-slate-500'
+                              : ''
+                          }`}
                         >
                           {timeLabel}
                         </div>
-                        <div className={darkMode ? 'text-slate-500' : 'text-slate-400'}>
+                        <div
+                          className={
+                            isHighlighted
+                              ? 'text-[10px] sm:text-[11px] font-medium opacity-80'
+                              : darkMode
+                              ? 'text-slate-500'
+                              : 'text-slate-400'
+                          }
+                          style={isHighlighted ? { color: activePalette.accent } : undefined}
+                        >
                           {slot.kind}
                         </div>
                       </div>
@@ -1995,7 +2135,11 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           <p
                             className={`text-xs sm:text-sm font-semibold truncate ${
                               isDone
-                                ? darkMode
+                                ? isHighlighted
+                                  ? darkMode
+                                    ? 'line-through text-slate-200/85'
+                                    : 'line-through text-slate-800/85'
+                                  : darkMode
                                   ? 'line-through text-slate-400'
                                   : 'line-through text-slate-500'
                                 : darkMode
@@ -2016,8 +2160,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           {isDone && (
                             <span
                               className={`text-[10px] sm:text-[11px] font-semibold shrink-0 ${
-                                darkMode ? 'text-slate-400' : 'text-slate-500'
+                                isHighlighted
+                                  ? 'opacity-85'
+                                  : darkMode
+                                  ? 'text-slate-400'
+                                  : 'text-slate-500'
                               }`}
+                              style={isHighlighted ? { color: activePalette.primary } : undefined}
                             >
                               Done
                             </span>
@@ -2026,8 +2175,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                         {slot.room && (
                           <p
                             className={`text-[11px] sm:text-xs flex items-center gap-1 truncate ${
-                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                              isHighlighted
+                                ? 'opacity-85'
+                                : darkMode
+                                ? 'text-slate-400'
+                                : 'text-slate-500'
                             }`}
+                            style={isHighlighted ? { color: activePalette.accent } : undefined}
                           >
                             <MapPin className="w-3 h-3 shrink-0" />
                             <span className="truncate">{slot.room}</span>
@@ -2039,12 +2193,53 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                       <button
                         type="button"
+                        role="switch"
+                        aria-checked={isHighlighted}
+                        aria-label={
+                          isHighlighted
+                            ? `Remove priority highlight from ${slot.subject}`
+                            : `Highlight ${slot.subject} with theme color`
+                        }
+                        title={
+                          isHighlighted
+                            ? 'Priority highlight ON'
+                            : 'Highlight with theme color'
+                        }
+                        onClick={() => handleToggleSlotHighlight(slot.id)}
+                        className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer mr-0.5 ring-1 ring-inset ${
+                          isHighlighted
+                            ? 'ring-transparent'
+                            : darkMode
+                            ? 'bg-white/10 ring-white/15 hover:bg-white/15'
+                            : 'bg-slate-900/10 ring-slate-300/80 hover:bg-slate-900/15'
+                        }`}
+                        style={
+                          isHighlighted
+                            ? {
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                boxShadow: `0 0 10px -1px ${activePalette.primary}65`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                            isHighlighted ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDeleteSlot(slot.id)}
                         className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                          darkMode
+                          isHighlighted
+                            ? 'hover:bg-white/10'
+                            : darkMode
                             ? 'text-slate-400 hover:text-white hover:bg-white/10'
                             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                         }`}
+                        style={isHighlighted ? { color: activePalette.primary } : undefined}
                         title="Remove class block"
                         aria-label="Remove class block"
                       >
@@ -2054,10 +2249,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                         type="button"
                         onClick={() => openEditSlot(slot)}
                         className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                          darkMode
+                          isHighlighted
+                            ? 'hover:bg-white/10'
+                            : darkMode
                             ? 'text-slate-400 hover:text-white hover:bg-white/10'
                             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                         }`}
+                        style={isHighlighted ? { color: activePalette.primary } : undefined}
                         title="Edit class block"
                         aria-label="Edit class block"
                       >

@@ -71,7 +71,8 @@ interface DashboardProps {
     title: string,
     category: string,
     priority: 'low' | 'medium' | 'high',
-    dueAt?: string | null
+    dueAt?: string | null,
+    highlighted?: boolean
   ) => void;
   onUpdateTask: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
   onDeleteTask: (taskId: string) => void;
@@ -2932,7 +2933,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       }
                       onAddTask={
                         card.isolated
-                          ? (title, category, priority, dueAt) =>
+                          ? (title, category, priority, dueAt, highlighted) =>
                               updateIsolatedCard(card.id, (c) => ({
                                 ...c,
                                 tasks: [
@@ -2944,6 +2945,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                     completed: false,
                                     dueDate: dueAt ? 'Timed' : 'No time until completion',
                                     dueAt: dueAt ?? null,
+                                    ...(highlighted ? { highlighted: true } : {}),
                                   },
                                   ...(c.tasks ?? []),
                                 ],

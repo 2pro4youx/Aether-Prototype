@@ -20,7 +20,8 @@ interface TasksCardProps {
     title: string,
     category: string,
     priority: 'low' | 'medium' | 'high',
-    dueAt?: string | null
+    dueAt?: string | null,
+    highlighted?: boolean
   ) => void;
   onDeleteTask: (taskId: string) => void;
   onUpdateTask?: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
@@ -104,6 +105,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskCategory, setNewTaskCategory] = useState('Study');
   const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'medium' | 'high'>('medium');
+  const [newTaskHighlighted, setNewTaskHighlighted] = useState(false);
   const [enableDeadline, setEnableDeadline] = useState(false);
   const [newTaskDueAt, setNewTaskDueAt] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -200,6 +202,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskTitle('');
     setNewTaskCategory('Study');
     setNewTaskPriority('medium');
+    setNewTaskHighlighted(false);
     setEnableDeadline(false);
     setNewTaskDueAt('');
   };
@@ -209,6 +212,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskTitle('');
     setNewTaskCategory('Study');
     setNewTaskPriority('medium');
+    setNewTaskHighlighted(false);
     setEnableDeadline(false);
     setNewTaskDueAt('');
     setShowAddTaskModal(true);
@@ -219,6 +223,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskTitle(task.title);
     setNewTaskCategory(task.category || 'Study');
     setNewTaskPriority(task.priority);
+    setNewTaskHighlighted(Boolean(task.highlighted));
     if (task.dueAt) {
       const dt = new Date(task.dueAt);
       if (!Number.isNaN(dt.getTime())) {
@@ -250,16 +255,23 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
         priority: newTaskPriority,
         dueDate: finalDueAt ? 'Timed' : 'No time until completion',
         dueAt: finalDueAt,
+        highlighted: newTaskHighlighted,
       });
     } else {
       onAddTask(
         newTaskTitle.trim(),
         newTaskCategory.trim() || 'General',
         newTaskPriority,
-        finalDueAt
+        finalDueAt,
+        newTaskHighlighted
       );
     }
     closeTaskModal();
+  };
+
+  const handleToggleTaskHighlight = (taskId: string, currentlyHighlighted: boolean) => {
+    if (!onUpdateTask) return;
+    onUpdateTask(taskId, { highlighted: !currentlyHighlighted });
   };
 
   return (
@@ -430,6 +442,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
               const countdown = task.dueAt
                 ? formatTimeRemaining(task.dueAt, nowMs, task.completed)
                 : { label: 'No time until completion', tone: 'normal' as const };
+              const isHighlighted = Boolean(task.highlighted);
 
               return (
                 <SubCardReorderItem
@@ -452,9 +465,17 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                           : canReorderTasks
                           ? 'cursor-grab active:cursor-grabbing'
                           : 'cursor-pointer'
-                      } ${task.completed ? 'opacity-65' : ''}`}
+                      } ${task.completed && !isHighlighted ? 'opacity-65' : ''}`}
                       style={
-                        isDragging
+                        isHighlighted
+                          ? {
+                              borderColor: isDragging
+                                ? activePalette.primary
+                                : `${activePalette.primary}60`,
+                              background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
+                              boxShadow: `inset 0 1px 0 ${activePalette.primary}20`,
+                            }
+                          : isDragging
                           ? { borderColor: activePalette.primary }
                           : !task.completed
                           ? { borderColor: `${activePalette.primary}25` }
@@ -486,7 +507,14 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                         <CheckCircle2 className="w-4 h-4" />
                       ) : (
                         <Circle
-                          className={`w-4 h-4 ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
+                          className={`w-4 h-4 ${
+                            isHighlighted
+                              ? 'opacity-85'
+                              : darkMode
+                              ? 'text-slate-500'
+                              : 'text-slate-400'
+                          }`}
+                          style={isHighlighted ? { color: activePalette.primary } : undefined}
                         />
                       )}
                     </button>
@@ -495,7 +523,11 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                       <p
                         className={`text-sm font-medium leading-snug truncate ${
                           task.completed
-                            ? darkMode
+                            ? isHighlighted
+                              ? darkMode
+                                ? 'line-through text-slate-200/85'
+                                : 'line-through text-slate-800/85'
+                              : darkMode
                               ? 'line-through text-slate-500'
                               : 'line-through text-slate-400'
                             : darkMode
@@ -507,7 +539,13 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                       </p>
                       <div
                         className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${
-                          darkMode ? 'text-slate-400' : 'text-slate-500'
+                          isHighlighted
+                            ? darkMode
+                              ? 'text-slate-300/90'
+                              : 'text-slate-700/90'
+                            : darkMode
+                            ? 'text-slate-400'
+                            : 'text-slate-500'
                         }`}
                       >
                         <span className="font-semibold" style={{ color: activePalette.primary }}>
@@ -515,7 +553,10 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Clock className="w-3 h-3 shrink-0" />
+                          <Clock
+                            className="w-3 h-3 shrink-0"
+                            style={isHighlighted ? { color: activePalette.accent } : undefined}
+                          />
                           <span
                             className={
                               countdown.tone === 'overdue'
@@ -546,6 +587,49 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                     >
                       {task.priority}
                     </span>
+                    {onUpdateTask && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isHighlighted}
+                        aria-label={
+                          isHighlighted
+                            ? `Remove priority highlight from ${task.title}`
+                            : `Highlight ${task.title} with theme color`
+                        }
+                        title={
+                          isHighlighted
+                            ? 'Priority highlight ON'
+                            : 'Highlight with theme color'
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleTaskHighlight(task.id, isHighlighted);
+                        }}
+                        className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
+                          isHighlighted
+                            ? 'ring-transparent'
+                            : darkMode
+                            ? 'bg-white/10 ring-white/15 hover:bg-white/15'
+                            : 'bg-slate-900/10 ring-slate-300/80 hover:bg-slate-900/15'
+                        }`}
+                        style={
+                          isHighlighted
+                            ? {
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                boxShadow: `0 0 10px -1px ${activePalette.primary}65`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                            isHighlighted ? 'translate-x-[16px]' : 'translate-x-[2px]'
+                          }`}
+                        />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -553,10 +637,13 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                         onDeleteTask(task.id);
                       }}
                       className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                        darkMode
+                        isHighlighted
+                          ? 'hover:bg-white/10'
+                          : darkMode
                           ? 'text-slate-400 hover:text-white hover:bg-white/10'
                           : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                       }`}
+                      style={isHighlighted ? { color: activePalette.primary } : undefined}
                       title="Remove task"
                       aria-label="Remove task"
                     >
@@ -569,10 +656,13 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                         openEditTaskModal(task);
                       }}
                       className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
-                        darkMode
+                        isHighlighted
+                          ? 'hover:bg-white/10'
+                          : darkMode
                           ? 'text-slate-400 hover:text-white hover:bg-white/10'
                           : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                       }`}
+                      style={isHighlighted ? { color: activePalette.primary } : undefined}
                       title="Edit task"
                       aria-label="Edit task"
                     >
@@ -777,6 +867,59 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Priority Highlight Toggle */}
+          <div
+            className={`px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="min-w-0">
+              <p
+                className={`text-xs font-medium ${
+                  darkMode ? 'text-slate-200' : 'text-slate-800'
+                }`}
+              >
+                Priority Highlight
+              </p>
+              <p
+                className={`text-[11px] ${
+                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Color this task with your active theme palette
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={newTaskHighlighted}
+              aria-label="Toggle task priority highlight"
+              onClick={() => setNewTaskHighlighted((prev) => !prev)}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
+                newTaskHighlighted
+                  ? 'ring-transparent'
+                  : darkMode
+                  ? 'bg-white/10 ring-white/15'
+                  : 'bg-slate-900/12 ring-slate-300/80'
+              }`}
+              style={
+                newTaskHighlighted
+                  ? {
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      boxShadow: `0 0 12px -2px ${activePalette.primary}65`,
+                    }
+                  : undefined
+              }
+            >
+              <span
+                aria-hidden="true"
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  newTaskHighlighted ? 'translate-x-[19px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </button>
           </div>
 
           <div className="pt-2 flex justify-end gap-2">

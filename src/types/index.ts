@@ -61,6 +61,7 @@ export interface TaskItem {
   completed: boolean;
   dueDate: string;
   dueAt?: string | null; // ISO timestamp; null/undefined = No time until completion
+  highlighted?: boolean;
 }
 
 export interface PlannerEntry {
@@ -147,6 +148,7 @@ export interface TimetableSlot {
   endTime: string; // HH:MM (24h)
   room?: string;
   kind: 'Lecture' | 'Lab' | 'Tutorial' | 'Study';
+  highlighted?: boolean;
 }
 
 export interface CalendarEventEntry {
