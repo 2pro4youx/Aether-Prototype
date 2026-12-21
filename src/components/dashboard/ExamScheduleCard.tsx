@@ -360,19 +360,20 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isDecoding}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition whitespace-nowrap ${
+            className={`adaptive-icon-btn-wide px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition whitespace-nowrap ${
               darkMode
                 ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                 : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
             }`}
             title="Upload schedule photo to decode automatically"
+            aria-label="Upload exam schedule photo"
           >
             {isDecoding ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: activePalette.primary }} />
+              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" style={{ color: activePalette.primary }} />
             ) : (
-              <Upload className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+              <Upload className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
             )}
-            <span>{isDecoding ? 'Decoding...' : 'Upload Photo'}</span>
+            <span className="adaptive-icon-label-wide">{isDecoding ? 'Decoding...' : 'Upload Photo'}</span>
           </button>
 
           <button

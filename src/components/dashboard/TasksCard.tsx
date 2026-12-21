@@ -375,7 +375,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
           <button
             type="button"
             onClick={() => setSortMode((prev) => (prev === 'priority' ? 'custom' : 'priority'))}
-            className={`hidden sm:flex h-7 px-2 rounded-lg border text-[11px] font-semibold items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex adaptive-icon-btn h-7 px-2 rounded-lg border text-[11px] font-semibold items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
               darkMode
                 ? 'bg-slate-900/50 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
                 : 'bg-white/70 border-slate-200 text-slate-700 hover:text-slate-900'
@@ -385,9 +385,10 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                 ? 'Sorted High → Low priority (drag any task to switch to Custom)'
                 : 'Custom drag order · Click to sort High → Low priority'
             }
+            aria-label={sortMode === 'priority' ? 'Priority sort' : 'Custom sort'}
           >
             <ArrowUpDown className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
-            <span>{sortMode === 'priority' ? 'Priority' : 'Custom'}</span>
+            <span className="adaptive-icon-label">{sortMode === 'priority' ? 'Priority' : 'Custom'}</span>
           </button>
 
           <div

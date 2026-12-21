@@ -31,12 +31,17 @@ import {
 } from '../types';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import {
+  TIMETABLE_PAUSE_EVENT,
+  TIMETABLE_PAUSE_STORAGE_KEY,
+  addDaysToLocalDateKey,
   evaluateCalendarEventStatus,
   evaluateExamScheduleStatus,
   evaluateTimetableSlotStatus,
   formatRelativeMinutesLabel,
+  getStoredTimetablePauseState,
   getWeekdayShort,
   isTaskActiveForNotifications,
+  isTimetablePausedForDay,
   parseLocalDateKey,
   parseTimeTokenToMinutes,
   toLocalDateKey,
@@ -100,8 +105,16 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-weekly-lunch-recurring-customization',
+    id: 'chg-timetable-pause-adaptive-mobile-archive',
     tag: 'Latest',
+    title: 'Timetable Multi-Day Pause, Adaptive Squeeze & Mobile Cleanups',
+    summary:
+      'Added a multi-day Pause control inside Weekly Timetable (pause for Today, 3 Days, 7 Days, custom end dates, or specific recurring weekdays) with live banner controls and automatic Notification Center filtering. Dashboard cards and toolbars now collapse icon+text labels into clean icons when squeezed, mobile viewports gently zoom out with icon-only controls and hidden timetable block types, and historical November 2026 changelogs are now archived.',
+    dateLabel: 'Dec 21, 2026',
+  },
+  {
+    id: 'chg-weekly-lunch-recurring-customization',
+    tag: 'Release',
     title: 'Weekly Lunch Schedule, Repeating Tasks & Theme-Matched Done Tags',
     summary:
       'Set daily Lunch times per weekday or apply one window to every day, customize Tasks and Timetable blocks with multi-day repeats, task presets, block types, notes, and accent swatches, hide duplicate empty-day action boxes, and align all Done badges and completed states with your active theme.',
@@ -210,6 +223,62 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     summary:
       'Restored independent column scrolling, pinned the prompt composer reliably, and moved spotlight layers onto the compositor for 60–120fps hover responsiveness.',
     dateLabel: 'Dec 10, 2026',
+  },
+  {
+    id: 'chg-nov-eclipse-workspaces',
+    tag: 'AI',
+    title: 'Floating Eclipse Agent & Workspaces Studio',
+    summary:
+      'Introduced the resizable Eclipse sidekick across study spaces alongside Workspaces Studio for launching, reordering, and switching multi-surface workspaces with instant view memory.',
+    dateLabel: 'Nov 29, 2026',
+  },
+  {
+    id: 'chg-nov-aethernote-canvas',
+    tag: 'Notes',
+    title: 'Aether-Note Spatial Canvas, Diagrams & Math Blocks',
+    summary:
+      'Launched the block-based Aether-Note editor featuring live Markdown highlighting, Mermaid/flow diagrams, interactive KaTeX equations, code blocks, pressure-sensitive drawing ink canvases, custom uploaded fonts, and highlighter pens.',
+    dateLabel: 'Nov 25, 2026',
+  },
+  {
+    id: 'chg-nov-gcal-ai-decoders',
+    tag: 'Sync',
+    title: 'Google Calendar Two-Way Sync & AI Schedule Scans',
+    summary:
+      'Connected live Google Calendar event pull/push synchronization and Gemini vision decoders to extract Weekly Timetable matrices, Exam Schedules, and multi-course Syllabi straight from photos and PDFs.',
+    dateLabel: 'Nov 21, 2026',
+  },
+  {
+    id: 'chg-nov-metaverse-dashboard',
+    tag: 'Layout',
+    title: '12-Column Modular Dashboard & Metaverse Freeform Grid',
+    summary:
+      'Launched resizable dashboard cards with 4-corner/edge drag handles, freeform Metaverse spatial layout mode, card pinning, inline renaming, and isolated duplicate cards.',
+    dateLabel: 'Nov 17, 2026',
+  },
+  {
+    id: 'chg-nov-analytics-matrix',
+    tag: 'Analytics',
+    title: '365-Day Study Matrix, Timeline Graph & Audit Ledger',
+    summary:
+      'Built real-time workspace study tracking with a multi-year GitHub-style contribution heatmap, Day/Month/Year luminous area chart, and exportable CSV interaction audit logs.',
+    dateLabel: 'Nov 12, 2026',
+  },
+  {
+    id: 'chg-nov-notebook-palettes',
+    tag: 'Release',
+    title: 'Aether-Notebook Knowledge Q&A & Palette Studio',
+    summary:
+      'Released multi-source document synthesis in Aether-Notebook paired with live theme color palettes, custom saved palettes, and dark/light glass appearance modes.',
+    dateLabel: 'Nov 8, 2026',
+  },
+  {
+    id: 'chg-nov-foundation-glass',
+    tag: 'Launch',
+    title: 'Liquid Glass Foundation, Mesh Lander & Cloud Sync',
+    summary:
+      'First public release featuring the interactive Polygon Mesh lander, Liquid Glass optics, Google Firebase cloud persistence, and portable full-archive JSON backups.',
+    dateLabel: 'Nov 3, 2026',
   },
   {
     id: 'chg-nightcore-beta',
@@ -370,12 +439,17 @@ export function buildLiveTabNotifications(
   }> = [];
   const slotDedupeKeys = new Set<string>();
 
+  const ttPause = getStoredTimetablePauseState();
+  const todayDateKey = toLocalDateKey(now);
+
   for (const slot of timetableSlots) {
     slotDedupeKeys.add(
       `${slot.day}|${(slot.subject || '').trim().toLowerCase()}|${slot.startTime || ''}`
     );
     const evalInfo = evaluateTimetableSlotStatus(slot, now);
     if (evalInfo.status === 'elapsed') continue;
+    const slotDateKey = addDaysToLocalDateKey(todayDateKey, evalInfo.dayDelta);
+    if (isTimetablePausedForDay(ttPause, slotDateKey, slot.day, now)) continue;
 
     const isLive = evalInfo.status === 'live';
     const timeRange =
@@ -824,9 +898,24 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       };
     }, [isOpen, anchorRef, onClose]);
 
+    const [pauseRevision, setPauseRevision] = useState(0);
+
+    useEffect(() => {
+      const bump = () => setPauseRevision((v) => v + 1);
+      const onStorage = (e: StorageEvent) => {
+        if (e.key === TIMETABLE_PAUSE_STORAGE_KEY || e.key === null) bump();
+      };
+      window.addEventListener(TIMETABLE_PAUSE_EVENT, bump);
+      window.addEventListener('storage', onStorage);
+      return () => {
+        window.removeEventListener(TIMETABLE_PAUSE_EVENT, bump);
+        window.removeEventListener('storage', onStorage);
+      };
+    }, []);
+
     const { timetableItems, examItems, taskItems } = useMemo(
       () => buildLiveTabNotifications(scheduleFeed, liveNow),
-      [scheduleFeed, liveNow]
+      [scheduleFeed, liveNow, pauseRevision]
     );
 
     const generalItems = useMemo(
@@ -1382,15 +1471,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                     whileTap={{ scale: 0.94 }}
                     type="button"
                     onClick={() => onMarkAllRead(allTabItems.map((n) => n.id))}
-                    className={`h-7 px-2 rounded-xl text-[10.5px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`adaptive-icon-btn h-7 px-2 rounded-xl text-[10.5px] font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                       darkMode
                         ? 'text-slate-300 hover:text-white hover:bg-white/10'
                         : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.06]'
                     }`}
                     title="Mark all as read"
+                    aria-label="Mark all as read"
                   >
-                    <CheckCheck className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                    <span>Read all</span>
+                    <CheckCheck className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                    <span className="mobile-hide-icon-text">Read all</span>
                   </motion.button>
                 )}
 
@@ -1666,7 +1756,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                         <button
                           type="button"
                           onClick={handleToggleAllChangelogs}
-                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                          className={`adaptive-icon-btn px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
                             darkMode
                               ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.09]'
                               : 'bg-white/80 border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-white'
@@ -1676,16 +1766,21 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                               ? 'Minimize all changelog dates'
                               : 'Maximize all changelog dates'
                           }
+                          aria-label={
+                            areAllChangelogGroupsExpanded
+                              ? 'Minimize all changelog dates'
+                              : 'Maximize all changelog dates'
+                          }
                         >
                           {areAllChangelogGroupsExpanded ? (
                             <>
-                              <Minimize2 className="w-2.5 h-2.5" style={{ color: activePalette.primary }} />
-                              <span>Minimize All</span>
+                              <Minimize2 className="w-2.5 h-2.5 shrink-0" style={{ color: activePalette.primary }} />
+                              <span className="mobile-hide-icon-text">Minimize All</span>
                             </>
                           ) : (
                             <>
-                              <Maximize2 className="w-2.5 h-2.5" style={{ color: activePalette.primary }} />
-                              <span>Maximize All</span>
+                              <Maximize2 className="w-2.5 h-2.5 shrink-0" style={{ color: activePalette.primary }} />
+                              <span className="mobile-hide-icon-text">Maximize All</span>
                             </>
                           )}
                         </button>

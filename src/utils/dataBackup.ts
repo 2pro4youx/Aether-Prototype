@@ -14,6 +14,7 @@ import {
   TaskItem,
   TimetableSlot,
   TimetableLunchWindow,
+  TimetablePauseState,
   WeekdayShort,
   Workspace,
 } from '../types';
@@ -29,6 +30,7 @@ import {
   sanitizeTimelineGraphView,
   type TimelineGraphViewState,
 } from '../components/analytics/StudyTimelineGraph';
+import { sanitizeTimetablePauseState } from './scheduleStatus';
 
 export const BACKUP_FORMAT_ID = 'aether-studio-backup' as const;
 export const BACKUP_FORMAT_VERSION = 1 as const;
@@ -92,6 +94,7 @@ export interface AetherBackupData {
     localCalendarEvents: CalendarEventEntry[];
     calendarViewMode?: 'compact' | 'legacy' | 'modern-left' | 'modern-right';
     timetableLunchWindow?: TimetableLunchWindow;
+    timetablePause?: TimetablePauseState;
   };
   analytics: {
     dailyStudySeconds: Record<string, number>;
@@ -633,6 +636,9 @@ export function parseAndValidateBackupFile(rawText: string):
         : [],
       ...(calendarViewMode ? { calendarViewMode } : {}),
       ...(timetableLunchWindow ? { timetableLunchWindow } : {}),
+      ...(rawDash.timetablePause
+        ? { timetablePause: sanitizeTimetablePauseState(rawDash.timetablePause) }
+        : {}),
     },
     analytics: {
       dailyStudySeconds: sanitizeNumberMap(rawAnalytics.dailyStudySeconds),

@@ -504,11 +504,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
             borderColor: `${activePalette.primary}60`,
             color: darkMode ? '#ffffff' : activePalette.primary,
           }}
-          className="px-3 py-1.5 md:px-4 md:py-2 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1.5 md:gap-2 transition hover:opacity-90 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+          className="adaptive-icon-btn px-3 py-1.5 md:px-4 md:py-2 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1.5 md:gap-2 transition hover:opacity-90 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+          title="Export Audit Ledger (CSV)"
+          aria-label="Export Audit Ledger CSV"
         >
-          <Download className="w-3.5 h-3.5 md:w-4 md:h-4" />
-          <span className="sm:hidden">Export CSV</span>
-          <span className="hidden sm:inline">Export Audit Ledger (CSV)</span>
+          <Download className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+          <span className="adaptive-icon-label">Export Audit Ledger (CSV)</span>
         </button>
       </div>
 

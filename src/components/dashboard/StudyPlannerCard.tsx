@@ -189,25 +189,28 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
           <button
             type="button"
             onClick={cycleSortMode}
-            className={`h-7 px-2 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`adaptive-icon-btn h-7 px-2 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
               darkMode
                 ? 'bg-slate-900/50 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
                 : 'bg-white/70 border-slate-200 text-slate-700 hover:text-slate-900'
             }`}
             title="Switch priority order: Lowest % first, Highest % first, or Custom drag order"
+            aria-label={`Sort: ${sortLabel}`}
           >
             <ArrowUpDown className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
-            <span>{sortLabel}</span>
+            <span className="adaptive-icon-label">{sortLabel}</span>
           </button>
           {onOpenStudio && (
             <button
               type="button"
               onClick={onOpenStudio}
               style={{ color: activePalette.primary }}
-              className="text-xs font-semibold flex items-center gap-1 transition hover:opacity-80 whitespace-nowrap"
+              className="adaptive-icon-btn text-xs font-semibold flex items-center gap-1 transition hover:opacity-80 whitespace-nowrap"
+              title="Open Study Planner Studio"
+              aria-label="Open Study Planner Studio"
             >
-              <span>Studio</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span className="adaptive-icon-label">Studio</span>
+              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           )}
           <button

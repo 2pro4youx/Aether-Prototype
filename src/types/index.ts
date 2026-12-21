@@ -155,6 +155,13 @@ export interface TimetableLunchWindow {
   perDay?: Partial<Record<WeekdayShort, LunchDayWindow>>;
 }
 
+export interface TimetablePauseState {
+  pausedAll?: boolean;
+  pausedUntilDate?: string; // YYYY-MM-DD (inclusive)
+  pausedDays?: WeekdayShort[];
+  reason?: string;
+}
+
 export interface TimetableSlot {
   id: string;
   day: WeekdayShort;

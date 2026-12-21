@@ -7562,6 +7562,14 @@ export default function App() {
           studyMatrixDeleted,
           ...(calendarViewMode ? { calendarViewMode } : {}),
           ...(timetableLunchWindow ? { timetableLunchWindow } : {}),
+          timetablePause: (() => {
+            try {
+              const raw = localStorage.getItem('aether_timetable_pause_v1');
+              return raw ? JSON.parse(raw) : undefined;
+            } catch {
+              return undefined;
+            }
+          })(),
         },
         analytics: {
           dailyStudySeconds: liveDailyStudySecondsRef.current,
@@ -7937,6 +7945,25 @@ export default function App() {
               detail: incoming.dashboard.timetableLunchWindow,
             })
           );
+        }
+
+        if (incoming.dashboard.timetablePause) {
+          safeSetLocalStorage(
+            'aether_timetable_pause_v1',
+            JSON.stringify(incoming.dashboard.timetablePause)
+          );
+          window.dispatchEvent(
+            new CustomEvent('aether-timetable-pause-changed', {
+              detail: incoming.dashboard.timetablePause,
+            })
+          );
+        } else if (!isMerge) {
+          try {
+            localStorage.removeItem('aether_timetable_pause_v1');
+          } catch {
+            // ignore
+          }
+          window.dispatchEvent(new CustomEvent('aether-timetable-pause-changed', { detail: {} }));
         }
 
         if (p.canvasQuality) {

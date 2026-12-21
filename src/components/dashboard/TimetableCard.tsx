@@ -26,6 +26,9 @@ import {
   Palette,
   StickyNote,
   ListChecks,
+  PauseCircle,
+  PlayCircle,
+  CalendarOff,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../firebase';
@@ -33,6 +36,7 @@ import {
   TimetableSlot,
   TimetableLunchWindow,
   LunchDayWindow,
+  TimetablePauseState,
   WeekdayShort,
   ColorPalette,
   CalendarEventEntry,
@@ -55,9 +59,17 @@ import {
   CARD_ITEM_TRANSITION,
 } from './cardItemMotion';
 import {
+  TIMETABLE_PAUSE_EVENT,
+  TIMETABLE_PAUSE_STORAGE_KEY,
+  addDaysToLocalDateKey,
   evaluateCalendarEventStatus,
   evaluateTimetableSlotStatus,
+  formatTimetablePauseSummary,
+  getStoredTimetablePauseState,
   getWeekdayShort,
+  hasActiveTimetablePause,
+  isTimetablePausedForDay,
+  setStoredTimetablePauseState,
 } from '../../utils/scheduleStatus';
 
 interface TimetableCardProps {
@@ -322,6 +334,63 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     window.addEventListener('aether-timetable-lunch-window-changed', onLunchWindowSync);
     return () => window.removeEventListener('aether-timetable-lunch-window-changed', onLunchWindowSync);
   }, []);
+
+  // Multi-day & weekday Timetable Pause State (synchronized across cards & Notification Center)
+  const [pauseState, setPauseState] = useState<TimetablePauseState>(() =>
+    getStoredTimetablePauseState()
+  );
+  const [showPauseModal, setShowPauseModal] = useState(false);
+  const [draftPausedAll, setDraftPausedAll] = useState(false);
+  const [draftPausedUntil, setDraftPausedUntil] = useState('');
+  const [draftPausedDays, setDraftPausedDays] = useState<WeekdayShort[]>([]);
+  const [draftPauseReason, setDraftPauseReason] = useState('');
+
+  useEffect(() => {
+    const syncPause = (e: Event) => {
+      if (e instanceof CustomEvent && e.detail) {
+        setPauseState(getStoredTimetablePauseState());
+      } else {
+        setPauseState(getStoredTimetablePauseState());
+      }
+    };
+    const syncStorage = (e: StorageEvent) => {
+      if (e.key === TIMETABLE_PAUSE_STORAGE_KEY || e.key === null) {
+        setPauseState(getStoredTimetablePauseState());
+      }
+    };
+    window.addEventListener(TIMETABLE_PAUSE_EVENT, syncPause);
+    window.addEventListener('storage', syncStorage);
+    return () => {
+      window.removeEventListener(TIMETABLE_PAUSE_EVENT, syncPause);
+      window.removeEventListener('storage', syncStorage);
+    };
+  }, []);
+
+  const applyAndSavePauseState = (next: TimetablePauseState) => {
+    const saved = setStoredTimetablePauseState(next);
+    setPauseState(saved);
+  };
+
+  const openPauseModal = () => {
+    setDraftPausedAll(Boolean(pauseState.pausedAll));
+    setDraftPausedUntil(pauseState.pausedUntilDate || '');
+    setDraftPausedDays(pauseState.pausedDays ? [...pauseState.pausedDays] : []);
+    setDraftPauseReason(pauseState.reason || '');
+    setShowPauseModal(true);
+  };
+
+  const toggleDraftPauseDay = (day: WeekdayShort) => {
+    setDraftPausedDays((prev) =>
+      prev.includes(day)
+        ? prev.filter((d) => d !== day)
+        : WEEKDAYS.filter((wd) => wd === day || prev.includes(wd))
+    );
+  };
+
+  const handleResumeTimetable = () => {
+    applyAndSavePauseState({});
+    setShowPauseModal(false);
+  };
 
   // Google Calendar & Tasks sync menu state
   // Unimported Google Calendar sessions stay hidden by default until explicitly enabled
@@ -1016,6 +1085,21 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     [lunchWindow, selectedDay]
   );
 
+  const hasAnyPause = useMemo(
+    () => hasActiveTimetablePause(pauseState, now),
+    [pauseState, now]
+  );
+
+  const pauseSummary = useMemo(
+    () => formatTimetablePauseSummary(pauseState, now),
+    [pauseState, now]
+  );
+
+  const isSelectedDayPaused = useMemo(
+    () => isTimetablePausedForDay(pauseState, selectedWeekdayDateKey, selectedDay, now),
+    [pauseState, selectedWeekdayDateKey, selectedDay, now]
+  );
+
   const pendingTaskSuggestions = useMemo(
     () => tasks.filter((t) => !t.completed).slice(0, 8),
     [tasks]
@@ -1082,8 +1166,42 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={openPauseModal}
+            className={`adaptive-icon-btn h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition whitespace-nowrap cursor-pointer ${
+              hasAnyPause
+                ? 'border-current'
+                : darkMode
+                ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
+                : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
+            }`}
+            style={
+              hasAnyPause
+                ? {
+                    borderColor: `${activePalette.primary}70`,
+                    backgroundColor: `${activePalette.primary}20`,
+                    color: activePalette.primary,
+                  }
+                : undefined
+            }
+            title={
+              hasAnyPause
+                ? `Timetable paused (${pauseSummary || 'Active'}) — click to adjust or resume`
+                : 'Pause timetable for selected days or a date range'
+            }
+            aria-label={hasAnyPause ? 'Timetable paused — configure pause' : 'Pause timetable'}
+            aria-pressed={hasAnyPause}
+          >
+            <PauseCircle
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: activePalette.primary }}
+            />
+            <span className="adaptive-icon-label">{hasAnyPause ? 'Paused' : 'Pause'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowCalendarSyncModal(true)}
-            className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-xl text-xs font-semibold border flex items-center justify-center sm:gap-1.5 transition whitespace-nowrap ${
+            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
               showSyncedInTimetable
                 ? 'border-current'
                 : darkMode
@@ -1103,14 +1221,14 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             aria-label="Google Calendar Sync"
           >
             <CalendarIcon className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="hidden sm:inline">Google Sync</span>
+            <span className="adaptive-icon-label-wide">Google Sync</span>
           </button>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isDecoding}
-            className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-xl text-xs font-semibold border flex items-center justify-center sm:gap-1.5 transition whitespace-nowrap ${
+            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
               darkMode
                 ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                 : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
@@ -1123,7 +1241,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             ) : (
               <Upload className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
             )}
-            <span className="hidden sm:inline">{isDecoding ? 'Decoding...' : 'Upload Photo'}</span>
+            <span className="adaptive-icon-label-wide">{isDecoding ? 'Decoding...' : 'Upload Photo'}</span>
           </button>
 
           {onToggleNotifications && (
@@ -1215,12 +1333,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         {WEEKDAYS.map((d) => {
           const active = selectedDay === d;
           const countForDay = slots.filter((s) => s.day === d).length;
+          const dayDateKey = getCurrentWeekDateKeyForWeekday(d);
+          const dayPaused = isTimetablePausedForDay(pauseState, dayDateKey, d, now);
           return (
             <button
               key={d}
               type="button"
               onClick={() => setSelectedDay(d)}
               className={`px-0.5 sm:px-1 py-1.5 sm:py-1 rounded-lg text-[10px] sm:text-xs font-semibold transition flex flex-col sm:flex-row items-center justify-center gap-0.5 min-w-0 leading-none ${
+                dayPaused ? 'opacity-65' : ''
+              } ${
                 active
                   ? ''
                   : darkMode
@@ -1235,16 +1357,24 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     }
                   : {}
               }
+              title={dayPaused ? `${d} — Timetable paused` : d}
             >
               <span className="truncate">{d}</span>
-              {countForDay > 0 && (
-                <>
-                  <span
-                    className="sm:hidden w-1 h-1 rounded-full"
-                    style={{ backgroundColor: active ? activePalette.primary : 'currentColor', opacity: 0.75 }}
-                  />
-                  <span className="hidden sm:inline text-[10px] opacity-80 tabular-nums">({countForDay})</span>
-                </>
+              {dayPaused ? (
+                <PauseCircle
+                  className="w-2.5 h-2.5 shrink-0"
+                  style={{ color: activePalette.primary }}
+                />
+              ) : (
+                countForDay > 0 && (
+                  <>
+                    <span
+                      className="sm:hidden w-1 h-1 rounded-full"
+                      style={{ backgroundColor: active ? activePalette.primary : 'currentColor', opacity: 0.75 }}
+                    />
+                    <span className="hidden sm:inline text-[10px] opacity-80 tabular-nums">({countForDay})</span>
+                  </>
+                )
               )}
             </button>
           );
@@ -2002,6 +2132,266 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
+      {/* Pause Timetable Modal */}
+      <DashboardModal
+        isOpen={showPauseModal}
+        onClose={() => setShowPauseModal(false)}
+        title="Pause Weekly Timetable"
+        subtitle="Temporarily pause class alerts, active highlights, and notifications for chosen days or dates."
+        icon={<PauseCircle className="w-4 h-4" style={{ color: activePalette.primary }} />}
+        activePalette={activePalette}
+        darkMode={darkMode}
+        maxWidthClass="max-w-lg"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyAndSavePauseState({
+              pausedAll: draftPausedAll || undefined,
+              pausedUntilDate: !draftPausedAll && draftPausedUntil ? draftPausedUntil : undefined,
+              pausedDays:
+                !draftPausedAll && draftPausedDays.length > 0 ? draftPausedDays : undefined,
+              reason: draftPauseReason.trim() || undefined,
+            });
+            setShowPauseModal(false);
+          }}
+          className="space-y-3.5"
+        >
+          {/* Quick Duration Presets */}
+          <div
+            className={`p-3 rounded-xl border space-y-2 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <span
+              className={`block text-xs font-medium ${
+                darkMode ? 'text-slate-200' : 'text-slate-800'
+              }`}
+            >
+              Quick Pause Presets
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  {
+                    label: 'Today Only',
+                    until: toLocalDateKey(now),
+                    all: false,
+                  },
+                  {
+                    label: '3 Days',
+                    until: addDaysToLocalDateKey(toLocalDateKey(now), 2),
+                    all: false,
+                  },
+                  {
+                    label: '7 Days',
+                    until: addDaysToLocalDateKey(toLocalDateKey(now), 6),
+                    all: false,
+                  },
+                  {
+                    label: 'Until Resumed',
+                    until: '',
+                    all: true,
+                  },
+                ] as const
+              ).map((preset) => {
+                const isSelected = preset.all
+                  ? draftPausedAll
+                  : !draftPausedAll && draftPausedUntil === preset.until;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setDraftPausedAll(preset.all);
+                      setDraftPausedUntil(preset.until);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                      isSelected
+                        ? 'text-slate-950 border-transparent'
+                        : darkMode
+                        ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900'
+                    }`}
+                    style={
+                      isSelected
+                        ? {
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Custom Date Range End */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                className={`block text-xs font-medium mb-1 ${
+                  darkMode ? 'text-slate-300' : 'text-slate-700'
+                }`}
+              >
+                Pause Through Date <span className="opacity-60">(Inclusive)</span>
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  min={toLocalDateKey(now)}
+                  value={draftPausedUntil}
+                  disabled={draftPausedAll}
+                  onChange={(e) => {
+                    setDraftPausedAll(false);
+                    setDraftPausedUntil(e.target.value);
+                  }}
+                  className={`flex-1 px-2.5 py-1.5 rounded-xl text-xs border focus:outline-none disabled:opacity-45 ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100'
+                      : 'bg-slate-50 border-slate-300 text-slate-900'
+                  }`}
+                />
+                {draftPausedUntil && !draftPausedAll && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftPausedUntil('')}
+                    className={`p-1.5 rounded-lg border text-xs ${
+                      darkMode
+                        ? 'border-white/10 text-slate-400 hover:text-white'
+                        : 'border-slate-300 text-slate-500 hover:text-slate-900'
+                    }`}
+                    title="Clear date"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label
+                className={`block text-xs font-medium mb-1 ${
+                  darkMode ? 'text-slate-300' : 'text-slate-700'
+                }`}
+              >
+                Reason / Note <span className="opacity-60">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={draftPauseReason}
+                onChange={(e) => setDraftPauseReason(e.target.value)}
+                placeholder="e.g. Exam week, Holiday break"
+                className={`w-full px-3 py-1.5 rounded-xl text-xs border focus:outline-none ${
+                  darkMode
+                    ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Specific Recurring Weekdays */}
+          <div
+            className={`p-3 rounded-xl border space-y-2 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-xs font-medium ${
+                  darkMode ? 'text-slate-200' : 'text-slate-800'
+                }`}
+              >
+                Pause Specific Weekdays
+              </span>
+              {draftPausedDays.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDraftPausedDays([])}
+                  className="text-[11px] font-semibold opacity-80 hover:opacity-100"
+                  style={{ color: activePalette.primary }}
+                >
+                  Clear days
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {WEEKDAYS.map((wd) => {
+                const active = draftPausedDays.includes(wd);
+                return (
+                  <button
+                    key={wd}
+                    type="button"
+                    disabled={draftPausedAll}
+                    onClick={() => toggleDraftPauseDay(wd)}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition disabled:opacity-45 cursor-pointer ${
+                      active
+                        ? ''
+                        : darkMode
+                        ? 'bg-slate-900/50 border-white/10 text-slate-400 hover:text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                    }`}
+                    style={
+                      active
+                        ? {
+                            borderColor: `${activePalette.primary}70`,
+                            backgroundColor: `${activePalette.primary}22`,
+                            color: activePalette.primary,
+                          }
+                        : undefined
+                    }
+                  >
+                    {wd}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-1 flex items-center justify-between gap-2">
+            {hasAnyPause ? (
+              <button
+                type="button"
+                onClick={handleResumeTimetable}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
+                  darkMode
+                    ? 'border-white/15 text-slate-200 hover:bg-white/10'
+                    : 'border-slate-300 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                <PlayCircle className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                <span>Resume All</span>
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPauseModal(false)}
+                className={`px-3.5 py-2 rounded-xl text-xs transition ${
+                  darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow hover:opacity-90 transition cursor-pointer"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                }}
+              >
+                Apply Pause
+              </button>
+            </div>
+          </div>
+        </form>
+      </DashboardModal>
+
       {/* Google Calendar Events & Tasks Sync Modal */}
       <DashboardModal
         isOpen={showCalendarSyncModal}
@@ -2562,6 +2952,62 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         ) : (
         <>
         <AnimatePresence mode="popLayout" initial={false}>
+          {isSelectedDayPaused && (
+            <motion.div
+              key={`tt-paused-banner-${selectedDay}`}
+              layout="position"
+              initial={CARD_ITEM_INITIAL}
+              animate={CARD_ITEM_ANIMATE}
+              exit={CARD_ITEM_EXIT}
+              transition={CARD_ITEM_TRANSITION}
+              className="dashboard-item-motion"
+            >
+              <div
+                className="px-3 py-2 rounded-xl border flex items-center justify-between gap-2.5 liquid-glass-tile"
+                style={{
+                  borderColor: `${activePalette.primary}55`,
+                  background: `linear-gradient(135deg, ${activePalette.primary}18, ${activePalette.accent}10)`,
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <CalendarOff
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: activePalette.primary }}
+                  />
+                  <div className="min-w-0">
+                    <p
+                      className="text-xs font-bold truncate"
+                      style={{ color: activePalette.primary }}
+                    >
+                      Timetable Paused{pauseSummary ? ` · ${pauseSummary}` : ''}
+                    </p>
+                    {pauseState.reason && (
+                      <p
+                        className={`text-[11px] truncate ${
+                          darkMode ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
+                        {pauseState.reason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResumeTimetable}
+                  className="adaptive-icon-btn px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-950 flex items-center gap-1 shrink-0 shadow-sm hover:opacity-90 transition cursor-pointer"
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                  title="Resume timetable alerts"
+                  aria-label="Resume timetable"
+                >
+                  <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="adaptive-icon-label">Resume</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
           {(() => {
             const showLunchBar =
               activeDayLunch.enabled &&
@@ -2579,8 +3025,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               },
               now
             );
-            const isLunchNow = lunchEval.status === 'live';
-            const isLunchDone = lunchEval.status === 'elapsed';
+            const isLunchNow = !isSelectedDayPaused && lunchEval.status === 'live';
+            const isLunchDone = !isSelectedDayPaused && lunchEval.status === 'elapsed';
 
             const renderLunchBar = () => (
               <motion.div
@@ -2594,7 +3040,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               >
                 <div
                   className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
-                    isLunchDone ? 'opacity-60' : ''
+                    isSelectedDayPaused ? 'opacity-50' : isLunchDone ? 'opacity-60' : ''
                   }`}
                   style={{
                     borderColor: isLunchNow
@@ -2607,7 +3053,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   }}
                 >
                   <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                    <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
+                    <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[68px] sm:w-24">
                       <div
                         style={{ color: activePalette.primary }}
                         className="truncate"
@@ -2615,7 +3061,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                         {activeDayLunch.startTime}–{activeDayLunch.endTime}
                       </div>
                       <div
-                        className="text-[10px] sm:text-[11px] font-medium opacity-80"
+                        className="hidden md:block text-[10px] sm:text-[11px] font-medium opacity-80"
                         style={{ color: activePalette.accent }}
                       >
                         Break
@@ -2722,8 +3168,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               }
 
               const slotEval = evaluateTimetableSlotStatus(slot, now);
-              const isNow = slotEval.status === 'live';
-              const isDone = slotEval.status === 'elapsed';
+              const isNow = !isSelectedDayPaused && slotEval.status === 'live';
+              const isDone = !isSelectedDayPaused && slotEval.status === 'elapsed';
               const isHighlighted = Boolean(slot.highlighted);
               const slotPrimary = slot.accentColor || activePalette.primary;
               const slotSecondary = slot.accentColor || activePalette.accent;
@@ -2752,7 +3198,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 >
                   <div
                     className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
-                      isDone ? 'opacity-60' : ''
+                      isSelectedDayPaused ? 'opacity-50' : isDone ? 'opacity-60' : ''
                     }`}
                     style={
                       isHighlighted
@@ -2771,7 +3217,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     }
                   >
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                      <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
+                      <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[68px] sm:w-24">
                         <div
                           style={
                             !isDone || isHighlighted || slot.accentColor
@@ -2789,13 +3235,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           {timeLabel}
                         </div>
                         <div
-                          className={
+                          className={`hidden md:block ${
                             isHighlighted || slot.accentColor
                               ? 'text-[10px] sm:text-[11px] font-medium opacity-80'
                               : darkMode
                               ? 'text-slate-500'
                               : 'text-slate-400'
-                          }
+                          }`}
                           style={isHighlighted || slot.accentColor ? { color: slotSecondary } : undefined}
                         >
                           {slot.kind}
@@ -2948,14 +3394,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => setShowSyncedInTimetable(false)}
-                  className={`text-[10px] font-semibold flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
+                  className={`adaptive-icon-btn text-[10px] font-semibold flex items-center gap-1 px-2 py-0.5 rounded-md transition ${
                     darkMode
                       ? 'text-slate-400 hover:text-white hover:bg-white/10'
                       : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                   }`}
+                  title="Hide calendar preview"
+                  aria-label="Hide calendar preview"
                 >
-                  <EyeOff className="w-3 h-3" />
-                  Hide
+                  <EyeOff className="w-3 h-3 shrink-0" />
+                  <span className="adaptive-icon-label">Hide</span>
                 </button>
               </div>
             </motion.div>
@@ -2971,7 +3419,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               },
               now
             );
-            const inlineDone = inlineStatus === 'elapsed';
+            const inlineDone = !isSelectedDayPaused && inlineStatus === 'elapsed';
             return (
             <motion.div
               key={`tt-inline-${item.key}`}
@@ -2984,12 +3432,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             >
               <div
                 className={`p-2.5 sm:p-3 rounded-xl border border-dashed transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
-                  inlineDone ? 'opacity-60' : ''
+                  isSelectedDayPaused ? 'opacity-50' : inlineDone ? 'opacity-60' : ''
                 }`}
                 style={{ borderColor: `${activePalette.primary}45` }}
               >
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                  <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
+                  <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[68px] sm:w-24">
                     <div
                       style={!inlineDone ? { color: activePalette.primary } : undefined}
                       className={`truncate ${inlineDone ? (darkMode ? 'text-slate-400' : 'text-slate-500') : ''}`}
@@ -3000,7 +3448,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           : item.startTime
                         : 'All day'}
                     </div>
-                    <div className={darkMode ? 'text-slate-500' : 'text-slate-400'}>
+                    <div className={`hidden md:block ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
                       {item.itemType === 'event' ? 'Event' : 'Task'}
                     </div>
                   </div>
@@ -3047,15 +3495,16 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => importCandidatesToTimetable([item])}
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition shrink-0 flex items-center gap-1 ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded-lg text-[11px] font-semibold border transition shrink-0 flex items-center gap-1 ${
                     darkMode
                       ? 'border-white/15 text-slate-200 hover:bg-white/10'
                       : 'border-slate-300 text-slate-700 hover:bg-slate-100'
                   }`}
                   title="Import into weekly timetable"
+                  aria-label="Import into weekly timetable"
                 >
-                  <Download className="w-3 h-3" style={{ color: activePalette.primary }} />
-                  <span className="hidden sm:inline">Import</span>
+                  <Download className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+                  <span className="adaptive-icon-label">Import</span>
                 </button>
               </div>
             </motion.div>

@@ -3462,6 +3462,10 @@ html:not(.lenis) {
    Zero impact on desktop (>= 768px) layouts, hover spotlights, or motion.
    ========================================================================= */
 @media (max-width: 767px) {
+  html {
+    font-size: 13.5px;
+  }
+
   body {
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
@@ -3477,7 +3481,7 @@ html:not(.lenis) {
   }
 
   .glow-hud-wrapper {
-    bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
     width: calc(100vw - 1.5rem);
     max-width: 360px;
   }
@@ -3486,6 +3490,23 @@ html:not(.lenis) {
   .creation-frost-panel .liquidglass {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
+  }
+
+  /* Hide button/badge text accompanied by icons on mobile viewports */
+  .adaptive-icon-label,
+  .adaptive-icon-label-wide,
+  .mobile-hide-icon-text,
+  .header-adaptive-label {
+    display: none !important;
+  }
+
+  .adaptive-icon-btn,
+  .adaptive-icon-btn-wide {
+    gap: 0 !important;
+  }
+
+  .dashboard-card-cq {
+    padding: 0.75rem !important;
   }
 }
 
@@ -3935,5 +3956,55 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
     transition-delay: 0ms !important;
   }
 }
+
+/* =========================================================================
+   Adaptive Icon-Only Collapse on Squeezed Cards & Shrunk Viewports
+   ========================================================================= */
+.dashboard-card-cq {
+  container-type: inline-size;
+  container-name: dashboard-card;
+}
+
+@container dashboard-card (max-width: 560px) {
+  .adaptive-icon-label-wide {
+    display: none !important;
+  }
+  .adaptive-icon-btn-wide {
+    gap: 0 !important;
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+}
+
+@container dashboard-card (max-width: 440px) {
+  .adaptive-icon-label {
+    display: none !important;
+  }
+  .adaptive-icon-btn {
+    gap: 0 !important;
+    padding-left: 0.45rem !important;
+    padding-right: 0.45rem !important;
+  }
+}
+
+@media (max-width: 1024px) {
+  .header-adaptive-label {
+    display: none !important;
+  }
+  .header-adaptive-btn {
+    gap: 0 !important;
+    padding-left: 0.625rem !important;
+    padding-right: 0.625rem !important;
+  }
+  .adaptive-icon-label-wide {
+    display: none !important;
+  }
+  .adaptive-icon-btn-wide {
+    gap: 0 !important;
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+}
+
 
 

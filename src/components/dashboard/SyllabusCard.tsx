@@ -1273,15 +1273,16 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           <button
             type="button"
             onClick={() => openCalendarImportModal('all')}
-            className={`relative h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
+            className={`adaptive-icon-btn relative h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
               darkMode
                 ? 'bg-slate-900/50 border-white/10 text-slate-200 hover:border-white/25 hover:bg-slate-800/70'
                 : 'bg-white/70 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
             }`}
             title="Import courses from Timetable or Calendar"
+            aria-label="Import courses"
           >
             <CalendarRange className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="hidden sm:inline">Import</span>
+            <span className="adaptive-icon-label">Import</span>
             {newImportCourseCount > 0 && (
               <span
                 className="px-1.5 py-0.2 rounded-md text-[10px] font-bold text-slate-950 tabular-nums leading-4"
@@ -1296,7 +1297,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           <button
             type="button"
             onClick={() => triggerFilePicker('auto')}
-            className={`h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
+            className={`adaptive-icon-btn h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
               liveFeed?.status === 'streaming'
                 ? 'border-transparent text-slate-950'
                 : darkMode
@@ -1311,13 +1312,14 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 : undefined
             }
             title="Live image/PDF to card feed (or drag & drop / Ctrl+V a syllabus screenshot)"
+            aria-label={liveFeed?.status === 'streaming' ? 'Live scan streaming' : 'Scan syllabus photo or PDF'}
           >
             {liveFeed?.status === 'streaming' ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
             ) : (
               <ImagePlus className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
             )}
-            <span className="hidden sm:inline">
+            <span className="adaptive-icon-label">
               {liveFeed?.status === 'streaming' ? 'Live' : 'Scan'}
             </span>
           </button>
@@ -1460,15 +1462,16 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleStopLiveFeed}
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 border transition ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 border transition ${
                     darkMode
                       ? 'bg-rose-500/15 border-rose-500/35 text-rose-300 hover:bg-rose-500/25'
                       : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
                   }`}
                   title="Stop live generation"
+                  aria-label="Stop live generation"
                 >
-                  <Square className="w-2.5 h-2.5 fill-current" />
-                  Stop
+                  <Square className="w-2.5 h-2.5 shrink-0 fill-current" />
+                  <span className="adaptive-icon-label">Stop</span>
                 </button>
               ) : (
                 <>

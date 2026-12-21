@@ -579,19 +579,20 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                 type="button"
                 onClick={handlePullFromGoogle}
                 disabled={isSyncingCalendar}
-                className={`px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition ${
+                className={`adaptive-icon-btn-wide px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition ${
                   darkMode
                     ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                     : 'bg-white/75 border-slate-300 text-slate-800 hover:bg-white'
                 }`}
                 title="Refresh events from Google Calendar"
+                aria-label="Refresh events from Google Calendar"
               >
                 {isSyncingCalendar ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: activePalette.primary }} />
+                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" style={{ color: activePalette.primary }} />
                 ) : (
-                  <RefreshCw className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
                 )}
-                <span>{calendarToken || googleEventCount > 0 ? 'Google Synced' : 'Sync'}</span>
+                <span className="adaptive-icon-label-wide">{calendarToken || googleEventCount > 0 ? 'Google Synced' : 'Sync'}</span>
               </button>
 
               {(localDraftEvents.length > 0 || timedTasksForSync.length > 0) && (
@@ -599,15 +600,16 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                   type="button"
                   onClick={() => setShowPushConfirm(true)}
                   disabled={isSyncingCalendar}
-                  className={`px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 transition ${
+                  className={`adaptive-icon-btn-wide px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 transition ${
                     darkMode
                       ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                       : 'bg-white/75 border-slate-300 text-slate-800 hover:bg-white'
                   }`}
                   title="Push dashboard events and timed tasks to Google Calendar"
+                  aria-label="Push to Google Calendar"
                 >
-                  <UploadCloud className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                  <span className="hidden sm:inline">Push</span>
+                  <UploadCloud className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                  <span className="adaptive-icon-label-wide">Push</span>
                 </button>
               )}
             </>

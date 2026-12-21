@@ -2,6 +2,7 @@ import {
   CalendarEventEntry,
   ExamScheduleEntry,
   TaskItem,
+  TimetablePauseState,
   TimetableSlot,
   WeekdayShort,
 } from '../types';
@@ -429,3 +430,140 @@ export function isTaskActiveForNotifications(task: TaskItem, nowMs: number): boo
   }
   return true;
 }
+
+export const TIMETABLE_PAUSE_STORAGE_KEY = 'aether_timetable_pause_v1';
+export const TIMETABLE_PAUSE_EVENT = 'aether-timetable-pause-changed';
+
+export function addDaysToLocalDateKey(baseDateKey: string, deltaDays: number): string {
+  const parsed = parseLocalDateKey(baseDateKey);
+  if (!parsed) return baseDateKey;
+  const dt = new Date(parsed.year, parsed.month - 1, parsed.day + deltaDays);
+  return toLocalDateKey(dt);
+}
+
+export function sanitizeTimetablePauseState(raw: unknown): TimetablePauseState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  const pausedAll = obj.pausedAll === true;
+  const rawUntil = typeof obj.pausedUntilDate === 'string' ? obj.pausedUntilDate.trim() : '';
+  const parsedUntil = rawUntil ? parseLocalDateKey(rawUntil) : null;
+  const pausedUntilDate = parsedUntil
+    ? `${parsedUntil.year}-${String(parsedUntil.month).padStart(2, '0')}-${String(parsedUntil.day).padStart(2, '0')}`
+    : undefined;
+
+  const rawDays = Array.isArray(obj.pausedDays) ? obj.pausedDays : [];
+  const validDays = SCHEDULE_WEEKDAYS.filter((d) => rawDays.includes(d));
+  const reason = typeof obj.reason === 'string' && obj.reason.trim() ? obj.reason.trim().slice(0, 80) : undefined;
+
+  return {
+    ...(pausedAll ? { pausedAll: true } : {}),
+    ...(pausedUntilDate ? { pausedUntilDate } : {}),
+    ...(validDays.length > 0 ? { pausedDays: validDays } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
+
+export function getStoredTimetablePauseState(): TimetablePauseState {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(TIMETABLE_PAUSE_STORAGE_KEY);
+    if (!raw) return {};
+    return sanitizeTimetablePauseState(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function setStoredTimetablePauseState(
+  next: TimetablePauseState,
+  options?: { silent?: boolean }
+): TimetablePauseState {
+  const clean = sanitizeTimetablePauseState(next);
+  if (typeof window !== 'undefined') {
+    try {
+      const hasAny =
+        Boolean(clean.pausedAll) ||
+        Boolean(clean.pausedUntilDate) ||
+        Boolean(clean.pausedDays && clean.pausedDays.length > 0);
+      if (hasAny) {
+        window.localStorage.setItem(TIMETABLE_PAUSE_STORAGE_KEY, JSON.stringify(clean));
+      } else {
+        window.localStorage.removeItem(TIMETABLE_PAUSE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+    if (!options?.silent) {
+      window.dispatchEvent(
+        new CustomEvent<TimetablePauseState>(TIMETABLE_PAUSE_EVENT, { detail: clean })
+      );
+    }
+  }
+  return clean;
+}
+
+export function hasActiveTimetablePause(
+  pause: TimetablePauseState | null | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!pause) return false;
+  if (pause.pausedAll) return true;
+  if (pause.pausedDays && pause.pausedDays.length > 0) return true;
+  if (pause.pausedUntilDate) {
+    const todayKey = toLocalDateKey(now);
+    if (pause.pausedUntilDate >= todayKey) return true;
+  }
+  return false;
+}
+
+export function isTimetablePausedForDay(
+  pause: TimetablePauseState | null | undefined,
+  targetDateKey: string,
+  targetWeekday: WeekdayShort,
+  now: Date = new Date()
+): boolean {
+  if (!pause) return false;
+  if (pause.pausedAll) return true;
+  if (pause.pausedDays && pause.pausedDays.includes(targetWeekday)) return true;
+  if (pause.pausedUntilDate) {
+    const todayKey = toLocalDateKey(now);
+    if (pause.pausedUntilDate >= todayKey && targetDateKey >= todayKey && targetDateKey <= pause.pausedUntilDate) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function formatTimetablePauseSummary(
+  pause: TimetablePauseState | null | undefined,
+  now: Date = new Date()
+): string | null {
+  if (!hasActiveTimetablePause(pause, now) || !pause) return null;
+  if (pause.pausedAll) return 'Paused until resumed';
+
+  const parts: string[] = [];
+  const todayKey = toLocalDateKey(now);
+  if (pause.pausedUntilDate && pause.pausedUntilDate >= todayKey) {
+    if (pause.pausedUntilDate === todayKey) {
+      parts.push('Today');
+    } else {
+      const parsed = parseLocalDateKey(pause.pausedUntilDate);
+      if (parsed) {
+        const dt = new Date(parsed.year, parsed.month - 1, parsed.day);
+        parts.push(
+          `Until ${dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+        );
+      }
+    }
+  }
+  if (pause.pausedDays && pause.pausedDays.length > 0) {
+    if (pause.pausedDays.length === 7) {
+      return 'Paused every day';
+    }
+    parts.push(pause.pausedDays.join(', '));
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Paused';
+}
+

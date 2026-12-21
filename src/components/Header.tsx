@@ -29,6 +29,7 @@ import {
   NotificationScheduleFeed,
   buildLiveTabNotifications,
 } from './NotificationCenterPopover';
+import { TIMETABLE_PAUSE_EVENT, TIMETABLE_PAUSE_STORAGE_KEY } from '../utils/scheduleStatus';
 
 export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
 
@@ -397,6 +398,20 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   }, [showNotificationBell, isHeaderHidden]);
 
   const [notifBadgeNow, setNotifBadgeNow] = useState<Date>(() => new Date());
+  const [pauseRevision, setPauseRevision] = useState(0);
+
+  useEffect(() => {
+    const bumpPause = () => setPauseRevision((v) => v + 1);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TIMETABLE_PAUSE_STORAGE_KEY || e.key === null) bumpPause();
+    };
+    window.addEventListener(TIMETABLE_PAUSE_EVENT, bumpPause);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(TIMETABLE_PAUSE_EVENT, bumpPause);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     if (!showNotificationBell) return;
@@ -416,7 +431,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       ...liveTabs.examItems.map((i) => i.id),
       ...liveTabs.taskItems.map((i) => i.id),
     ];
-  }, [notifications, scheduleFeed, notifBadgeNow]);
+  }, [notifications, scheduleFeed, notifBadgeNow, pauseRevision]);
 
   const unreadNotificationCount = React.useMemo(
     () =>
@@ -800,15 +815,17 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   aria-label="Hide navigation bar"
                 >
                   <ChevronDown className="w-3 h-3" />
-                  <span>Hide Dock</span>
+                  <span className="mobile-hide-icon-text">Hide Dock</span>
                 </button>
               )}
-              <div className="h-16 px-1.5 grid grid-cols-5 items-center max-w-lg mx-auto">
+              <div className="h-14 px-1.5 grid grid-cols-5 items-center max-w-lg mx-auto">
                 {/* 1. Home / Dashboard */}
                 <button
                   type="button"
                   onClick={() => onSelectTab('dashboard')}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl active:scale-95 transition-transform"
+                  aria-label="Dashboard"
+                  title="Dashboard"
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl active:scale-95 transition-transform"
                   style={
                     activeTab === 'dashboard'
                       ? { color: darkMode ? '#ffffff' : activePalette.primary }
@@ -816,7 +833,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   }
                 >
                   <div
-                    className="px-3 py-1 rounded-full transition-colors"
+                    className="px-3.5 py-1.5 rounded-full transition-colors"
                     style={
                       activeTab === 'dashboard'
                         ? { backgroundColor: `${activePalette.primary}25` }
@@ -828,7 +845,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       style={activeTab === 'dashboard' ? { color: activePalette.primary } : undefined}
                     />
                   </div>
-                  <span className={`text-[10px] leading-none ${activeTab === 'dashboard' ? 'font-bold' : 'font-medium'}`}>
+                  <span className={`mobile-hide-icon-text text-[10px] leading-none ${activeTab === 'dashboard' ? 'font-bold' : 'font-medium'}`}>
                     Home
                   </span>
                 </button>
@@ -837,7 +854,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onSelectTab('library')}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl active:scale-95 transition-transform"
+                  aria-label="My Library"
+                  title="My Library"
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl active:scale-95 transition-transform"
                   style={
                     activeTab === 'library'
                       ? { color: darkMode ? '#ffffff' : activePalette.primary }
@@ -845,7 +864,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   }
                 >
                   <div
-                    className="px-3 py-1 rounded-full transition-colors"
+                    className="px-3.5 py-1.5 rounded-full transition-colors"
                     style={
                       activeTab === 'library'
                         ? { backgroundColor: `${activePalette.primary}25` }
@@ -857,7 +876,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       style={activeTab === 'library' ? { color: activePalette.primary } : undefined}
                     />
                   </div>
-                  <span className={`text-[10px] leading-none ${activeTab === 'library' ? 'font-bold' : 'font-medium'}`}>
+                  <span className={`mobile-hide-icon-text text-[10px] leading-none ${activeTab === 'library' ? 'font-bold' : 'font-medium'}`}>
                     Library
                   </span>
                 </button>
@@ -871,13 +890,13 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                       boxShadow: `0 6px 18px -2px ${activePalette.primary}60`,
                     }}
-                    className={`w-12 h-11 rounded-2xl text-slate-950 flex items-center justify-center border-2 active:scale-92 transition-transform ${
+                    className={`w-11 h-10 rounded-2xl text-slate-950 flex items-center justify-center border-2 active:scale-92 transition-transform ${
                       darkMode ? 'border-slate-950' : 'border-white'
                     }`}
                     aria-label="Create New Item"
                     title="Create New"
                   >
-                    <Plus className="w-6 h-6 stroke-[3] text-slate-950" />
+                    <Plus className="w-5 h-5 stroke-[3] text-slate-950" />
                   </button>
                 </div>
 
@@ -885,7 +904,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 <button
                   type="button"
                   onClick={onOpenNotebookLM}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl active:scale-95 transition-transform"
+                  aria-label="Workspaces"
+                  title="Workspaces"
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl active:scale-95 transition-transform"
                   style={
                     isWorkspaceSelectorOpen || activeTab === 'notebooklm'
                       ? { color: darkMode ? '#ffffff' : activePalette.primary }
@@ -893,7 +914,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   }
                 >
                   <div
-                    className="px-3 py-1 rounded-full transition-colors"
+                    className="px-3.5 py-1.5 rounded-full transition-colors"
                     style={
                       isWorkspaceSelectorOpen || activeTab === 'notebooklm'
                         ? { backgroundColor: `${activePalette.primary}25` }
@@ -910,7 +931,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                     />
                   </div>
                   <span
-                    className={`text-[10px] leading-none ${
+                    className={`mobile-hide-icon-text text-[10px] leading-none ${
                       isWorkspaceSelectorOpen || activeTab === 'notebooklm' ? 'font-bold' : 'font-medium'
                     }`}
                   >
@@ -922,7 +943,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 <button
                   type="button"
                   onClick={() => onSelectTab('analytics')}
-                  className="min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl active:scale-95 transition-transform"
+                  aria-label="Analytics"
+                  title="Analytics"
+                  className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl active:scale-95 transition-transform"
                   style={
                     activeTab === 'analytics'
                       ? { color: darkMode ? '#ffffff' : activePalette.primary }
@@ -930,7 +953,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   }
                 >
                   <div
-                    className="px-3 py-1 rounded-full transition-colors"
+                    className="px-3.5 py-1.5 rounded-full transition-colors"
                     style={
                       activeTab === 'analytics'
                         ? { backgroundColor: `${activePalette.primary}25` }
@@ -942,7 +965,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       style={activeTab === 'analytics' ? { color: activePalette.primary } : undefined}
                     />
                   </div>
-                  <span className={`text-[10px] leading-none ${activeTab === 'analytics' ? 'font-bold' : 'font-medium'}`}>
+                  <span className={`mobile-hide-icon-text text-[10px] leading-none ${activeTab === 'analytics' ? 'font-bold' : 'font-medium'}`}>
                     Stats
                   </span>
                 </button>
@@ -1130,8 +1153,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       <button
                         type="button"
                         onClick={onOpenNotebookLM}
-                        className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
+                        className="header-adaptive-btn flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
                         title="View & switch active workspaces (drag header down to exit to Dashboard)"
+                        aria-label="Workspace Switcher"
                       >
                         <div
                           className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform"
@@ -1147,7 +1171,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                           <Layers className="w-3 h-3 text-white" />
                         </div>
                         <span
-                          className={`hidden md:inline font-sans text-[11px] uppercase tracking-wider font-extrabold ${
+                          className={`hidden md:inline header-adaptive-label font-sans text-[11px] uppercase tracking-wider font-extrabold ${
                             darkMode ? 'text-white' : 'text-slate-900'
                           }`}
                         >
@@ -1168,7 +1192,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => onSelectStudioSurface?.('gemini')}
-                          className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                             activeStudioSurface === 'gemini'
                               ? 'font-bold'
                               : darkMode
@@ -1180,6 +1204,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               ? { color: darkMode ? '#ffffff' : activePalette.primary }
                               : undefined
                           }
+                          title={`${geminiAgentName} Workspace`}
+                          aria-label={`${geminiAgentName} Workspace`}
                         >
                           {activeStudioSurface === 'gemini' && (
                             <motion.span
@@ -1189,8 +1215,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               style={getStudioTabStyle('gemini')}
                             />
                           )}
-                          <Bot className="w-3.5 h-3.5 relative z-10" />
-                          <span className="relative z-10">{geminiAgentName} Workspace</span>
+                          <Bot className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                          <span className="header-adaptive-label relative z-10">{geminiAgentName} Workspace</span>
                         </button>
                       )}
 
@@ -1199,7 +1225,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => onSelectStudioSurface?.('notebooklm')}
-                          className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                          className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                             activeStudioSurface === 'notebooklm'
                               ? 'font-bold'
                               : darkMode
@@ -1211,6 +1237,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               ? { color: darkMode ? '#ffffff' : activePalette.primary }
                               : undefined
                           }
+                          title="Aether Notebook"
+                          aria-label="Aether Notebook"
                         >
                           {activeStudioSurface === 'notebooklm' && (
                             <motion.span
@@ -1220,8 +1248,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               style={getStudioTabStyle('notebooklm')}
                             />
                           )}
-                          <BookOpen className="w-3.5 h-3.5 relative z-10" />
-                          <span className="relative z-10">Aether Notebook</span>
+                          <BookOpen className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                          <span className="header-adaptive-label relative z-10">Aether Notebook</span>
                         </button>
                       )}
 
@@ -1229,7 +1257,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => onSelectStudioSurface?.('onenote')}
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                           activeStudioSurface === 'onenote'
                             ? 'font-bold'
                             : darkMode
@@ -1241,6 +1269,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
+                        title="Aether Notes"
+                        aria-label="Aether Notes"
                       >
                         {activeStudioSurface === 'onenote' && (
                           <motion.span
@@ -1250,8 +1280,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             style={getStudioTabStyle('onenote')}
                           />
                         )}
-                        <FileText className="w-3.5 h-3.5 relative z-10" />
-                        <span className="relative z-10">Aether Notes</span>
+                        <FileText className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                        <span className="header-adaptive-label relative z-10">Aether Notes</span>
                       </button>
                     </motion.div>
                   ) : (
@@ -1271,13 +1301,14 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       {/* Brand / Home anchor with clean white A icon */}
                       <button
                         onClick={() => onSelectTab('lander')}
-                        className="flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
+                        className="header-adaptive-btn flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
                         title="Return to Lander & Polygon Mesh"
+                        aria-label="Aether Home"
                       >
                         <div className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform">
                           <span className="text-[11px] font-black text-white leading-none tracking-normal font-sans">A</span>
                         </div>
-                        <span className="hidden md:inline font-sans text-[11px] uppercase tracking-wider font-extrabold text-white">
+                        <span className="hidden md:inline header-adaptive-label font-sans text-[11px] uppercase tracking-wider font-extrabold text-white">
                           AETHER
                         </span>
                       </button>
@@ -1298,13 +1329,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                           activeTab === 'dashboard'
                             ? 'font-bold'
                             : darkMode
                             ? 'text-slate-300 hover:text-white hover:bg-white/5'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                         }`}
+                        title="Dashboard"
+                        aria-label="Dashboard"
                       >
                         {activeTab === 'dashboard' && (
                           <motion.span
@@ -1314,8 +1347,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             style={getTabStyle('dashboard')}
                           />
                         )}
-                        <LayoutDashboard className="w-3.5 h-3.5 relative z-10" />
-                        <span className="relative z-10">Dashboard</span>
+                        <LayoutDashboard className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                        <span className="header-adaptive-label relative z-10">Dashboard</span>
                       </button>
 
                       {/* My Library Link */}
@@ -1326,13 +1359,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                           activeTab === 'library'
                             ? 'font-bold'
                             : darkMode
                             ? 'text-slate-300 hover:text-white hover:bg-white/5'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                         }`}
+                        title="My Library"
+                        aria-label="My Library"
                       >
                         {activeTab === 'library' && (
                           <motion.span
@@ -1342,8 +1377,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             style={getTabStyle('library')}
                           />
                         )}
-                        <Library className="w-3.5 h-3.5 relative z-10" />
-                        <span className="relative z-10">My Library</span>
+                        <Library className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                        <span className="header-adaptive-label relative z-10">My Library</span>
                       </button>
 
                       {/* DOMINATING '+' ICON (Gold/Palette and Black with Theme Change Blur Spinning Animation) */}
@@ -1411,7 +1446,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                           activeTab === 'notebooklm'
                             ? 'font-bold'
                             : darkMode
@@ -1419,6 +1454,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                         }`}
                         title="Switch Workspaces & Open Knowledge Studio"
+                        aria-label="Workspace"
                       >
                         {activeTab === 'notebooklm' && (
                           <motion.span
@@ -1428,8 +1464,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             style={getTabStyle('notebooklm')}
                           />
                         )}
-                        <Layers className="w-3.5 h-3.5 text-white relative z-10" />
-                        <span className="relative z-10">Workspace</span>
+                        <Layers className="w-3.5 h-3.5 text-white relative z-10 shrink-0" />
+                        <span className="header-adaptive-label relative z-10">Workspace</span>
                       </button>
 
                       {/* Analytics Link */}
@@ -1440,13 +1476,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                           activeTab === 'analytics'
                             ? 'font-bold'
                             : darkMode
                             ? 'text-slate-300 hover:text-white hover:bg-white/5'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                         }`}
+                        title="Analytics"
+                        aria-label="Analytics"
                       >
                         {activeTab === 'analytics' && (
                           <motion.span
@@ -1456,8 +1494,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             style={getTabStyle('analytics')}
                           />
                         )}
-                        <BarChart3 className="w-3.5 h-3.5 relative z-10" />
-                        <span className="relative z-10">Analytics</span>
+                        <BarChart3 className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                        <span className="header-adaptive-label relative z-10">Analytics</span>
                       </button>
 
                       {/* Settings Link */}
@@ -1468,13 +1506,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             ? { color: darkMode ? '#ffffff' : activePalette.primary }
                             : undefined
                         }
-                        className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
+                        className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
                           activeTab === 'settings'
                             ? 'font-bold'
                             : darkMode
                             ? 'text-slate-300 hover:text-white hover:bg-white/5'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                         }`}
+                        title="Settings"
+                        aria-label="Settings"
                       >
                         {activeTab === 'settings' && (
                           <motion.span
@@ -1484,8 +1524,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             style={getTabStyle('settings')}
                           />
                         )}
-                        <Settings className="w-3.5 h-3.5 relative z-10" />
-                        <span className="relative z-10">Settings</span>
+                        <Settings className="w-3.5 h-3.5 relative z-10 shrink-0" />
+                        <span className="header-adaptive-label relative z-10">Settings</span>
                       </button>
                       </div>
 
@@ -1518,11 +1558,12 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                                 borderColor: `${activePalette.primary}50`,
                                 color: darkMode ? '#ffffff' : activePalette.primary,
                               }}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap shrink-0 border cursor-pointer hover:brightness-110 active:scale-95"
+                              className="header-adaptive-btn flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap shrink-0 border cursor-pointer hover:brightness-110 active:scale-95"
                               title="Return to Studio Switcher header"
+                              aria-label="Studios"
                             >
-                              <AppWindow className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                              <span>Studios</span>
+                              <AppWindow className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                              <span className="header-adaptive-label">Studios</span>
                             </button>
                           </motion.div>
                         ) : showNotificationBell ? (

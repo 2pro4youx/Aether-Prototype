@@ -2176,7 +2176,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           onClick={toggleMetaverseEdit}
           aria-pressed={isMetaverseEdit}
           title={isMetaverseEdit ? 'Exit Metaverse mode and fit cards to closest ratio' : 'Enter Metaverse freeform layout mode'}
-          className={`relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 self-start md:self-auto transition-all duration-300 cursor-pointer focus:outline-none ${
+          className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 self-start md:self-auto transition-all duration-300 cursor-pointer focus:outline-none ${
             isMetaverseEdit
               ? 'z-[220] text-white'
               : `liquid-glass shadow-inner ${
@@ -2206,7 +2206,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               transform: isMetaverseEdit ? 'scale(1.12) rotate(12deg)' : 'scale(1)',
             }}
           />
-          <span>METAVERSE</span>
+          <span className="mobile-hide-icon-text">METAVERSE</span>
         </button>
       </div>
 
@@ -2425,7 +2425,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               >
                 <div
                   style={depthVisualStyle}
-                  className={`w-full group/card relative liquid-glass perf-contain-panel rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col overflow-clip transition-[border-color,box-shadow,transform] duration-200 ${
+                  className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-clip transition-[border-color,box-shadow,transform] duration-200 ${
                     isResizing || isDragging ? 'select-none no-tilt' : ''
                   }`}
                 >
@@ -2763,14 +2763,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                             Total
                           </div>
                           <div
-                            className={`px-2 py-1 md:px-3 md:py-1.5 rounded-lg border flex items-center gap-1 ${
+                            className={`adaptive-icon-btn px-2 py-1 md:px-3 md:py-1.5 rounded-lg border flex items-center gap-1 ${
                               darkMode
                                 ? 'bg-slate-900/20 border-white/10 text-slate-300'
                                 : 'bg-white/25 border-slate-200/60 text-slate-700'
                             }`}
                           >
                             <Flame
-                              className="w-3 h-3 md:w-3.5 md:h-3.5"
+                              className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0"
                               style={{ color: activePalette.accent }}
                             />
                             <span
@@ -2778,8 +2778,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                               style={{ color: activePalette.primary }}
                             >
                               {currentStreak}
-                            </span>{' '}
-                            Day Streak
+                            </span>
+                            <span className="adaptive-icon-label">Day Streak</span>
                           </div>
 
                           {/* Desktop Pin Lock Toggle */}
@@ -2796,7 +2796,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                 ? 'Pinned in place — click to unpin and move/resize'
                                 : 'Unpinned — click to lock position in place'
                             }
-                            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-sans font-semibold transition cursor-pointer ${
+                            className={`hidden sm:inline-flex adaptive-icon-btn items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-sans font-semibold transition cursor-pointer ${
                               isPinned
                                 ? 'shadow-sm'
                                 : darkMode
@@ -2818,7 +2818,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                             ) : (
                               <PinOff className="w-3.5 h-3.5 shrink-0" />
                             )}
-                            <span>{isPinned ? 'Pinned' : 'Unlocked'}</span>
+                            <span className="adaptive-icon-label">{isPinned ? 'Pinned' : 'Unlocked'}</span>
                           </button>
                         </div>
 

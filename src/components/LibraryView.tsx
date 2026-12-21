@@ -1512,15 +1512,16 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             <button
               type="button"
               onClick={openImportModal}
-              className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shadow-sm cursor-pointer ${
+              className={`adaptive-icon-btn px-3 sm:px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shadow-sm cursor-pointer ${
                 darkMode
                   ? 'bg-slate-900/60 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
                   : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white hover:text-slate-950'
               }`}
               title="Import exported folder or workspace (.json)"
+              aria-label="Import library package"
             >
-              <Upload className="w-4 h-4" />
-              <span className="hidden sm:inline">Import</span>
+              <Upload className="w-4 h-4 shrink-0" />
+              <span className="adaptive-icon-label">Import</span>
             </button>
           )}
 
@@ -1532,17 +1533,19 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               borderColor: `${activePalette.primary}60`,
               color: darkMode ? '#ffffff' : activePalette.primary,
             }}
-            className="px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap hover:opacity-90 shadow-sm cursor-pointer"
+            className="adaptive-icon-btn px-3 sm:px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap hover:opacity-90 shadow-sm cursor-pointer"
+            title={canBranchInsideActive ? 'Create branch folder' : 'Create new folder'}
+            aria-label={canBranchInsideActive ? 'New Branch' : 'New Folder'}
           >
             {canBranchInsideActive ? (
               <>
-                <GitBranch className="w-4 h-4" />
-                <span className="hidden sm:inline">New Branch</span>
+                <GitBranch className="w-4 h-4 shrink-0" />
+                <span className="adaptive-icon-label">New Branch</span>
               </>
             ) : (
               <>
-                <FolderPlus className="w-4 h-4" />
-                <span className="hidden sm:inline">New Folder</span>
+                <FolderPlus className="w-4 h-4 shrink-0" />
+                <span className="adaptive-icon-label">New Folder</span>
               </>
             )}
           </button>
@@ -1622,22 +1625,23 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={(e) => openEditFolderModal(e, activeFolder)}
-                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
                     darkMode
                       ? 'bg-white/5 border-white/10 text-slate-300 hover:text-amber-300 hover:border-amber-400/40'
                       : 'bg-white border-slate-200 text-slate-700 hover:text-amber-700 hover:border-amber-300'
                   }`}
                   title="Edit or move this folder"
+                  aria-label="Edit folder"
                 >
-                  <Pencil className="w-3 h-3" />
-                  <span className="hidden sm:inline">Edit</span>
+                  <Pencil className="w-3 h-3 shrink-0" />
+                  <span className="adaptive-icon-label">Edit</span>
                 </button>
               )}
               {onExportFolder && (
                 <button
                   type="button"
                   onClick={(e) => handleExportFolderClick(e, activeFolder)}
-                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                  className={`adaptive-icon-btn px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
                     exportedKey === `folder:${activeFolder}`
                       ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-400'
                       : darkMode
@@ -1645,16 +1649,17 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       : 'bg-white border-slate-200 text-slate-700 hover:text-cyan-700 hover:border-cyan-300'
                   }`}
                   title="Export entire folder"
+                  aria-label="Export folder"
                 >
                   {exportedKey === `folder:${activeFolder}` ? (
                     <>
-                      <Check className="w-3 h-3" />
-                      <span className="hidden sm:inline">Exported</span>
+                      <Check className="w-3 h-3 shrink-0" />
+                      <span className="adaptive-icon-label">Exported</span>
                     </>
                   ) : (
                     <>
-                      <Download className="w-3 h-3" />
-                      <span className="hidden sm:inline">Export</span>
+                      <Download className="w-3 h-3 shrink-0" />
+                      <span className="adaptive-icon-label">Export</span>
                     </>
                   )}
                 </button>
@@ -1672,9 +1677,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
         {/* Sorting Dropdown (Liquid-Glass UI & Animated Menu) */}
         <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-          <span className={`text-[11px] font-mono flex items-center gap-1 select-none ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            <ArrowUpDown className="w-3 h-3" style={{ color: activePalette.primary }} />
-            <span>Sort:</span>
+          <span className={`adaptive-icon-btn text-[11px] font-mono flex items-center gap-1 select-none ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <ArrowUpDown className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="adaptive-icon-label">Sort:</span>
           </span>
           <button
             ref={sortTriggerRef}
