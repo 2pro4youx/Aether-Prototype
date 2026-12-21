@@ -2504,7 +2504,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }`}
           >
             {/* Liquid Glass Chromatic Filter Layer */}
-            <div className="liquidglass pointer-events-none" aria-hidden="true" />
+            <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
 
             {/* Main Open Assistant Trigger */}
             <button
@@ -2664,7 +2664,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }}
           >
             {/* Liquid Glass Chromatic Filter Layer */}
-            <div className="liquidglass pointer-events-none" aria-hidden="true" />
+            <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
 
             {/* Drag-and-Drop Overlay */}
             <AnimatePresence>
