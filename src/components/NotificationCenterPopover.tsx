@@ -18,6 +18,9 @@ import {
   ArrowRight,
   TrendingUp,
   History,
+  ChevronDown,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   CalendarEventEntry,
@@ -97,12 +100,36 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-header-outside-back',
+    id: 'chg-subcard-highlight-lunch',
     tag: 'Latest',
+    title: 'Sub-Card Priority Highlight & Removable Lunch',
+    summary:
+      'Tasks and Weekly Timetable sub-cards now feature a Priority Highlight toggle inside add/edit dialogs to color important blocks with your active theme even after completion, and the daily Lunch break can be removed or restored anytime.',
+    dateLabel: 'Dec 21, 2026',
+  },
+  {
+    id: 'chg-open-ws-close-glow-slider',
+    tag: 'Perf',
+    title: 'Lag-Free Workspace Closing & Accessible Glow Slider',
+    summary:
+      'Closing an open workspace from Workspaces Studio defers background teardown until leaving or switching studio contexts to eliminate lag, while the Glow Opacity slider floats cleanly inside Aether-Note and Gemini Workspace using your live theme colors.',
+    dateLabel: 'Dec 21, 2026',
+  },
+  {
+    id: 'chg-eclipse-glass-glow-resize',
+    tag: 'UI',
+    title: 'Eclipse Liquid Glass, Header Glow & Independent Resize',
+    summary:
+      'Restored hover glow optics on Eclipse Agent and Workspaces Studio backdrop, aligned header bar glow intensity, ported Workspaces Studio’s frosted Liquid Glass texture to Eclipse Agent, and decoupled Eclipse Agent & Aether-Note orientation resize states.',
+    dateLabel: 'Dec 21, 2026',
+  },
+  {
+    id: 'chg-header-outside-back',
+    tag: 'Nav',
     title: 'Smart Header Pull-Down Navigation',
     summary:
       'Pulling down the floating header from inside any workspace now returns you directly to the last page you had open outside the workspace instead of always jumping to Dashboard.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 20, 2026',
   },
   {
     id: 'chg-studio-glide-safe-close',
@@ -110,7 +137,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Workspaces Studio Slow Glide & Safe Close',
     summary:
       'Workspaces Studio now glides smoothly into view, and closing or deleting workspaces removes cards cleanly without lag or automatically opening another workspace.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 20, 2026',
   },
   {
     id: 'chg-workspace-title-lander-bell',
@@ -118,7 +145,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Dynamic Notebook Title & Lander Notifications',
     summary:
       'Aether-Notebook now displays your active workspace name alongside Aether Notebook in the header, and the Notification Center bell is available on the lander page when signed in.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 20, 2026',
   },
   {
     id: 'chg-annote-notes-only',
@@ -126,7 +153,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Text-Only Image Extraction with Annote',
     summary:
       'Using annote on images across Eclipse, Gemini, and Aether-Notebook transcribes structured Markdown notes straight to your open Aether-Note page without appending the raw image.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 19, 2026',
   },
   {
     id: 'chg-aethernote-sections-blur',
@@ -134,7 +161,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Distinct Section Colors & Page Tile Transitions',
     summary:
       'Every newly created Aether-Note section automatically picks a color distinct from prior sections, and page tiles smoothly blur-transition whenever switching sections.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 19, 2026',
   },
   {
     id: 'chg-aethernote-editor-polish',
@@ -142,7 +169,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Jitter-Free Block Reorder & Faster Clipboard Flow',
     summary:
       'Eliminated single/multi-block reorder jitter with a subtle drag backdrop blur, sped up cut, paste, undo, and redo animations, isolated the block-insert + bar from custom page fonts, and faded block outlines immediately on blur.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 18, 2026',
   },
   {
     id: 'chg-local-docs-polish',
@@ -150,7 +177,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Offline Docs Export, Theme Bullets & Fluid Studio',
     summary:
       'Uploaded sources and chat attachments now persist locally, restore on preview/download, and bundle cleanly inside workspace, folder, and full backups. Bullet markers match your active theme, Aether-Note pages inherit section colors with crisp click animations, Workspaces Studio adds smooth horizontal scrolling with stutter-free switching, Scratchpad and Notification Center scrolling are silky smooth, and panel glow seams have been polished.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 16, 2026',
   },
   {
     id: 'chg-notif-auto-done',
@@ -158,7 +185,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: '4-Tab Notification Center & Auto-Done Schedules',
     summary:
       'Added General momentum stats and changelogs alongside real-time Timetable, Exam Schedule, and Task feeds that auto-discard past items. Timetable, Exam Schedule, and Calendar now mark elapsed items as Done in place.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 14, 2026',
   },
   {
     id: 'chg-liquid-studio',
@@ -166,7 +193,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Creator Studio Liquid Glass & Library Edit',
     summary:
       'Upgraded Creator Studio with Liquid Glass textures, GPU-composited hover glows that track through scroll, and direct workspace title/description editing from My Library.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 12, 2026',
   },
   {
     id: 'chg-notebook-perf',
@@ -174,7 +201,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Aether-Notebook Smooth Scroll & GPU Optics',
     summary:
       'Restored independent column scrolling, pinned the prompt composer reliably, and moved spotlight layers onto the compositor for 60–120fps hover responsiveness.',
-    dateLabel: 'Dec 2026',
+    dateLabel: 'Dec 10, 2026',
   },
   {
     id: 'chg-nightcore-beta',
@@ -182,9 +209,27 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Nightcore Mouse Dwell Auto-Click',
     summary:
       'Hands-free dwell clicking with visual progress ring and automatic failsafes around text and canvas editors.',
-    dateLabel: 'Beta',
+    dateLabel: 'Experimental',
   },
 ];
+
+interface ChangelogDateGroup {
+  dateLabel: string;
+  entries: ChangelogEntry[];
+}
+
+const CHANGELOG_DATE_GROUPS: ChangelogDateGroup[] = APP_CHANGELOGS.reduce<ChangelogDateGroup[]>(
+  (groups, entry) => {
+    const existing = groups.find((g) => g.dateLabel === entry.dateLabel);
+    if (existing) {
+      existing.entries.push(entry);
+    } else {
+      groups.push({ dateLabel: entry.dateLabel, entries: [entry] });
+    }
+    return groups;
+  },
+  []
+);
 
 function formatShortStudyDuration(totalSeconds: number): string {
   const secs = Math.max(0, Math.floor(totalSeconds));
@@ -616,6 +661,51 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       viewportHeight: number;
     } | null>(null);
     const [liveNow, setLiveNow] = useState<Date>(() => new Date());
+    const [isChangelogsMaximized, setIsChangelogsMaximized] = useState<boolean>(true);
+    const [expandedChangelogDates, setExpandedChangelogDates] = useState<Record<string, boolean>>(() => {
+      const latestDate = CHANGELOG_DATE_GROUPS[0]?.dateLabel;
+      return latestDate ? { [latestDate]: true } : {};
+    });
+    const [minimizedChangelogIds, setMinimizedChangelogIds] = useState<Record<string, boolean>>({});
+
+    const areAllChangelogGroupsExpanded = useMemo(
+      () =>
+        isChangelogsMaximized &&
+        CHANGELOG_DATE_GROUPS.every((g) => Boolean(expandedChangelogDates[g.dateLabel])) &&
+        Object.values(minimizedChangelogIds).every((v) => !v),
+      [isChangelogsMaximized, expandedChangelogDates, minimizedChangelogIds]
+    );
+
+    const handleToggleAllChangelogs = useCallback(() => {
+      if (areAllChangelogGroupsExpanded) {
+        setIsChangelogsMaximized(true);
+        setExpandedChangelogDates({});
+        setMinimizedChangelogIds({});
+      } else {
+        const allOpen: Record<string, boolean> = {};
+        CHANGELOG_DATE_GROUPS.forEach((g) => {
+          allOpen[g.dateLabel] = true;
+        });
+        setIsChangelogsMaximized(true);
+        setExpandedChangelogDates(allOpen);
+        setMinimizedChangelogIds({});
+      }
+    }, [areAllChangelogGroupsExpanded]);
+
+    const handleToggleChangelogDate = useCallback((dateLabel: string) => {
+      setExpandedChangelogDates((prev) => ({
+        ...prev,
+        [dateLabel]: !prev[dateLabel],
+      }));
+    }, []);
+
+    const handleToggleChangelogEntry = useCallback((entryId: string) => {
+      setMinimizedChangelogIds((prev) => ({
+        ...prev,
+        [entryId]: !prev[entryId],
+      }));
+    }, []);
+
     const [blurTransitionSpeed] = useBlurTransitionSpeed();
     const blurTimings = useMemo(
       () => getBlurTransitionTimings(blurTransitionSpeed),
@@ -827,6 +917,9 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         visibleTimetable.length,
         visibleExams.length,
         visibleTasks.length,
+        isChangelogsMaximized,
+        expandedChangelogDates,
+        minimizedChangelogIds,
       ],
       resetKey: `${isOpen ? 'open' : 'closed'}:${activeTab}`,
     });
@@ -1527,7 +1620,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                     </div>
                   )}
 
-                  {/* Update Changelogs */}
+                  {/* Update Changelogs — Separated by Date Added, Minimizable & Maximizable */}
                   <div
                     className={`rounded-2xl border p-3 ${
                       darkMode
@@ -1535,8 +1628,14 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                         : 'bg-slate-50/80 border-slate-200/80'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 pb-2">
-                      <div className="flex items-center gap-1.5">
+                    <div className={`flex items-center justify-between gap-2 ${isChangelogsMaximized ? 'pb-2.5' : ''}`}>
+                      <button
+                        type="button"
+                        onClick={() => setIsChangelogsMaximized((prev) => !prev)}
+                        className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer hover:opacity-85 transition"
+                        aria-expanded={isChangelogsMaximized}
+                        title={isChangelogsMaximized ? 'Minimize changelogs' : 'Maximize changelogs'}
+                      >
                         <History
                           className="w-3.5 h-3.5 shrink-0"
                           style={{ color: activePalette.primary }}
@@ -1544,52 +1643,236 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                         <h4 className="text-[11px] font-bold tracking-tight">
                           Update Changelogs
                         </h4>
+                        <span
+                          className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md ${
+                            darkMode
+                              ? 'bg-white/[0.06] text-slate-300'
+                              : 'bg-slate-200/70 text-slate-700'
+                          }`}
+                        >
+                          {APP_CHANGELOGS.length}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleToggleAllChangelogs}
+                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                            darkMode
+                              ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/[0.09]'
+                              : 'bg-white/80 border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-white'
+                          }`}
+                          title={
+                            areAllChangelogGroupsExpanded
+                              ? 'Minimize all changelog dates'
+                              : 'Maximize all changelog dates'
+                          }
+                        >
+                          {areAllChangelogGroupsExpanded ? (
+                            <>
+                              <Minimize2 className="w-2.5 h-2.5" style={{ color: activePalette.primary }} />
+                              <span>Minimize All</span>
+                            </>
+                          ) : (
+                            <>
+                              <Maximize2 className="w-2.5 h-2.5" style={{ color: activePalette.primary }} />
+                              <span>Maximize All</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsChangelogsMaximized((prev) => !prev)}
+                          className={`p-1 rounded-lg transition cursor-pointer ${
+                            darkMode
+                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                          }`}
+                          aria-label={
+                            isChangelogsMaximized ? 'Minimize update changelogs' : 'Maximize update changelogs'
+                          }
+                          title={isChangelogsMaximized ? 'Minimize section' : 'Maximize section'}
+                        >
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                              isChangelogsMaximized ? 'rotate-0' : '-rotate-90'
+                            }`}
+                          />
+                        </button>
                       </div>
-                      <span
-                        className={`text-[10px] font-mono tabular-nums ${
-                          darkMode ? 'text-slate-400' : 'text-slate-500'
-                        }`}
-                      >
-                        Recent releases
-                      </span>
                     </div>
 
-                    <div
-                      className={`divide-y ${
-                        darkMode ? 'divide-white/[0.08]' : 'divide-slate-200/80'
-                      }`}
-                    >
-                      {APP_CHANGELOGS.map((entry) => (
-                        <div key={entry.id} className="py-2 first:pt-1 last:pb-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <p
-                              className={`text-[11.5px] font-semibold truncate ${
-                                darkMode ? 'text-slate-100' : 'text-slate-900'
-                              }`}
-                            >
-                              {entry.title}
-                            </p>
-                            <span
-                              className="text-[10px] font-mono tabular-nums shrink-0 whitespace-nowrap"
-                              style={
-                                entry.tag === 'Latest'
-                                  ? { color: activePalette.primary }
-                                  : undefined
-                              }
-                            >
-                              {entry.tag} · {entry.dateLabel}
-                            </span>
-                          </div>
-                          <p
-                            className={`text-[11px] leading-snug mt-0.5 ${
-                              darkMode ? 'text-slate-400' : 'text-slate-600'
-                            }`}
-                          >
-                            {entry.summary}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
+                    <AnimatePresence initial={false}>
+                      {isChangelogsMaximized && (
+                        <motion.div
+                          key="changelogs-body"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                          className="overflow-hidden space-y-2"
+                        >
+                          {CHANGELOG_DATE_GROUPS.map((group, groupIdx) => {
+                            const isDateExpanded = Boolean(expandedChangelogDates[group.dateLabel]);
+                            const isLatestDate = groupIdx === 0;
+                            return (
+                              <div
+                                key={group.dateLabel}
+                                className={`rounded-xl border transition-colors ${
+                                  darkMode
+                                    ? 'bg-slate-950/35 border-white/[0.08]'
+                                    : 'bg-white/75 border-slate-200/80'
+                                }`}
+                                style={
+                                  isLatestDate
+                                    ? {
+                                        borderColor: `${activePalette.primary}45`,
+                                        boxShadow: `inset 0 1px 0 ${activePalette.primary}18`,
+                                      }
+                                    : undefined
+                                }
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleChangelogDate(group.dateLabel)}
+                                  className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:opacity-90 transition"
+                                  aria-expanded={isDateExpanded}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md border shrink-0"
+                                      style={
+                                        isLatestDate
+                                          ? {
+                                              borderColor: `${activePalette.primary}55`,
+                                              backgroundColor: `${activePalette.primary}18`,
+                                              color: activePalette.primary,
+                                            }
+                                          : darkMode
+                                          ? {
+                                              borderColor: 'rgba(255,255,255,0.12)',
+                                              backgroundColor: 'rgba(255,255,255,0.05)',
+                                              color: '#cbd5e1',
+                                            }
+                                          : {
+                                              borderColor: 'rgba(148,163,184,0.35)',
+                                              backgroundColor: 'rgba(241,245,249,0.9)',
+                                              color: '#334155',
+                                            }
+                                      }
+                                    >
+                                      {group.dateLabel}
+                                    </span>
+                                    <span
+                                      className={`text-[10.5px] font-semibold truncate ${
+                                        darkMode ? 'text-slate-300' : 'text-slate-700'
+                                      }`}
+                                    >
+                                      {group.entries.length}{' '}
+                                      {group.entries.length === 1 ? 'update added' : 'updates added'}
+                                    </span>
+                                  </div>
+
+                                  <span
+                                    className={`inline-flex items-center gap-1 text-[10px] font-medium shrink-0 ${
+                                      darkMode ? 'text-slate-400' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    <span>{isDateExpanded ? 'Minimize' : 'Maximize'}</span>
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                        isDateExpanded ? 'rotate-0' : '-rotate-90'
+                                      }`}
+                                    />
+                                  </span>
+                                </button>
+
+                                <AnimatePresence initial={false}>
+                                  {isDateExpanded && (
+                                    <motion.div
+                                      key={`date-group-${group.dateLabel}`}
+                                      initial={{ height: 0, opacity: 0 }}
+                                      animate={{ height: 'auto', opacity: 1 }}
+                                      exit={{ height: 0, opacity: 0 }}
+                                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                                      className={`overflow-hidden border-t divide-y ${
+                                        darkMode
+                                          ? 'border-white/[0.08] divide-white/[0.07]'
+                                          : 'border-slate-200/80 divide-slate-200/70'
+                                      }`}
+                                    >
+                                      {group.entries.map((entry) => {
+                                        const isEntryMinimized = Boolean(minimizedChangelogIds[entry.id]);
+                                        return (
+                                          <div key={entry.id} className="px-2.5 py-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleToggleChangelogEntry(entry.id)}
+                                              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group/chg"
+                                              aria-expanded={!isEntryMinimized}
+                                              title={
+                                                isEntryMinimized
+                                                  ? 'Maximize changelog item'
+                                                  : 'Minimize changelog item'
+                                              }
+                                            >
+                                              <p
+                                                className={`text-[11.5px] font-semibold truncate ${
+                                                  darkMode ? 'text-slate-100' : 'text-slate-900'
+                                                }`}
+                                              >
+                                                {entry.title}
+                                              </p>
+                                              <div className="flex items-center gap-1.5 shrink-0">
+                                                <span
+                                                  className="text-[10px] font-mono tabular-nums whitespace-nowrap"
+                                                  style={
+                                                    entry.tag === 'Latest'
+                                                      ? { color: activePalette.primary }
+                                                      : undefined
+                                                  }
+                                                >
+                                                  {entry.tag}
+                                                </span>
+                                                <ChevronDown
+                                                  className={`w-3 h-3 transition-transform duration-150 ${
+                                                    darkMode
+                                                      ? 'text-slate-400 group-hover/chg:text-white'
+                                                      : 'text-slate-500 group-hover/chg:text-slate-900'
+                                                  } ${isEntryMinimized ? '-rotate-90' : 'rotate-0'}`}
+                                                />
+                                              </div>
+                                            </button>
+
+                                            <AnimatePresence initial={false}>
+                                              {!isEntryMinimized && (
+                                                <motion.p
+                                                  key={`chg-desc-${entry.id}`}
+                                                  initial={{ height: 0, opacity: 0 }}
+                                                  animate={{ height: 'auto', opacity: 1 }}
+                                                  exit={{ height: 0, opacity: 0 }}
+                                                  transition={{ duration: 0.15, ease: 'easeOut' }}
+                                                  className={`overflow-hidden text-[11px] leading-snug mt-1 ${
+                                                    darkMode ? 'text-slate-400' : 'text-slate-600'
+                                                  }`}
+                                                >
+                                                  {entry.summary}
+                                                </motion.p>
+                                              )}
+                                            </AnimatePresence>
+                                          </div>
+                                        );
+                                      })}
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </div>
+                            );
+                          })}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </>
               ) : activeList.length === 0 ? (

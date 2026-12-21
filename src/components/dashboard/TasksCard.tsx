@@ -269,11 +269,6 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     closeTaskModal();
   };
 
-  const handleToggleTaskHighlight = (taskId: string, currentlyHighlighted: boolean) => {
-    if (!onUpdateTask) return;
-    onUpdateTask(taskId, { highlighted: !currentlyHighlighted });
-  };
-
   return (
     <div className="flex flex-col gap-4 h-full min-h-0">
       <div className="flex items-center justify-between gap-2 shrink-0">
@@ -465,7 +460,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                           : canReorderTasks
                           ? 'cursor-grab active:cursor-grabbing'
                           : 'cursor-pointer'
-                      } ${task.completed && !isHighlighted ? 'opacity-65' : ''}`}
+                      } ${task.completed ? 'opacity-65' : ''}`}
                       style={
                         isHighlighted
                           ? {
@@ -587,49 +582,6 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                     >
                       {task.priority}
                     </span>
-                    {onUpdateTask && (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isHighlighted}
-                        aria-label={
-                          isHighlighted
-                            ? `Remove priority highlight from ${task.title}`
-                            : `Highlight ${task.title} with theme color`
-                        }
-                        title={
-                          isHighlighted
-                            ? 'Priority highlight ON'
-                            : 'Highlight with theme color'
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleTaskHighlight(task.id, isHighlighted);
-                        }}
-                        className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
-                          isHighlighted
-                            ? 'ring-transparent'
-                            : darkMode
-                            ? 'bg-white/10 ring-white/15 hover:bg-white/15'
-                            : 'bg-slate-900/10 ring-slate-300/80 hover:bg-slate-900/15'
-                        }`}
-                        style={
-                          isHighlighted
-                            ? {
-                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                boxShadow: `0 0 10px -1px ${activePalette.primary}65`,
-                              }
-                            : undefined
-                        }
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                            isHighlighted ? 'translate-x-[16px]' : 'translate-x-[2px]'
-                          }`}
-                        />
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={(e) => {

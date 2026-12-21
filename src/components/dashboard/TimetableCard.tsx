@@ -490,19 +490,6 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     onChangeSlots(slots.filter((s) => s.id !== id));
   };
 
-  const handleToggleSlotHighlight = (id: string) => {
-    onChangeSlots(
-      slots.map((s) => {
-        if (s.id !== id) return s;
-        if (s.highlighted) {
-          const { highlighted: _removed, ...rest } = s;
-          return rest;
-        }
-        return { ...s, highlighted: true };
-      })
-    );
-  };
-
   // Build syncable candidates from Calendar events and Tasks.
   // Deduplicate recurring weekly calendar events (same weekday + title + time) so an 8-month
   // Google Calendar sync doesn't inflate 3 classes into 19+ repeated entries.
@@ -1946,7 +1933,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 className="dashboard-item-motion"
               >
                 <div
-                  className="group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3"
+                  className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
+                    isLunchDone ? 'opacity-60' : ''
+                  }`}
                   style={{
                     borderColor: isLunchNow
                       ? activePalette.primary
@@ -2078,7 +2067,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 >
                   <div
                     className={`group/item p-2.5 sm:p-3 rounded-xl border transition liquid-glass-tile flex items-center justify-between gap-2 sm:gap-3 ${
-                      isDone && !isHighlighted ? 'opacity-60' : ''
+                      isDone ? 'opacity-60' : ''
                     }`}
                     style={
                       isHighlighted
@@ -2191,44 +2180,6 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     </div>
 
                     <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isHighlighted}
-                        aria-label={
-                          isHighlighted
-                            ? `Remove priority highlight from ${slot.subject}`
-                            : `Highlight ${slot.subject} with theme color`
-                        }
-                        title={
-                          isHighlighted
-                            ? 'Priority highlight ON'
-                            : 'Highlight with theme color'
-                        }
-                        onClick={() => handleToggleSlotHighlight(slot.id)}
-                        className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer mr-0.5 ring-1 ring-inset ${
-                          isHighlighted
-                            ? 'ring-transparent'
-                            : darkMode
-                            ? 'bg-white/10 ring-white/15 hover:bg-white/15'
-                            : 'bg-slate-900/10 ring-slate-300/80 hover:bg-slate-900/15'
-                        }`}
-                        style={
-                          isHighlighted
-                            ? {
-                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                boxShadow: `0 0 10px -1px ${activePalette.primary}65`,
-                              }
-                            : undefined
-                        }
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                            isHighlighted ? 'translate-x-[16px]' : 'translate-x-[2px]'
-                          }`}
-                        />
-                      </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteSlot(slot.id)}
