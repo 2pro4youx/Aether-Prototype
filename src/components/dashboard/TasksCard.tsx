@@ -1,11 +1,33 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { AnimatePresence, Reorder } from 'motion/react';
-import { Plus, CheckCircle2, Circle, X, Clock, Pencil, GripVertical, ArrowUpDown } from 'lucide-react';
+import { Plus, CheckCircle2, Circle, X, Clock, Pencil, GripVertical, ArrowUpDown, Repeat } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { TaskItem, ColorPalette } from '../../types';
+import { TaskItem, ColorPalette, WeekdayShort } from '../../types';
 import { DashboardModal } from './DashboardModal';
 import { applySubsetOrder } from './useCardListDrag';
 import { SubCardReorderItem } from './SubCardReorderItem';
+
+const WEEKDAYS: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAY_SUBSET: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+const JS_DAY_TO_WEEKDAY: WeekdayShort[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function getTodayDateKey(dt = new Date()): string {
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatRepeatLabel(repeatDays?: WeekdayShort[]): string | null {
+  if (!repeatDays || repeatDays.length === 0) return null;
+  const normalized = WEEKDAYS.filter((d) => repeatDays.includes(d));
+  if (normalized.length === 0) return null;
+  if (normalized.length === 7) return 'Every day';
+  if (normalized.length === 5 && WEEKDAY_SUBSET.every((d) => normalized.includes(d))) {
+    return 'Weekdays';
+  }
+  return normalized.join(', ');
+}
 
 const PRIORITY_RANK: Record<TaskItem['priority'], number> = {
   high: 0,
@@ -21,7 +43,8 @@ interface TasksCardProps {
     category: string,
     priority: 'low' | 'medium' | 'high',
     dueAt?: string | null,
-    highlighted?: boolean
+    highlighted?: boolean,
+    repeatDays?: WeekdayShort[]
   ) => void;
   onDeleteTask: (taskId: string) => void;
   onUpdateTask?: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
@@ -106,6 +129,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
   const [newTaskCategory, setNewTaskCategory] = useState('Study');
   const [newTaskPriority, setNewTaskPriority] = useState<'low' | 'medium' | 'high'>('medium');
   const [newTaskHighlighted, setNewTaskHighlighted] = useState(false);
+  const [newTaskRepeatDays, setNewTaskRepeatDays] = useState<WeekdayShort[]>([]);
   const [enableDeadline, setEnableDeadline] = useState(false);
   const [newTaskDueAt, setNewTaskDueAt] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -134,6 +158,26 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     }, 1000);
     return () => clearInterval(interval);
   }, [hasTimedTask]);
+
+  // Automatically reset recurring tasks when a new scheduled day arrives
+  useEffect(() => {
+    if (!onUpdateTask) return;
+    const now = new Date();
+    const todayKey = getTodayDateKey(now);
+    const todayWd = JS_DAY_TO_WEEKDAY[now.getDay()];
+    tasks.forEach((task) => {
+      if (
+        task.completed &&
+        task.repeatDays &&
+        task.repeatDays.length > 0 &&
+        task.repeatDays.includes(todayWd) &&
+        task.lastCompletedDateKey &&
+        task.lastCompletedDateKey !== todayKey
+      ) {
+        onUpdateTask(task.id, { completed: false });
+      }
+    });
+  }, [tasks, onUpdateTask]);
 
   const completedTasks = tasks.filter((t) => t.completed).length;
   const taskProgress = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
@@ -177,6 +221,10 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
 
   const handleTaskCheck = (taskId: string, wasCompleted: boolean) => {
     onToggleTask(taskId);
+    const target = tasks.find((t) => t.id === taskId);
+    if (!wasCompleted && target?.repeatDays && target.repeatDays.length > 0 && onUpdateTask) {
+      onUpdateTask(taskId, { lastCompletedDateKey: getTodayDateKey(new Date()) });
+    }
     if (!wasCompleted) {
       confetti({
         particleCount: 35,
@@ -203,6 +251,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskCategory('Study');
     setNewTaskPriority('medium');
     setNewTaskHighlighted(false);
+    setNewTaskRepeatDays([]);
     setEnableDeadline(false);
     setNewTaskDueAt('');
   };
@@ -213,6 +262,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskCategory('Study');
     setNewTaskPriority('medium');
     setNewTaskHighlighted(false);
+    setNewTaskRepeatDays([]);
     setEnableDeadline(false);
     setNewTaskDueAt('');
     setShowAddTaskModal(true);
@@ -224,6 +274,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setNewTaskCategory(task.category || 'Study');
     setNewTaskPriority(task.priority);
     setNewTaskHighlighted(Boolean(task.highlighted));
+    setNewTaskRepeatDays(task.repeatDays ? WEEKDAYS.filter((d) => task.repeatDays!.includes(d)) : []);
     if (task.dueAt) {
       const dt = new Date(task.dueAt);
       if (!Number.isNaN(dt.getTime())) {
@@ -243,11 +294,20 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
     setShowAddTaskModal(true);
   };
 
+  const toggleRepeatDay = (wd: WeekdayShort) => {
+    setNewTaskRepeatDays((prev) =>
+      prev.includes(wd)
+        ? prev.filter((d) => d !== wd)
+        : WEEKDAYS.filter((d) => d === wd || prev.includes(d))
+    );
+  };
+
   const handleSaveTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTaskTitle.trim()) return;
     const finalDueAt =
       enableDeadline && newTaskDueAt ? new Date(newTaskDueAt).toISOString() : null;
+    const orderedRepeatDays = WEEKDAYS.filter((d) => newTaskRepeatDays.includes(d));
     if (editingTaskId && onUpdateTask) {
       onUpdateTask(editingTaskId, {
         title: newTaskTitle.trim(),
@@ -256,6 +316,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
         dueDate: finalDueAt ? 'Timed' : 'No time until completion',
         dueAt: finalDueAt,
         highlighted: newTaskHighlighted,
+        repeatDays: orderedRepeatDays.length > 0 ? orderedRepeatDays : undefined,
       });
     } else {
       onAddTask(
@@ -263,7 +324,8 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
         newTaskCategory.trim() || 'General',
         newTaskPriority,
         finalDueAt,
-        newTaskHighlighted
+        newTaskHighlighted,
+        orderedRepeatDays.length > 0 ? orderedRepeatDays : undefined
       );
     }
     closeTaskModal();
@@ -438,6 +500,7 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                 ? formatTimeRemaining(task.dueAt, nowMs, task.completed)
                 : { label: 'No time until completion', tone: 'normal' as const };
               const isHighlighted = Boolean(task.highlighted);
+              const repeatLabel = formatRepeatLabel(task.repeatDays);
 
               return (
                 <SubCardReorderItem
@@ -558,12 +621,31 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                                 ? 'text-red-400 font-medium'
                                 : countdown.tone === 'soon'
                                 ? 'text-amber-400 font-medium'
+                                : countdown.tone === 'done'
+                                ? 'font-medium opacity-85'
                                 : ''
+                            }
+                            style={
+                              countdown.tone === 'done'
+                                ? { color: activePalette.primary }
+                                : undefined
                             }
                           >
                             {countdown.label}
                           </span>
                         </span>
+                        {repeatLabel && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className="inline-flex items-center gap-1 font-medium"
+                              style={{ color: activePalette.primary }}
+                            >
+                              <Repeat className="w-3 h-3 shrink-0" />
+                              <span>{repeatLabel}</span>
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -819,6 +901,109 @@ export const TasksCard: React.FC<TasksCardProps> = React.memo(({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Repeat Schedule (Specific Days or All Days) */}
+          <div
+            className={`p-3 rounded-xl border space-y-2.5 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-xs font-medium flex items-center gap-1.5 ${
+                  darkMode ? 'text-slate-200' : 'text-slate-800'
+                }`}
+              >
+                <Repeat className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                <span>Repeat Schedule</span>
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setNewTaskRepeatDays([])}
+                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition ${
+                    newTaskRepeatDays.length === 0
+                      ? 'text-slate-950 border-transparent'
+                      : darkMode
+                      ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                      : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
+                  }`}
+                  style={
+                    newTaskRepeatDays.length === 0
+                      ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                      : undefined
+                  }
+                >
+                  Once
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewTaskRepeatDays([...WEEKDAY_SUBSET])}
+                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition ${
+                    newTaskRepeatDays.length === 5 &&
+                    WEEKDAY_SUBSET.every((d) => newTaskRepeatDays.includes(d))
+                      ? 'text-slate-950 border-transparent'
+                      : darkMode
+                      ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                      : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
+                  }`}
+                  style={
+                    newTaskRepeatDays.length === 5 &&
+                    WEEKDAY_SUBSET.every((d) => newTaskRepeatDays.includes(d))
+                      ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                      : undefined
+                  }
+                >
+                  Weekdays
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewTaskRepeatDays([...WEEKDAYS])}
+                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-semibold border transition ${
+                    newTaskRepeatDays.length === 7
+                      ? 'text-slate-950 border-transparent'
+                      : darkMode
+                      ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                      : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
+                  }`}
+                  style={
+                    newTaskRepeatDays.length === 7
+                      ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                      : undefined
+                  }
+                >
+                  All Days
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {WEEKDAYS.map((wd) => {
+                const selected = newTaskRepeatDays.includes(wd);
+                return (
+                  <button
+                    key={wd}
+                    type="button"
+                    onClick={() => toggleRepeatDay(wd)}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                      selected
+                        ? 'text-slate-950 border-transparent shadow-sm'
+                        : darkMode
+                        ? 'bg-slate-900/70 border-white/10 text-slate-400 hover:text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                    }`}
+                    style={
+                      selected
+                        ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                        : undefined
+                    }
+                  >
+                    {wd}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Priority Highlight Toggle */}

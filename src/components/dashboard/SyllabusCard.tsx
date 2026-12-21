@@ -1816,11 +1816,11 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                             </span>
                             {cand.alreadyAdded && (
                               <span
-                                className={`px-1.5 py-0.5 rounded font-semibold ${
-                                  darkMode
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : 'bg-emerald-100 text-emerald-700'
-                                }`}
+                                className="px-1.5 py-0.5 rounded font-semibold"
+                                style={{
+                                  backgroundColor: `${activePalette.primary}22`,
+                                  color: activePalette.primary,
+                                }}
                               >
                                 Added
                               </span>
@@ -2112,13 +2112,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                               : 'cursor-pointer'
                           } ${
                             completedCourse
-                              ? active
-                                ? darkMode
-                                  ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
-                                  : 'bg-emerald-100 border-emerald-400 text-emerald-800'
-                                : darkMode
-                                ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300/90 hover:bg-emerald-500/18'
-                                : 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                              ? ''
                               : active
                               ? ''
                               : darkMode
@@ -2127,9 +2121,21 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                           }`}
                           style={
                             completedCourse
-                              ? isDragging || isLiveNew
-                                ? { boxShadow: '0 0 14px rgba(16, 185, 129, 0.45)' }
-                                : undefined
+                              ? {
+                                  background: active
+                                    ? `linear-gradient(135deg, ${activePalette.primary}2c, ${activePalette.accent}1f)`
+                                    : `linear-gradient(135deg, ${activePalette.primary}18, ${activePalette.accent}12)`,
+                                  borderColor: isDragging
+                                    ? activePalette.primary
+                                    : active
+                                    ? `${activePalette.primary}75`
+                                    : `${activePalette.primary}45`,
+                                  color: activePalette.primary,
+                                  boxShadow:
+                                    isDragging || isLiveNew
+                                      ? `0 0 14px ${activePalette.primary}55`
+                                      : undefined,
+                                }
                               : active
                               ? {
                                   backgroundColor: `${activePalette.primary}20`,
@@ -2155,7 +2161,10 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                           title="Click to open · Drag to rearrange courses"
                         >
                           {completedCourse ? (
-                            <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-400" />
+                            <CheckCircle2
+                              className="w-3 h-3 shrink-0"
+                              style={{ color: activePalette.primary }}
+                            />
                           ) : isLiveNew ? (
                             <Sparkles
                               className="w-3 h-3 shrink-0"
@@ -2184,18 +2193,15 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                     className="h-full transition-all duration-300"
                     style={{
                       width: `${coursePct}%`,
-                      background:
-                        coursePct === 100
-                          ? 'linear-gradient(to right, #10b981, #34d399)'
-                          : `linear-gradient(to right, ${activePalette.primary}, ${activePalette.accent})`,
+                      background: `linear-gradient(to right, ${activePalette.primary}, ${activePalette.accent})`,
                     }}
                   />
                 </div>
                 <span
                   className={`text-xs font-mono tabular-nums ${
-                    coursePct === 100 ? 'text-emerald-400 font-bold' : ''
+                    coursePct === 100 ? 'font-bold' : ''
                   }`}
-                  style={coursePct === 100 ? undefined : { color: activePalette.primary }}
+                  style={{ color: activePalette.primary }}
                 >
                   {coursePct}%
                 </span>
@@ -2294,21 +2300,25 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                                 if (wasJustDragged()) return;
                                 handleToggleTopic(activeCourse.id, topic.id);
                               }}
-                              className={`group/item flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-[border-color,background-color,box-shadow] duration-200 liquid-glass-tile ${
+                              className={`group/item flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border transition-[border-color,background-color,box-shadow,opacity] duration-200 liquid-glass-tile ${
                                 isDragging
                                   ? 'cursor-grabbing'
                                   : canReorderTopics
                                   ? 'cursor-grab active:cursor-grabbing'
                                   : 'cursor-pointer'
-                              } ${
-                                topic.completed
-                                  ? darkMode
-                                    ? 'bg-emerald-500/[0.09] border-emerald-500/35'
-                                    : 'bg-emerald-50/90 border-emerald-300/80'
-                                  : ''
-                              }`}
+                              } ${topic.completed ? 'opacity-70' : ''}`}
                               style={
-                                isDragging
+                                topic.completed
+                                  ? {
+                                      background: `linear-gradient(135deg, ${activePalette.primary}1a, ${activePalette.accent}12)`,
+                                      borderColor: isDragging
+                                        ? activePalette.primary
+                                        : `${activePalette.primary}45`,
+                                      ...(isLiveNew
+                                        ? { boxShadow: `0 0 16px ${activePalette.primary}30` }
+                                        : {}),
+                                    }
+                                  : isDragging
                                   ? { borderColor: activePalette.primary }
                                   : isLiveNew
                                   ? {
@@ -2332,9 +2342,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                                 </span>
                             {topic.completed ? (
                               <CheckCircle2
-                                className={`w-4 h-4 shrink-0 ${
-                                  darkMode ? 'text-emerald-400' : 'text-emerald-600'
-                                }`}
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: activePalette.primary }}
                               />
                             ) : (
                               <Circle
@@ -2347,8 +2356,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                               className={`text-xs font-medium truncate ${
                                 topic.completed
                                   ? darkMode
-                                    ? 'line-through text-emerald-300/80'
-                                    : 'line-through text-emerald-800/75'
+                                    ? 'line-through text-slate-200/85'
+                                    : 'line-through text-slate-800/85'
                                   : ''
                               }`}
                             >
@@ -2356,9 +2365,8 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                             </span>
                             {topic.completed && (
                               <span
-                                className={`text-[10px] font-semibold shrink-0 ${
-                                  darkMode ? 'text-emerald-400' : 'text-emerald-600'
-                                }`}
+                                className="text-[10px] font-semibold shrink-0"
+                                style={{ color: activePalette.primary }}
                               >
                                 Done
                               </span>

@@ -100,8 +100,16 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-subcard-highlight-lunch',
+    id: 'chg-weekly-lunch-recurring-customization',
     tag: 'Latest',
+    title: 'Weekly Lunch Schedule, Repeating Tasks & Theme-Matched Done Tags',
+    summary:
+      'Set daily Lunch times per weekday or apply one window to every day, customize Tasks and Timetable blocks with multi-day repeats, task presets, block types, notes, and accent swatches, hide duplicate empty-day action boxes, and align all Done badges and completed states with your active theme.',
+    dateLabel: 'Dec 21, 2026',
+  },
+  {
+    id: 'chg-subcard-highlight-lunch',
+    tag: 'UI',
     title: 'Sub-Card Priority Highlight & Removable Lunch',
     summary:
       'Tasks and Weekly Timetable sub-cards now feature a Priority Highlight toggle inside add/edit dialogs to color important blocks with your active theme even after completion, and the daily Lunch break can be removed or restored anytime.',

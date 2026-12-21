@@ -22,11 +22,17 @@ import {
   Utensils,
   Bell,
   BellOff,
+  Repeat,
+  Palette,
+  StickyNote,
+  ListChecks,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../firebase';
 import {
   TimetableSlot,
+  TimetableLunchWindow,
+  LunchDayWindow,
   WeekdayShort,
   ColorPalette,
   CalendarEventEntry,
@@ -70,7 +76,93 @@ interface TimetableCardProps {
 }
 
 const WEEKDAYS: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAY_SUBSET: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const JS_DAY_TO_WEEKDAY: WeekdayShort[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const SLOT_KINDS: TimetableSlot['kind'][] = [
+  'Lecture',
+  'Lab',
+  'Tutorial',
+  'Study',
+  'Task',
+  'Workshop',
+  'Break',
+];
+const SLOT_ACCENT_SWATCHES = [
+  '#38bdf8',
+  '#34d399',
+  '#a78bfa',
+  '#f472b6',
+  '#fb923c',
+  '#facc15',
+];
+
+function resolveLunchForDay(
+  lunch: TimetableLunchWindow,
+  targetDay: WeekdayShort
+): { startTime: string; endTime: string; enabled: boolean } {
+  const override = lunch.perDay?.[targetDay];
+  if (override && override.startTime && override.endTime) {
+    return {
+      startTime: override.startTime,
+      endTime: override.endTime,
+      enabled: override.enabled !== false,
+    };
+  }
+  return {
+    startTime: lunch.startTime || '13:10',
+    endTime: lunch.endTime || '13:15',
+    enabled: lunch.enabled !== false,
+  };
+}
+
+function buildWeeklyDraftMap(
+  lunch: TimetableLunchWindow
+): Record<WeekdayShort, { startTime: string; endTime: string; enabled: boolean }> {
+  const map = {} as Record<WeekdayShort, { startTime: string; endTime: string; enabled: boolean }>;
+  for (const d of WEEKDAYS) {
+    map[d] = resolveLunchForDay(lunch, d);
+  }
+  return map;
+}
+
+function sanitizeIncomingLunchWindow(raw: unknown): TimetableLunchWindow | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.startTime || !obj.endTime) return null;
+  const perDay: TimetableLunchWindow['perDay'] = {};
+  if (obj.perDay && typeof obj.perDay === 'object' && !Array.isArray(obj.perDay)) {
+    const rawMap = obj.perDay as Record<string, unknown>;
+    for (const d of WEEKDAYS) {
+      const item = rawMap[d];
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const entry = item as Record<string, unknown>;
+        if (entry.startTime && entry.endTime) {
+          perDay[d] = {
+            startTime: String(entry.startTime),
+            endTime: String(entry.endTime),
+            enabled: entry.enabled !== false,
+          };
+        }
+      }
+    }
+  }
+  return {
+    startTime: String(obj.startTime),
+    endTime: String(obj.endTime),
+    enabled: obj.enabled !== false,
+    ...(Object.keys(perDay).length > 0 ? { perDay } : {}),
+  };
+}
+
+function formatSeriesRepeatLabel(days: WeekdayShort[]): string | null {
+  if (days.length <= 1) return null;
+  const ordered = WEEKDAYS.filter((d) => days.includes(d));
+  if (ordered.length === 7) return 'Every day';
+  if (ordered.length === 5 && WEEKDAY_SUBSET.every((d) => ordered.includes(d))) {
+    return 'Weekdays';
+  }
+  return ordered.join(', ');
+}
 
 function getTodayShort(): WeekdayShort {
   return JS_DAY_TO_WEEKDAY[new Date().getDay()];
@@ -124,6 +216,9 @@ function normalizeSlotKind(raw: unknown): TimetableSlot['kind'] {
   if (s.includes('lab') || s.includes('practical')) return 'Lab';
   if (s.includes('tut')) return 'Tutorial';
   if (s.includes('study') || s.includes('self') || s.includes('prep')) return 'Study';
+  if (s.includes('task') || s.includes('chore') || s.includes('todo')) return 'Task';
+  if (s.includes('work') || s.includes('seminar')) return 'Workshop';
+  if (s.includes('break') || s.includes('rest')) return 'Break';
   return 'Lecture';
 }
 
@@ -171,12 +266,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     };
   }, []);
 
-  const [day, setDay] = useState<WeekdayShort>(todayShort);
+  const [selectedSlotDays, setSelectedSlotDays] = useState<WeekdayShort[]>([todayShort]);
+  const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
   const [subject, setSubject] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [room, setRoom] = useState('');
   const [kind, setKind] = useState<TimetableSlot['kind']>('Lecture');
+  const [notes, setNotes] = useState('');
+  const [accentColor, setAccentColor] = useState<string | undefined>(undefined);
   const [highlighted, setHighlighted] = useState(false);
 
   const [isDecoding, setIsDecoding] = useState(false);
@@ -187,22 +285,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const [courseAliases, setCourseAliases] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [lunchWindow, setLunchWindow] = useState<{
-    startTime: string;
-    endTime: string;
-    enabled: boolean;
-  }>(() => {
+  const [lunchWindow, setLunchWindow] = useState<TimetableLunchWindow>(() => {
     try {
       const raw = localStorage.getItem('aether_timetable_lunch_window_v1');
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.startTime && parsed?.endTime) {
-          return {
-            startTime: String(parsed.startTime),
-            endTime: String(parsed.endTime),
-            enabled: parsed.enabled !== false,
-          };
-        }
+        const parsed = sanitizeIncomingLunchWindow(JSON.parse(raw));
+        if (parsed) return parsed;
       }
     } catch {
       // Ignore storage errors
@@ -212,6 +300,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const [showEditLunchModal, setShowEditLunchModal] = useState(false);
   const [draftLunchStart, setDraftLunchStart] = useState(lunchWindow.startTime);
   const [draftLunchEnd, setDraftLunchEnd] = useState(lunchWindow.endTime);
+  const [draftLunchPerDay, setDraftLunchPerDay] = useState<
+    Record<WeekdayShort, { startTime: string; endTime: string; enabled: boolean }>
+  >(() => buildWeeklyDraftMap(lunchWindow));
 
   useEffect(() => {
     try {
@@ -223,15 +314,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   useEffect(() => {
     const onLunchWindowSync = (e: Event) => {
-      const next = (
-        e as CustomEvent<{ startTime?: string; endTime?: string; enabled?: boolean }>
-      ).detail;
-      if (next?.startTime && next?.endTime) {
-        setLunchWindow({
-          startTime: String(next.startTime),
-          endTime: String(next.endTime),
-          enabled: next.enabled !== false,
-        });
+      const next = sanitizeIncomingLunchWindow((e as CustomEvent).detail);
+      if (next) {
+        setLunchWindow(next);
       }
     };
     window.addEventListener('aether-timetable-lunch-window-changed', onLunchWindowSync);
@@ -283,39 +368,92 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     return () => window.clearInterval(timer);
   }, [isDecoding]);
 
+  const openEditLunchModal = () => {
+    const currentDayLunch = resolveLunchForDay(lunchWindow, selectedDay);
+    setDraftLunchStart(currentDayLunch.startTime);
+    setDraftLunchEnd(currentDayLunch.endTime);
+    setDraftLunchPerDay(buildWeeklyDraftMap(lunchWindow));
+    setShowEditLunchModal(true);
+  };
+
   const closeSlotModal = () => {
     setShowAdd(false);
     setEditingSlotId(null);
+    setEditingSeriesId(null);
     setSubject('');
     setRoom('');
     setStartTime('');
     setEndTime('');
     setKind('Lecture');
+    setNotes('');
+    setAccentColor(undefined);
     setHighlighted(false);
   };
 
   const openAddSlot = () => {
     setEditingSlotId(null);
-    setDay(selectedDay || todayShort);
+    setEditingSeriesId(null);
+    setSelectedSlotDays([selectedDay || todayShort]);
     setSubject('');
     setStartTime('');
     setEndTime('');
     setRoom('');
     setKind('Lecture');
+    setNotes('');
+    setAccentColor(undefined);
     setHighlighted(false);
     setShowAdd(true);
   };
 
   const openEditSlot = (slot: TimetableSlot) => {
     setEditingSlotId(slot.id);
-    setDay(slot.day);
+    setEditingSeriesId(slot.seriesId || null);
+    if (slot.seriesId) {
+      const siblingDays = WEEKDAYS.filter((d) =>
+        slots.some((s) => s.seriesId === slot.seriesId && s.day === d)
+      );
+      setSelectedSlotDays(siblingDays.length > 0 ? siblingDays : [slot.day]);
+    } else {
+      setSelectedSlotDays([slot.day]);
+    }
     setSubject(slot.subject);
     setStartTime(slot.startTime || '');
     setEndTime(slot.endTime || '');
     setRoom(slot.room || '');
     setKind(slot.kind);
+    setNotes(slot.notes || '');
+    setAccentColor(slot.accentColor);
     setHighlighted(Boolean(slot.highlighted));
     setShowAdd(true);
+  };
+
+  const toggleSelectedSlotDay = (targetDay: WeekdayShort) => {
+    setSelectedSlotDays((prev) => {
+      const exists = prev.includes(targetDay);
+      if (exists) {
+        if (prev.length === 1) return prev;
+        return prev.filter((d) => d !== targetDay);
+      }
+      return WEEKDAYS.filter((d) => d === targetDay || prev.includes(d));
+    });
+  };
+
+  const applyTaskPresetToSlot = (task: TaskItem) => {
+    setSubject(task.title);
+    setRoom(task.category || '');
+    setKind('Task');
+    setHighlighted(Boolean(task.highlighted));
+    if (task.repeatDays && task.repeatDays.length > 0) {
+      setSelectedSlotDays(WEEKDAYS.filter((d) => task.repeatDays!.includes(d)));
+    } else if (task.dueAt) {
+      const dt = new Date(task.dueAt);
+      if (!Number.isNaN(dt.getTime())) {
+        setSelectedSlotDays([JS_DAY_TO_WEEKDAY[dt.getDay()]]);
+        const hh = String(dt.getHours()).padStart(2, '0');
+        const mm = String(dt.getMinutes()).padStart(2, '0');
+        setStartTime(`${hh}:${mm}`);
+      }
+    }
   };
 
   const sortTimetableSlots = (list: TimetableSlot[]): TimetableSlot[] =>
@@ -328,28 +466,83 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const handleAddOrUpdateSlot = (e: React.FormEvent) => {
     e.preventDefault();
     if (!subject.trim()) return;
-    const slotFields = {
-      day,
+    const targetDays =
+      selectedSlotDays.length > 0
+        ? WEEKDAYS.filter((d) => selectedSlotDays.includes(d))
+        : [selectedDay];
+    const resolvedSeriesId =
+      targetDays.length > 1
+        ? editingSeriesId || `series-${Date.now()}`
+        : undefined;
+
+    const baseFields = {
       subject: subject.trim(),
       startTime: startTime.trim(),
       endTime: endTime.trim(),
       room: room.trim() || undefined,
       kind,
+      notes: notes.trim() || undefined,
+      accentColor: accentColor || undefined,
       highlighted: highlighted ? true : undefined,
+      ...(resolvedSeriesId ? { seriesId: resolvedSeriesId } : {}),
     };
 
-    const nextList = editingSlotId
-      ? slots.map((s) => {
-          if (s.id !== editingSlotId) return s;
-          const nextSlot: TimetableSlot = { ...s, ...slotFields };
-          if (!highlighted) delete nextSlot.highlighted;
-          return nextSlot;
+    const sanitizeSlotFields = (s: TimetableSlot): TimetableSlot => {
+      const copy: TimetableSlot = { ...s };
+      if (!highlighted) delete copy.highlighted;
+      if (!accentColor) delete copy.accentColor;
+      if (!notes.trim()) delete copy.notes;
+      if (!resolvedSeriesId) delete copy.seriesId;
+      return copy;
+    };
+
+    let nextList: TimetableSlot[];
+    if (editingSlotId) {
+      if (editingSeriesId) {
+        const remaining = slots.filter((s) => s.seriesId !== editingSeriesId);
+        const existingSeriesSlots = slots.filter((s) => s.seriesId === editingSeriesId);
+        const updatedSeriesSlots = targetDays.map((d, idx) => {
+          const prevForDay = existingSeriesSlots.find((s) => s.day === d);
+          return sanitizeSlotFields({
+            ...(prevForDay || {}),
+            id: prevForDay?.id || `tt-${Date.now()}-${idx}`,
+            day: d,
+            ...baseFields,
+          });
+        });
+        nextList = [...remaining, ...updatedSeriesSlots];
+      } else {
+        const editedPrimaryDay = targetDays[0];
+        const updatedSlots = slots.map((s) =>
+          s.id === editingSlotId
+            ? sanitizeSlotFields({ ...s, day: editedPrimaryDay, ...baseFields })
+            : s
+        );
+        const extraSlots = targetDays.slice(1).map((d, idx) =>
+          sanitizeSlotFields({
+            id: `tt-${Date.now()}-${idx + 1}`,
+            day: d,
+            ...baseFields,
+          })
+        );
+        nextList = [...updatedSlots, ...extraSlots];
+      }
+    } else {
+      const createdSlots = targetDays.map((d, idx) =>
+        sanitizeSlotFields({
+          id: `tt-${Date.now()}-${idx}`,
+          day: d,
+          ...baseFields,
         })
-      : [...slots, { id: `tt-${Date.now()}`, ...slotFields }];
+      );
+      nextList = [...slots, ...createdSlots];
+    }
 
     onChangeSlots(sortTimetableSlots(nextList));
     closeSlotModal();
-    setSelectedDay(day);
+    if (!targetDays.includes(selectedDay) && targetDays[0]) {
+      setSelectedDay(targetDays[0]);
+    }
   };
 
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -570,22 +763,41 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
       });
     }
 
-    // Also surface pending untimed tasks in the import modal so user can import any task
+    // Also surface pending untimed & recurring tasks in the import modal
     for (const task of tasks) {
       if (task.completed || timedIds.has(task.id)) continue;
-      items.push({
-        key: `task:${task.id}`,
-        itemType: 'task',
-        isGoogleEvent: false,
-        day: selectedDay,
-        date: 'No due date',
-        title: task.title,
-        startTime: '',
-        endTime: '',
-        room: task.category || undefined,
-        kind: 'Study',
-        metaLabel: `Task · ${task.category}`,
-      });
+      if (task.repeatDays && task.repeatDays.length > 0) {
+        const repeatLabel = formatSeriesRepeatLabel(task.repeatDays) || task.repeatDays[0];
+        for (const repeatDay of WEEKDAYS.filter((d) => task.repeatDays!.includes(d))) {
+          items.push({
+            key: `task:${task.id}:${repeatDay}`,
+            itemType: 'task',
+            isGoogleEvent: false,
+            day: repeatDay,
+            date: repeatLabel,
+            title: task.title,
+            startTime: '',
+            endTime: '',
+            room: task.category || undefined,
+            kind: 'Task',
+            metaLabel: `Task · ${task.category}`,
+          });
+        }
+      } else {
+        items.push({
+          key: `task:${task.id}`,
+          itemType: 'task',
+          isGoogleEvent: false,
+          day: selectedDay,
+          date: 'No due date',
+          title: task.title,
+          startTime: '',
+          endTime: '',
+          room: task.category || undefined,
+          kind: 'Task',
+          metaLabel: `Task · ${task.category}`,
+        });
+      }
     }
 
     return items.sort((a, b) => {
@@ -735,7 +947,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
       exactDateItems.push(candidate);
     }
 
-    for (const { task, date, startTime: taskStart } of extractTimedTasksForCalendar(tasks)) {
+    const timedTasks = extractTimedTasksForCalendar(tasks);
+    const timedIds = new Set(timedTasks.map((t) => t.task.id));
+
+    for (const { task, date, startTime: taskStart } of timedTasks) {
       if (task.completed || date !== selectedWeekdayDateKey) continue;
       const candidate: SyncableCandidate = {
         key: `task:${task.id}`,
@@ -747,8 +962,31 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         startTime: taskStart,
         endTime: '',
         room: task.category || undefined,
-        kind: 'Study',
+        kind: 'Task',
         metaLabel: `Task · ${task.category}`,
+      };
+      if (isAlreadyInTimetable(candidate)) continue;
+      if (q && !candidate.title.toLowerCase().includes(q) && !(candidate.room || '').toLowerCase().includes(q)) {
+        continue;
+      }
+      exactDateItems.push(candidate);
+    }
+
+    for (const task of tasks) {
+      if (task.completed || timedIds.has(task.id)) continue;
+      if (!task.repeatDays || !task.repeatDays.includes(selectedDay)) continue;
+      const candidate: SyncableCandidate = {
+        key: `task:${task.id}:${selectedDay}`,
+        itemType: 'task',
+        isGoogleEvent: false,
+        day: selectedDay,
+        date: selectedWeekdayDateKey,
+        title: task.title,
+        startTime: '',
+        endTime: '',
+        room: task.category || undefined,
+        kind: 'Task',
+        metaLabel: `Repeating Task · ${task.category}`,
       };
       if (isAlreadyInTimetable(candidate)) continue;
       if (q && !candidate.title.toLowerCase().includes(q) && !(candidate.room || '').toLowerCase().includes(q)) {
@@ -761,6 +999,27 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
       (a.startTime || '99:99').localeCompare(b.startTime || '99:99')
     );
   }, [showSyncedInTimetable, calendarEvents, tasks, selectedWeekdayDateKey, selectedDay, slots, q]);
+
+  const seriesDaysById = useMemo(() => {
+    const map = new Map<string, WeekdayShort[]>();
+    for (const s of slots) {
+      if (!s.seriesId) continue;
+      const arr = map.get(s.seriesId) || [];
+      if (!arr.includes(s.day)) arr.push(s.day);
+      map.set(s.seriesId, arr);
+    }
+    return map;
+  }, [slots]);
+
+  const activeDayLunch = useMemo(
+    () => resolveLunchForDay(lunchWindow, selectedDay),
+    [lunchWindow, selectedDay]
+  );
+
+  const pendingTaskSuggestions = useMemo(
+    () => tasks.filter((t) => !t.completed).slice(0, 8),
+    [tasks]
+  );
 
   // Live clock drives real-time Now / Done state without rearranging slots
 
@@ -996,8 +1255,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
       <DashboardModal
         isOpen={showAdd}
         onClose={closeSlotModal}
-        title={editingSlotId ? 'Edit Timetable Class / Block' : 'Add Timetable Class / Block'}
-        subtitle="Schedule a recurring weekday lecture, lab, tutorial, or study session."
+        title={editingSlotId ? 'Edit Timetable Block' : 'Add Timetable Block'}
+        subtitle="Customize days, schedule type, notes, linked tasks, and theme colors."
         icon={
           editingSlotId ? (
             <Pencil className="w-4 h-4" style={{ color: activePalette.primary }} />
@@ -1007,59 +1266,174 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         }
         activePalette={activePalette}
         darkMode={darkMode}
+        maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleAddOrUpdateSlot} className="space-y-3.5">
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label
-                className={`block text-xs font-medium mb-1 ${
+          {!editingSlotId && pendingTaskSuggestions.length > 0 && (
+            <div
+              className={`p-2.5 rounded-xl border space-y-1.5 ${
+                darkMode ? 'bg-slate-950/50 border-white/10' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <p
+                className={`text-[11px] font-medium flex items-center gap-1.5 ${
                   darkMode ? 'text-slate-300' : 'text-slate-700'
                 }`}
               >
-                Weekday
-              </label>
-              <select
-                value={day}
-                onChange={(e) => setDay(e.target.value as WeekdayShort)}
-                className={`w-full px-3 py-2 rounded-xl text-xs border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
-                }`}
-              >
-                {WEEKDAYS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
+                <ListChecks className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                <span>Quick Fill from Tasks</span>
+              </p>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {pendingTaskSuggestions.map((t) => {
+                  const selected = subject.trim().toLowerCase() === t.title.trim().toLowerCase();
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => applyTaskPresetToSlot(t)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border whitespace-nowrap transition ${
+                        selected
+                          ? 'text-slate-950 border-transparent font-semibold'
+                          : darkMode
+                          ? 'bg-slate-900/70 border-white/10 text-slate-300 hover:border-white/25'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                      style={
+                        selected
+                          ? {
+                              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            }
+                          : undefined
+                      }
+                    >
+                      {t.title}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="col-span-2">
-              <label
-                className={`block text-xs font-medium mb-1 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
+          )}
+
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${
+                darkMode ? 'text-slate-300' : 'text-slate-700'
+              }`}
+            >
+              Title / Subject
+            </label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              placeholder="e.g. Quantum Mechanics II or Daily Review"
+              className={`w-full px-3 py-2 rounded-xl text-sm border focus:outline-none ${
+                darkMode
+                  ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                  : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+              }`}
+              style={{ borderColor: `${activePalette.primary}40` }}
+            />
+          </div>
+
+          {/* Repeat / Active Days Selection */}
+          <div
+            className={`p-3 rounded-xl border space-y-2 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-xs font-medium flex items-center gap-1.5 ${
+                  darkMode ? 'text-slate-200' : 'text-slate-800'
                 }`}
               >
-                Subject / Course
-              </label>
-              <input
-                type="text"
-                required
-                autoFocus
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="e.g. Quantum Mechanics II"
-                className={`w-full px-3 py-2 rounded-xl text-sm border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
-                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
-                }`}
-                style={{ borderColor: `${activePalette.primary}40` }}
-              />
+                <Repeat className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                <span>Days</span>
+              </span>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    {
+                      label: `Only ${selectedDay}`,
+                      days: [selectedDay] as WeekdayShort[],
+                      active:
+                        selectedSlotDays.length === 1 && selectedSlotDays[0] === selectedDay,
+                    },
+                    {
+                      label: 'Weekdays',
+                      days: WEEKDAY_SUBSET,
+                      active:
+                        selectedSlotDays.length === 5 &&
+                        WEEKDAY_SUBSET.every((d) => selectedSlotDays.includes(d)),
+                    },
+                    {
+                      label: 'All Days',
+                      days: WEEKDAYS,
+                      active: selectedSlotDays.length === 7,
+                    },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setSelectedSlotDays([...preset.days])}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition border ${
+                      preset.active
+                        ? 'text-slate-950 border-transparent'
+                        : darkMode
+                        ? 'bg-slate-900 border-white/10 text-slate-300 hover:text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900'
+                    }`}
+                    style={
+                      preset.active
+                        ? {
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {WEEKDAYS.map((wd) => {
+                const active = selectedSlotDays.includes(wd);
+                return (
+                  <button
+                    key={wd}
+                    type="button"
+                    onClick={() => toggleSelectedSlotDay(wd)}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                      active
+                        ? ''
+                        : darkMode
+                        ? 'bg-slate-900/50 border-white/10 text-slate-400 hover:text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                    }`}
+                    style={
+                      active
+                        ? {
+                            borderColor: `${activePalette.primary}70`,
+                            backgroundColor: `${activePalette.primary}22`,
+                            color: activePalette.primary,
+                          }
+                        : undefined
+                    }
+                  >
+                    {wd}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
               <label
                 className={`block text-xs font-medium mb-1 ${
@@ -1098,19 +1472,19 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 }`}
               />
             </div>
-            <div>
+            <div className="col-span-2 sm:col-span-1">
               <label
                 className={`block text-xs font-medium mb-1 ${
                   darkMode ? 'text-slate-300' : 'text-slate-700'
                 }`}
               >
-                Room
+                Room / Tag
               </label>
               <input
                 type="text"
                 value={room}
                 onChange={(e) => setRoom(e.target.value)}
-                placeholder="Room"
+                placeholder="Room or Category"
                 className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
                   darkMode
                     ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
@@ -1118,28 +1492,121 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 }`}
               />
             </div>
+          </div>
+
+          {/* Block Type */}
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1.5 ${
+                darkMode ? 'text-slate-300' : 'text-slate-700'
+              }`}
+            >
+              Block Type
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {SLOT_KINDS.map((k) => {
+                const active = kind === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setKind(k)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                      active
+                        ? 'text-slate-950 border-transparent'
+                        : darkMode
+                        ? 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-slate-900'
+                    }`}
+                    style={
+                      active
+                        ? {
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {k}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Optional Notes + Color Accent */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
-                className={`block text-xs font-medium mb-1 ${
+                className={`block text-xs font-medium mb-1 flex items-center gap-1 ${
                   darkMode ? 'text-slate-300' : 'text-slate-700'
                 }`}
               >
-                Type
+                <StickyNote className="w-3 h-3" style={{ color: activePalette.primary }} />
+                <span>Notes / Details <span className="opacity-60">(Optional)</span></span>
               </label>
-              <select
-                value={kind}
-                onChange={(e) => setKind(e.target.value as TimetableSlot['kind'])}
-                className={`w-full px-2.5 py-2 rounded-xl text-xs border focus:outline-none ${
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="e.g. Bring lab manual, focus sprint"
+                className={`w-full px-3 py-1.5 rounded-xl text-xs border focus:outline-none ${
                   darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
+                    ? 'bg-slate-950 border-white/10 text-slate-100 placeholder-slate-500'
+                    : 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400'
+                }`}
+              />
+            </div>
+
+            <div>
+              <label
+                className={`block text-xs font-medium mb-1 flex items-center gap-1 ${
+                  darkMode ? 'text-slate-300' : 'text-slate-700'
                 }`}
               >
-                <option value="Lecture">Lecture</option>
-                <option value="Lab">Lab</option>
-                <option value="Tutorial">Tutorial</option>
-                <option value="Study">Study</option>
-              </select>
+                <Palette className="w-3 h-3" style={{ color: activePalette.primary }} />
+                <span>Accent Color</span>
+              </label>
+              <div
+                className={`px-2.5 py-1.5 rounded-xl border flex items-center gap-1.5 ${
+                  darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setAccentColor(undefined)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition border ${
+                    !accentColor
+                      ? 'border-transparent text-slate-950'
+                      : darkMode
+                      ? 'border-white/10 text-slate-300 hover:text-white'
+                      : 'border-slate-300 text-slate-600 hover:text-slate-900'
+                  }`}
+                  style={
+                    !accentColor
+                      ? {
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }
+                      : undefined
+                  }
+                >
+                  Theme
+                </button>
+                {SLOT_ACCENT_SWATCHES.map((swatch) => {
+                  const selected = accentColor === swatch;
+                  return (
+                    <button
+                      key={swatch}
+                      type="button"
+                      onClick={() => setAccentColor(selected ? undefined : swatch)}
+                      className={`w-4 h-4 rounded-full transition-transform ${
+                        selected ? 'scale-115 ring-2 ring-white/90' : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: swatch }}
+                      aria-label={`Select accent color ${swatch}`}
+                    />
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -1181,8 +1648,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               style={
                 highlighted
                   ? {
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                      boxShadow: `0 0 12px -2px ${activePalette.primary}65`,
+                      background: `linear-gradient(135deg, ${accentColor || activePalette.primary}, ${accentColor || activePalette.accent})`,
+                      boxShadow: `0 0 12px -2px ${accentColor || activePalette.primary}65`,
                     }
                   : undefined
               }
@@ -1196,13 +1663,24 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             </button>
           </div>
 
-          <div className="pt-2 flex items-center justify-between gap-2">
-            <div>
-              {!editingSlotId && lunchWindow.enabled === false && (
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!editingSlotId && !activeDayLunch.enabled && (
                 <button
                   type="button"
                   onClick={() => {
-                    setLunchWindow((prev) => ({ ...prev, enabled: true }));
+                    setLunchWindow((prev) => ({
+                      ...prev,
+                      enabled: true,
+                      perDay: {
+                        ...(prev.perDay || {}),
+                        [selectedDay]: {
+                          startTime: activeDayLunch.startTime,
+                          endTime: activeDayLunch.endTime,
+                          enabled: true,
+                        },
+                      },
+                    }));
                     closeSlotModal();
                   }}
                   className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 ${
@@ -1212,7 +1690,24 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   }`}
                 >
                   <Utensils className="w-3 h-3" style={{ color: activePalette.primary }} />
-                  <span>Restore Lunch Break</span>
+                  <span>Restore Lunch ({selectedDay})</span>
+                </button>
+              )}
+              {!editingSlotId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeSlotModal();
+                    openEditLunchModal();
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition flex items-center gap-1.5 ${
+                    darkMode
+                      ? 'border-white/15 text-slate-300 hover:text-white hover:bg-white/10'
+                      : 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Utensils className="w-3 h-3" style={{ color: activePalette.primary }} />
+                  <span>Weekly Lunch</span>
                 </button>
               )}
             </div>
@@ -1240,70 +1735,224 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
-      {/* Edit Lunch Time Modal */}
+      {/* Edit Weekly Lunch Time Modal */}
       <DashboardModal
         isOpen={showEditLunchModal}
         onClose={() => setShowEditLunchModal(false)}
-        title="Edit Lunch Time"
-        subtitle="Set your daily lunch break window shown inside your timetable."
+        title="Weekly Lunch Schedule"
+        subtitle="Customize lunch per day or apply one lunch window to every day."
         icon={<Utensils className="w-4 h-4" style={{ color: activePalette.primary }} />}
         activePalette={activePalette}
         darkMode={darkMode}
-        maxWidthClass="max-w-sm"
+        maxWidthClass="max-w-lg"
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            const nextStart = draftLunchStart.trim() || '13:10';
-            const nextEnd = draftLunchEnd.trim() || '13:15';
-            setLunchWindow({ startTime: nextStart, endTime: nextEnd, enabled: true });
+            const fallbackStart = draftLunchStart.trim() || '13:10';
+            const fallbackEnd = draftLunchEnd.trim() || '13:15';
+            const nextPerDay: Partial<Record<WeekdayShort, LunchDayWindow>> = {};
+            let anyEnabled = false;
+            for (const wd of WEEKDAYS) {
+              const entry = draftLunchPerDay[wd];
+              const isEnabled = entry ? entry.enabled !== false : true;
+              if (isEnabled) anyEnabled = true;
+              nextPerDay[wd] = {
+                startTime: entry?.startTime?.trim() || fallbackStart,
+                endTime: entry?.endTime?.trim() || fallbackEnd,
+                enabled: isEnabled,
+              };
+            }
+            setLunchWindow({
+              startTime: fallbackStart,
+              endTime: fallbackEnd,
+              enabled: anyEnabled,
+              perDay: nextPerDay,
+            });
             setShowEditLunchModal(false);
           }}
-          className="space-y-4"
+          className="space-y-3.5"
         >
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                className={`block text-xs font-medium mb-1 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
-                }`}
+          {/* Quick Set + Apply to Every Day */}
+          <div
+            className={`p-3 rounded-xl border space-y-2.5 ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+            }`}
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-end">
+              <div>
+                <label
+                  className={`block text-[11px] font-medium mb-1 ${
+                    darkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}
+                >
+                  Start Time
+                </label>
+                <input
+                  type="time"
+                  value={draftLunchStart}
+                  onChange={(e) => setDraftLunchStart(e.target.value)}
+                  className={`w-full px-2.5 py-1.5 rounded-xl text-xs border focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100'
+                      : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                  style={{ borderColor: `${activePalette.primary}45` }}
+                />
+              </div>
+              <div>
+                <label
+                  className={`block text-[11px] font-medium mb-1 ${
+                    darkMode ? 'text-slate-300' : 'text-slate-700'
+                  }`}
+                >
+                  End Time
+                </label>
+                <input
+                  type="time"
+                  value={draftLunchEnd}
+                  onChange={(e) => setDraftLunchEnd(e.target.value)}
+                  className={`w-full px-2.5 py-1.5 rounded-xl text-xs border focus:outline-none ${
+                    darkMode
+                      ? 'bg-slate-950 border-white/10 text-slate-100'
+                      : 'bg-white border-slate-300 text-slate-900'
+                  }`}
+                  style={{ borderColor: `${activePalette.primary}45` }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const s = draftLunchStart.trim() || '13:10';
+                  const end = draftLunchEnd.trim() || '13:15';
+                  const uniform = {} as Record<
+                    WeekdayShort,
+                    { startTime: string; endTime: string; enabled: boolean }
+                  >;
+                  for (const wd of WEEKDAYS) {
+                    uniform[wd] = { startTime: s, endTime: end, enabled: true };
+                  }
+                  setDraftLunchPerDay(uniform);
+                }}
+                className="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl text-[11px] font-bold text-slate-950 shadow hover:opacity-90 transition whitespace-nowrap"
+                style={{
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                }}
               >
-                Start Time
-              </label>
-              <input
-                type="time"
-                required
-                value={draftLunchStart}
-                onChange={(e) => setDraftLunchStart(e.target.value)}
-                className={`w-full px-3 py-2 rounded-xl text-xs sm:text-sm border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
-                }`}
-                style={{ borderColor: `${activePalette.primary}45` }}
-              />
+                Apply to Every Day
+              </button>
             </div>
-            <div>
-              <label
-                className={`block text-xs font-medium mb-1 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
-                }`}
-              >
-                End Time
-              </label>
-              <input
-                type="time"
-                required
-                value={draftLunchEnd}
-                onChange={(e) => setDraftLunchEnd(e.target.value)}
-                className={`w-full px-3 py-2 rounded-xl text-xs sm:text-sm border focus:outline-none ${
-                  darkMode
-                    ? 'bg-slate-950 border-white/10 text-slate-100'
-                    : 'bg-slate-50 border-slate-300 text-slate-900'
-                }`}
-                style={{ borderColor: `${activePalette.primary}45` }}
-              />
-            </div>
+          </div>
+
+          {/* Per-Day Weekly Schedule */}
+          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+            {WEEKDAYS.map((wd) => {
+              const entry = draftLunchPerDay[wd];
+              const dayEnabled = entry.enabled !== false;
+              const isSelected = wd === selectedDay;
+              return (
+                <div
+                  key={wd}
+                  className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 transition ${
+                    dayEnabled ? '' : 'opacity-55'
+                  } ${
+                    darkMode
+                      ? 'bg-slate-950/50 border-white/10'
+                      : 'bg-white border-slate-200'
+                  }`}
+                  style={
+                    isSelected
+                      ? {
+                          borderColor: `${activePalette.primary}65`,
+                          backgroundColor: darkMode
+                            ? `${activePalette.primary}12`
+                            : `${activePalette.primary}0d`,
+                        }
+                      : undefined
+                  }
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={dayEnabled}
+                      aria-label={`Toggle lunch on ${wd}`}
+                      onClick={() =>
+                        setDraftLunchPerDay((prev) => ({
+                          ...prev,
+                          [wd]: { ...prev[wd], enabled: !dayEnabled },
+                        }))
+                      }
+                      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-all duration-200 cursor-pointer ring-1 ring-inset ${
+                        dayEnabled
+                          ? 'ring-transparent'
+                          : darkMode
+                          ? 'bg-white/10 ring-white/15'
+                          : 'bg-slate-900/12 ring-slate-300/80'
+                      }`}
+                      style={
+                        dayEnabled
+                          ? {
+                              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                          dayEnabled ? 'translate-x-[14px]' : 'translate-x-[2px]'
+                        }`}
+                      />
+                    </button>
+                    <span
+                      className={`text-xs font-semibold w-8 ${
+                        isSelected ? '' : darkMode ? 'text-slate-200' : 'text-slate-800'
+                      }`}
+                      style={isSelected ? { color: activePalette.primary } : undefined}
+                    >
+                      {wd}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="time"
+                      disabled={!dayEnabled}
+                      value={entry.startTime}
+                      onChange={(e) =>
+                        setDraftLunchPerDay((prev) => ({
+                          ...prev,
+                          [wd]: { ...prev[wd], startTime: e.target.value },
+                        }))
+                      }
+                      className={`px-2 py-1 rounded-lg text-[11px] border focus:outline-none ${
+                        darkMode
+                          ? 'bg-slate-900 border-white/10 text-slate-100'
+                          : 'bg-slate-50 border-slate-300 text-slate-900'
+                      }`}
+                    />
+                    <span className="text-[11px] opacity-50">–</span>
+                    <input
+                      type="time"
+                      disabled={!dayEnabled}
+                      value={entry.endTime}
+                      onChange={(e) =>
+                        setDraftLunchPerDay((prev) => ({
+                          ...prev,
+                          [wd]: { ...prev[wd], endTime: e.target.value },
+                        }))
+                      }
+                      className={`px-2 py-1 rounded-lg text-[11px] border focus:outline-none ${
+                        darkMode
+                          ? 'bg-slate-900 border-white/10 text-slate-100'
+                          : 'bg-slate-50 border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
           <div className="pt-1 flex items-center justify-between gap-2">
@@ -1312,6 +1961,14 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               onClick={() => {
                 setDraftLunchStart('13:10');
                 setDraftLunchEnd('13:15');
+                const resetMap = {} as Record<
+                  WeekdayShort,
+                  { startTime: string; endTime: string; enabled: boolean }
+                >;
+                for (const wd of WEEKDAYS) {
+                  resetMap[wd] = { startTime: '13:10', endTime: '13:15', enabled: true };
+                }
+                setDraftLunchPerDay(resetMap);
               }}
               className={`px-3 py-1.5 rounded-xl text-[11px] font-medium transition ${
                 darkMode
@@ -1338,7 +1995,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                 }}
               >
-                Save Lunch Time
+                Save Weekly Lunch
               </button>
             </div>
           </div>
@@ -1571,7 +2228,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     </div>
 
                     {imported ? (
-                      <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1 shrink-0">
+                      <span
+                        className="text-[11px] font-semibold flex items-center gap-1 shrink-0"
+                        style={{ color: activePalette.primary }}
+                      >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Added</span>
                       </span>
@@ -1904,18 +2564,18 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         <AnimatePresence mode="popLayout" initial={false}>
           {(() => {
             const showLunchBar =
-              lunchWindow.enabled !== false &&
+              activeDayLunch.enabled &&
               filteredSlots.length > 0 &&
-              (!q || 'lunch break'.includes(q) || lunchWindow.startTime.includes(q));
+              (!q || 'lunch break'.includes(q) || activeDayLunch.startTime.includes(q));
             const rawInsertIdx = filteredSlots.findIndex(
-              (s) => (s.startTime || '99:99') >= lunchWindow.startTime
+              (s) => (s.startTime || '99:99') >= activeDayLunch.startTime
             );
             const lunchInsertIdx = rawInsertIdx === -1 ? filteredSlots.length : rawInsertIdx;
             const lunchEval = evaluateTimetableSlotStatus(
               {
                 day: selectedDay,
-                startTime: lunchWindow.startTime,
-                endTime: lunchWindow.endTime,
+                startTime: activeDayLunch.startTime,
+                endTime: activeDayLunch.endTime,
               },
               now
             );
@@ -1952,7 +2612,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                         style={{ color: activePalette.primary }}
                         className="truncate"
                       >
-                        {lunchWindow.startTime}–{lunchWindow.endTime}
+                        {activeDayLunch.startTime}–{activeDayLunch.endTime}
                       </div>
                       <div
                         className="text-[10px] sm:text-[11px] font-medium opacity-80"
@@ -2009,25 +2669,44 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setLunchWindow((prev) => ({ ...prev, enabled: false }))}
+                      onClick={() =>
+                        setLunchWindow((prev) => {
+                          const nextPerDay: Partial<Record<WeekdayShort, LunchDayWindow>> = {
+                            ...(prev.perDay || {}),
+                            [selectedDay]: {
+                              startTime: activeDayLunch.startTime,
+                              endTime: activeDayLunch.endTime,
+                              enabled: false,
+                            },
+                          };
+                          const anyDayActive = WEEKDAYS.some((wd) =>
+                            wd === selectedDay
+                              ? false
+                              : nextPerDay[wd]
+                              ? nextPerDay[wd]!.enabled !== false
+                              : prev.enabled !== false
+                          );
+                          return {
+                            ...prev,
+                            enabled: anyDayActive,
+                            perDay: nextPerDay,
+                          };
+                        })
+                      }
                       className="p-1 rounded-lg opacity-65 group-hover/item:opacity-100 hover:bg-white/10 transition"
                       style={{ color: activePalette.primary }}
-                      title="Remove lunch break"
-                      aria-label="Remove lunch break"
+                      title={`Remove lunch on ${selectedDay}`}
+                      aria-label={`Remove lunch on ${selectedDay}`}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setDraftLunchStart(lunchWindow.startTime);
-                        setDraftLunchEnd(lunchWindow.endTime);
-                        setShowEditLunchModal(true);
-                      }}
+                      onClick={openEditLunchModal}
                       className="p-1 rounded-lg opacity-80 hover:opacity-100 hover:bg-white/10 transition"
                       style={{ color: activePalette.primary }}
-                      title="Edit lunch times"
-                      aria-label="Edit lunch times"
+                      title="Edit weekly lunch schedule"
+                      aria-label="Edit weekly lunch schedule"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -2046,6 +2725,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               const isNow = slotEval.status === 'live';
               const isDone = slotEval.status === 'elapsed';
               const isHighlighted = Boolean(slot.highlighted);
+              const slotPrimary = slot.accentColor || activePalette.primary;
+              const slotSecondary = slot.accentColor || activePalette.accent;
+              const repeatDaysForSlot = slot.seriesId
+                ? seriesDaysById.get(slot.seriesId) || []
+                : [];
+              const repeatBadge = formatSeriesRepeatLabel(repeatDaysForSlot);
               const timeLabel =
                 slot.startTime && slot.endTime
                   ? `${slot.startTime}–${slot.endTime}`
@@ -2072,25 +2757,29 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     style={
                       isHighlighted
                         ? {
-                            borderColor: isNow
-                              ? activePalette.primary
-                              : `${activePalette.primary}60`,
-                            background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
+                            borderColor: isNow ? slotPrimary : `${slotPrimary}60`,
+                            background: `linear-gradient(135deg, ${slotPrimary}22, ${slotSecondary}18)`,
                             boxShadow: isNow
-                              ? `0 0 16px -4px ${activePalette.primary}55`
-                              : `inset 0 1px 0 ${activePalette.primary}20`,
+                              ? `0 0 16px -4px ${slotPrimary}55`
+                              : `inset 0 1px 0 ${slotPrimary}20`,
                           }
                         : isNow
-                        ? { borderColor: activePalette.primary }
+                        ? { borderColor: slotPrimary }
+                        : slot.accentColor
+                        ? { borderColor: `${slot.accentColor}45` }
                         : {}
                     }
                   >
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                       <div className="text-[11px] sm:text-xs font-mono font-semibold tabular-nums shrink-0 w-[72px] sm:w-24">
                         <div
-                          style={!isDone || isHighlighted ? { color: activePalette.primary } : undefined}
+                          style={
+                            !isDone || isHighlighted || slot.accentColor
+                              ? { color: slotPrimary }
+                              : undefined
+                          }
                           className={`truncate ${
-                            isDone && !isHighlighted
+                            isDone && !isHighlighted && !slot.accentColor
                               ? darkMode
                                 ? 'text-slate-400'
                                 : 'text-slate-500'
@@ -2101,13 +2790,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                         </div>
                         <div
                           className={
-                            isHighlighted
+                            isHighlighted || slot.accentColor
                               ? 'text-[10px] sm:text-[11px] font-medium opacity-80'
                               : darkMode
                               ? 'text-slate-500'
                               : 'text-slate-400'
                           }
-                          style={isHighlighted ? { color: activePalette.accent } : undefined}
+                          style={isHighlighted || slot.accentColor ? { color: slotSecondary } : undefined}
                         >
                           {slot.kind}
                         </div>
@@ -2118,7 +2807,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           {isDone && (
                             <CheckCircle2
                               className="w-3.5 h-3.5 shrink-0"
-                              style={{ color: activePalette.primary }}
+                              style={{ color: slotPrimary }}
                             />
                           )}
                           <p
@@ -2141,40 +2830,53 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                           {isNow && (
                             <span
                               className="text-[10px] sm:text-[11px] font-bold shrink-0"
-                              style={{ color: activePalette.primary }}
+                              style={{ color: slotPrimary }}
                             >
                               Now
                             </span>
                           )}
                           {isDone && (
                             <span
-                              className={`text-[10px] sm:text-[11px] font-semibold shrink-0 ${
-                                isHighlighted
-                                  ? 'opacity-85'
-                                  : darkMode
-                                  ? 'text-slate-400'
-                                  : 'text-slate-500'
-                              }`}
-                              style={isHighlighted ? { color: activePalette.primary } : undefined}
+                              className="text-[10px] sm:text-[11px] font-semibold shrink-0 opacity-85"
+                              style={{ color: slotPrimary }}
                             >
                               Done
                             </span>
                           )}
                         </div>
-                        {slot.room && (
-                          <p
-                            className={`text-[11px] sm:text-xs flex items-center gap-1 truncate ${
+                        {(slot.room || slot.notes || repeatBadge) && (
+                          <div
+                            className={`text-[11px] sm:text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5 truncate ${
                               isHighlighted
                                 ? 'opacity-85'
                                 : darkMode
                                 ? 'text-slate-400'
                                 : 'text-slate-500'
                             }`}
-                            style={isHighlighted ? { color: activePalette.accent } : undefined}
+                            style={isHighlighted ? { color: slotSecondary } : undefined}
                           >
-                            <MapPin className="w-3 h-3 shrink-0" />
-                            <span className="truncate">{slot.room}</span>
-                          </p>
+                            {slot.room && (
+                              <span className="inline-flex items-center gap-1 truncate max-w-full">
+                                <MapPin className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{slot.room}</span>
+                              </span>
+                            )}
+                            {slot.notes && (
+                              <span className="inline-flex items-center gap-1 truncate max-w-full opacity-90">
+                                <StickyNote className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{slot.notes}</span>
+                              </span>
+                            )}
+                            {repeatBadge && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[10px] font-medium shrink-0"
+                                style={{ color: slotPrimary }}
+                              >
+                                <Repeat className="w-2.5 h-2.5 shrink-0" />
+                                <span>{repeatBadge}</span>
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -2190,7 +2892,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                             ? 'text-slate-400 hover:text-white hover:bg-white/10'
                             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                         }`}
-                        style={isHighlighted ? { color: activePalette.primary } : undefined}
+                        style={isHighlighted ? { color: slotPrimary } : undefined}
                         title="Remove class block"
                         aria-label="Remove class block"
                       >
@@ -2206,7 +2908,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                             ? 'text-slate-400 hover:text-white hover:bg-white/10'
                             : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                         }`}
-                        style={isHighlighted ? { color: activePalette.primary } : undefined}
+                        style={isHighlighted ? { color: slotPrimary } : undefined}
                         title="Edit class block"
                         aria-label="Edit class block"
                       >
@@ -2325,9 +3027,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       </p>
                       {inlineDone && (
                         <span
-                          className={`text-[10px] font-semibold shrink-0 ${
-                            darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
+                          className="text-[10px] font-semibold shrink-0 opacity-85"
+                          style={{ color: activePalette.primary }}
                         >
                           Done
                         </span>
@@ -2363,50 +3064,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         </AnimatePresence>
 
         {filteredSlots.length === 0 && inlineSyncedForSelectedDay.length === 0 && (
-          <div className="flex flex-col items-center justify-center text-center py-4 sm:py-8 px-2 sm:px-4 gap-2.5 sm:gap-3">
+          <div className="flex flex-col items-center justify-center text-center py-6 sm:py-10 px-3">
             <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               {`No timetable sessions for ${selectedDay} yet.`}
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCalendarSyncModal(true)}
-                className={`px-2.5 py-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold border transition flex items-center gap-1.5 ${
-                  darkMode
-                    ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
-                    : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
-                }`}
-              >
-                <CalendarIcon className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                <span className="sm:hidden">Sync</span>
-                <span className="hidden sm:inline">Sync Google Calendar</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isDecoding}
-                className={`px-2.5 py-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-semibold border transition flex items-center gap-1.5 ${
-                  darkMode
-                    ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
-                    : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-                <span className="sm:hidden">Photo</span>
-                <span className="hidden sm:inline">Upload Timetable Photo</span>
-              </button>
-              <button
-                type="button"
-                onClick={openAddSlot}
-                className="px-3 sm:px-3.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold text-slate-950 transition hover:opacity-90"
-                style={{
-                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                }}
-              >
-                <span className="sm:hidden">+ Add Block</span>
-                <span className="hidden sm:inline">Add Class / Block</span>
-              </button>
-            </div>
           </div>
         )}
         </>

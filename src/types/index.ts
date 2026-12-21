@@ -62,6 +62,8 @@ export interface TaskItem {
   dueDate: string;
   dueAt?: string | null; // ISO timestamp; null/undefined = No time until completion
   highlighted?: boolean;
+  repeatDays?: WeekdayShort[]; // Recurring weekdays (all 7 = Every day)
+  lastCompletedDateKey?: string; // YYYY-MM-DD of most recent completion
 }
 
 export interface PlannerEntry {
@@ -140,6 +142,19 @@ export interface ExamScheduleEntry {
 
 export type WeekdayShort = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
 
+export interface LunchDayWindow {
+  startTime: string;
+  endTime: string;
+  enabled?: boolean;
+}
+
+export interface TimetableLunchWindow {
+  startTime: string;
+  endTime: string;
+  enabled?: boolean;
+  perDay?: Partial<Record<WeekdayShort, LunchDayWindow>>;
+}
+
 export interface TimetableSlot {
   id: string;
   day: WeekdayShort;
@@ -147,8 +162,11 @@ export interface TimetableSlot {
   startTime: string; // HH:MM (24h)
   endTime: string; // HH:MM (24h)
   room?: string;
-  kind: 'Lecture' | 'Lab' | 'Tutorial' | 'Study';
+  kind: 'Lecture' | 'Lab' | 'Tutorial' | 'Study' | 'Task' | 'Workshop' | 'Break';
   highlighted?: boolean;
+  accentColor?: string;
+  notes?: string;
+  seriesId?: string;
 }
 
 export interface CalendarEventEntry {

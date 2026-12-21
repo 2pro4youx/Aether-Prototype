@@ -79,6 +79,8 @@ import {
   SyllabusCourse,
   ExamScheduleEntry,
   TimetableSlot,
+  TimetableLunchWindow,
+  WeekdayShort,
   CalendarEventEntry,
 } from './types';
 import { getCursorCss, getCursorGradient } from './utils/cursorUtils';
@@ -5952,7 +5954,8 @@ export default function App() {
     category: string,
     priority: 'low' | 'medium' | 'high',
     dueAt?: string | null,
-    highlighted?: boolean
+    highlighted?: boolean,
+    repeatDays?: WeekdayShort[]
   ) => {
     const newTask: TaskItem = {
       id: `task-${Date.now()}`,
@@ -5963,6 +5966,7 @@ export default function App() {
       dueDate: dueAt ? 'Timed' : 'No time until completion',
       dueAt: dueAt || null,
       ...(highlighted ? { highlighted: true } : {}),
+      ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
     };
     setTasks((prev) => [newTask, ...prev]);
     logAudit('Chore Added', `Created new task in category ${category}`, 'task');
@@ -7369,7 +7373,7 @@ export default function App() {
   }> => {
     let studyMatrixDeleted = false;
     let calendarViewMode: 'compact' | 'legacy' | 'modern-left' | 'modern-right' | undefined;
-    let timetableLunchWindow: { startTime: string; endTime: string; enabled?: boolean } | undefined;
+    let timetableLunchWindow: TimetableLunchWindow | undefined;
     let breakdownMode: 'workspaces' | 'folders' | undefined;
     let canvasQuality: 'eco' | 'balanced' | 'high' | 'ultra' | undefined;
     let notebookIncludeOneNote: boolean | undefined;
@@ -7402,10 +7406,25 @@ export default function App() {
       if (rawLunch) {
         const parsedLunch = JSON.parse(rawLunch);
         if (parsedLunch?.startTime && parsedLunch?.endTime) {
+          const validDays: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+          const perDay: TimetableLunchWindow['perDay'] = {};
+          if (parsedLunch.perDay && typeof parsedLunch.perDay === 'object') {
+            for (const wd of validDays) {
+              const entry = parsedLunch.perDay[wd];
+              if (entry && typeof entry === 'object' && entry.startTime && entry.endTime) {
+                perDay[wd] = {
+                  startTime: String(entry.startTime),
+                  endTime: String(entry.endTime),
+                  ...(typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}),
+                };
+              }
+            }
+          }
           timetableLunchWindow = {
             startTime: String(parsedLunch.startTime),
             endTime: String(parsedLunch.endTime),
             ...(typeof parsedLunch.enabled === 'boolean' ? { enabled: parsedLunch.enabled } : {}),
+            ...(Object.keys(perDay).length > 0 ? { perDay } : {}),
           };
         }
       }

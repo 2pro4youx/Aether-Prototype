@@ -45,6 +45,7 @@ import {
   SyllabusCourse,
   ExamScheduleEntry,
   TimetableSlot,
+  WeekdayShort,
   CalendarEventEntry,
   ScratchpadNote,
 } from '../types';
@@ -72,7 +73,8 @@ interface DashboardProps {
     category: string,
     priority: 'low' | 'medium' | 'high',
     dueAt?: string | null,
-    highlighted?: boolean
+    highlighted?: boolean,
+    repeatDays?: WeekdayShort[]
   ) => void;
   onUpdateTask: (taskId: string, updates: Partial<Omit<TaskItem, 'id'>>) => void;
   onDeleteTask: (taskId: string) => void;
@@ -2933,7 +2935,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       }
                       onAddTask={
                         card.isolated
-                          ? (title, category, priority, dueAt, highlighted) =>
+                          ? (title, category, priority, dueAt, highlighted, repeatDays) =>
                               updateIsolatedCard(card.id, (c) => ({
                                 ...c,
                                 tasks: [
@@ -2946,6 +2948,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                     dueDate: dueAt ? 'Timed' : 'No time until completion',
                                     dueAt: dueAt ?? null,
                                     ...(highlighted ? { highlighted: true } : {}),
+                                    ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
                                   },
                                   ...(c.tasks ?? []),
                                 ],

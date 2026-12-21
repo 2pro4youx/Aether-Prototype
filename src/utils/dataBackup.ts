@@ -13,6 +13,8 @@ import {
   SyllabusCourse,
   TaskItem,
   TimetableSlot,
+  TimetableLunchWindow,
+  WeekdayShort,
   Workspace,
 } from '../types';
 import type { FloatingChatMessage } from './firebaseSync';
@@ -89,7 +91,7 @@ export interface AetherBackupData {
     timetableSlots: TimetableSlot[];
     localCalendarEvents: CalendarEventEntry[];
     calendarViewMode?: 'compact' | 'legacy' | 'modern-left' | 'modern-right';
-    timetableLunchWindow?: { startTime: string; endTime: string; enabled?: boolean };
+    timetableLunchWindow?: TimetableLunchWindow;
   };
   analytics: {
     dailyStudySeconds: Record<string, number>;
@@ -551,12 +553,37 @@ export function parseAndValidateBackupFile(rawText: string):
     !Array.isArray(rawDash.timetableLunchWindow)
       ? (rawDash.timetableLunchWindow as Record<string, unknown>)
       : null;
-  const timetableLunchWindow =
+  const validWeekdays: WeekdayShort[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const sanitizedPerDay =
+    rawLunch &&
+    rawLunch.perDay &&
+    typeof rawLunch.perDay === 'object' &&
+    !Array.isArray(rawLunch.perDay)
+      ? validWeekdays.reduce<NonNullable<TimetableLunchWindow['perDay']>>((acc, dayKey) => {
+          const entry = (rawLunch.perDay as Record<string, unknown>)[dayKey];
+          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+            const rec = entry as Record<string, unknown>;
+            if (typeof rec.startTime === 'string' && typeof rec.endTime === 'string') {
+              acc[dayKey] = {
+                startTime: rec.startTime,
+                endTime: rec.endTime,
+                ...(typeof rec.enabled === 'boolean' ? { enabled: rec.enabled } : {}),
+              };
+            }
+          }
+          return acc;
+        }, {})
+      : undefined;
+
+  const timetableLunchWindow: TimetableLunchWindow | undefined =
     rawLunch && typeof rawLunch.startTime === 'string' && typeof rawLunch.endTime === 'string'
       ? {
           startTime: rawLunch.startTime,
           endTime: rawLunch.endTime,
           ...(typeof rawLunch.enabled === 'boolean' ? { enabled: rawLunch.enabled } : {}),
+          ...(sanitizedPerDay && Object.keys(sanitizedPerDay).length > 0
+            ? { perDay: sanitizedPerDay }
+            : {}),
         }
       : undefined;
 

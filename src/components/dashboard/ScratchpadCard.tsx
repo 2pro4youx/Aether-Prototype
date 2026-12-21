@@ -198,11 +198,20 @@ export const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
             disabled={!activeNote.content}
             className={`p-1.5 rounded-lg border text-[11px] transition cursor-pointer disabled:opacity-40 ${
               copied
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                ? ''
                 : darkMode
                 ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
                 : 'bg-slate-100 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200'
             }`}
+            style={
+              copied
+                ? {
+                    backgroundColor: `${activePalette.primary}22`,
+                    borderColor: `${activePalette.primary}55`,
+                    color: activePalette.primary,
+                  }
+                : undefined
+            }
             title={copied ? 'Copied!' : 'Copy scratchpad'}
           >
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
