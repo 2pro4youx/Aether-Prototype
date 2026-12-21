@@ -1149,6 +1149,49 @@ body.glow-tuning-active .liquid-glass-tile::after {
   scrollbar-width: none !important;
 }
 
+/* Remove main webapp viewport scrollbar while on Dashboard (preserves full smooth scrolling) */
+html[data-dashboard-active="true"],
+html[data-dashboard-active="true"] body {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+  scrollbar-gutter: auto !important;
+}
+
+html[data-dashboard-active="true"]::-webkit-scrollbar,
+html[data-dashboard-active="true"] body::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* High-FPS GPU Fast-Path while dragging dashboard cards (prevents nested backdrop-filter & spotlight raster storms) */
+[data-cards-dragging="true"] [data-dashboard-card="true"] > [data-card-mover="true"] > .liquid-glass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  contain: layout paint !important;
+}
+
+.dark [data-cards-dragging="true"] [data-dashboard-card="true"] > [data-card-mover="true"] > .liquid-glass {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: rgba(14, 21, 38, 0.90) !important;
+  contain: layout paint !important;
+}
+
+[data-cards-dragging="true"] .liquid-glass::before,
+[data-cards-dragging="true"] .liquid-glass::after,
+[data-cards-dragging="true"] .liquid-glass-tile::before,
+[data-cards-dragging="true"] .liquid-glass-tile::after {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+[data-cards-dragging="true"] .liquid-glass,
+[data-cards-dragging="true"] .liquid-glass-tile {
+  transform: none !important;
+}
+
 /* Markdown chat typography */
 .markdown-body {
   word-break: break-word;

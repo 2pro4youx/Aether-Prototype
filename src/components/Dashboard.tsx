@@ -18,8 +18,6 @@ import {
   ChevronDown,
   GripHorizontal,
   RotateCcw,
-  Lock,
-  Unlock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -562,6 +560,703 @@ const StudyMatrixHeatmap: React.FC<StudyMatrixHeatmapProps> = React.memo(
   }
 );
 
+interface CardContentHandlers {
+  updateIsolatedCard: (
+    cardId: string,
+    updater: (c: DashboardCardInstance) => DashboardCardInstance
+  ) => void;
+  handleOpenEditTitle: (card: DashboardCardInstance) => void;
+  handleToggleCardPin: (cardId: string) => void;
+  handleToggleCardNotifications: (cardId: string) => void;
+  getCardDisplayTitle: (card: DashboardCardInstance) => string;
+  setMatrixYear: (yr: number) => void;
+  setMatrixYearMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setScratchpadNotes: (next: ScratchpadNote[]) => void;
+  onToggleTask: (taskId: string) => void;
+  onAddTask: DashboardProps['onAddTask'];
+  onUpdateTask: DashboardProps['onUpdateTask'];
+  onDeleteTask: DashboardProps['onDeleteTask'];
+  onReorderTasks?: DashboardProps['onReorderTasks'];
+  onAddPlanner: DashboardProps['onAddPlanner'];
+  onUpdatePlanner: DashboardProps['onUpdatePlanner'];
+  onUpdatePlannerProgress: DashboardProps['onUpdatePlannerProgress'];
+  onDeletePlanner: DashboardProps['onDeletePlanner'];
+  onReorderPlanners?: DashboardProps['onReorderPlanners'];
+  onOpenNotebookLM: () => void;
+  setSyllabusCourses: (next: SyllabusCourse[]) => void;
+  setExamSchedules: (next: ExamScheduleEntry[]) => void;
+  setTimetableSlots: (next: TimetableSlot[]) => void;
+  setLocalCalendarEvents: (next: CalendarEventEntry[]) => void;
+}
+
+interface MemoizedDashboardCardContentProps {
+  card: DashboardCardInstance;
+  isPinned: boolean;
+  darkMode: boolean;
+  activePalette: ColorPalette;
+  matrixYear: number;
+  matrixYearMenuOpen: boolean;
+  matrixAvailableYears: number[];
+  currentYear: number;
+  totalHours: number;
+  currentStreak: number;
+  activeMatrixStudyDays: StudyDay[];
+  matrixYearBtnRef: React.RefObject<HTMLDivElement | null>;
+  dailyStudySeconds: Record<string, number>;
+  scratchpadNotes: ScratchpadNote[];
+  tasks: TaskItem[];
+  planners: PlannerEntry[];
+  syllabusCourses: SyllabusCourse[];
+  examSchedules: ExamScheduleEntry[];
+  timetableSlots: TimetableSlot[];
+  localCalendarEvents: CalendarEventEntry[];
+  allCalendarEvents: CalendarEventEntry[];
+  allTimetableSlots: TimetableSlot[];
+  handlersRef: React.MutableRefObject<CardContentHandlers>;
+}
+
+const EMPTY_TASKS: TaskItem[] = [];
+const EMPTY_STUDY_DAYS: StudyDay[] = [];
+const EMPTY_DAILY_SECONDS: Record<string, number> = {};
+const EMPTY_SCRATCHPAD: ScratchpadNote[] = [];
+const EMPTY_PLANNERS: PlannerEntry[] = [];
+const EMPTY_SYLLABUS: SyllabusCourse[] = [];
+const EMPTY_EXAMS: ExamScheduleEntry[] = [];
+const EMPTY_TIMETABLE: TimetableSlot[] = [];
+const EMPTY_CALENDAR: CalendarEventEntry[] = [];
+const EMPTY_YEARS: number[] = [];
+
+const MemoizedDashboardCardContent = React.memo<MemoizedDashboardCardContentProps>(
+  ({
+    card,
+    isPinned,
+    darkMode,
+    activePalette,
+    matrixYear,
+    matrixYearMenuOpen,
+    matrixAvailableYears,
+    currentYear,
+    totalHours,
+    currentStreak,
+    activeMatrixStudyDays,
+    matrixYearBtnRef,
+    dailyStudySeconds,
+    scratchpadNotes,
+    tasks,
+    planners,
+    syllabusCourses,
+    examSchedules,
+    timetableSlots,
+    localCalendarEvents,
+    allCalendarEvents,
+    allTimetableSlots,
+    handlersRef,
+  }) => {
+    if (card.type === 'study_matrix') {
+      return (
+        <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5 md:gap-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 md:gap-4 pr-9 sm:pr-0">
+            <div className="space-y-0.5 md:space-y-1 min-w-0">
+              <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
+                <Calendar
+                  className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0"
+                  style={{ color: activePalette.primary }}
+                />
+                <button
+                  type="button"
+                  onClick={() => handlersRef.current.handleOpenEditTitle(card)}
+                  title="Click to rename card"
+                  className="min-w-0 text-left cursor-pointer hover:opacity-80 transition"
+                >
+                  <h2
+                    className={`text-sm md:text-lg font-bold truncate ${
+                      darkMode ? 'text-slate-100' : 'text-slate-900'
+                    }`}
+                  >
+                    {handlersRef.current.getCardDisplayTitle(card)}
+                  </h2>
+                </button>
+
+                {/* Single small year switcher button for Matrix Analytic */}
+                <div ref={matrixYearBtnRef} className="relative shrink-0" data-no-drag="true">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlersRef.current.setMatrixYearMenuOpen((o) => !o);
+                    }}
+                    className={`h-6 px-2 rounded-lg border text-[11px] font-mono font-semibold tabular-nums flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      darkMode
+                        ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.1]'
+                        : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                    }`}
+                    title="Switch analytics year"
+                  >
+                    <span>{matrixYear}</span>
+                    <ChevronDown
+                      className={`w-3 h-3 opacity-70 transition-transform ${
+                        matrixYearMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  <AnimatePresence>
+                    {matrixYearMenuOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                        transition={{ duration: 0.14 }}
+                        className={`absolute left-0 top-full mt-1.5 z-50 min-w-[78px] rounded-xl border p-1 shadow-xl backdrop-blur-xl ${
+                          darkMode
+                            ? 'bg-slate-950/95 border-white/15 text-slate-200'
+                            : 'bg-white/95 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        {matrixAvailableYears.map((yr) => {
+                          const isSelected = yr === matrixYear;
+                          return (
+                            <button
+                              key={yr}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlersRef.current.setMatrixYear(yr);
+                                handlersRef.current.setMatrixYearMenuOpen(false);
+                              }}
+                              className={`w-full px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums text-left transition cursor-pointer ${
+                                isSelected
+                                  ? 'font-bold'
+                                  : darkMode
+                                  ? 'hover:bg-white/10 text-slate-300'
+                                  : 'hover:bg-slate-100 text-slate-700'
+                              }`}
+                              style={
+                                isSelected
+                                  ? {
+                                      backgroundColor: `${activePalette.primary}22`,
+                                      color: darkMode ? '#ffffff' : activePalette.primary,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {yr}
+                            </button>
+                          );
+                        })}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+              <p
+                className={`hidden sm:block text-xs truncate ${
+                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                {matrixYear === currentYear
+                  ? 'Live 365-day learning ledger recording real workspace and study activity.'
+                  : `Archived ${matrixYear} study activity ledger (Jan–Dec ${matrixYear}).`}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5 md:gap-2.5 text-[11px] md:text-xs font-mono shrink-0">
+              <div
+                className={`px-2 py-1 md:px-3 md:py-1.5 rounded-lg border flex items-center gap-1 ${
+                  darkMode
+                    ? 'bg-slate-900/20 border-white/10 text-slate-300'
+                    : 'bg-white/25 border-slate-200/60 text-slate-700'
+                }`}
+              >
+                <span className="font-bold tabular-nums" style={{ color: activePalette.primary }}>
+                  {totalHours}h
+                </span>{' '}
+                Total
+              </div>
+              <div
+                className={`adaptive-icon-btn px-2 py-1 md:px-3 md:py-1.5 rounded-lg border flex items-center gap-1 ${
+                  darkMode
+                    ? 'bg-slate-900/20 border-white/10 text-slate-300'
+                    : 'bg-white/25 border-slate-200/60 text-slate-700'
+                }`}
+              >
+                <Flame
+                  className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0"
+                  style={{ color: activePalette.accent }}
+                />
+                <span className="font-bold tabular-nums" style={{ color: activePalette.primary }}>
+                  {currentStreak}
+                </span>
+                <span className="adaptive-icon-label">Day Streak</span>
+              </div>
+
+              {/* Desktop Pin Lock Toggle */}
+              <button
+                type="button"
+                data-no-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handlersRef.current.handleToggleCardPin(card.id);
+                }}
+                aria-pressed={isPinned}
+                title={
+                  isPinned
+                    ? 'Pinned in place — click to unpin and move/resize'
+                    : 'Unpinned — click to lock position in place'
+                }
+                className={`hidden sm:inline-flex adaptive-icon-btn items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-sans font-semibold transition cursor-pointer ${
+                  isPinned
+                    ? 'shadow-sm'
+                    : darkMode
+                    ? 'bg-slate-900/30 border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/25'
+                    : 'bg-white/40 border-slate-300/70 text-slate-500 hover:text-slate-800 hover:bg-white/70'
+                }`}
+                style={
+                  isPinned
+                    ? {
+                        backgroundColor: `${activePalette.primary}20`,
+                        borderColor: `${activePalette.primary}60`,
+                        color: activePalette.primary,
+                      }
+                    : undefined
+                }
+              >
+                {isPinned ? (
+                  <Pin className="w-3.5 h-3.5 shrink-0 fill-current" />
+                ) : (
+                  <PinOff className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="adaptive-icon-label">{isPinned ? 'Pinned' : 'Unlocked'}</span>
+              </button>
+            </div>
+
+            {/* Mobile Top-Right Pin Toggle */}
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                handlersRef.current.handleToggleCardPin(card.id);
+              }}
+              aria-pressed={isPinned}
+              title={
+                isPinned
+                  ? 'Pinned in place — tap to unpin and move'
+                  : 'Unpinned — tap to lock position'
+              }
+              className={`sm:hidden absolute top-3 right-3 z-20 w-7 h-7 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                isPinned
+                  ? 'shadow-sm'
+                  : darkMode
+                  ? 'bg-slate-900/35 border-white/10 text-slate-400'
+                  : 'bg-white/50 border-slate-300/70 text-slate-500'
+              }`}
+              style={
+                isPinned
+                  ? {
+                      backgroundColor: `${activePalette.primary}22`,
+                      borderColor: `${activePalette.primary}65`,
+                      color: activePalette.primary,
+                    }
+                  : undefined
+              }
+            >
+              {isPinned ? (
+                <Pin className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <PinOff className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          <StudyMatrixHeatmap
+            studyDays={activeMatrixStudyDays}
+            darkMode={darkMode}
+            activePalette={activePalette}
+            isPinned={isPinned}
+          />
+        </div>
+      );
+    }
+
+    if (card.type === 'study_graph') {
+      return (
+        <div className="flex-1 min-h-0 flex flex-col">
+          <StudyTimelineGraph
+            dailyStudySeconds={dailyStudySeconds}
+            darkMode={darkMode}
+            activePalette={activePalette}
+            compact
+            title={handlersRef.current.getCardDisplayTitle(card)}
+          />
+        </div>
+      );
+    }
+
+    if (card.type === 'scratchpad') {
+      return (
+        <div className="flex-1 min-h-0 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handlersRef.current.handleOpenEditTitle(card)}
+              title="Click to rename card"
+              className="min-w-0 text-left cursor-pointer hover:opacity-80 transition"
+            >
+              <h3
+                className={`text-base font-bold truncate ${
+                  darkMode ? 'text-slate-100' : 'text-slate-900'
+                }`}
+              >
+                {handlersRef.current.getCardDisplayTitle(card)}
+              </h3>
+            </button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <ScratchpadCard
+              notes={card.isolated ? card.scratchpadNotes ?? [] : scratchpadNotes}
+              onChangeNotes={
+                card.isolated
+                  ? (nextNotes) =>
+                      handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                        ...c,
+                        scratchpadNotes: nextNotes,
+                      }))
+                  : (nextNotes) => handlersRef.current.setScratchpadNotes(nextNotes)
+              }
+              darkMode={darkMode}
+              activePalette={activePalette}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (card.type === 'tasks') {
+      return (
+        <TasksCard
+          tasks={card.isolated ? card.tasks ?? [] : tasks}
+          onToggleTask={
+            card.isolated
+              ? (taskId) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    tasks: (c.tasks ?? []).map((t) =>
+                      t.id === taskId ? { ...t, completed: !t.completed } : t
+                    ),
+                  }))
+              : (taskId) => handlersRef.current.onToggleTask(taskId)
+          }
+          onAddTask={
+            card.isolated
+              ? (title, category, priority, dueAt, highlighted, repeatDays, repeatTimes) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    tasks: [
+                      {
+                        id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        title,
+                        category,
+                        priority,
+                        completed: false,
+                        dueDate: dueAt ? 'Timed' : 'No time until completion',
+                        dueAt: dueAt ?? null,
+                        ...(highlighted ? { highlighted: true } : {}),
+                        ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
+                        ...(repeatTimes && Object.keys(repeatTimes).length > 0
+                          ? { repeatTimes }
+                          : {}),
+                      },
+                      ...(c.tasks ?? []),
+                    ],
+                  }))
+              : (...args) => handlersRef.current.onAddTask(...args)
+          }
+          onUpdateTask={
+            card.isolated
+              ? (taskId, updates) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    tasks: (c.tasks ?? []).map((t) =>
+                      t.id === taskId ? { ...t, ...updates } : t
+                    ),
+                  }))
+              : (taskId, updates) => handlersRef.current.onUpdateTask(taskId, updates)
+          }
+          onDeleteTask={
+            card.isolated
+              ? (taskId) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    tasks: (c.tasks ?? []).filter((t) => t.id !== taskId),
+                  }))
+              : (taskId) => handlersRef.current.onDeleteTask(taskId)
+          }
+          onReorderTasks={
+            card.isolated
+              ? (nextTasks) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    tasks: nextTasks,
+                  }))
+              : (nextTasks) => handlersRef.current.onReorderTasks?.(nextTasks)
+          }
+          activePalette={activePalette}
+          darkMode={darkMode}
+          searchQuery=""
+          cardTitle={card.title}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+        />
+      );
+    }
+
+    if (card.type === 'planner') {
+      return (
+        <StudyPlannerCard
+          planners={card.isolated ? card.planners ?? [] : planners}
+          onAddPlanner={
+            card.isolated
+              ? (entry) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    planners: [
+                      {
+                        id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        ...entry,
+                      },
+                      ...(c.planners ?? []),
+                    ],
+                  }))
+              : (entry) => handlersRef.current.onAddPlanner(entry)
+          }
+          onUpdatePlanner={
+            card.isolated
+              ? (id, updates) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    planners: (c.planners ?? []).map((p) =>
+                      p.id === id ? { ...p, ...updates } : p
+                    ),
+                  }))
+              : (id, updates) => handlersRef.current.onUpdatePlanner(id, updates)
+          }
+          onUpdateProgress={
+            card.isolated
+              ? (id, progress) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    planners: (c.planners ?? []).map((p) =>
+                      p.id === id ? { ...p, progress } : p
+                    ),
+                  }))
+              : (id, progress) => handlersRef.current.onUpdatePlannerProgress(id, progress)
+          }
+          onDeletePlanner={
+            card.isolated
+              ? (id) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    planners: (c.planners ?? []).filter((p) => p.id !== id),
+                  }))
+              : (id) => handlersRef.current.onDeletePlanner(id)
+          }
+          onReorderPlanners={
+            card.isolated
+              ? (nextPlanners) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    planners: nextPlanners,
+                  }))
+              : (nextPlanners) => handlersRef.current.onReorderPlanners?.(nextPlanners)
+          }
+          onOpenStudio={() => handlersRef.current.onOpenNotebookLM()}
+          activePalette={activePalette}
+          darkMode={darkMode}
+          searchQuery=""
+          cardTitle={card.title}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+        />
+      );
+    }
+
+    if (card.type === 'syllabus') {
+      return (
+        <SyllabusCard
+          courses={card.isolated ? card.syllabusCourses ?? [] : syllabusCourses}
+          onChangeCourses={
+            card.isolated
+              ? (nextCourses) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    syllabusCourses: nextCourses,
+                  }))
+              : (nextCourses) => handlersRef.current.setSyllabusCourses(nextCourses)
+          }
+          calendarEvents={allCalendarEvents}
+          timetableSlots={allTimetableSlots}
+          onChangeCalendarEvents={(nextEvents) =>
+            handlersRef.current.setLocalCalendarEvents(nextEvents)
+          }
+          activePalette={activePalette}
+          darkMode={darkMode}
+          searchQuery=""
+          cardTitle={card.title}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+        />
+      );
+    }
+
+    if (card.type === 'exam_schedule') {
+      return (
+        <ExamScheduleCard
+          exams={card.isolated ? card.examSchedules ?? [] : examSchedules}
+          onChangeExams={
+            card.isolated
+              ? (nextExams) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    examSchedules: nextExams,
+                  }))
+              : (nextExams) => handlersRef.current.setExamSchedules(nextExams)
+          }
+          activePalette={activePalette}
+          darkMode={darkMode}
+          searchQuery=""
+          cardTitle={card.title}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+        />
+      );
+    }
+
+    if (card.type === 'timetable') {
+      return (
+        <TimetableCard
+          slots={card.isolated ? card.timetableSlots ?? [] : timetableSlots}
+          onChangeSlots={
+            card.isolated
+              ? (nextSlots) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    timetableSlots: nextSlots,
+                  }))
+              : (nextSlots) => handlersRef.current.setTimetableSlots(nextSlots)
+          }
+          calendarEvents={allCalendarEvents}
+          onChangeCalendarEvents={(nextEvents) =>
+            handlersRef.current.setLocalCalendarEvents(nextEvents)
+          }
+          tasks={card.isolated ? EMPTY_TASKS : tasks}
+          activePalette={activePalette}
+          darkMode={darkMode}
+          searchQuery=""
+          cardTitle={card.title}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+          notificationsEnabled={card.notificationsEnabled !== false}
+          onToggleNotifications={() => handlersRef.current.handleToggleCardNotifications(card.id)}
+        />
+      );
+    }
+
+    if (card.type === 'calendar') {
+      return (
+        <CalendarCard
+          localEvents={card.isolated ? card.calendarEvents ?? [] : localCalendarEvents}
+          onChangeLocalEvents={
+            card.isolated
+              ? (nextEvents) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    calendarEvents: nextEvents,
+                  }))
+              : (nextEvents) => handlersRef.current.setLocalCalendarEvents(nextEvents)
+          }
+          tasks={card.isolated ? EMPTY_TASKS : tasks}
+          onToggleTask={
+            card.isolated ? undefined : (taskId) => handlersRef.current.onToggleTask(taskId)
+          }
+          activePalette={activePalette}
+          darkMode={darkMode}
+          searchQuery=""
+          cardTitle={card.title}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+          notificationsEnabled={card.notificationsEnabled !== false}
+          onToggleNotifications={() => handlersRef.current.handleToggleCardNotifications(card.id)}
+        />
+      );
+    }
+
+    return null;
+  },
+  (prev, next) => {
+    if (
+      prev.card.id !== next.card.id ||
+      prev.card.type !== next.card.type ||
+      prev.card.title !== next.card.title ||
+      prev.card.isolated !== next.card.isolated ||
+      prev.card.notificationsEnabled !== next.card.notificationsEnabled ||
+      prev.isPinned !== next.isPinned ||
+      prev.darkMode !== next.darkMode ||
+      prev.activePalette !== next.activePalette
+    ) {
+      return false;
+    }
+
+    switch (next.card.type) {
+      case 'study_matrix':
+        return (
+          prev.matrixYear === next.matrixYear &&
+          prev.matrixYearMenuOpen === next.matrixYearMenuOpen &&
+          prev.matrixAvailableYears === next.matrixAvailableYears &&
+          prev.currentYear === next.currentYear &&
+          prev.totalHours === next.totalHours &&
+          prev.currentStreak === next.currentStreak &&
+          prev.activeMatrixStudyDays === next.activeMatrixStudyDays
+        );
+      case 'study_graph':
+        return prev.dailyStudySeconds === next.dailyStudySeconds;
+      case 'scratchpad':
+        return next.card.isolated
+          ? prev.card.scratchpadNotes === next.card.scratchpadNotes
+          : prev.scratchpadNotes === next.scratchpadNotes;
+      case 'tasks':
+        return next.card.isolated
+          ? prev.card.tasks === next.card.tasks
+          : prev.tasks === next.tasks;
+      case 'planner':
+        return next.card.isolated
+          ? prev.card.planners === next.card.planners
+          : prev.planners === next.planners;
+      case 'syllabus':
+        return (
+          (next.card.isolated
+            ? prev.card.syllabusCourses === next.card.syllabusCourses
+            : prev.syllabusCourses === next.syllabusCourses) &&
+          prev.allCalendarEvents === next.allCalendarEvents &&
+          prev.allTimetableSlots === next.allTimetableSlots
+        );
+      case 'exam_schedule':
+        return next.card.isolated
+          ? prev.card.examSchedules === next.card.examSchedules
+          : prev.examSchedules === next.examSchedules;
+      case 'timetable':
+        return (
+          (next.card.isolated
+            ? prev.card.timetableSlots === next.card.timetableSlots
+            : prev.timetableSlots === next.timetableSlots) &&
+          prev.allCalendarEvents === next.allCalendarEvents &&
+          prev.tasks === next.tasks
+        );
+      case 'calendar':
+        return (
+          (next.card.isolated
+            ? prev.card.calendarEvents === next.card.calendarEvents
+            : prev.localCalendarEvents === next.localCalendarEvents) && prev.tasks === next.tasks
+        );
+      default:
+        return true;
+    }
+  }
+);
+
 export const Dashboard: React.FC<DashboardProps> = React.memo(({
   studyDays,
   dailyStudySeconds = {},
@@ -680,7 +1375,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   }, [isCardsLocked]);
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-dashboard-active', 'true');
     return () => {
+      document.documentElement.removeAttribute('data-dashboard-active');
       onMetaverseEditChange?.(false);
     };
   }, [onMetaverseEditChange]);
@@ -704,6 +1401,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     updater: DashboardCardInstance[] | ((prev: DashboardCardInstance[]) => DashboardCardInstance[])
   ) => {
     const next = typeof updater === 'function' ? updater(cardsRef.current) : updater;
+    cardsRef.current = next;
     if (onUpdateCards) {
       onUpdateCards(next);
     } else {
@@ -899,6 +1597,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     w: number;
     h: number;
   } | null>(null);
+  const dropSettleTimersRef = useRef<Map<string, number>>(new Map());
 
   // Corner & edge resizing + row-stable 12-column layout measurement
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -1537,19 +2236,35 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const cardEl = e.currentTarget as HTMLElement;
+    const moverEl = (cardEl.querySelector('[data-card-mover="true"]') as HTMLElement | null) || cardEl;
+
+    const prevSettleTimer = dropSettleTimersRef.current.get(card.id);
+    if (prevSettleTimer !== undefined) {
+      window.clearTimeout(prevSettleTimer);
+      dropSettleTimersRef.current.delete(card.id);
+    }
+    cardEl.style.transition = '';
+    moverEl.style.transition = 'none';
+    moverEl.style.transform = '';
+
     const initialCardDomRect = cardEl.getBoundingClientRect();
     const initialGridDomRect = gridRef.current?.getBoundingClientRect();
-    const startRelX = initialGridDomRect ? initialCardDomRect.left - initialGridDomRect.left : 0;
-    const startRelY = initialGridDomRect ? initialCardDomRect.top - initialGridDomRect.top : 0;
+    const anchorX = Math.round(initialGridDomRect ? initialCardDomRect.left - initialGridDomRect.left : 0);
+    const anchorY = Math.round(initialGridDomRect ? initialCardDomRect.top - initialGridDomRect.top : 0);
+    const anchorW = Math.round(initialCardDomRect.width);
+    const anchorH = Math.round(initialCardDomRect.height);
     const pointerOffsetInCardX = startClientX - initialCardDomRect.left;
     const pointerOffsetInCardY = startClientY - initialCardDomRect.top;
 
     let hasActivated = false;
     let latestClientX = startClientX;
     let latestClientY = startClientY;
+    let lastAppliedDx = 0;
+    let lastAppliedDy = 0;
     let rafId: number | null = null;
     let autoScrollRaf: number | null = null;
     let lastSwapTime = 0;
+    let lastOpenLaneGridX: number | null = null;
 
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
@@ -1573,7 +2288,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
     const reorderToTargetCard = (targetCardId: string) => {
       const now = performance.now();
-      if (now - lastSwapTime < 150) return;
+      if (now - lastSwapTime < 175) return;
 
       const prev = cardsRef.current;
       const fromIdx = prev.findIndex((c) => c.id === card.id);
@@ -1646,12 +2361,14 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       }
 
       lastSwapTime = now;
+      lastOpenLaneGridX = nextMovedX;
       setCards(next);
     };
 
     const moveToOpenColumnLane = (targetGridX: number) => {
+      if (targetGridX === lastOpenLaneGridX) return;
       const now = performance.now();
-      if (now - lastSwapTime < 120) return;
+      if (now - lastSwapTime < 185) return;
 
       const prev = cardsRef.current;
       const liveLayout = packedLayoutRef.current;
@@ -1660,7 +2377,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
       const activeRect = liveLayout?.rects.find((r) => r?.card.id === card.id);
       const currentX = activeRect ? activeRect.colStart : prev[activeIdx].gridX ?? 0;
-      if (targetGridX === currentX) return;
+      if (targetGridX === currentX) {
+        lastOpenLaneGridX = targetGridX;
+        return;
+      }
 
       const colStartById = new Map<string, number>();
       if (liveLayout) {
@@ -1683,35 +2403,34 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       });
 
       lastSwapTime = now;
+      lastOpenLaneGridX = targetGridX;
       setCards(next);
     };
 
     const applyDragFrame = () => {
       rafId = null;
-      const liveGridRect = gridRef.current?.getBoundingClientRect();
-      if (!liveGridRect) return;
+      const gridEl = gridRef.current;
+      if (!gridEl) return;
+      const liveGridRect = gridEl.getBoundingClientRect();
 
       const pointerInGridX = latestClientX - liveGridRect.left;
       const pointerInGridY = latestClientY - liveGridRect.top;
       const visualX = clamp(
         pointerInGridX - pointerOffsetInCardX,
         -24,
-        Math.max(0, liveGridRect.width - initialCardDomRect.width + 24)
+        Math.max(0, liveGridRect.width - anchorW + 24)
       );
       const visualY = Math.max(-20, pointerInGridY - pointerOffsetInCardY);
 
-      setNormalDragVisual({
-        cardId: card.id,
-        x: Math.round(visualX),
-        y: Math.round(visualY),
-        w: Math.round(initialCardDomRect.width),
-        h: Math.round(initialCardDomRect.height),
-      });
-
-      // Desktop column-locked skyline hit-testing (swap over cards OR drop directly into open column pockets)
       const liveLayout = packedLayoutRef.current;
+
+      // Compute delta using fixed anchor on Desktop, or layout offsetTop on Mobile flex flow
       if (liveLayout) {
-        const DEAD_ZONE = 16;
+        lastAppliedDx = Math.round(visualX - anchorX);
+        lastAppliedDy = Math.round(visualY - anchorY);
+
+        // Desktop column-locked skyline hit-testing (swap over cards OR drop into open column pockets)
+        const DEAD_ZONE = 20;
         let hitOtherCard = false;
         for (const r of liveLayout.rects) {
           if (!r || r.card.id === card.id || isCardPinned(r.card)) continue;
@@ -1739,20 +2458,24 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           }
         }
       } else {
-        // Mobile vertical stack hit-testing
-        const cardEls = gridRef.current?.querySelectorAll<HTMLElement>('[data-dashboard-card="true"]');
-        if (cardEls) {
-          for (const el of Array.from(cardEls)) {
-            const targetId = el.getAttribute('data-card-id');
-            if (!targetId || targetId === card.id) continue;
-            const rect = el.getBoundingClientRect();
-            if (latestClientY >= rect.top + 16 && latestClientY <= rect.bottom - 16) {
-              reorderToTargetCard(targetId);
-              break;
-            }
+        // Mobile vertical stack: read layout offsetTop before writing transform
+        lastAppliedDx = 0;
+        lastAppliedDy = Math.round(visualY - cardEl.offsetTop);
+
+        const cardEls = gridEl.querySelectorAll<HTMLElement>('[data-dashboard-card="true"]');
+        for (const el of Array.from(cardEls)) {
+          const targetId = el.getAttribute('data-card-id');
+          if (!targetId || targetId === card.id) continue;
+          const rect = el.getBoundingClientRect();
+          if (latestClientY >= rect.top + 18 && latestClientY <= rect.bottom - 18) {
+            reorderToTargetCard(targetId);
+            break;
           }
         }
       }
+
+      // Pure GPU compositor transform — zero React state updates per frame
+      moverEl.style.transform = `translate3d(${lastAppliedDx}px, ${lastAppliedDy}px, 0)`;
     };
 
     const runAutoScroll = () => {
@@ -1782,13 +2505,15 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         const dist = Math.hypot(latestClientX - startClientX, latestClientY - startClientY);
         if (dist < 7) return;
         hasActivated = true;
+        gridRef.current?.setAttribute('data-cards-dragging', 'true');
+        moverEl.style.willChange = 'transform';
         setDraggingCardId(card.id);
         setNormalDragVisual({
           cardId: card.id,
-          x: Math.round(startRelX),
-          y: Math.round(startRelY),
-          w: Math.round(initialCardDomRect.width),
-          h: Math.round(initialCardDomRect.height),
+          x: anchorX,
+          y: anchorY,
+          w: anchorW,
+          h: anchorH,
         });
         document.body.style.cursor = 'grabbing';
         document.body.style.userSelect = 'none';
@@ -1818,14 +2543,42 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       }
       window.removeEventListener('touchmove', preventTouchScroll);
       if (hasActivated) {
+        gridRef.current?.removeAttribute('data-cards-dragging');
         document.body.style.cursor = prevCursor;
         document.body.style.userSelect = prevUserSelect;
         document.body.style.touchAction = prevBodyTouchAction;
         document.documentElement.style.touchAction = prevHtmlTouchAction;
         lenis?.start();
         resizeLenis();
-        setDraggingCardId(null);
-        setNormalDragVisual(null);
+
+        const targetRect = packedLayoutRef.current?.rects.find((r) => r?.card.id === card.id);
+        if (targetRect) {
+          const dropOffsetX = Math.round(anchorX + lastAppliedDx - targetRect.x);
+          const dropOffsetY = Math.round(anchorY + lastAppliedDy - targetRect.y);
+          cardEl.style.transition = 'none';
+          moverEl.style.transition = 'none';
+          moverEl.style.transform = `translate3d(${dropOffsetX}px, ${dropOffsetY}px, 0)`;
+          setDraggingCardId(null);
+          setNormalDragVisual(null);
+          window.requestAnimationFrame(() => {
+            cardEl.style.transition = '';
+            moverEl.style.transition = 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)';
+            moverEl.style.transform = 'translate3d(0px, 0px, 0)';
+            const timerId = window.setTimeout(() => {
+              moverEl.style.transition = '';
+              moverEl.style.transform = '';
+              moverEl.style.willChange = '';
+              dropSettleTimersRef.current.delete(card.id);
+            }, 200);
+            dropSettleTimersRef.current.set(card.id, timerId);
+          });
+        } else {
+          moverEl.style.transition = '';
+          moverEl.style.transform = '';
+          moverEl.style.willChange = '';
+          setDraggingCardId(null);
+          setNormalDragVisual(null);
+        }
       }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
@@ -1858,6 +2611,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
     bringCardToFront(card.id);
 
+    const cardEl = e.currentTarget as HTMLElement;
+    const moverEl = (cardEl.querySelector('[data-card-mover="true"]') as HTMLElement | null) || cardEl;
+    const prevSettleTimer = dropSettleTimersRef.current.get(card.id);
+    if (prevSettleTimer !== undefined) {
+      window.clearTimeout(prevSettleTimer);
+      dropSettleTimersRef.current.delete(card.id);
+    }
+    cardEl.style.transition = '';
+    moverEl.style.transition = 'none';
+    moverEl.style.transform = '';
+
     const startX = e.clientX;
     const startY = e.clientY;
     const pointerId = e.pointerId;
@@ -1877,6 +2641,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     let latestClientX = startX;
     let latestClientY = startY;
     let latestAltKey = e.altKey;
+    let latestNextX = startRect.x;
+    let latestNextY = startRect.y;
     let rafId: number | null = null;
     const prevCursor = document.body.style.cursor;
     const prevUserSelect = document.body.style.userSelect;
@@ -1908,16 +2674,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         }
       }
 
-      const nextY = Math.max(0, Math.round(startRect.y + dy));
+      latestNextX = Math.round(nextX);
+      latestNextY = Math.max(0, Math.round(startRect.y + dy));
 
-      setFreeLayoutMap((prev) => ({
-        ...prev,
-        [card.id]: {
-          ...startRect,
-          x: Math.round(nextX),
-          y: nextY,
-        },
-      }));
+      // Pure GPU compositor translation during drag — commit React state once on drop
+      moverEl.style.transform = `translate3d(${latestNextX - startRect.x}px, ${latestNextY - startRect.y}px, 0)`;
     };
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
@@ -1930,6 +2691,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         const dist = Math.hypot(latestClientX - startX, latestClientY - startY);
         if (dist < 4) return;
         hasActivatedDrag = true;
+        gridRef.current?.setAttribute('data-cards-dragging', 'true');
+        moverEl.style.willChange = 'transform';
         setActiveFreeDragId(card.id);
         document.body.style.cursor = 'grabbing';
         document.body.style.userSelect = 'none';
@@ -1951,13 +2714,30 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       }
       window.removeEventListener('touchmove', preventTouchScroll);
       if (hasActivatedDrag) {
+        gridRef.current?.removeAttribute('data-cards-dragging');
         document.body.style.cursor = prevCursor;
         document.body.style.userSelect = prevUserSelect;
         document.body.style.touchAction = prevBodyTouchAction;
         document.documentElement.style.touchAction = prevHtmlTouchAction;
         lenis?.start();
         resizeLenis();
+
+        cardEl.style.transition = 'none';
+        moverEl.style.transition = '';
+        moverEl.style.transform = '';
+        moverEl.style.willChange = '';
+        setFreeLayoutMap((prev) => ({
+          ...prev,
+          [card.id]: {
+            ...startRect,
+            x: latestNextX,
+            y: latestNextY,
+          },
+        }));
         setActiveFreeDragId(null);
+        window.requestAnimationFrame(() => {
+          cardEl.style.transition = '';
+        });
       }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
@@ -2237,6 +3017,33 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     };
   }, [activeMatrixStudyDays, matrixYear, currentYear]);
 
+  const cardHandlersRef = useRef<CardContentHandlers>(null!);
+  cardHandlersRef.current = {
+    updateIsolatedCard,
+    handleOpenEditTitle,
+    handleToggleCardPin,
+    handleToggleCardNotifications,
+    getCardDisplayTitle,
+    setMatrixYear,
+    setMatrixYearMenuOpen,
+    setScratchpadNotes,
+    onToggleTask,
+    onAddTask,
+    onUpdateTask,
+    onDeleteTask,
+    onReorderTasks,
+    onAddPlanner,
+    onUpdatePlanner,
+    onUpdatePlannerProgress,
+    onDeletePlanner,
+    onReorderPlanners,
+    onOpenNotebookLM,
+    setSyllabusCourses,
+    setExamSchedules,
+    setTimetableSlots,
+    setLocalCalendarEvents,
+  };
+
   return (
     <div
       data-dashboard-root="true"
@@ -2313,16 +3120,20 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
         {/* Layout Lock & METAVERSE Freeform Edit Controls */}
         <div className="flex items-center gap-2 shrink-0 self-start md:self-auto">
-          <button
+          <motion.button
             type="button"
             onClick={toggleCardsLocked}
             aria-pressed={isCardsLocked}
+            aria-label={isCardsLocked ? 'Unlock dashboard cards' : 'Lock dashboard cards'}
             title={
               isCardsLocked
                 ? 'Cards are locked — click to allow dragging and resizing'
                 : 'Lock all cards in place (disable dragging and resizing)'
             }
-            className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-3.5 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 transition-all duration-300 cursor-pointer focus:outline-none ${
+            whileHover={{ scale: 1.07, y: -1 }}
+            whileTap={{ scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+            className={`relative w-[34px] h-[34px] md:w-[42px] md:h-[42px] rounded-xl inline-flex items-center justify-center overflow-hidden border shrink-0 transition-[background,border-color,box-shadow] duration-300 cursor-pointer focus:outline-none ${
               isCardsLocked
                 ? 'text-white'
                 : `liquid-glass shadow-inner ${
@@ -2344,22 +3155,85 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   }
             }
           >
-            {isCardsLocked ? (
-              <Lock
-                className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
-                style={{
-                  color: '#ffffff',
-                  filter: `drop-shadow(0 0 6px ${activePalette.primary})`,
+            {/* Kinetic pulse ring on state toggle */}
+            <motion.span
+              key={isCardsLocked ? 'pulse-locked' : 'pulse-unlocked'}
+              aria-hidden="true"
+              initial={{ scale: 0.4, opacity: 0.85 }}
+              animate={{ scale: 1.75, opacity: 0 }}
+              transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-none absolute inset-1 rounded-lg border"
+              style={{ borderColor: activePalette.primary }}
+            />
+
+            {/* Diagonal light sweep when locking */}
+            <motion.span
+              key={isCardsLocked ? 'sweep-locked' : 'sweep-unlocked'}
+              aria-hidden="true"
+              initial={{ x: '-130%', opacity: 0.7 }}
+              animate={{ x: '150%', opacity: 0 }}
+              transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
+              className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12"
+              style={{
+                background: `linear-gradient(90deg, transparent, ${activePalette.primary}55, transparent)`,
+              }}
+            />
+
+            {/* Mechanical Animated Padlock SVG (shackle physically snaps shut & swings open) */}
+            <motion.svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.15"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              overflow="visible"
+              className="relative z-10 w-4 h-4 md:w-[18px] md:h-[18px]"
+              animate={
+                isCardsLocked
+                  ? {
+                      y: [0, -1.5, 1.5, 0],
+                      rotate: [0, -9, 5, 0],
+                      scale: [1, 1.15, 0.94, 1],
+                    }
+                  : {
+                      y: 0,
+                      rotate: [0, 8, -4, 0],
+                      scale: [1, 1.08, 1],
+                    }
+              }
+              transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+              style={{
+                color: isCardsLocked ? '#ffffff' : activePalette.primary,
+                filter: isCardsLocked ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
+              }}
+            >
+              <motion.path
+                d="M7.5 11V7.5a4.5 4.5 0 0 1 9 0V11"
+                initial={false}
+                animate={
+                  isCardsLocked
+                    ? { rotate: 0, y: 0 }
+                    : { rotate: 26, y: -1.6 }
+                }
+                transition={{ type: 'spring', stiffness: 480, damping: 20 }}
+                style={{ transformOrigin: '16.5px 11px' }}
+              />
+              <rect x="4" y="11" width="16" height="10" rx="2.5" />
+              <motion.circle
+                cx="12"
+                cy="16"
+                r="1.15"
+                fill="currentColor"
+                stroke="none"
+                animate={{
+                  scale: isCardsLocked ? 1.2 : 0.75,
+                  opacity: isCardsLocked ? 1 : 0.55,
                 }}
+                transition={{ duration: 0.2 }}
               />
-            ) : (
-              <Unlock
-                className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
-                style={{ color: activePalette.primary }}
-              />
-            )}
-            <span className="mobile-hide-icon-text">{isCardsLocked ? 'LOCKED' : 'LOCK'}</span>
-          </button>
+            </motion.svg>
+          </motion.button>
 
           {/* METAVERSE Freeform Edit Button */}
           <button
@@ -2621,16 +3495,19 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       ? ''
                       : isAnyResizing
                       ? 'transition-[left,top,width,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      : draggingCardId !== null
+                      ? 'transition-[left,top,width,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
                       : 'transition-[left,top,width,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
                     : 'w-full shrink-0'
                 }
               >
-                <div
-                  style={depthVisualStyle}
-                  className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-clip transition-[border-color,box-shadow,transform] duration-200 ${
-                    isResizing || isDragging ? 'select-none no-tilt' : ''
-                  }`}
-                >
+                <div data-card-mover="true" className="w-full h-full">
+                  <div
+                    style={depthVisualStyle}
+                    className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-clip transition-[border-color,box-shadow,transform] duration-200 ${
+                      isResizing || isDragging ? 'select-none no-tilt' : ''
+                    }`}
+                  >
                   {/* Quiet top-center drag affordance on hover for unlocked, unpinned cards */}
                   {!isPinned && !isCardsLocked && !isMobileViewport && (
                     <div
@@ -2842,517 +3719,69 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     </>
                   )}
 
-                  {card.type === 'study_matrix' && (
-                    <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5 md:gap-4">
-                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 md:gap-4 pr-9 sm:pr-0">
-                        <div className="space-y-0.5 md:space-y-1 min-w-0">
-                          <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
-                            <Calendar
-                              className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0"
-                              style={{ color: activePalette.primary }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditTitle(card)}
-                              title="Click to rename card"
-                              className="min-w-0 text-left cursor-pointer hover:opacity-80 transition"
-                            >
-                              <h2
-                                className={`text-sm md:text-lg font-bold truncate ${
-                                  darkMode ? 'text-slate-100' : 'text-slate-900'
-                                }`}
-                              >
-                                {getCardDisplayTitle(card)}
-                              </h2>
-                            </button>
-
-                            {/* Single small year switcher button for Matrix Analytic */}
-                            <div ref={matrixYearBtnRef} className="relative shrink-0" data-no-drag="true">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setMatrixYearMenuOpen((o) => !o);
-                                }}
-                                className={`h-6 px-2 rounded-lg border text-[11px] font-mono font-semibold tabular-nums flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
-                                  darkMode
-                                    ? 'bg-white/[0.05] border-white/12 text-slate-200 hover:bg-white/[0.1]'
-                                    : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
-                                }`}
-                                title="Switch analytics year"
-                              >
-                                <span>{matrixYear}</span>
-                                <ChevronDown
-                                  className={`w-3 h-3 opacity-70 transition-transform ${
-                                    matrixYearMenuOpen ? 'rotate-180' : ''
-                                  }`}
-                                />
-                              </button>
-                              <AnimatePresence>
-                                {matrixYearMenuOpen && (
-                                  <motion.div
-                                    initial={{ opacity: 0, y: -4, scale: 0.96 }}
-                                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                                    exit={{ opacity: 0, y: -4, scale: 0.96 }}
-                                    transition={{ duration: 0.14 }}
-                                    className={`absolute left-0 top-full mt-1.5 z-50 min-w-[78px] rounded-xl border p-1 shadow-xl backdrop-blur-xl ${
-                                      darkMode
-                                        ? 'bg-slate-950/95 border-white/15 text-slate-200'
-                                        : 'bg-white/95 border-slate-200 text-slate-800'
-                                    }`}
-                                  >
-                                    {matrixAvailableYears.map((yr) => {
-                                      const isSelected = yr === matrixYear;
-                                      return (
-                                        <button
-                                          key={yr}
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setMatrixYear(yr);
-                                            setMatrixYearMenuOpen(false);
-                                          }}
-                                          className={`w-full px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums text-left transition cursor-pointer ${
-                                            isSelected
-                                              ? 'font-bold'
-                                              : darkMode
-                                              ? 'hover:bg-white/10 text-slate-300'
-                                              : 'hover:bg-slate-100 text-slate-700'
-                                          }`}
-                                          style={
-                                            isSelected
-                                              ? {
-                                                  backgroundColor: `${activePalette.primary}22`,
-                                                  color: darkMode ? '#ffffff' : activePalette.primary,
-                                                }
-                                              : undefined
-                                          }
-                                        >
-                                          {yr}
-                                        </button>
-                                      );
-                                    })}
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          </div>
-                          <p
-                            className={`hidden sm:block text-xs truncate ${
-                              darkMode ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            {matrixYear === currentYear
-                              ? 'Live 365-day learning ledger recording real workspace and study activity.'
-                              : `Archived ${matrixYear} study activity ledger (Jan–Dec ${matrixYear}).`}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 md:gap-2.5 text-[11px] md:text-xs font-mono shrink-0">
-                          <div
-                            className={`px-2 py-1 md:px-3 md:py-1.5 rounded-lg border flex items-center gap-1 ${
-                              darkMode
-                                ? 'bg-slate-900/20 border-white/10 text-slate-300'
-                                : 'bg-white/25 border-slate-200/60 text-slate-700'
-                            }`}
-                          >
-                            <span
-                              className="font-bold tabular-nums"
-                              style={{ color: activePalette.primary }}
-                            >
-                              {totalHours}h
-                            </span>{' '}
-                            Total
-                          </div>
-                          <div
-                            className={`adaptive-icon-btn px-2 py-1 md:px-3 md:py-1.5 rounded-lg border flex items-center gap-1 ${
-                              darkMode
-                                ? 'bg-slate-900/20 border-white/10 text-slate-300'
-                                : 'bg-white/25 border-slate-200/60 text-slate-700'
-                            }`}
-                          >
-                            <Flame
-                              className="w-3 h-3 md:w-3.5 md:h-3.5 shrink-0"
-                              style={{ color: activePalette.accent }}
-                            />
-                            <span
-                              className="font-bold tabular-nums"
-                              style={{ color: activePalette.primary }}
-                            >
-                              {currentStreak}
-                            </span>
-                            <span className="adaptive-icon-label">Day Streak</span>
-                          </div>
-
-                          {/* Desktop Pin Lock Toggle */}
-                          <button
-                            type="button"
-                            data-no-drag="true"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleCardPin(card.id);
-                            }}
-                            aria-pressed={isPinned}
-                            title={
-                              isPinned
-                                ? 'Pinned in place — click to unpin and move/resize'
-                                : 'Unpinned — click to lock position in place'
-                            }
-                            className={`hidden sm:inline-flex adaptive-icon-btn items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-sans font-semibold transition cursor-pointer ${
-                              isPinned
-                                ? 'shadow-sm'
-                                : darkMode
-                                ? 'bg-slate-900/30 border-white/10 text-slate-400 hover:text-slate-200 hover:border-white/25'
-                                : 'bg-white/40 border-slate-300/70 text-slate-500 hover:text-slate-800 hover:bg-white/70'
-                            }`}
-                            style={
-                              isPinned
-                                ? {
-                                    backgroundColor: `${activePalette.primary}20`,
-                                    borderColor: `${activePalette.primary}60`,
-                                    color: activePalette.primary,
-                                  }
-                                : undefined
-                            }
-                          >
-                            {isPinned ? (
-                              <Pin className="w-3.5 h-3.5 shrink-0 fill-current" />
-                            ) : (
-                              <PinOff className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span className="adaptive-icon-label">{isPinned ? 'Pinned' : 'Unlocked'}</span>
-                          </button>
-                        </div>
-
-                        {/* Mobile Top-Right Pin Toggle */}
-                        <button
-                          type="button"
-                          data-no-drag="true"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleCardPin(card.id);
-                          }}
-                          aria-pressed={isPinned}
-                          title={
-                            isPinned
-                              ? 'Pinned in place — tap to unpin and move'
-                              : 'Unpinned — tap to lock position'
-                          }
-                          className={`sm:hidden absolute top-3 right-3 z-20 w-7 h-7 rounded-lg border flex items-center justify-center transition cursor-pointer ${
-                            isPinned
-                              ? 'shadow-sm'
-                              : darkMode
-                              ? 'bg-slate-900/35 border-white/10 text-slate-400'
-                              : 'bg-white/50 border-slate-300/70 text-slate-500'
-                          }`}
-                          style={
-                            isPinned
-                              ? {
-                                  backgroundColor: `${activePalette.primary}22`,
-                                  borderColor: `${activePalette.primary}65`,
-                                  color: activePalette.primary,
-                                }
-                              : undefined
-                          }
-                        >
-                          {isPinned ? (
-                            <Pin className="w-3.5 h-3.5 fill-current" />
-                          ) : (
-                            <PinOff className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-
-                      <StudyMatrixHeatmap
-                        studyDays={activeMatrixStudyDays}
-                        darkMode={darkMode}
-                        activePalette={activePalette}
-                        isPinned={isPinned}
-                      />
-                    </div>
-                  )}
-
-                  {card.type === 'study_graph' && (
-                    <div className="flex-1 min-h-0 flex flex-col">
-                      <StudyTimelineGraph
-                        dailyStudySeconds={dailyStudySeconds}
-                        darkMode={darkMode}
-                        activePalette={activePalette}
-                        compact
-                        title={getCardDisplayTitle(card)}
-                      />
-                    </div>
-                  )}
-
-                  {card.type === 'scratchpad' && (
-                    <div className="flex-1 min-h-0 flex flex-col gap-2">
-                      <div className="flex items-center justify-between gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditTitle(card)}
-                          title="Click to rename card"
-                          className="min-w-0 text-left cursor-pointer hover:opacity-80 transition"
-                        >
-                          <h3
-                            className={`text-base font-bold truncate ${
-                              darkMode ? 'text-slate-100' : 'text-slate-900'
-                            }`}
-                          >
-                            {getCardDisplayTitle(card)}
-                          </h3>
-                        </button>
-                      </div>
-                      <div className="flex-1 min-h-0">
-                        <ScratchpadCard
-                          notes={card.isolated ? card.scratchpadNotes ?? [] : scratchpadNotes}
-                          onChangeNotes={
-                            card.isolated
-                              ? (nextNotes) =>
-                                  updateIsolatedCard(card.id, (c) => ({
-                                    ...c,
-                                    scratchpadNotes: nextNotes,
-                                  }))
-                              : setScratchpadNotes
-                          }
-                          darkMode={darkMode}
-                          activePalette={activePalette}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {card.type === 'tasks' && (
-                    <TasksCard
-                      tasks={card.isolated ? card.tasks ?? [] : tasks}
-                      onToggleTask={
-                        card.isolated
-                          ? (taskId) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                tasks: (c.tasks ?? []).map((t) =>
-                                  t.id === taskId ? { ...t, completed: !t.completed } : t
-                                ),
-                              }))
-                          : onToggleTask
-                      }
-                      onAddTask={
-                        card.isolated
-                          ? (title, category, priority, dueAt, highlighted, repeatDays, repeatTimes) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                tasks: [
-                                  {
-                                    id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                                    title,
-                                    category,
-                                    priority,
-                                    completed: false,
-                                    dueDate: dueAt ? 'Timed' : 'No time until completion',
-                                    dueAt: dueAt ?? null,
-                                    ...(highlighted ? { highlighted: true } : {}),
-                                    ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
-                                    ...(repeatTimes && Object.keys(repeatTimes).length > 0 ? { repeatTimes } : {}),
-                                  },
-                                  ...(c.tasks ?? []),
-                                ],
-                              }))
-                          : onAddTask
-                      }
-                      onUpdateTask={
-                        card.isolated
-                          ? (taskId, updates) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                tasks: (c.tasks ?? []).map((t) =>
-                                  t.id === taskId ? { ...t, ...updates } : t
-                                ),
-                              }))
-                          : onUpdateTask
-                      }
-                      onDeleteTask={
-                        card.isolated
-                          ? (taskId) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                tasks: (c.tasks ?? []).filter((t) => t.id !== taskId),
-                              }))
-                          : onDeleteTask
-                      }
-                      onReorderTasks={
-                        card.isolated
-                          ? (nextTasks) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                tasks: nextTasks,
-                              }))
-                          : onReorderTasks
-                      }
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      searchQuery=""
-                      cardTitle={card.title}
-                      onEditTitle={() => handleOpenEditTitle(card)}
-                    />
-                  )}
-
-                  {card.type === 'planner' && (
-                    <StudyPlannerCard
-                      planners={card.isolated ? card.planners ?? [] : planners}
-                      onAddPlanner={
-                        card.isolated
-                          ? (entry) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                planners: [
-                                  {
-                                    id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                                    ...entry,
-                                  },
-                                  ...(c.planners ?? []),
-                                ],
-                              }))
-                          : onAddPlanner
-                      }
-                      onUpdatePlanner={
-                        card.isolated
-                          ? (id, updates) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                planners: (c.planners ?? []).map((p) =>
-                                  p.id === id ? { ...p, ...updates } : p
-                                ),
-                              }))
-                          : onUpdatePlanner
-                      }
-                      onUpdateProgress={
-                        card.isolated
-                          ? (id, progress) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                planners: (c.planners ?? []).map((p) =>
-                                  p.id === id ? { ...p, progress } : p
-                                ),
-                              }))
-                          : onUpdatePlannerProgress
-                      }
-                      onDeletePlanner={
-                        card.isolated
-                          ? (id) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                planners: (c.planners ?? []).filter((p) => p.id !== id),
-                              }))
-                          : onDeletePlanner
-                      }
-                      onReorderPlanners={
-                        card.isolated
-                          ? (nextPlanners) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                planners: nextPlanners,
-                              }))
-                          : onReorderPlanners
-                      }
-                      onOpenStudio={onOpenNotebookLM}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      searchQuery=""
-                      cardTitle={card.title}
-                      onEditTitle={() => handleOpenEditTitle(card)}
-                    />
-                  )}
-
-                  {card.type === 'syllabus' && (
-                    <SyllabusCard
-                      courses={card.isolated ? card.syllabusCourses ?? [] : syllabusCourses}
-                      onChangeCourses={
-                        card.isolated
-                          ? (nextCourses) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                syllabusCourses: nextCourses,
-                              }))
-                          : setSyllabusCourses
-                      }
-                      calendarEvents={allCalendarEvents}
-                      timetableSlots={allTimetableSlots}
-                      onChangeCalendarEvents={setLocalCalendarEvents}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      searchQuery=""
-                      cardTitle={card.title}
-                      onEditTitle={() => handleOpenEditTitle(card)}
-                    />
-                  )}
-
-                  {card.type === 'exam_schedule' && (
-                    <ExamScheduleCard
-                      exams={card.isolated ? card.examSchedules ?? [] : examSchedules}
-                      onChangeExams={
-                        card.isolated
-                          ? (nextExams) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                examSchedules: nextExams,
-                              }))
-                          : setExamSchedules
-                      }
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      searchQuery=""
-                      cardTitle={card.title}
-                      onEditTitle={() => handleOpenEditTitle(card)}
-                    />
-                  )}
-
-                  {card.type === 'timetable' && (
-                    <TimetableCard
-                      slots={card.isolated ? card.timetableSlots ?? [] : timetableSlots}
-                      onChangeSlots={
-                        card.isolated
-                          ? (nextSlots) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                timetableSlots: nextSlots,
-                              }))
-                          : setTimetableSlots
-                      }
-                      calendarEvents={allCalendarEvents}
-                      onChangeCalendarEvents={setLocalCalendarEvents}
-                      tasks={card.isolated ? [] : tasks}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      searchQuery=""
-                      cardTitle={card.title}
-                      onEditTitle={() => handleOpenEditTitle(card)}
-                      notificationsEnabled={card.notificationsEnabled !== false}
-                      onToggleNotifications={() => handleToggleCardNotifications(card.id)}
-                    />
-                  )}
-
-                  {card.type === 'calendar' && (
-                    <CalendarCard
-                      localEvents={card.isolated ? card.calendarEvents ?? [] : localCalendarEvents}
-                      onChangeLocalEvents={
-                        card.isolated
-                          ? (nextEvents) =>
-                              updateIsolatedCard(card.id, (c) => ({
-                                ...c,
-                                calendarEvents: nextEvents,
-                              }))
-                          : setLocalCalendarEvents
-                      }
-                      tasks={card.isolated ? [] : tasks}
-                      onToggleTask={card.isolated ? undefined : onToggleTask}
-                      activePalette={activePalette}
-                      darkMode={darkMode}
-                      searchQuery=""
-                      cardTitle={card.title}
-                      onEditTitle={() => handleOpenEditTitle(card)}
-                      notificationsEnabled={card.notificationsEnabled !== false}
-                      onToggleNotifications={() => handleToggleCardNotifications(card.id)}
-                    />
-                  )}
+                  <MemoizedDashboardCardContent
+                    card={card}
+                    isPinned={isPinned}
+                    darkMode={darkMode}
+                    activePalette={activePalette}
+                    matrixYear={card.type === 'study_matrix' ? matrixYear : 0}
+                    matrixYearMenuOpen={card.type === 'study_matrix' ? matrixYearMenuOpen : false}
+                    matrixAvailableYears={
+                      card.type === 'study_matrix' ? matrixAvailableYears : EMPTY_YEARS
+                    }
+                    currentYear={currentYear}
+                    totalHours={card.type === 'study_matrix' ? totalHours : 0}
+                    currentStreak={card.type === 'study_matrix' ? currentStreak : 0}
+                    activeMatrixStudyDays={
+                      card.type === 'study_matrix' ? activeMatrixStudyDays : EMPTY_STUDY_DAYS
+                    }
+                    matrixYearBtnRef={matrixYearBtnRef}
+                    dailyStudySeconds={
+                      card.type === 'study_graph' ? dailyStudySeconds : EMPTY_DAILY_SECONDS
+                    }
+                    scratchpadNotes={
+                      card.type === 'scratchpad' && !card.isolated
+                        ? scratchpadNotes
+                        : EMPTY_SCRATCHPAD
+                    }
+                    tasks={
+                      (card.type === 'tasks' || card.type === 'timetable' || card.type === 'calendar') &&
+                      !card.isolated
+                        ? tasks
+                        : EMPTY_TASKS
+                    }
+                    planners={
+                      card.type === 'planner' && !card.isolated ? planners : EMPTY_PLANNERS
+                    }
+                    syllabusCourses={
+                      card.type === 'syllabus' && !card.isolated
+                        ? syllabusCourses
+                        : EMPTY_SYLLABUS
+                    }
+                    examSchedules={
+                      card.type === 'exam_schedule' && !card.isolated
+                        ? examSchedules
+                        : EMPTY_EXAMS
+                    }
+                    timetableSlots={
+                      card.type === 'timetable' && !card.isolated
+                        ? timetableSlots
+                        : EMPTY_TIMETABLE
+                    }
+                    localCalendarEvents={
+                      card.type === 'calendar' && !card.isolated
+                        ? localCalendarEvents
+                        : EMPTY_CALENDAR
+                    }
+                    allCalendarEvents={
+                      card.type === 'syllabus' || card.type === 'timetable'
+                        ? allCalendarEvents
+                        : EMPTY_CALENDAR
+                    }
+                    allTimetableSlots={card.type === 'syllabus' ? allTimetableSlots : EMPTY_TIMETABLE}
+                    handlersRef={cardHandlersRef}
+                  />
+                  </div>
                 </div>
               </motion.div>
             );
