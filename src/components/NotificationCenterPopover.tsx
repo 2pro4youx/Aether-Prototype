@@ -105,8 +105,16 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-timetable-pause-adaptive-mobile-archive',
+    id: 'chg-mobile-canvas-repeat-prompts-card-reset',
     tag: 'Latest',
+    title: 'Mobile Block Studio, Timetable Animations, Card Lock & Factory Reset',
+    summary:
+      'Refined Aether-Note for small screens with zoomed-out mobile scaling, removed bottom dock chrome, touch press-and-hold block controls, consolidated + Add block menu, cleaner notebook/section dropdown headers, and responsive Table, Diagram, and Drawing Canvas toolbars with 1-finger touch panning. Upgraded Weekly Timetable with spring animations, Lenis smooth modal scrolling, and animated Only-This vs All-Days confirmation popups, plus a Dashboard Lock toggle beside Metaverse and a right-click Reset to Factory card option.',
+    dateLabel: 'Dec 21, 2026',
+  },
+  {
+    id: 'chg-timetable-pause-adaptive-mobile-archive',
+    tag: 'Release',
     title: 'Timetable Multi-Day Pause, Adaptive Squeeze & Mobile Cleanups',
     summary:
       'Added a multi-day Pause control inside Weekly Timetable (pause for Today, 3 Days, 7 Days, custom end dates, or specific recurring weekdays) with live banner controls and automatic Notification Center filtering. Dashboard cards and toolbars now collapse icon+text labels into clean icons when squeezed, mobile viewports gently zoom out with icon-only controls and hidden timetable block types, and historical November 2026 changelogs are now archived.',

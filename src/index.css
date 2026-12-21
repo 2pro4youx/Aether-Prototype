@@ -3463,7 +3463,7 @@ html:not(.lenis) {
    ========================================================================= */
 @media (max-width: 767px) {
   html {
-    font-size: 13.5px;
+    font-size: 11.75px;
   }
 
   body {
@@ -3481,7 +3481,7 @@ html:not(.lenis) {
   }
 
   .glow-hud-wrapper {
-    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
     width: calc(100vw - 1.5rem);
     max-width: 360px;
   }
@@ -4023,5 +4023,8 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
   }
 }
 
-
-
+@media (max-width: 639px) {
+  .onenote-table-wide-mobile {
+    min-width: max(330px, calc(var(--table-cols, 3) * 110px));
+  }
+}

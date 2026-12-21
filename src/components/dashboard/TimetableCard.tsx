@@ -29,9 +29,12 @@ import {
   PauseCircle,
   PlayCircle,
   CalendarOff,
+  Trash2,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../firebase';
+import { useChatSmoothScroll } from '../../hooks/useSmoothScroll';
+import { useSmoothHoverHorizontalScroll } from '../../hooks/useSmoothHoverHorizontalScroll';
 import {
   TimetableSlot,
   TimetableLunchWindow,
@@ -248,6 +251,46 @@ interface SyncableCandidate {
   metaLabel: string;
 }
 
+const SmoothModalScrollBox: React.FC<{
+  className?: string;
+  contentClassName?: string;
+  enabled?: boolean;
+  deps?: unknown[];
+  children: React.ReactNode;
+}> = ({ className = '', contentClassName = '', enabled = true, deps = [], children }) => {
+  const { wrapperRef, contentRef } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
+    enabled,
+    deps,
+  });
+  const [hasOverflow, setHasOverflow] = useState(false);
+
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const check = () => {
+      setHasOverflow(el.scrollHeight > el.clientHeight + 2);
+    };
+    check();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (contentRef.current) ro.observe(contentRef.current);
+    return () => ro.disconnect();
+  }, [wrapperRef, contentRef, enabled, ...deps]);
+
+  return (
+    <div
+      ref={wrapperRef}
+      data-lenis-prevent={hasOverflow ? 'true' : undefined}
+      className={className}
+    >
+      <div ref={contentRef} className={contentClassName}>
+        {children}
+      </div>
+    </div>
+  );
+};
+
 export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   slots,
   onChangeSlots,
@@ -281,6 +324,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   const [selectedSlotDays, setSelectedSlotDays] = useState<WeekdayShort[]>([todayShort]);
   const [editingSeriesId, setEditingSeriesId] = useState<string | null>(null);
+  const [editingSiblingIds, setEditingSiblingIds] = useState<string[] | null>(null);
+  const [repeatActionPrompt, setRepeatActionPrompt] = useState<{
+    mode: 'delete' | 'edit';
+    slot: TimetableSlot;
+    siblings: TimetableSlot[];
+  } | null>(null);
   const [subject, setSubject] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
@@ -301,6 +350,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const [pendingDecodedSlots, setPendingDecodedSlots] = useState<TimetableSlot[] | null>(null);
   const [courseAliases, setCourseAliases] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const quickFillStripRef = useRef<HTMLDivElement | null>(null);
 
   const [lunchWindow, setLunchWindow] = useState<TimetableLunchWindow>(() => {
     try {
@@ -451,10 +501,38 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setShowEditLunchModal(true);
   };
 
+  const getRepeatingSiblings = (slot: TimetableSlot): TimetableSlot[] => {
+    if (slot.seriesId) {
+      const seriesMatches = slots.filter((s) => s.seriesId === slot.seriesId);
+      if (seriesMatches.length > 1) {
+        return [...seriesMatches].sort(
+          (a, b) => WEEKDAYS.indexOf(a.day) - WEEKDAYS.indexOf(b.day)
+        );
+      }
+    }
+    const normSubj = slot.subject.trim().toLowerCase();
+    const normRoom = (slot.room || '').trim().toLowerCase();
+    const signatureMatches = slots.filter(
+      (s) =>
+        s.subject.trim().toLowerCase() === normSubj &&
+        s.kind === slot.kind &&
+        (s.startTime || '') === (slot.startTime || '') &&
+        (s.endTime || '') === (slot.endTime || '') &&
+        (s.room || '').trim().toLowerCase() === normRoom
+    );
+    if (signatureMatches.length > 1) {
+      return [...signatureMatches].sort(
+        (a, b) => WEEKDAYS.indexOf(a.day) - WEEKDAYS.indexOf(b.day)
+      );
+    }
+    return [slot];
+  };
+
   const closeSlotModal = () => {
     setShowAdd(false);
     setEditingSlotId(null);
     setEditingSeriesId(null);
+    setEditingSiblingIds(null);
     setSubject('');
     setRoom('');
     setStartTime('');
@@ -470,6 +548,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
   const openAddSlot = () => {
     setEditingSlotId(null);
     setEditingSeriesId(null);
+    setEditingSiblingIds(null);
     setSelectedSlotDays([selectedDay || todayShort]);
     setSubject('');
     setStartTime('');
@@ -484,24 +563,33 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     setShowAdd(true);
   };
 
-  const openEditSlot = (slot: TimetableSlot) => {
+  const openEditSlot = (slot: TimetableSlot, scope: 'single' | 'series' = 'series') => {
     setEditingSlotId(slot.id);
-    setEditingSeriesId(slot.seriesId || null);
-    if (slot.seriesId) {
-      const seriesSlots = slots.filter((s) => s.seriesId === slot.seriesId);
-      const siblingDays = WEEKDAYS.filter((d) =>
-        seriesSlots.some((s) => s.day === d)
-      );
-      setSelectedSlotDays(siblingDays.length > 0 ? siblingDays : [slot.day]);
-      const dayTimeMap: Partial<Record<WeekdayShort, { startTime: string; endTime: string }>> = {};
-      const timeSignatures = new Set<string>();
-      seriesSlots.forEach((s) => {
-        dayTimeMap[s.day] = { startTime: s.startTime || '', endTime: s.endTime || '' };
-        timeSignatures.add(`${s.startTime || ''}|${s.endTime || ''}`);
-      });
-      setPerDayTimes(dayTimeMap);
-      setUseCustomTimePerDay(siblingDays.length > 1 && timeSignatures.size > 1);
+    if (scope === 'series') {
+      const siblings = getRepeatingSiblings(slot);
+      if (siblings.length > 1) {
+        setEditingSeriesId(slot.seriesId || null);
+        setEditingSiblingIds(siblings.map((s) => s.id));
+        const siblingDays = WEEKDAYS.filter((d) => siblings.some((s) => s.day === d));
+        setSelectedSlotDays(siblingDays.length > 0 ? siblingDays : [slot.day]);
+        const dayTimeMap: Partial<Record<WeekdayShort, { startTime: string; endTime: string }>> = {};
+        const timeSignatures = new Set<string>();
+        siblings.forEach((s) => {
+          dayTimeMap[s.day] = { startTime: s.startTime || '', endTime: s.endTime || '' };
+          timeSignatures.add(`${s.startTime || ''}|${s.endTime || ''}`);
+        });
+        setPerDayTimes(dayTimeMap);
+        setUseCustomTimePerDay(siblingDays.length > 1 && timeSignatures.size > 1);
+      } else {
+        setEditingSeriesId(slot.seriesId || null);
+        setEditingSiblingIds(null);
+        setSelectedSlotDays([slot.day]);
+        setPerDayTimes({ [slot.day]: { startTime: slot.startTime || '', endTime: slot.endTime || '' } });
+        setUseCustomTimePerDay(false);
+      }
     } else {
+      setEditingSeriesId(null);
+      setEditingSiblingIds(null);
       setSelectedSlotDays([slot.day]);
       setPerDayTimes({ [slot.day]: { startTime: slot.startTime || '', endTime: slot.endTime || '' } });
       setUseCustomTimePerDay(false);
@@ -618,9 +706,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
     let nextList: TimetableSlot[];
     if (editingSlotId) {
-      if (editingSeriesId) {
-        const remaining = slots.filter((s) => s.seriesId !== editingSeriesId);
-        const existingSeriesSlots = slots.filter((s) => s.seriesId === editingSeriesId);
+      if (editingSeriesId || (editingSiblingIds && editingSiblingIds.length > 1)) {
+        const siblingSet = new Set(editingSiblingIds || []);
+        const isInGroup = (s: TimetableSlot) =>
+          editingSeriesId ? s.seriesId === editingSeriesId : siblingSet.has(s.id);
+        const remaining = slots.filter((s) => !isInGroup(s));
+        const existingSeriesSlots = slots.filter((s) => isInGroup(s));
         const updatedSeriesSlots = targetDays.map((d, idx) => {
           const prevForDay = existingSeriesSlots.find((s) => s.day === d);
           return sanitizeSlotFields({
@@ -806,6 +897,24 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     onChangeSlots(slots.filter((s) => s.id !== id));
   };
 
+  const handleRequestDeleteSlot = (slot: TimetableSlot) => {
+    const siblings = getRepeatingSiblings(slot);
+    if (siblings.length > 1) {
+      setRepeatActionPrompt({ mode: 'delete', slot, siblings });
+      return;
+    }
+    handleDeleteSlot(slot.id);
+  };
+
+  const handleRequestEditSlot = (slot: TimetableSlot) => {
+    const siblings = getRepeatingSiblings(slot);
+    if (siblings.length > 1) {
+      setRepeatActionPrompt({ mode: 'edit', slot, siblings });
+      return;
+    }
+    openEditSlot(slot, 'single');
+  };
+
   // Build syncable candidates from Calendar events and Tasks.
   // Deduplicate recurring weekly calendar events (same weekday + title + time) so an 8-month
   // Google Calendar sync doesn't inflate 3 classes into 19+ repeated entries.
@@ -950,6 +1059,15 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   const importCandidatesToTimetable = (items: SyncableCandidate[]) => {
     const newSlots: TimetableSlot[] = [];
+    const batchTs = Date.now();
+    const taskDayGroups = new Map<string, number>();
+    for (const item of items) {
+      const taskPrefix = item.key.startsWith('task:') ? item.key.split(':').slice(0, 2).join(':') : '';
+      if (taskPrefix) {
+        taskDayGroups.set(taskPrefix, (taskDayGroups.get(taskPrefix) || 0) + 1);
+      }
+    }
+
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
       const duplicateInExisting = isAlreadyInTimetable(item);
@@ -961,14 +1079,18 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
       );
       if (duplicateInExisting || duplicateInBatch) continue;
 
+      const taskPrefix = item.key.startsWith('task:') ? item.key.split(':').slice(0, 2).join(':') : '';
+      const groupCount = taskPrefix ? taskDayGroups.get(taskPrefix) || 0 : 0;
+
       newSlots.push({
-        id: `tt-imp-${Date.now()}-${i}`,
+        id: `tt-imp-${batchTs}-${i}`,
         day: item.day,
         subject: item.title,
         startTime: item.startTime,
         endTime: item.endTime,
         room: item.room,
         kind: item.kind,
+        ...(groupCount > 1 ? { seriesId: `series-imp-${batchTs}-${taskPrefix}` } : {}),
       });
     }
 
@@ -1158,6 +1280,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     () => tasks.filter((t) => !t.completed).slice(0, 8),
     [tasks]
   );
+
+  useSmoothHoverHorizontalScroll(quickFillStripRef, {
+    enabled: showAdd && !editingSlotId && pendingTaskSuggestions.length > 0,
+  });
 
   // Live clock drives real-time Now / Done state without rearranging slots
 
@@ -1488,7 +1614,11 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 <ListChecks className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
                 <span>Quick Fill from Tasks</span>
               </p>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <div
+                ref={quickFillStripRef}
+                data-lenis-prevent-horizontal="true"
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+              >
                 {pendingTaskSuggestions.map((t) => {
                   const selected = subject.trim().toLowerCase() === t.title.trim().toLowerCase();
                   return (
@@ -1718,10 +1848,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               className="space-y-2.5"
             >
-              <div
-                className={`p-2.5 rounded-xl border space-y-1.5 max-h-44 overflow-y-auto ${
+              <SmoothModalScrollBox
+                enabled={showAdd && useCustomTimePerDay && selectedSlotDays.length > 1}
+                deps={[selectedSlotDays.length, useCustomTimePerDay]}
+                className={`p-2.5 rounded-xl border max-h-44 overflow-y-auto ${
                   darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
                 }`}
+                contentClassName="space-y-1.5"
               >
                 <AnimatePresence initial={false}>
                 {WEEKDAYS.filter((d) => selectedSlotDays.includes(d)).map((wd, rowIdx) => {
@@ -1780,7 +1913,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                   );
                 })}
                 </AnimatePresence>
-              </div>
+              </SmoothModalScrollBox>
               <div>
                 <label
                   className={`block text-xs font-medium mb-1 ${
@@ -2264,7 +2397,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           </div>
 
           {/* Per-Day Weekly Schedule */}
-          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+          <SmoothModalScrollBox
+            enabled={showEditLunchModal}
+            deps={[draftLunchPerDay]}
+            className="max-h-64 overflow-y-auto pr-1"
+            contentClassName="space-y-1.5"
+          >
             {WEEKDAYS.map((wd, idx) => {
               const entry = draftLunchPerDay[wd];
               const dayEnabled = entry.enabled !== false;
@@ -2391,7 +2529,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 </motion.div>
               );
             })}
-          </div>
+          </SmoothModalScrollBox>
 
           <div className="pt-1 flex items-center justify-between gap-2">
             <motion.button
@@ -2888,7 +3026,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           </div>
 
           {/* List of Events & Tasks */}
-          <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+          <SmoothModalScrollBox
+            enabled={showCalendarSyncModal}
+            deps={[modalFilteredCandidates.length, syncTab]}
+            className="max-h-64 overflow-y-auto pr-1"
+            contentClassName="space-y-1.5"
+          >
             {modalFilteredCandidates.length === 0 ? (
               <div
                 className={`py-8 text-center rounded-xl border ${
@@ -2993,7 +3136,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 );
               })
             )}
-          </div>
+          </SmoothModalScrollBox>
 
           {/* Bulk Import Actions */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -3090,7 +3233,12 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             </span>
           </div>
 
-          <div className="max-h-[45vh] overflow-y-auto space-y-2 pr-1">
+          <SmoothModalScrollBox
+            enabled={Boolean(pendingDecodedSlots && pendingDecodedSlots.length > 0)}
+            deps={[decodedCourseSummaries.length]}
+            className="max-h-[45vh] overflow-y-auto pr-1"
+            contentClassName="space-y-2"
+          >
             {decodedCourseSummaries.map((course) => (
               <div
                 key={course.code}
@@ -3146,7 +3294,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                 />
               </div>
             ))}
-          </div>
+          </SmoothModalScrollBox>
 
           <div
             className={`pt-2 border-t flex flex-wrap items-center justify-end gap-2 ${
@@ -3176,6 +3324,143 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             </button>
           </div>
         </form>
+      </DashboardModal>
+
+      {/* Repeating Timetable Session Action Confirmation Modal (Delete / Edit Scope) */}
+      <DashboardModal
+        isOpen={Boolean(repeatActionPrompt)}
+        onClose={() => setRepeatActionPrompt(null)}
+        title={
+          repeatActionPrompt?.mode === 'delete'
+            ? 'Remove Repeating Block'
+            : 'Edit Repeating Block'
+        }
+        subtitle={
+          repeatActionPrompt
+            ? `Repeats on ${repeatActionPrompt.siblings.map((s) => s.day).join(', ')}`
+            : undefined
+        }
+        icon={
+          repeatActionPrompt?.mode === 'delete' ? (
+            <Trash2 className="w-4 h-4 text-red-400" />
+          ) : (
+            <Pencil className="w-4 h-4" style={{ color: activePalette.primary }} />
+          )
+        }
+        activePalette={activePalette}
+        darkMode={darkMode}
+        maxWidthClass="max-w-md"
+      >
+        {repeatActionPrompt && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="space-y-4"
+          >
+            <div
+              className={`p-3 rounded-xl border space-y-1.5 ${
+                darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-200'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`text-sm font-bold truncate ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  {repeatActionPrompt.slot.subject}
+                </span>
+                <span
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md shrink-0"
+                  style={{
+                    backgroundColor: `${activePalette.primary}1f`,
+                    color: activePalette.primary,
+                  }}
+                >
+                  <Repeat className="w-3 h-3" />
+                  <span>{repeatActionPrompt.siblings.length} days</span>
+                </span>
+              </div>
+              <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                {repeatActionPrompt.mode === 'delete'
+                  ? `Do you want to remove only ${repeatActionPrompt.slot.day}'s occurrence, or delete all ${repeatActionPrompt.siblings.length} repeating occurrences across your week?`
+                  : `Do you want to edit only ${repeatActionPrompt.slot.day}'s occurrence independently, or edit all ${repeatActionPrompt.siblings.length} repeating occurrences together?`}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setRepeatActionPrompt(null)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
+                  darkMode
+                    ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                Cancel
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+                onClick={() => {
+                  const { mode, slot } = repeatActionPrompt;
+                  setRepeatActionPrompt(null);
+                  if (mode === 'delete') {
+                    handleDeleteSlot(slot.id);
+                  } else {
+                    openEditSlot(slot, 'single');
+                  }
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-slate-900 border-white/15 text-slate-100 hover:bg-white/10'
+                    : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                }`}
+              >
+                {repeatActionPrompt.mode === 'delete'
+                  ? `Delete Only ${repeatActionPrompt.slot.day}`
+                  : `Edit Only ${repeatActionPrompt.slot.day}`}
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 480, damping: 28 }}
+                onClick={() => {
+                  const { mode, slot, siblings } = repeatActionPrompt;
+                  setRepeatActionPrompt(null);
+                  if (mode === 'delete') {
+                    const siblingIdSet = new Set(siblings.map((s) => s.id));
+                    onChangeSlots(slots.filter((s) => !siblingIdSet.has(s.id)));
+                  } else {
+                    openEditSlot(slot, 'series');
+                  }
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold shadow transition cursor-pointer ${
+                  repeatActionPrompt.mode === 'delete'
+                    ? 'bg-red-500 text-white hover:bg-red-600'
+                    : 'text-slate-950 hover:opacity-95'
+                }`}
+                style={
+                  repeatActionPrompt.mode === 'edit'
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      }
+                    : undefined
+                }
+              >
+                {repeatActionPrompt.mode === 'delete'
+                  ? `Delete All (${repeatActionPrompt.siblings.length})`
+                  : `Edit All (${repeatActionPrompt.siblings.length})`}
+              </motion.button>
+            </div>
+          </motion.div>
+        )}
       </DashboardModal>
 
       <div data-dashboard-scroll="true" className="flex flex-col gap-2 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
@@ -3680,7 +3965,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleDeleteSlot(slot.id)}
+                        onClick={() => handleRequestDeleteSlot(slot)}
                         className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
                           isHighlighted
                             ? 'hover:bg-white/10'
@@ -3696,7 +3981,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                       </button>
                       <button
                         type="button"
-                        onClick={() => openEditSlot(slot)}
+                        onClick={() => handleRequestEditSlot(slot)}
                         className={`p-1 rounded-lg opacity-60 group-hover/item:opacity-100 transition ${
                           isHighlighted
                             ? 'hover:bg-white/10'

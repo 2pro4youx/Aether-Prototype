@@ -17,6 +17,9 @@ import {
   TrendingUp,
   ChevronDown,
   GripHorizontal,
+  RotateCcw,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -61,6 +64,7 @@ import { DashboardModal } from './dashboard/DashboardModal';
 import { generateCalendarYearStudyData } from '../data/mockData';
 import { resizeLenis, getLenis } from '../hooks/useSmoothScroll';
 import { extractFirstName } from '../utils/personalization';
+import { setStoredTimetablePauseState } from '../utils/scheduleStatus';
 
 interface DashboardProps {
   studyDays: StudyDay[];
@@ -651,13 +655,29 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
   const [showAddCardModal, setShowAddCardModal] = useState(false);
   const [cardPendingDelete, setCardPendingDelete] = useState<DashboardCardInstance | null>(null);
+  const [confirmFactoryReset, setConfirmFactoryReset] = useState(false);
   const [editingTitleCard, setEditingTitleCard] = useState<DashboardCardInstance | null>(null);
   const [draftCardTitle, setDraftCardTitle] = useState('');
   const [isMetaverseEdit, setIsMetaverseEdit] = useState(false);
+  const [isCardsLocked, setIsCardsLocked] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('aether_dashboard_cards_locked_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [freeLayoutMap, setFreeLayoutMap] = useState<Record<string, FreeCardRect>>({});
   const [freeZOrder, setFreeZOrder] = useState<Record<string, number>>({});
   const [activeFreeDragId, setActiveFreeDragId] = useState<string | null>(null);
   const topZCounterRef = useRef<number>(10);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('aether_dashboard_cards_locked_v1', isCardsLocked ? '1' : '0');
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [isCardsLocked]);
 
   useEffect(() => {
     return () => {
@@ -1044,8 +1064,26 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     if (isMetaverseEdit) {
       exitMetaverseEdit();
     } else {
+      if (isCardsLocked) return;
       enterMetaverseEdit();
     }
+  };
+
+  const toggleCardsLocked = () => {
+    setIsCardsLocked((prev) => {
+      const next = !prev;
+      if (next) {
+        setNormalDragVisual(null);
+        setDraggingCardId(null);
+        setActiveFreeDragId(null);
+        setResizingCardId(null);
+        setActiveResizeHud(null);
+        if (isMetaverseEdit) {
+          exitMetaverseEdit();
+        }
+      }
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -1059,7 +1097,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     card: DashboardCardInstance,
     direction: ResizeDirection
   ) => {
-    if ((e.pointerType === 'mouse' && e.button !== 0) || isCardPinned(card)) return;
+    if (isCardsLocked || (e.pointerType === 'mouse' && e.button !== 0) || isCardPinned(card)) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -1475,6 +1513,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   // Smooth, zero-jitter pointer-driven drag-to-arrange in Normal Mode (replaces HTML5 native drag)
   const startNormalCardDrag = (e: React.PointerEvent, card: DashboardCardInstance) => {
     if (
+      isCardsLocked ||
       isMetaverseEdit ||
       isCardPinned(card) ||
       resizingCardId !== null ||
@@ -1800,6 +1839,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
   const startFreeDrag = (e: React.PointerEvent, card: DashboardCardInstance) => {
     if (
+      isCardsLocked ||
       !isMetaverseEdit ||
       isCardPinned(card) ||
       resizingCardId !== null ||
@@ -2018,6 +2058,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     const idToDelete = cardPendingDelete.id;
     const wasStudyMatrix = cardPendingDelete.type === 'study_matrix';
     setCardPendingDelete(null);
+    setConfirmFactoryReset(false);
     setCards((prev) => {
       const next = prev.filter((c) => c.id !== idToDelete);
       if (wasStudyMatrix && !next.some((c) => c.type === 'study_matrix')) {
@@ -2041,6 +2082,97 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       delete next[idToDelete];
       return next;
     });
+  };
+
+  const handleFactoryResetCard = () => {
+    if (!cardPendingDelete) return;
+    const target = cardPendingDelete;
+    const meta = CARD_CATALOG.find((item) => item.type === target.type);
+    setCardPendingDelete(null);
+    setConfirmFactoryReset(false);
+
+    setCards((prev) =>
+      prev.map((c) => {
+        if (c.id !== target.id) return c;
+        const resetCard: DashboardCardInstance = {
+          id: c.id,
+          type: c.type,
+          colSpan: meta?.defaultColSpan ?? c.colSpan,
+          widthPct: meta?.defaultWidthPct ?? getCardWidthPct(c),
+          height: meta?.defaultHeight ?? c.height,
+          ...(c.type === 'study_matrix' ? { pinned: true } : {}),
+          notificationsEnabled: true,
+          ...(c.isolated ? { isolated: true } : {}),
+          ...(c.isolated && c.type === 'tasks' ? { tasks: [] } : {}),
+          ...(c.isolated && c.type === 'planner' ? { planners: [] } : {}),
+          ...(c.isolated && c.type === 'syllabus' ? { syllabusCourses: [] } : {}),
+          ...(c.isolated && c.type === 'exam_schedule' ? { examSchedules: [] } : {}),
+          ...(c.isolated && c.type === 'timetable' ? { timetableSlots: [] } : {}),
+          ...(c.isolated && c.type === 'calendar' ? { calendarEvents: [] } : {}),
+          ...(c.isolated && c.type === 'scratchpad' ? { scratchpadNotes: [] } : {}),
+        };
+        return resetCard;
+      })
+    );
+
+    setFreeLayoutMap((prev) => {
+      const existing = prev[target.id];
+      if (!existing) return prev;
+      const cw = gridRef.current?.clientWidth || gridWidth || 1000;
+      const virtualW = Math.max(320, cw + CARD_GAP);
+      const defaultW = meta
+        ? clamp(Math.round((meta.defaultWidthPct / 100) * virtualW - CARD_GAP), 220, cw)
+        : existing.w;
+      const defaultH = meta?.defaultHeight ?? existing.h;
+      return {
+        ...prev,
+        [target.id]: {
+          ...existing,
+          w: defaultW,
+          h: defaultH,
+        },
+      };
+    });
+
+    if (target.type === 'study_matrix') {
+      setMatrixYear(currentYear);
+    }
+
+    if (!target.isolated) {
+      if (target.type === 'tasks') {
+        if (onReorderTasks) {
+          onReorderTasks([]);
+        } else {
+          tasks.forEach((t) => onDeleteTask(t.id));
+        }
+      } else if (target.type === 'planner') {
+        if (onReorderPlanners) {
+          onReorderPlanners([]);
+        } else {
+          planners.forEach((p) => onDeletePlanner(p.id));
+        }
+      } else if (target.type === 'syllabus') {
+        setSyllabusCourses([]);
+      } else if (target.type === 'exam_schedule') {
+        setExamSchedules([]);
+      } else if (target.type === 'timetable') {
+        setTimetableSlots([]);
+        const defaultLunch = { startTime: '13:10', endTime: '13:15', enabled: true };
+        try {
+          localStorage.setItem('aether_timetable_lunch_window_v1', JSON.stringify(defaultLunch));
+        } catch {
+          // ignore storage restrictions
+        }
+        window.dispatchEvent(
+          new CustomEvent('aether-timetable-lunch-window-changed', { detail: defaultLunch })
+        );
+        setStoredTimetablePauseState({});
+      } else if (target.type === 'calendar') {
+        setLocalCalendarEvents([]);
+      } else if (target.type === 'scratchpad') {
+        setScratchpadNotes([]);
+      }
+    }
   };
 
   const handleOpenEditTitle = (card: DashboardCardInstance) => {
@@ -2173,48 +2305,110 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               darkMode ? 'text-slate-400' : 'text-slate-600'
             }`}
           >
-            Modular study command center — resize any card from its corners and drag to reorder.
+            {isCardsLocked
+              ? 'Cards locked — drag and resize controls are disabled across your dashboard.'
+              : 'Modular study command center — resize any card from its corners and drag to reorder.'}
           </p>
         </div>
 
-        {/* METAVERSE Freeform Edit Button */}
-        <button
-          type="button"
-          onClick={toggleMetaverseEdit}
-          aria-pressed={isMetaverseEdit}
-          title={isMetaverseEdit ? 'Exit Metaverse mode and fit cards to closest ratio' : 'Enter Metaverse freeform layout mode'}
-          className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase hidden md:inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 self-start md:self-auto transition-all duration-300 cursor-pointer focus:outline-none ${
-            isMetaverseEdit
-              ? 'z-[220] text-white'
-              : `liquid-glass shadow-inner ${
-                  darkMode
-                    ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
-                    : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
-                }`
-          }`}
-          style={
-            isMetaverseEdit
-              ? {
-                  background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
-                  borderColor: activePalette.primary,
-                  boxShadow: `0 0 26px ${activePalette.primary}80, 0 0 60px ${activePalette.accent}42, 0 18px 36px -6px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
-                }
-              : {
-                  borderColor: `${activePalette.primary}45`,
-                  boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
-                }
-          }
-        >
-          <Box
-            className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
-            style={{
-              color: isMetaverseEdit ? '#ffffff' : activePalette.primary,
-              filter: isMetaverseEdit ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
-              transform: isMetaverseEdit ? 'scale(1.12) rotate(12deg)' : 'scale(1)',
-            }}
-          />
-          <span className="mobile-hide-icon-text">METAVERSE</span>
-        </button>
+        {/* Layout Lock & METAVERSE Freeform Edit Controls */}
+        <div className="flex items-center gap-2 shrink-0 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={toggleCardsLocked}
+            aria-pressed={isCardsLocked}
+            title={
+              isCardsLocked
+                ? 'Cards are locked — click to allow dragging and resizing'
+                : 'Lock all cards in place (disable dragging and resizing)'
+            }
+            className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-3.5 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 transition-all duration-300 cursor-pointer focus:outline-none ${
+              isCardsLocked
+                ? 'text-white'
+                : `liquid-glass shadow-inner ${
+                    darkMode
+                      ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                      : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                  }`
+            }`}
+            style={
+              isCardsLocked
+                ? {
+                    background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
+                    borderColor: activePalette.primary,
+                    boxShadow: `0 0 22px ${activePalette.primary}55, inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
+                  }
+                : {
+                    borderColor: `${activePalette.primary}45`,
+                    boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
+                  }
+            }
+          >
+            {isCardsLocked ? (
+              <Lock
+                className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
+                style={{
+                  color: '#ffffff',
+                  filter: `drop-shadow(0 0 6px ${activePalette.primary})`,
+                }}
+              />
+            ) : (
+              <Unlock
+                className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
+                style={{ color: activePalette.primary }}
+              />
+            )}
+            <span className="mobile-hide-icon-text">{isCardsLocked ? 'LOCKED' : 'LOCK'}</span>
+          </button>
+
+          {/* METAVERSE Freeform Edit Button */}
+          <button
+            type="button"
+            disabled={isCardsLocked}
+            onClick={toggleMetaverseEdit}
+            aria-pressed={isMetaverseEdit}
+            title={
+              isCardsLocked
+                ? 'Unlock cards to enter Metaverse freeform layout mode'
+                : isMetaverseEdit
+                ? 'Exit Metaverse mode and fit cards to closest ratio'
+                : 'Enter Metaverse freeform layout mode'
+            }
+            className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase hidden md:inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 transition-all duration-300 focus:outline-none ${
+              isCardsLocked
+                ? 'opacity-45 cursor-not-allowed liquid-glass'
+                : isMetaverseEdit
+                ? 'z-[220] text-white cursor-pointer'
+                : `liquid-glass shadow-inner cursor-pointer ${
+                    darkMode
+                      ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                      : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                  }`
+            }`}
+            style={
+              isMetaverseEdit
+                ? {
+                    background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
+                    borderColor: activePalette.primary,
+                    boxShadow: `0 0 26px ${activePalette.primary}80, 0 0 60px ${activePalette.accent}42, 0 18px 36px -6px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
+                  }
+                : {
+                    borderColor: `${activePalette.primary}45`,
+                    boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
+                  }
+            }
+          >
+            <Box
+              className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
+              style={{
+                color: isMetaverseEdit ? '#ffffff' : activePalette.primary,
+                filter: isMetaverseEdit ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
+                transform: isMetaverseEdit ? 'scale(1.12) rotate(12deg)' : 'scale(1)',
+              }}
+            />
+            <span className="mobile-hide-icon-text">METAVERSE</span>
+          </button>
+        </div>
       </div>
 
       {/* Modular Resizable & Drag-Reorderable Cards Grid (Row-Stable 12-Col Grid in Normal Mode / Freeform in Metaverse Edit) */}
@@ -2399,22 +2593,23 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   }
                   e.preventDefault();
                   e.stopPropagation();
+                  setConfirmFactoryReset(false);
                   setCardPendingDelete(card);
                 }}
                 onPointerDown={(e) => {
                   if ((e.target as HTMLElement | null)?.closest?.('[data-subcard-drag]')) {
                     return;
                   }
-                  if (isMetaverseEdit && !isPinned) {
+                  if (!isCardsLocked && isMetaverseEdit && !isPinned) {
                     startFreeDrag(e, card);
-                  } else if (!isMetaverseEdit && !isPinned) {
+                  } else if (!isCardsLocked && !isMetaverseEdit && !isPinned) {
                     startNormalCardDrag(e, card);
                   }
                 }}
                 style={positionedStyle}
                 className={
                   isMetaverseEdit
-                    ? isPinned
+                    ? isPinned || isCardsLocked
                       ? 'cursor-default'
                       : activeFreeDragId === card.id || isResizing
                       ? 'cursor-grabbing touch-none'
@@ -2436,8 +2631,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     isResizing || isDragging ? 'select-none no-tilt' : ''
                   }`}
                 >
-                  {/* Quiet top-center drag affordance on hover for unpinned cards */}
-                  {!isPinned && !isMobileViewport && (
+                  {/* Quiet top-center drag affordance on hover for unlocked, unpinned cards */}
+                  {!isPinned && !isCardsLocked && !isMobileViewport && (
                     <div
                       aria-hidden="true"
                       className={`pointer-events-none absolute top-1.5 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center transition-opacity duration-150 ${
@@ -2474,8 +2669,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     </div>
                   )}
 
-                  {/* All 4 Corner Resize Hitzones (disabled while card is pinned) */}
-                  {!isPinned && (
+                  {/* All 4 Corner Resize Hitzones (disabled while card is pinned or dashboard locked) */}
+                  {!isPinned && !isCardsLocked && (
                     <>
                       <div
                         data-resize-corner="true"
@@ -2549,7 +2744,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   )}
 
                   {/* Mobile Bottom-Edge Vertical Resize Handle in Normal Mode */}
-                  {!isMetaverseEdit && isMobileViewport && !isPinned && (
+                  {!isMetaverseEdit && isMobileViewport && !isPinned && !isCardsLocked && (
                     <div
                       data-resize-edge="true"
                       data-lenis-prevent-touch="true"
@@ -2566,7 +2761,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   )}
 
                   {/* All 4 Edge Resize Handles (available on desktop in BOTH Normal Mode & Metaverse Mode, plus Metaverse mobile) */}
-                  {(!isMobileViewport || isMetaverseEdit) && !isPinned && (
+                  {(!isMobileViewport || isMetaverseEdit) && !isPinned && !isCardsLocked && (
                     <>
                       <div
                         data-resize-edge="true"
@@ -3293,45 +3488,119 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         </div>
       </DashboardModal>
 
-      {/* Right-Click Card Delete Confirmation Modal */}
+      {/* Right-Click Card Actions (Delete / Factory Reset) Modal */}
       <DashboardModal
         isOpen={Boolean(cardPendingDelete)}
-        onClose={() => setCardPendingDelete(null)}
-        title="Delete Dashboard Card"
-        subtitle="Right-click confirmation"
-        icon={<Trash2 className="w-4 h-4 text-red-400" />}
+        onClose={() => {
+          setCardPendingDelete(null);
+          setConfirmFactoryReset(false);
+        }}
+        title={confirmFactoryReset ? 'Reset Card to Factory' : 'Dashboard Card Options'}
+        subtitle={confirmFactoryReset ? 'Restore default layout & clear card data' : 'Right-click confirmation'}
+        icon={
+          confirmFactoryReset ? (
+            <RotateCcw className="w-4 h-4" style={{ color: activePalette.primary }} />
+          ) : (
+            <Trash2 className="w-4 h-4 text-red-400" />
+          )
+        }
         activePalette={activePalette}
         darkMode={darkMode}
         maxWidthClass="max-w-md"
       >
         {cardPendingDelete && (
-          <div className="space-y-4">
-            <p className={`text-sm leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-              Do you want to remove the entire{' '}
-              <span className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-                {getCardDisplayTitle(cardPendingDelete)}
-              </span>{' '}
-              card from your dashboard? Your underlying items stay saved, and you can re-add this module anytime from the <span className="font-semibold">+</span> card below.
-            </p>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setCardPendingDelete(null)}
-                className={`px-4 py-2 rounded-xl text-xs font-medium transition ${
-                  darkMode ? 'text-slate-300 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
+          <AnimatePresence mode="wait" initial={false}>
+            {!confirmFactoryReset ? (
+              <motion.div
+                key="card-context-actions"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-4"
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteCard}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-red-500 text-white hover:bg-red-600 shadow transition"
+                <p className={`text-sm leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                  Manage the{' '}
+                  <span className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                    {getCardDisplayTitle(cardPendingDelete)}
+                  </span>{' '}
+                  card. You can delete it from your dashboard (underlying items stay saved), or reset it back to factory defaults.
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCardPendingDelete(null);
+                      setConfirmFactoryReset(false);
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
+                      darkMode ? 'text-slate-300 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmFactoryReset(true)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-900 border-white/15 text-slate-100 hover:bg-white/10'
+                        : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                    <span>Reset to Factory</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDeleteCard}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-red-500 text-white hover:bg-red-600 shadow transition cursor-pointer"
+                  >
+                    Delete Card
+                  </button>
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="card-factory-reset-confirm"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="space-y-4"
               >
-                Delete Card
-              </button>
-            </div>
-          </div>
+                <p className={`text-sm leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                  Reset{' '}
+                  <span className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                    {getCardDisplayTitle(cardPendingDelete)}
+                  </span>{' '}
+                  back to factory defaults? This restores its original title, size, pin, and notification settings, and clears entries inside this card.
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmFactoryReset(false)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
+                      darkMode ? 'text-slate-300 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFactoryResetCard}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow transition hover:opacity-95 flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Confirm Reset</span>
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         )}
       </DashboardModal>
 

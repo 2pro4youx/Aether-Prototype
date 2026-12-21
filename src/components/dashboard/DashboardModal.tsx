@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
 import { ColorPalette } from '../../types';
 import { LiquidGlassSvgFilter } from '../LiquidGlassFilter';
+import { useChatSmoothScroll } from '../../hooks/useSmoothScroll';
 
 interface DashboardModalProps {
   isOpen: boolean;
@@ -29,6 +30,22 @@ export const DashboardModal: React.FC<DashboardModalProps> = ({
   children,
 }) => {
   const pointerRafRef = useRef<number | null>(null);
+  const [bodyNode, setBodyNode] = useState<HTMLDivElement | null>(null);
+
+  const { wrapperRef: smoothWrapperRef, contentRef: smoothContentRef } =
+    useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
+      enabled: Boolean(isOpen && bodyNode),
+      deps: [isOpen, title, children],
+      resetKey: `${isOpen ? 'open' : 'closed'}:${title}`,
+    });
+
+  const handleBodyRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      smoothWrapperRef.current = node;
+      setBodyNode(node);
+    },
+    [smoothWrapperRef]
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -206,12 +223,14 @@ export const DashboardModal: React.FC<DashboardModalProps> = ({
               </button>
             </div>
 
-            {/* Scrollable Modal Body */}
+            {/* Smooth-Scrolling Modal Body */}
             <div
-              data-lenis-prevent
-              className="p-6 relative z-10 flex-1 min-h-0 overflow-y-auto flex flex-col gap-4"
+              ref={handleBodyRef}
+              className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain"
             >
-              {children}
+              <div ref={smoothContentRef} className="p-6 flex flex-col gap-4">
+                {children}
+              </div>
             </div>
           </motion.div>
         </div>

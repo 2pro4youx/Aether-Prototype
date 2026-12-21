@@ -18,6 +18,7 @@ import {
   RotateCcw,
   ZoomIn,
   ZoomOut,
+  Pencil,
 } from 'lucide-react';
 import {
   DiagramData,
@@ -358,11 +359,14 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
   const gridLayerRef = useRef<HTMLDivElement>(null);
   const worldLayerRef = useRef<HTMLDivElement>(null);
   const rightPanDragRef = useRef<{
+    pointerId: number;
+    requireRmb: boolean;
     startX: number;
     startY: number;
     origPanX: number;
     origPanY: number;
   } | null>(null);
+  const lastNodeTapRef = useRef<{ nodeId: string; ts: number; x: number; y: number } | null>(null);
   const rightPanActiveRef = useRef(false);
   const setRightPanActive = useCallback((active: boolean) => {
     rightPanActiveRef.current = active;
@@ -624,7 +628,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
       }
     };
 
-    const handleUp = () => {
+    const handleUp = (upEv: PointerEvent) => {
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
@@ -639,6 +643,21 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         setHistoryPast((prev) => [...prev.slice(-24), initialSnapshot]);
         setHistoryFuture([]);
         onChange(committed);
+      } else if (!moved && e.pointerType !== 'mouse') {
+        const now = Date.now();
+        const prevTap = lastNodeTapRef.current;
+        if (
+          prevTap &&
+          prevTap.nodeId === node.id &&
+          now - prevTap.ts < 360 &&
+          Math.hypot(upEv.clientX - prevTap.x, upEv.clientY - prevTap.y) < 28
+        ) {
+          lastNodeTapRef.current = null;
+          setSelectedNodeId(node.id);
+          setEditingNodeId(node.id);
+        } else {
+          lastNodeTapRef.current = { nodeId: node.id, ts: now, x: upEv.clientX, y: upEv.clientY };
+        }
       }
     };
 
@@ -1063,7 +1082,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         }`}
       >
         {/* Left: Editable Diagram Title */}
-        <div className="flex items-center gap-2 min-w-0 font-mono">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 font-mono">
           <Workflow className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
           <input
             type="text"
@@ -1071,11 +1090,11 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             onChange={(e) => onChange({ ...safeData, title: e.target.value })}
             placeholder="Flow Diagram"
             title="Click to edit diagram name"
-            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 w-28 sm:w-44 truncate placeholder:opacity-50"
+            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 min-w-0 flex-1 max-w-[140px] sm:max-w-[190px] truncate placeholder:opacity-50"
             style={{ color: accentColor }}
           />
           <span
-            className={`hidden md:inline text-[11px] font-mono tabular-nums ${
+            className={`hidden md:inline text-[11px] font-mono tabular-nums shrink-0 ${
               darkMode ? 'text-slate-500' : 'text-slate-400'
             }`}
           >
@@ -1093,7 +1112,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               key={s.type}
               type="button"
               onClick={() => handleAddShape(s.type)}
-              className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 ${
+              className={`min-h-[30px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 ${
                 darkMode
                   ? 'bg-white/[0.04] hover:bg-white/[0.11] border-white/10 hover:border-white/22 text-slate-200 hover:text-white'
                   : 'bg-white hover:bg-slate-100 border-slate-200 hover:border-slate-300 text-slate-700 hover:text-slate-950'
@@ -1113,7 +1132,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               setArrowMode((m) => !m);
               setArrowFromId(null);
             }}
-            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 ${
+            className={`min-h-[30px] sm:min-h-0 px-2 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-95 ${
               arrowMode
                 ? 'text-white shadow-sm'
                 : darkMode
@@ -1137,16 +1156,19 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
         </div>
 
         {/* Right: Zoom Slider, Undo, Redo, Grid Snap, Export SVG, Clear */}
-        <div className="flex items-center gap-1 shrink-0">
+        <div
+          data-lenis-prevent-horizontal
+          className="flex items-center gap-0.5 sm:gap-1 shrink-0 max-w-full overflow-x-auto no-scrollbar"
+        >
           <div
-            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-mono mr-0.5 ${
+            className={`flex items-center gap-0.5 sm:gap-1 rounded-lg border px-1 sm:px-1.5 py-0.5 text-[11px] font-mono mr-0.5 shrink-0 ${
               darkMode ? 'border-white/10 bg-slate-950/60 text-slate-200' : 'border-slate-200 bg-white text-slate-700'
             }`}
           >
             <button
               type="button"
               onClick={() => applyZoom(zoomRef.current - 0.15)}
-              className="p-0.5 rounded hover:bg-white/10 transition cursor-pointer"
+              className="p-0.5 rounded hover:bg-white/10 transition cursor-pointer shrink-0"
               title="Zoom Out"
               aria-label="Zoom Out"
             >
@@ -1160,7 +1182,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               value={zoom}
               onChange={(e) => applyZoom(Number(e.target.value))}
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-16 md:w-20 h-1 cursor-pointer rounded-full"
+              className="hidden sm:block w-16 md:w-20 h-1 cursor-pointer rounded-full"
               style={{ accentColor }}
               title={`Zoom: ${Math.round(zoom * 100)}%`}
               aria-label="Diagram zoom level"
@@ -1171,7 +1193,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
-              className="px-1 min-w-[36px] text-center hover:underline cursor-pointer tabular-nums"
+              className="px-1 min-w-[34px] text-center hover:underline cursor-pointer tabular-nums shrink-0"
               title="Reset Zoom & Pan"
             >
               {Math.round(zoom * 100)}%
@@ -1179,7 +1201,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             <button
               type="button"
               onClick={() => applyZoom(zoomRef.current + 0.15)}
-              className="p-0.5 rounded hover:bg-white/10 transition cursor-pointer"
+              className="p-0.5 rounded hover:bg-white/10 transition cursor-pointer shrink-0"
               title="Zoom In"
               aria-label="Zoom In"
             >
@@ -1302,16 +1324,27 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           applyZoom(zoomRef.current * factor, { x: e.clientX, y: e.clientY });
         }}
         onPointerDown={(e) => {
-          if (e.button === 2) {
-            e.preventDefault();
+          const isTouchBgPan =
+            e.pointerType !== 'mouse' && e.button === 0 && !arrowMode;
+          if (e.button === 2 || isTouchBgPan) {
+            if (e.button === 2) {
+              e.preventDefault();
+            }
             e.stopPropagation();
             try {
               e.currentTarget.setPointerCapture(e.pointerId);
             } catch {
               // ignore
             }
+            if (isTouchBgPan) {
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+              setEditingNodeId(null);
+            }
             setRightPanActive(true);
             rightPanDragRef.current = {
+              pointerId: e.pointerId,
+              requireRmb: e.button === 2,
               startX: e.clientX,
               startY: e.clientY,
               origPanX: panRef.current.x,
@@ -1328,6 +1361,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           if (!rightPanDragRef.current && (e.buttons & 2) !== 0) {
             setRightPanActive(true);
             rightPanDragRef.current = {
+              pointerId: e.pointerId,
+              requireRmb: true,
               startX: e.clientX,
               startY: e.clientY,
               origPanX: panRef.current.x,
@@ -1336,12 +1371,16 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             return;
           }
           if (rightPanDragRef.current) {
-            if ((e.buttons & 2) === 0) {
+            if (
+              rightPanDragRef.current.requireRmb &&
+              (e.buttons & 2) === 0
+            ) {
               rightPanDragRef.current = null;
               setRightPanActive(false);
               setPan(panRef.current);
               return;
             }
+            if (rightPanDragRef.current.pointerId !== e.pointerId) return;
             const nextPan = {
               x: rightPanDragRef.current.origPanX + (e.clientX - rightPanDragRef.current.startX),
               y: rightPanDragRef.current.origPanY + (e.clientY - rightPanDragRef.current.startY),
@@ -1356,7 +1395,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           }
         }}
         onPointerUp={(e) => {
-          if (rightPanDragRef.current) {
+          if (rightPanDragRef.current && rightPanDragRef.current.pointerId === e.pointerId) {
             try {
               if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                 e.currentTarget.releasePointerCapture(e.pointerId);
@@ -1374,8 +1413,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
             setPan(panRef.current);
           }
         }}
-        onPointerCancel={() => {
-          if (rightPanDragRef.current) {
+        onPointerCancel={(e) => {
+          if (rightPanDragRef.current && rightPanDragRef.current.pointerId === e.pointerId) {
             if (panRafRef.current !== null) {
               cancelAnimationFrame(panRafRef.current);
               panRafRef.current = null;
@@ -1399,6 +1438,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
           }
         }}
         className={`group/canvas relative w-full overflow-hidden outline-none touch-none ${
+          !isFullscreen ? 'max-h-[58dvh] sm:max-h-none' : ''
+        } ${
           arrowMode ? 'cursor-crosshair' : 'cursor-default'
         }`}
         style={{
@@ -1801,12 +1842,12 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                 {(showPorts || isArrowSource) && (['top', 'right', 'bottom', 'left'] as DiagramPortSide[]).map((side) => {
                   const posClass =
                     side === 'top'
-                      ? 'left-1/2 -top-1.5 -translate-x-1/2'
+                      ? 'left-1/2 -top-2 sm:-top-1.5 -translate-x-1/2'
                       : side === 'right'
-                      ? '-right-1.5 top-1/2 -translate-y-1/2'
+                      ? '-right-2 sm:-right-1.5 top-1/2 -translate-y-1/2'
                       : side === 'bottom'
-                      ? 'left-1/2 -bottom-1.5 -translate-x-1/2'
-                      : '-left-1.5 top-1/2 -translate-y-1/2';
+                      ? 'left-1/2 -bottom-2 sm:-bottom-1.5 -translate-x-1/2'
+                      : '-left-2 sm:-left-1.5 top-1/2 -translate-y-1/2';
 
                   return (
                     <button
@@ -1814,7 +1855,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                       type="button"
                       onPointerDown={(e) => handlePortPointerDown(e, node, side)}
                       title="Drag to connect arrow"
-                      className={`absolute ${posClass} w-3 h-3 rounded-full border-2 z-30 cursor-crosshair transition-transform duration-150 hover:scale-125`}
+                      className={`absolute ${posClass} w-4 h-4 sm:w-3 sm:h-3 rounded-full border-2 z-30 cursor-crosshair touch-none transition-transform duration-150 hover:scale-125`}
                       style={{
                         backgroundColor: darkMode ? '#0f172a' : '#ffffff',
                         borderColor: accentColor,
@@ -1829,7 +1870,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
                   <div
                     onPointerDown={(e) => handleResizeNodeDown(e, node)}
                     title="Drag to resize shape"
-                    className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm border cursor-nwse-resize z-30 transition-transform hover:scale-125"
+                    className="absolute -right-2 -bottom-2 sm:-right-1.5 sm:-bottom-1.5 w-4 h-4 sm:w-3.5 sm:h-3.5 rounded-sm border cursor-nwse-resize touch-none z-30 transition-transform hover:scale-125"
                     style={{
                       backgroundColor: accentColor,
                       borderColor: darkMode ? '#0f172a' : '#ffffff',
@@ -1851,7 +1892,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
               setPan({ x: 0, y: 0 });
               setZoom(1);
             }}
-            className={`absolute bottom-2.5 left-2.5 z-30 px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 shadow-md transition cursor-pointer ${
+            className={`absolute top-2.5 left-2.5 z-30 px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1.5 shadow-md transition cursor-pointer ${
               darkMode
                 ? 'bg-slate-900/95 border-white/15 text-slate-200 hover:bg-slate-800'
                 : 'bg-white/95 border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -1947,6 +1988,16 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = React.memo(({
 
                     <div className={`w-px h-4 shrink-0 ${darkMode ? 'bg-white/12' : 'bg-slate-200'}`} />
 
+                    <button
+                      type="button"
+                      onClick={() => setEditingNodeId(selectedNode.id)}
+                      className={`p-1 rounded-lg transition cursor-pointer shrink-0 ${
+                        darkMode ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-black/5 text-slate-600'
+                      }`}
+                      title="Edit label"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={handleDuplicateSelectedNode}

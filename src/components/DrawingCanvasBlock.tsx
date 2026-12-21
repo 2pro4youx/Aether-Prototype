@@ -1967,12 +1967,12 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
     >
       {/* Top Notewise Studio Header & Tool Dock */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b ${
+        className={`flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 border-b ${
           darkMode ? 'border-white/10 bg-slate-900' : 'border-slate-200 bg-slate-50'
         }`}
       >
         {/* Title & Undo/Redo */}
-        <div className="flex items-center gap-2 min-w-0 font-mono">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial font-mono">
           <PenTool className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
           <input
             type="text"
@@ -1980,11 +1980,11 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
             onChange={(e) => onChange({ ...safeData, title: e.target.value })}
             placeholder="Handwritten Sketch"
             title="Click to edit sketch name"
-            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 w-32 sm:w-44 truncate placeholder:opacity-50"
+            className="font-mono font-semibold uppercase tracking-wider text-[11px] bg-transparent focus:outline-none focus:ring-1 focus:ring-slate-400 rounded px-1 -ml-1 transition hover:opacity-90 min-w-0 flex-1 max-w-[135px] sm:flex-none sm:w-44 truncate placeholder:opacity-50"
             style={{ color: accentColor }}
           />
-          <div className={`h-4 w-px ${darkMode ? 'bg-white/10' : 'bg-slate-200'}`} />
-          <div className="flex items-center gap-0.5">
+          <div className={`h-4 w-px shrink-0 ${darkMode ? 'bg-white/10' : 'bg-slate-200'}`} />
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={handleUndo}
@@ -2008,7 +2008,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
 
         {/* Center Notewise Tool Strip */}
         <div
-          className={`flex items-center gap-0.5 p-1 rounded-xl border overflow-x-auto max-w-full ${toolbarChrome}`}
+          data-lenis-prevent-horizontal
+          className={`order-3 lg:order-none w-full lg:w-auto flex items-center gap-0.5 p-1 rounded-xl border overflow-x-auto no-scrollbar max-w-full ${toolbarChrome}`}
         >
           <button
             type="button"
@@ -2186,16 +2187,19 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
         </div>
 
         {/* Right Controls: Zoom Slider, Export, Clear, Fullscreen */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div
+          data-lenis-prevent-horizontal
+          className="flex items-center gap-1 sm:gap-1.5 shrink-0 max-w-full overflow-x-auto no-scrollbar"
+        >
           <div
-            className={`flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[11px] font-mono ${
+            className={`flex items-center gap-0.5 sm:gap-1 rounded-lg border px-1 sm:px-1.5 py-0.5 text-[11px] font-mono shrink-0 ${
               darkMode ? 'border-white/10 bg-slate-950/60' : 'border-slate-200 bg-white'
             }`}
           >
             <button
               type="button"
               onClick={() => applyZoom(zoomRef.current - 0.15)}
-              className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
+              className="p-1 rounded hover:bg-white/10 transition cursor-pointer shrink-0"
               title="Zoom Out"
               aria-label="Zoom Out"
             >
@@ -2209,7 +2213,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
               value={zoom}
               onChange={(e) => applyZoom(Number(e.target.value))}
               onPointerDown={(e) => e.stopPropagation()}
-              className="w-16 md:w-20 h-1 cursor-pointer rounded-full"
+              className="hidden sm:block w-16 md:w-20 h-1 cursor-pointer rounded-full"
               style={{ accentColor }}
               title={`Zoom: ${Math.round(zoom * 100)}%`}
               aria-label="Drawing zoom level"
@@ -2220,7 +2224,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
-              className="px-1 min-w-[38px] text-center hover:underline cursor-pointer tabular-nums"
+              className="px-1 min-w-[34px] text-center hover:underline cursor-pointer tabular-nums shrink-0"
               title="Reset Zoom & Pan"
             >
               {Math.round(zoom * 100)}%
@@ -2228,7 +2232,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
             <button
               type="button"
               onClick={() => applyZoom(zoomRef.current + 0.15)}
-              className="p-1 rounded hover:bg-white/10 transition cursor-pointer"
+              className="p-1 rounded hover:bg-white/10 transition cursor-pointer shrink-0"
               title="Zoom In"
               aria-label="Zoom In"
             >
@@ -2310,7 +2314,8 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
       {/* Inline Floating Popovers (Anchored cleanly inside studio container) */}
       {openPopover && (
         <div
-          className={`px-3 py-2.5 border-b flex flex-wrap items-center gap-4 text-xs ${
+          data-lenis-prevent
+          className={`px-3 py-2.5 border-b flex flex-wrap items-center gap-3 sm:gap-4 text-xs max-h-[42dvh] sm:max-h-none overflow-y-auto ${
             darkMode ? 'border-white/10 bg-slate-900/95 text-slate-200' : 'border-slate-200 bg-white text-slate-800'
           }`}
         >
@@ -2551,7 +2556,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
           e.stopPropagation();
         }}
         className={`relative w-full overflow-hidden touch-none select-none ${
-          fullscreen ? 'flex-1 min-h-0' : ''
+          fullscreen ? 'flex-1 min-h-0' : 'max-h-[58dvh] sm:max-h-none'
         }`}
         style={fullscreen ? undefined : { height: `${safeData.height || 440}px` }}
       >
@@ -2578,7 +2583,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
         {/* Selection Action Bar (when Lasso has selected items) */}
         {hasSelection && (
           <div
-            className={`absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-xl border shadow-xl text-xs ${
+            className={`absolute top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border shadow-xl text-[11px] sm:text-xs max-w-[calc(100%-1.5rem)] whitespace-nowrap overflow-x-auto no-scrollbar ${
               darkMode
                 ? 'bg-slate-900 border-sky-400/40 text-slate-100'
                 : 'bg-white border-sky-500/40 text-slate-900'
@@ -2591,7 +2596,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
             <button
               type="button"
               onClick={deleteSelection}
-              className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-400 hover:bg-rose-500/30 font-semibold flex items-center gap-1"
+              className="px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-400 hover:bg-rose-500/30 font-semibold flex items-center gap-1 shrink-0"
             >
               <Trash2 className="w-3 h-3" />
               Delete
@@ -2599,7 +2604,7 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
             <button
               type="button"
               onClick={() => setSelectedIds({ strokes: [], shapes: [], texts: [] })}
-              className="p-0.5 rounded hover:bg-white/10"
+              className="p-0.5 rounded hover:bg-white/10 shrink-0"
               title="Clear selection"
             >
               <X className="w-3.5 h-3.5" />
@@ -2610,10 +2615,10 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
         {/* Inline Floating Text Box Input */}
         {draftText && (
           <div
-            className="absolute z-30 flex items-start gap-1"
+            className="absolute z-30 flex items-start gap-1 max-w-[calc(100%-1rem)]"
             style={{
-              left: `${draftText.worldX * zoom + pan.x}px`,
-              top: `${draftText.worldY * zoom + pan.y}px`,
+              left: `${Math.max(8, Math.min((stageRef.current?.clientWidth || 320) - 184, draftText.worldX * zoom + pan.x))}px`,
+              top: `${Math.max(8, Math.min((stageRef.current?.clientHeight || 260) - 48, draftText.worldY * zoom + pan.y))}px`,
             }}
           >
             <textarea
@@ -2631,13 +2636,13 @@ export const DrawingCanvasBlock: React.FC<DrawingCanvasBlockProps> = React.memo(
                 }
               }}
               placeholder="Type label..."
-              className="min-w-[140px] px-2 py-1 rounded-lg border border-sky-400 bg-slate-950/90 text-white text-sm font-semibold outline-none shadow-lg resize-none"
+              className="min-w-[120px] max-w-[calc(100vw-6rem)] px-2 py-1 rounded-lg border border-sky-400 bg-slate-950/90 text-white text-sm font-semibold outline-none shadow-lg resize-none"
               style={{ color: penColor }}
             />
             <button
               type="button"
               onClick={commitDraftText}
-              className="p-1.5 rounded-lg bg-emerald-500 text-white hover:bg-emerald-400 shadow"
+              className="p-1.5 rounded-lg bg-emerald-500 text-white hover:bg-emerald-400 shadow shrink-0"
               title="Confirm text"
             >
               <Check className="w-3.5 h-3.5" />
