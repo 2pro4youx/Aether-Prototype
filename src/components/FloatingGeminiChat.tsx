@@ -28,10 +28,22 @@ import {
   Maximize2,
   Globe,
   Layers,
+  CheckCircle2,
+  Calendar,
+  LayoutGrid,
+  FolderOpen,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { ColorPalette, OneNoteNotebook, ChatAttachment, GeminiChatMessage, GeminiConversation, NotebookSource } from '../types';
+import {
+  ColorPalette,
+  OneNoteNotebook,
+  ChatAttachment,
+  GeminiChatMessage,
+  GeminiConversation,
+  NotebookSource,
+  EclipseProposedAction,
+} from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
@@ -90,11 +102,18 @@ import {
   SavedOneNotePageRef,
 } from '../utils/onenoteNoteWriter';
 import {
-  extractOneNoteGroundingSources,
-  buildOneNoteScopeContextHeader,
   ONENOTE_SELECTION_CHANGE_EVENT,
   OneNoteReadScope,
+  extractOneNoteGroundingSources,
+  buildOneNoteScopeContextHeader,
 } from '../utils/onenoteContext';
+import {
+  ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL,
+  EclipseAppControlContext,
+  buildLiveAppControlContextPrompt,
+  detectExplicitWorkspaceActionIntent,
+  extractEclipseActionDirectives,
+} from '../utils/eclipseActions';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 
 const DEFAULT_PANEL_WIDTH = 384; // matches md:w-96 — strict minimum width
@@ -140,6 +159,8 @@ interface FloatingGeminiChatProps {
   isOneNoteVisible?: boolean;
   hasGeminiApiKey?: boolean;
   onOpenSettings?: () => void;
+  eclipseControlContext?: EclipseAppControlContext;
+  onExecuteEclipseAction?: (proposal: EclipseProposedAction) => Promise<{ ok: boolean; summary: string }>;
 }
 
 type Message = FloatingChatMessage;
@@ -226,6 +247,9 @@ interface EclipseMessageItemProps {
   onOpenSavedNote: (ref: SavedOneNotePageRef) => void;
   onApprovePendingNotes: (msgId: string, specs: ParsedOneNoteSpec[]) => void;
   onDismissPendingNotes: (msgId: string) => void;
+  onApproveActionProposal?: (msgId: string, proposalId: string) => void;
+  onApproveAllActionProposals?: (msgId: string) => void;
+  onDismissActionProposal?: (msgId: string, proposalId: string) => void;
   onManualSaveToOneNote: (msg: Message) => void;
   onReplyToMessage: (msg: Message) => void;
   onCopyMessage: (msgId: string, text: string) => void;
@@ -246,6 +270,9 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
   onOpenSavedNote,
   onApprovePendingNotes,
   onDismissPendingNotes,
+  onApproveActionProposal,
+  onApproveAllActionProposals,
+  onDismissActionProposal,
   onManualSaveToOneNote,
   onReplyToMessage,
   onCopyMessage,
@@ -396,7 +423,14 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                       {saved.pageTitle}
                     </p>
                     <p className="text-[10px] opacity-75 truncate leading-tight">
-                      Saved to Aether-Note · {saved.sectionName} ({saved.blockCount} blocks)
+                      {saved.action === 'updated'
+                        ? 'Updated in Aether-Note'
+                        : saved.action === 'created'
+                        ? 'Created in Aether-Note'
+                        : saved.action === 'appended'
+                        ? 'Appended in Aether-Note'
+                        : 'Saved to Aether-Note'}{' '}
+                      · {saved.sectionName} ({saved.blockCount} blocks)
                     </p>
                   </div>
                 </div>
@@ -467,6 +501,156 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               </div>
             </div>
           )}
+
+        {/* Interactive Schedule, Dashboard, Workspace & Folder Confirmation Cards */}
+        {m.role === 'assistant' && m.actionProposals && m.actionProposals.length > 0 && (
+          <div className="mt-2.5 space-y-2">
+            {m.actionProposals.filter((p) => p.status === 'pending').length > 1 &&
+              onApproveAllActionProposals && (
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[10px] font-semibold opacity-75">
+                    {m.actionProposals.filter((p) => p.status === 'pending').length} pending changes
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onApproveAllActionProposals(m.id)}
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>Confirm All</span>
+                  </button>
+                </div>
+              )}
+            {m.actionProposals.map((proposal) => {
+              const isTask = proposal.type.endsWith('_task');
+              const isSlot = proposal.type.includes('timetable_slot');
+              const isDashboard = proposal.type.includes('dashboard_card');
+              const isFolder = proposal.type.includes('_folder');
+              const categoryLabel = isTask
+                ? 'Task'
+                : isSlot
+                ? 'Timetable'
+                : isDashboard
+                ? 'Dashboard'
+                : isFolder
+                ? 'Folder'
+                : 'Workspace';
+              const ActionIcon = isTask
+                ? CheckCircle2
+                : isSlot
+                ? Calendar
+                : isDashboard
+                ? LayoutGrid
+                : isFolder
+                ? FolderOpen
+                : Layers;
+              const isPending = proposal.status === 'pending';
+              const isApplied = proposal.status === 'applied';
+
+              return (
+                <div
+                  key={proposal.id}
+                  className={`p-2.5 rounded-xl border space-y-2 transition ${
+                    isApplied
+                      ? darkMode
+                        ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-100'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                      : proposal.status === 'dismissed'
+                      ? darkMode
+                        ? 'bg-slate-900/50 border-white/10 text-slate-400 opacity-75'
+                        : 'bg-slate-100/80 border-slate-200 text-slate-500 opacity-75'
+                      : darkMode
+                      ? 'bg-slate-900/80 border-white/15 text-slate-100'
+                      : 'bg-white/90 border-slate-300 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <ActionIcon
+                        className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                        style={isPending ? { color: activePalette.primary } : undefined}
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`text-[9px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
+                              darkMode
+                                ? 'bg-white/5 border-white/15 text-slate-300'
+                                : 'bg-slate-100 border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {categoryLabel}
+                          </span>
+                          <p className="text-[11px] font-bold leading-snug truncate">
+                            {proposal.title}
+                          </p>
+                        </div>
+                        <p className="text-[10.5px] opacity-85 leading-snug">
+                          {proposal.summary}
+                        </p>
+                        {proposal.details && proposal.details.length > 0 && (
+                          <ul className="mt-1 space-y-0.5 text-[10px] opacity-75 list-disc pl-3.5">
+                            {proposal.details.slice(0, 5).map((det, dIdx) => (
+                              <li key={dIdx}>{det}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+
+                    {!isPending && (
+                      <span
+                        className={`text-[9.5px] font-mono font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                          isApplied
+                            ? darkMode
+                              ? 'bg-emerald-500/25 text-emerald-200'
+                              : 'bg-emerald-600 text-white'
+                            : darkMode
+                            ? 'bg-white/10 text-slate-300'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {isApplied ? 'Saved ✓' : 'Dismissed'}
+                      </span>
+                    )}
+                  </div>
+
+                  {isPending && onApproveActionProposal && onDismissActionProposal && (
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onApproveActionProposal(m.id, proposal.id)}
+                        style={{
+                          background: activePalette.isSolid
+                            ? activePalette.primary
+                            : `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Confirm &amp; Save</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDismissActionProposal(m.id, proposal.id)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-white/10 text-[9px] font-mono">
           <span
@@ -587,6 +771,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   isOneNoteVisible = false,
   hasGeminiApiKey = true,
   onOpenSettings,
+  eclipseControlContext,
+  onExecuteEclipseAction,
 }) => {
   const isGlobalSyncMode = eclipseSyncMode === 'global';
   const effectiveContextWsId =
@@ -772,6 +958,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   notebooksRef.current = oneNoteNotebooks;
   const getOneNoteNotebooksRef = useRef(getOneNoteNotebooks);
   getOneNoteNotebooksRef.current = getOneNoteNotebooks;
+  const eclipseControlContextRef = useRef(eclipseControlContext);
+  eclipseControlContextRef.current = eclipseControlContext;
+  const onExecuteEclipseActionRef = useRef(onExecuteEclipseAction);
+  onExecuteEclipseActionRef.current = onExecuteEclipseAction;
 
   const eclipseOneNoteBundle = useMemo(() => {
     if (!isOpen || hidden) {
@@ -1732,7 +1922,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
         readLatestNotebooks(),
         resolvedSpecs,
-        { workspaceId: effectiveContextWsId, scope: oneNoteScope }
+        {
+          workspaceId: effectiveContextWsId,
+          activeContext: getActiveOneNoteContext(effectiveContextWsId),
+          userPrompt: priorUserMsg?.text,
+          scope: oneNoteScope,
+        }
       );
       if (savedPages.length === 0) return;
       onUpdateOneNoteNotebooks(updatedNotebooks);
@@ -1756,6 +1951,90 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     (msgId: string) => {
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, pendingOneNoteSpecs: undefined } : m))
+      );
+    },
+    [setMessages]
+  );
+
+  const handleApproveActionProposal = useCallback(
+    async (msgId: string, proposalId: string) => {
+      const exec = onExecuteEclipseActionRef.current;
+      if (!exec) return;
+      const targetMsg = messagesRef.current.find((m) => m.id === msgId);
+      const proposal = targetMsg?.actionProposals?.find((p) => p.id === proposalId);
+      if (!proposal || proposal.status !== 'pending') return;
+
+      const res = await exec(proposal);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                actionProposals: m.actionProposals?.map((p) =>
+                  p.id === proposalId
+                    ? {
+                        ...p,
+                        status: res.ok ? 'applied' : 'dismissed',
+                        summary: res.summary || p.summary,
+                      }
+                    : p
+                ),
+              }
+            : m
+        )
+      );
+    },
+    [setMessages]
+  );
+
+  const handleApproveAllActionProposals = useCallback(
+    async (msgId: string) => {
+      const exec = onExecuteEclipseActionRef.current;
+      if (!exec) return;
+      const targetMsg = messagesRef.current.find((m) => m.id === msgId);
+      const pending = targetMsg?.actionProposals?.filter((p) => p.status === 'pending') || [];
+      if (pending.length === 0) return;
+
+      const outcomes = new Map<string, { ok: boolean; summary: string }>();
+      for (const proposal of pending) {
+        const res = await exec(proposal);
+        outcomes.set(proposal.id, res);
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                actionProposals: m.actionProposals?.map((p) => {
+                  const res = outcomes.get(p.id);
+                  if (!res) return p;
+                  return {
+                    ...p,
+                    status: res.ok ? 'applied' : 'dismissed',
+                    summary: res.summary || p.summary,
+                  };
+                }),
+              }
+            : m
+        )
+      );
+    },
+    [setMessages]
+  );
+
+  const handleDismissActionProposal = useCallback(
+    (msgId: string, proposalId: string) => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                actionProposals: m.actionProposals?.map((p) =>
+                  p.id === proposalId ? { ...p, status: 'dismissed' } : p
+                ),
+              }
+            : m
+        )
       );
     },
     [setMessages]
@@ -2045,6 +2324,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const hasNoteWriter = Boolean(onUpdateOneNoteNotebooks);
       const isAnnoteAction = detectAnnoteKeywordIntent(userText);
       const wantsNoteAction = detectExplicitMakeNotesIntent(userText, currentNotebooks);
+      const hasLiveWorkspaceControl = Boolean(
+        onExecuteEclipseActionRef.current && eclipseControlContextRef.current
+      );
+      const wantsWorkspaceAction = Boolean(
+        hasLiveWorkspaceControl && detectExplicitWorkspaceActionIntent(userText)
+      );
       const effectiveWsId = originContextWsId;
 
       // Carry over attachments from replied-to messages (always) or from the immediately preceding turn
@@ -2209,15 +2494,22 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             })
           : '';
 
+      const liveAppControlSection =
+        hasLiveWorkspaceControl && eclipseControlContextRef.current
+          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${
+              wantsWorkspaceAction ? ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL : ''
+            }\n\n`
+          : '';
+
       if (hasNoteWriter) {
         const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, effectiveWsId);
         const activeNoteProtocol = wantsNoteAction
           ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
           : ONENOTE_PROPOSAL_PROTOCOL;
 
-        promptToSend = `${activeNoteProtocol}${availableVisualsPrompt}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
-      } else if (scopeContextHeader) {
-        promptToSend = `${scopeContextHeader}\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
+        promptToSend = `${liveAppControlSection}${activeNoteProtocol}${availableVisualsPrompt}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
+      } else if (scopeContextHeader || liveAppControlSection) {
+        promptToSend = `${liveAppControlSection}${scopeContextHeader}\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
       }
 
       const result = await callGeminiChat({
@@ -2227,7 +2519,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         enableThinking,
         enableWebSearch,
         responseLength,
-        skipResponseLengthCap: wantsNoteAction,
+        skipResponseLengthCap: wantsNoteAction || wantsWorkspaceAction,
         sources: combinedGroundingSources.length > 0 ? combinedGroundingSources : undefined,
         attachments: modelAttachments.length > 0 ? modelAttachments : undefined,
         history: recentHistory,
@@ -2243,16 +2535,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       if (ac.signal.aborted) return;
 
-      // 1. Extract Aether-Note directives BEFORE chat media processing so visual tags inside notes stay intact
+      // 1. Extract Aether-Note & Live App Action directives BEFORE media processing
       let workingReply = result.reply || '';
       let savedOneNotePages: SavedOneNotePageRef[] | undefined;
       let pendingOneNoteSpecs: ParsedOneNoteSpec[] | undefined;
 
       const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
         extractOneNoteDirectives(workingReply);
+      const { cleanedText: replyWithoutActionTags, proposals: actionProposals } =
+        hasLiveWorkspaceControl
+          ? extractEclipseActionDirectives(replyWithoutNoteTags)
+          : { cleanedText: replyWithoutNoteTags, proposals: [] as EclipseProposedAction[] };
 
       // 2. Process chat-level image/PDF media directives
-      const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, effectiveAttachments, {
+      const mediaResult = await processAiMediaDirectives(replyWithoutActionTags, effectiveAttachments, {
         enableWebSearch,
       });
       if (ac.signal.aborted) return;
@@ -2267,7 +2563,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         if (wantsNoteAction) {
           const latestNotebooks = readLatestNotebooks();
           const activeCtx = getActiveOneNoteContext(effectiveWsId || originWorkspaceId);
-          // Safety-net fallback if user explicitly asked to save/add/append/create notes and AI omitted tags
+          // Safety-net fallback if user explicitly asked to save/add/append/create/update notes and AI omitted tags
           if (
             extractedSpecs.length === 0 &&
             !workingReply.trim().startsWith('⚠️')
@@ -2331,7 +2627,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             workingReply = workingReply.trim();
             if (!workingReply && savedPages.length > 0) {
               const first = savedPages[0];
-              const verb = first.action === 'appended' ? 'appended to' : 'saved';
+              const verb =
+                first.action === 'updated'
+                  ? 'updated'
+                  : first.action === 'appended'
+                  ? 'appended to'
+                  : 'created';
               workingReply =
                 savedPages.length === 1
                   ? `I've ${verb} **${first.pageTitle}** (${first.blockCount} blocks) in **${first.sectionName}**.`
@@ -2344,6 +2645,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }
       }
 
+      if (!workingReply.trim() && actionProposals.length > 0) {
+        workingReply =
+          actionProposals.length === 1
+            ? `Review the proposed change below and click **Confirm & Save** when ready.`
+            : `Review the **${actionProposals.length} proposed changes** below and confirm the ones you'd like to save.`;
+      }
+
       const botMsg: Message = {
         id: `b-${Date.now()}`,
         role: 'assistant',
@@ -2352,6 +2660,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
         savedOneNotePages,
         pendingOneNoteSpecs,
+        actionProposals: actionProposals.length > 0 ? actionProposals : undefined,
       };
 
       setMessages((prev) => [...prev, botMsg], originWorkspaceId);
@@ -3210,6 +3519,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         onOpenSavedNote={handleOpenSavedNote}
                         onApprovePendingNotes={handleApprovePendingNotes}
                         onDismissPendingNotes={handleDismissPendingNotes}
+                        onApproveActionProposal={handleApproveActionProposal}
+                        onApproveAllActionProposals={handleApproveAllActionProposals}
+                        onDismissActionProposal={handleDismissActionProposal}
                         onManualSaveToOneNote={handleManualSaveToOneNote}
                         onReplyToMessage={handleReplyToMessage}
                         onCopyMessage={handleCopyMessage}

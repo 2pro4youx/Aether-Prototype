@@ -63,3 +63,13 @@ export function getThemeBubbleDimStyle(
     textShadow: '0 1px 2px rgba(2, 6, 23, 0.28)',
   };
 }
+
+/**
+ * Ensures text styled with a palette's primary hex remains legible on light glass surfaces
+ * (e.g. OLED Pitch/Black alabaster primaries in Light Mode).
+ */
+export function getReadableAccentTextColor(primaryHex: string, darkMode: boolean): string {
+  if (darkMode) return '#ffffff';
+  return getRelativeLuminance(primaryHex) > 0.62 ? '#0f172a' : primaryHex;
+}
+

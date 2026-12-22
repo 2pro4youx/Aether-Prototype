@@ -53,6 +53,7 @@ import {
   BackgroundTextureId,
 } from '../types';
 import { CURSOR_OPTIONS, CursorOption, getCursorGradient, generateCursorSvg, normalizeCursorStyle } from '../utils/cursorUtils';
+import { getReadableAccentTextColor } from '../utils/contrastUtils';
 import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
@@ -1226,19 +1227,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const [paletteFinishTab, setPaletteFinishTab] = useState<'gradient' | 'solid'>(() =>
     isSolidActive ? 'solid' : 'gradient'
   );
-  const [paletteSliderPos, setPaletteSliderPos] = useState<number>(() =>
-    isSolidActive ? 100 : 0
-  );
   useEffect(() => {
     const nextSolid = isSolidPaletteId(activePaletteId);
     setPaletteFinishTab(nextSolid ? 'solid' : 'gradient');
-    setPaletteSliderPos(nextSolid ? 100 : 0);
   }, [activePaletteId]);
 
   const handleSwitchPaletteFinish = useCallback(
     (targetSolid: boolean) => {
       setPaletteFinishTab(targetSolid ? 'solid' : 'gradient');
-      setPaletteSliderPos(targetSolid ? 100 : 0);
       const counterpartId = getCounterpartPaletteId(activePaletteId, targetSolid);
       if (counterpartId !== activePaletteId) {
         onSelectPalette(counterpartId);
@@ -1359,20 +1355,20 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           </p>
         </div>
 
-        {/* Clean Settings Navigation Tabs */}
+        {/* Clean Settings Navigation Tabs — hides labels on smaller viewports so tabs always stay on one clean row */}
         <div
           role="tablist"
           aria-label="Settings sections"
-          className={`grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 md:p-1.5 rounded-xl md:rounded-2xl border liquid-glass w-full sm:w-auto self-start lg:self-auto ${
+          className={`inline-flex flex-nowrap items-center gap-1 p-1 md:p-1.5 rounded-xl md:rounded-2xl border liquid-glass w-auto max-w-full self-start lg:self-auto ${
             darkMode ? 'bg-slate-900/75 border-white/10' : 'bg-white/85 border-slate-300/80'
           }`}
         >
           {(
             [
-              { id: 'general' as SettingsTabId, label: 'Studio & Theme', shortLabel: 'Theme', icon: Sliders },
-              { id: 'gemini-model' as SettingsTabId, label: 'Gemini Model & API', shortLabel: 'Model & API', icon: Cpu },
-              { id: 'gemini-personalization' as SettingsTabId, label: 'Gemini Personalization', shortLabel: 'Personalize', icon: Sparkles },
-              { id: 'nightcore-mouse' as SettingsTabId, label: 'Nightcore Mouse', shortLabel: 'Nightcore', icon: MousePointerClick },
+              { id: 'general' as SettingsTabId, label: 'Studio & Theme', icon: Sliders },
+              { id: 'gemini-model' as SettingsTabId, label: 'Gemini Model & API', icon: Cpu },
+              { id: 'gemini-personalization' as SettingsTabId, label: 'Gemini Personalization', icon: Sparkles },
+              { id: 'nightcore-mouse' as SettingsTabId, label: 'Nightcore Mouse', icon: MousePointerClick },
             ]
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1383,16 +1379,20 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                aria-label={tab.label}
+                title={tab.label}
                 onClick={() => setActiveSettingsTab(tab.id)}
                 style={
                   isActive
                     ? {
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        background: activePalette.isSolid
+                          ? activePalette.primary
+                          : `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                         color: '#0f172a',
                       }
                     : {}
                 }
-                className={`px-2 py-1.5 md:px-3.5 md:py-2 rounded-lg md:rounded-xl text-[11px] md:text-xs font-bold flex items-center justify-center gap-1 md:gap-1.5 transition-all cursor-pointer min-w-0 ${
+                className={`px-2.5 py-2 xl:px-3.5 xl:py-2 rounded-lg md:rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                   isActive
                     ? 'shadow-md'
                     : darkMode
@@ -1401,11 +1401,10 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden truncate">{tab.shortLabel}</span>
-                <span className="hidden sm:inline">{tab.label}</span>
+                <span className="hidden xl:inline whitespace-nowrap">{tab.label}</span>
                 {tab.id === 'gemini-personalization' && activePersonalization.memories.length > 0 && (
                   <span
-                    className={`ml-0.5 text-[10px] font-mono px-1 md:px-1.5 py-0.2 rounded-md shrink-0 ${
+                    className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md shrink-0 ${
                       isActive
                         ? 'bg-slate-950/20 text-slate-950'
                         : darkMode
@@ -1417,7 +1416,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </span>
                 )}
                 {tab.id === 'nightcore-mouse' && (
-                  <span className="ml-0.5 inline-flex items-center gap-1 shrink-0">
+                  <span className="hidden xl:inline-flex items-center gap-1 shrink-0">
                     {nightcoreMouseConfig?.enabled && (
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
@@ -1426,7 +1425,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       />
                     )}
                     <span
-                      className={`text-[9px] font-mono font-extrabold uppercase tracking-wider px-1 md:px-1.5 py-0.5 rounded-md leading-none ${
+                      className={`text-[9px] font-mono font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-md leading-none ${
                         isActive
                           ? 'bg-slate-950/20 text-slate-950'
                           : darkMode
@@ -1437,6 +1436,13 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       BETA
                     </span>
                   </span>
+                )}
+                {tab.id === 'nightcore-mouse' && nightcoreMouseConfig?.enabled && (
+                  <span
+                    className={`xl:hidden w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isActive ? 'bg-slate-950' : 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
+                    }`}
+                  />
                 )}
               </button>
             );
@@ -1451,7 +1457,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       <div
         className="p-3 md:p-4 rounded-xl md:rounded-2xl border transition-all duration-300 flex flex-row items-center justify-between gap-2.5 md:gap-3 shadow-lg"
         style={{
-          background: darkMode
+          background: activePalette.isSolid
+            ? `${activePalette.primary}18`
+            : darkMode
             ? `linear-gradient(135deg, ${activePalette.primary}18, ${activePalette.accent}12)`
             : `linear-gradient(135deg, ${activePalette.primary}20, ${activePalette.accent}10)`,
           borderColor: `${activePalette.primary}50`,
@@ -1461,7 +1469,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           <div
             className="w-8 h-8 md:w-10 md:h-10 rounded-lg md:rounded-xl flex items-center justify-center text-slate-950 font-bold shadow shrink-0"
             style={{
-              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+              background: activePalette.isSolid
+                ? activePalette.primary
+                : `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
           >
             <Sparkles className="w-4 h-4 md:w-5 md:h-5 fill-slate-950" />
@@ -1576,130 +1586,96 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </h3>
             <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               {paletteFinishTab === 'solid'
-                ? '11 monocolor solid themes with 1 custom solid studio and 1 saved theme slot.'
-                : 'Slide between dual-tone gradients and pure solid themes, or build & save your own palette.'}
+                ? '12 monocolor solid themes (including OLED Black) with 1 custom solid studio and 1 saved slot.'
+                : '12 dual-tone themes (including OLED Pitch), plus build & save your own palette.'}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Gradient <-> Solid Palette Slider */}
-            <div
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
-                darkMode ? 'bg-slate-900/90 border-white/10' : 'bg-slate-100/90 border-slate-300'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => handleSwitchPaletteFinish(false)}
-                className={`text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                  paletteFinishTab === 'gradient'
-                    ? darkMode
-                      ? 'text-white'
-                      : 'text-slate-900'
-                    : darkMode
-                    ? 'text-slate-400 hover:text-slate-200'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Gradient
-              </button>
-
-              <div className="relative w-20 sm:w-24 h-5 flex items-center">
-                <div
-                  className={`w-full h-2 rounded-full overflow-hidden border ${
-                    darkMode ? 'bg-slate-800 border-white/15' : 'bg-slate-200 border-slate-300'
-                  }`}
-                >
-                  <div
-                    className="h-full rounded-full transition-all duration-150"
-                    style={{
-                      width: `${Math.max(18, paletteSliderPos)}%`,
-                      background:
-                        paletteFinishTab === 'solid'
-                          ? activePalette.primary
-                          : `linear-gradient(90deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    }}
-                  />
-                </div>
-                <div
-                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full shadow-md border border-white/70 transition-all duration-150"
-                  style={{
-                    left: `calc(${paletteSliderPos}% - ${(paletteSliderPos / 100) * 16}px)`,
-                    backgroundColor: activePalette.primary,
-                  }}
-                />
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={paletteSliderPos}
-                  aria-label="Switch palette finish between Gradient and Solid themes"
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setPaletteSliderPos(v);
-                    const wantsSolid = v >= 50;
-                    if ((paletteFinishTab === 'solid') !== wantsSolid) {
-                      handleSwitchPaletteFinish(wantsSolid);
-                    }
-                  }}
-                  onMouseUp={() => setPaletteSliderPos(paletteFinishTab === 'solid' ? 100 : 0)}
-                  onTouchEnd={() => setPaletteSliderPos(paletteFinishTab === 'solid' ? 100 : 0)}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleSwitchPaletteFinish(true)}
-                className={`text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                  paletteFinishTab === 'solid'
-                    ? darkMode
-                      ? 'text-white'
-                      : 'text-slate-900'
-                    : darkMode
-                    ? 'text-slate-400 hover:text-slate-200'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Solid
-              </button>
-            </div>
-
-            <button
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Interactable Icon-Only Gradient <-> Solid Switcher Button */}
+            <motion.button
               type="button"
-              onClick={() => {
-                const nextOpen = !isCustomBuilderOpen;
-                setIsCustomBuilderOpen(nextOpen);
-                if (nextOpen) {
-                  if (paletteFinishTab === 'solid') {
-                    if (activePaletteId !== 'custom-solid' && !activePaletteId.startsWith('custom-solid:')) {
-                      setEditingSavedSolidPaletteId(null);
-                      onSelectPalette('custom-solid');
-                    }
-                  } else if (activePaletteId !== 'custom' && !activePaletteId.startsWith('custom:')) {
-                    setEditingSavedPaletteId(null);
-                    onSelectPalette('custom');
-                  }
-                }
-              }}
+              whileHover={{ scale: 1.07 }}
+              whileTap={{ scale: 0.92 }}
+              onClick={() => handleSwitchPaletteFinish(paletteFinishTab !== 'solid')}
+              title={
+                paletteFinishTab === 'solid'
+                  ? 'Solid mode active — click to switch to Gradient themes'
+                  : 'Gradient mode active — click to switch to Solid themes'
+              }
+              aria-label={
+                paletteFinishTab === 'solid'
+                  ? 'Switch to Gradient themes'
+                  : 'Switch to Solid themes'
+              }
+              aria-pressed={paletteFinishTab === 'solid'}
               style={{
-                backgroundColor: `${activePalette.primary}18`,
-                borderColor: `${activePalette.primary}45`,
-                color: darkMode ? '#ffffff' : activePalette.primary,
+                borderColor: `${activePalette.primary}55`,
+                backgroundColor: darkMode ? 'rgba(15, 23, 42, 0.85)' : 'rgba(248, 250, 252, 0.95)',
+                boxShadow: `0 0 14px ${activePalette.primary}22`,
               }}
-              className="px-2.5 py-1.5 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 transition hover:opacity-90 shrink-0 cursor-pointer whitespace-nowrap"
+              className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer relative overflow-hidden transition-colors"
             >
-              <Wand2 className="w-3 h-3 md:w-3.5 md:h-3.5" />
-              <span className="sm:hidden">{isCustomBuilderOpen ? 'Hide Studio' : 'Custom'}</span>
-              <span className="hidden sm:inline">
-                {isCustomBuilderOpen
-                  ? 'Hide Studio'
-                  : paletteFinishTab === 'solid'
-                  ? 'Custom Solid Studio'
-                  : 'Make Your Own Theme'}
-              </span>
-            </button>
+              <motion.span
+                key={paletteFinishTab}
+                initial={{ opacity: 0, rotate: -35, scale: 0.7 }}
+                animate={{ opacity: 1, rotate: 0, scale: 1 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="flex items-center justify-center"
+              >
+                {paletteFinishTab === 'solid' ? (
+                  <svg
+                    data-icon-preserve="true"
+                    viewBox="0 0 24 24"
+                    className="w-4 h-4"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <rect
+                      x="4"
+                      y="4"
+                      width="16"
+                      height="16"
+                      rx="5"
+                      fill={getReadableAccentTextColor(activePalette.primary, darkMode) === '#0f172a' ? '#0f172a' : activePalette.primary}
+                      stroke={darkMode ? 'rgba(255,255,255,0.45)' : 'rgba(15,23,42,0.35)'}
+                      strokeWidth="1.5"
+                    />
+                  </svg>
+                ) : (
+                  <svg
+                    data-icon-preserve="true"
+                    viewBox="0 0 24 24"
+                    className="w-4 h-4"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id="aether-toggle-grad-icon" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor={activePalette.primary} />
+                        <stop offset="100%" stopColor={activePalette.accent} />
+                      </linearGradient>
+                    </defs>
+                    <circle
+                      cx="9.5"
+                      cy="9.5"
+                      r="5.5"
+                      fill="url(#aether-toggle-grad-icon)"
+                      fillOpacity="0.92"
+                    />
+                    <circle
+                      cx="14.5"
+                      cy="14.5"
+                      r="5.5"
+                      fill={activePalette.accent}
+                      fillOpacity="0.55"
+                      stroke={darkMode ? 'rgba(255,255,255,0.65)' : 'rgba(15,23,42,0.35)'}
+                      strokeWidth="1.3"
+                    />
+                  </svg>
+                )}
+              </motion.span>
+            </motion.button>
           </div>
         </div>
 
@@ -1708,6 +1684,83 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 md:gap-3.5 pt-1 md:pt-2">
               {PALETTES.map((pal) => {
                 const isSelected = activePaletteId === pal.id;
+                const isOled = pal.id === 'oled-gradient';
+                if (isOled) {
+                  return (
+                    <motion.button
+                      key={pal.id}
+                      type="button"
+                      whileHover={{ scale: 1.025, y: -2 }}
+                      whileTap={{ scale: 0.975 }}
+                      onClick={() => {
+                        setEditingSavedPaletteId(null);
+                        onSelectPalette(pal.id);
+                      }}
+                      style={{
+                        backgroundColor: '#000000',
+                        borderColor: isSelected ? '#38bdf8' : 'rgba(255,255,255,0.22)',
+                        boxShadow: isSelected
+                          ? '0 0 22px rgba(56, 189, 248, 0.35), inset 0 0 18px rgba(56, 189, 248, 0.14)'
+                          : '0 6px 20px rgba(0, 0, 0, 0.5)',
+                      }}
+                      className={`relative overflow-hidden text-left p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group ${
+                        isSelected ? 'ring-1 ring-offset-1 ring-sky-300/70' : ''
+                      }`}
+                    >
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ x: ['-120%', '220%'] }}
+                        transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut', repeatDelay: 0.8 }}
+                        className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 opacity-40"
+                        style={{
+                          background: 'linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.28), rgba(255,255,255,0.18), transparent)',
+                        }}
+                      />
+                      <div className="relative z-10 flex items-center gap-2 md:gap-3 min-w-0">
+                        <div className="relative w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 border border-white/30 bg-black flex items-center justify-center overflow-hidden shadow-inner">
+                          <motion.span
+                            aria-hidden="true"
+                            animate={{ rotate: 360 }}
+                            transition={{ duration: 5, repeat: Infinity, ease: 'linear' }}
+                            className="absolute -inset-1 opacity-75"
+                            style={{
+                              background: 'conic-gradient(from 0deg, transparent 0%, #38bdf8 30%, #e2e8f0 55%, transparent 80%)',
+                            }}
+                          />
+                          <span className="relative w-[82%] h-[82%] rounded-[7px] md:rounded-[9px] bg-black flex items-center justify-center text-white">
+                            {isSelected ? (
+                              <Check className="w-3.5 h-3.5 md:w-4 md:h-4 stroke-[3] text-sky-300" data-icon-preserve="true" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5 text-sky-300" data-icon-preserve="true" />
+                            )}
+                          </span>
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="text-[11px] md:text-xs font-bold truncate text-white">
+                              {pal.name}
+                            </h4>
+                            <span className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border border-sky-400/45 bg-sky-500/15 text-sky-200 shrink-0">
+                              OLED
+                            </span>
+                          </div>
+                          <p className="hidden md:block text-[10px] truncate text-slate-400">
+                            {pal.description}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="relative z-10 hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                        <motion.span
+                          animate={{ opacity: [0.45, 1, 0.45], scale: [0.9, 1.15, 0.9] }}
+                          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                          className="w-2.5 h-2.5 rounded-full border border-white/40"
+                          style={{ background: 'linear-gradient(135deg, #e2e8f0, #38bdf8)' }}
+                        />
+                      </div>
+                    </motion.button>
+                  );
+                }
+
                 return (
                   <div
                     key={pal.id}
@@ -2354,6 +2407,82 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 md:gap-3.5 pt-1 md:pt-2">
               {SOLID_PALETTES.map((pal) => {
                 const isSelected = activePaletteId === pal.id;
+                const isOled = pal.id === 'oled-solid';
+                if (isOled) {
+                  return (
+                    <motion.button
+                      key={pal.id}
+                      type="button"
+                      whileHover={{ scale: 1.025, y: -2 }}
+                      whileTap={{ scale: 0.975 }}
+                      onClick={() => {
+                        setEditingSavedSolidPaletteId(null);
+                        onSelectPalette(pal.id);
+                      }}
+                      style={{
+                        backgroundColor: '#000000',
+                        borderColor: isSelected ? '#ffffff' : 'rgba(255,255,255,0.22)',
+                        boxShadow: isSelected
+                          ? '0 0 22px rgba(255, 255, 255, 0.28), inset 0 0 18px rgba(255, 255, 255, 0.08)'
+                          : '0 6px 20px rgba(0, 0, 0, 0.5)',
+                      }}
+                      className={`relative overflow-hidden text-left p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group ${
+                        isSelected ? 'ring-1 ring-offset-1 ring-white/80' : ''
+                      }`}
+                    >
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ x: ['-120%', '220%'] }}
+                        transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut', repeatDelay: 0.9 }}
+                        className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12 opacity-30"
+                        style={{
+                          background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.26), transparent)',
+                        }}
+                      />
+                      <div className="relative z-10 flex items-center gap-2 md:gap-3 min-w-0">
+                        <div className="relative w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 border border-white/40 bg-black flex items-center justify-center overflow-hidden shadow-inner">
+                          <motion.span
+                            aria-hidden="true"
+                            animate={{ rotate: 360 }}
+                            transition={{ duration: 6, repeat: Infinity, ease: 'linear' }}
+                            className="absolute -inset-1 opacity-60"
+                            style={{
+                              background: 'conic-gradient(from 0deg, transparent 0%, #ffffff 35%, transparent 70%)',
+                            }}
+                          />
+                          <span className="relative w-[82%] h-[82%] rounded-[7px] md:rounded-[9px] bg-black flex items-center justify-center text-white">
+                            {isSelected ? (
+                              <Check className="w-3.5 h-3.5 md:w-4 md:h-4 stroke-[3] text-white" data-icon-preserve="true" />
+                            ) : (
+                              <Moon className="w-3.5 h-3.5 text-white" data-icon-preserve="true" />
+                            )}
+                          </span>
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <h4 className="text-[11px] md:text-xs font-bold truncate text-white">
+                              {pal.name}
+                            </h4>
+                            <span className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border border-white/35 bg-white/10 text-white shrink-0">
+                              OLED
+                            </span>
+                          </div>
+                          <p className="hidden md:block text-[10px] truncate text-slate-400">
+                            {pal.description}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="relative z-10 hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                        <motion.span
+                          animate={{ opacity: [0.5, 1, 0.5], scale: [0.9, 1.15, 0.9] }}
+                          transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                          className="w-2.5 h-2.5 rounded-full bg-white border border-white/60"
+                        />
+                      </div>
+                    </motion.button>
+                  );
+                }
+
                 return (
                   <div
                     key={pal.id}
@@ -3121,7 +3250,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {
               id: 'topographic' as BackgroundTextureId,
               label: 'Topographic',
-              subtitle: 'Classic curved contour lines from v1',
+              subtitle: 'Horizontal flowing contour lines passing by',
               badge: 'Contours',
             },
           ].map((tex) => {
@@ -3164,31 +3293,28 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       data-icon-preserve="true"
                       viewBox="0 0 220 70"
                       preserveAspectRatio="none"
-                      className="w-full h-full opacity-60"
+                      className="w-full h-full opacity-75"
                       fill="none"
                     >
                       <path
-                        d="M-10 56 C 40 28, 76 68, 128 38 C 168 14, 198 52, 232 30"
-                        stroke={darkMode ? 'rgba(255,255,255,0.36)' : 'rgba(15,23,42,0.28)'}
-                        strokeWidth="1.2"
+                        d="M0 14 C 55 8, 95 20, 145 14 C 185 9, 204 18, 220 14"
+                        stroke={darkMode ? 'rgba(255,255,255,0.34)' : 'rgba(15,23,42,0.26)'}
+                        strokeWidth="1.15"
                       />
                       <path
-                        d="M-10 42 C 38 14, 82 54, 130 24 C 172 2, 198 38, 232 16"
-                        stroke={darkMode ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.22)'}
-                        strokeWidth="1.1"
-                      />
-                      <path
-                        d="M12 72 C 56 44, 92 78, 146 52 C 180 34, 206 62, 232 48"
-                        stroke={darkMode ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)'}
-                        strokeWidth="1.1"
-                      />
-                      <ellipse
-                        cx="68"
-                        cy="26"
-                        rx="26"
-                        ry="12"
+                        d="M0 28 C 50 36, 100 20, 150 28 C 188 34, 204 22, 220 28"
                         stroke={activePalette.primary}
                         strokeOpacity="0.45"
+                        strokeWidth="1.15"
+                      />
+                      <path
+                        d="M0 42 C 58 34, 98 50, 148 42 C 186 36, 204 48, 220 42"
+                        stroke={darkMode ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.22)'}
+                        strokeWidth="1.15"
+                      />
+                      <path
+                        d="M0 56 C 48 64, 102 48, 152 56 C 188 62, 206 50, 220 56"
+                        stroke={darkMode ? 'rgba(255,255,255,0.2)' : 'rgba(15,23,42,0.16)'}
                         strokeWidth="1.1"
                       />
                     </svg>

@@ -5150,8 +5150,8 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow] duration-150 ease-out ${
           isVisuallyDragged
             ? darkMode
-              ? 'bg-slate-950/65 ring-1 ring-white/25'
-              : 'bg-white/80 ring-1 ring-slate-300'
+              ? 'ring-1 ring-white/25'
+              : 'ring-1 ring-slate-300/80'
             : isReadMode || (isSelectMode && isBlockSelected)
             ? ''
             : darkMode
@@ -5159,18 +5159,27 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             : 'hover:bg-slate-100/70'
         }`}
         style={
-          isVisuallyDragged || (isSelectMode && isBlockSelected)
+          isVisuallyDragged
+            ? {
+                background: darkMode
+                  ? `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 18%, rgba(12, 16, 28, 0.72)), rgba(15, 23, 42, 0.68))`
+                  : `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 14%, rgba(255, 255, 255, 0.78)), rgba(248, 250, 252, 0.74))`,
+                backdropFilter: 'blur(20px) saturate(160%)',
+                WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+                boxShadow: `inset 0 0 0 1.5px ${effectiveThemeColor}88, inset 0 1px 0 ${
+                  darkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.85)'
+                }, ${
+                  darkMode
+                    ? `0 18px 38px -8px rgba(0, 0, 0, 0.64), 0 0 0 1px ${effectiveThemeColor}45`
+                    : `0 16px 34px -8px rgba(15, 23, 42, 0.18), 0 0 0 1px ${effectiveThemeColor}3a`
+                }`,
+              }
+            : isSelectMode && isBlockSelected
             ? {
                 backgroundColor: darkMode
                   ? `${effectiveThemeColor}1f`
                   : `${effectiveThemeColor}18`,
-                boxShadow: isVisuallyDragged
-                  ? `inset 0 0 0 1.5px ${effectiveThemeColor}88, ${
-                      darkMode
-                        ? `0 16px 34px -8px rgba(0, 0, 0, 0.56), 0 0 0 1px ${effectiveThemeColor}45`
-                        : `0 14px 30px -8px rgba(15, 23, 42, 0.16), 0 0 0 1px ${effectiveThemeColor}3a`
-                    }`
-                  : `inset 0 0 0 1.5px ${effectiveThemeColor}78, 0 4px 16px -6px ${effectiveThemeColor}32`,
+                boxShadow: `inset 0 0 0 1.5px ${effectiveThemeColor}78, 0 4px 16px -6px ${effectiveThemeColor}32`,
               }
             : isMobileHoldControlsVisible && !isReadMode
             ? {

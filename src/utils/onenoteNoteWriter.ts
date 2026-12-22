@@ -17,7 +17,7 @@ export interface SavedOneNotePageRef {
   sectionName: string;
   pageTitle: string;
   blockCount: number;
-  action?: 'created' | 'appended';
+  action?: 'created' | 'appended' | 'updated';
 }
 
 export interface ParsedOneNoteSpec {
@@ -27,7 +27,7 @@ export interface ParsedOneNoteSpec {
   markdown: string;
   sourceHint?: string;
   includeSourceBanner?: boolean;
-  mode?: 'create' | 'append';
+  mode?: 'create' | 'append' | 'update';
   targetNotebookId?: string;
   targetSectionId?: string;
   targetPageId?: string;
@@ -43,10 +43,23 @@ export const ONENOTE_FOCUS_PAGE_EVENT = 'aether-onenote-focus-page';
 
 export const ONENOTE_AUTO_GENERATION_PROTOCOL = `[Aether-Note Live Note-Generation & Targeted Page Editing Capability]:
 You are directly connected to the user's Aether-Note Canvas (Notebooks > Sections > Pages).
-The user explicitly asked you to write, save, add, append, insert, draw, or update content in their Aether-Note notes.
+The user explicitly asked you to create, write, append, draw, edit, rewrite, or update content in their Aether-Note notes.
 - STRICT LIVE DIRECTORY RULE: ONLY the notebooks, sections, and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. Match exact page/section/notebook titles from that directory. NEVER invent or reference deleted pages/sections from earlier chat turns.
-- TARGET ANY PAGE ACCURATELY: Whether the user says "annote" (ALWAYS target the [CURRENTLY OPEN PAGE] immediately!), "add this to this page" / "add to notes" (when scope is Current Page, ALWAYS target the [CURRENTLY OPEN PAGE]), or "add this to <Page Name>" (target that exact existing page anywhere across any section or notebook), ALWAYS use [[APPEND_ONENOTE: ...]] with that exact existing page's title, section name, and notebook name!
-- NOTEBOOKLM-GRADE DEPTH & RICH VISUAL BLOCKS: Inside [[APPEND_ONENOTE:...]] or [[SAVE_ONENOTE:...]], write cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) AND you can directly insert native Aether-Note visual blocks whenever the user asks for an image, illustration, diagram, flowchart, mind map, sketch, or drawing:
+- CHOOSE THE EXACT RIGHT OPERATION TAG FOR THE USER'S REQUEST:
+  1. **CREATE A NEW PAGE** (whenever the user asks to create/make/add/start a new page, even while another page is open, OR asks for notes on a new topic with no existing page):
+     [[SAVE_ONENOTE: Concise New Page Title | Exact Existing or New Section Name | Exact Existing Notebook Name]]
+     ...pure structured Markdown and/or visual blocks for the new page (NO greetings or follow-up questions)...
+     [[/SAVE_ONENOTE]]
+  2. **EDIT / UPDATE / REWRITE AN EXISTING PAGE** (whenever the user asks to edit, rewrite, fix, reorganize, polish, expand, shorten, or replace content on an existing page or the [CURRENTLY OPEN PAGE]):
+     Write the complete, updated page content inside [[UPDATE_ONENOTE: ...]], preserving existing sections/details the user did not ask to delete while seamlessly applying all requested edits:
+     [[UPDATE_ONENOTE: Exact Existing Page Title | Exact Existing Section Name | Exact Existing Notebook Name]]
+     ...full updated Markdown and/or visual blocks for the page (NO greetings or follow-up questions)...
+     [[/UPDATE_ONENOTE]]
+  3. **APPEND TO AN EXISTING PAGE** (whenever the user says "annote", "add this to this page", "append to <Page Name>", or asks to add new material onto the end of an existing page without replacing what is already there):
+     [[APPEND_ONENOTE: Exact Existing Page Title | Exact Existing Section Name | Exact Existing Notebook Name]]
+     ...pure structured Markdown and/or visual blocks to append (NO greetings or follow-up questions)...
+     [[/APPEND_ONENOTE]]
+- NOTEBOOKLM-GRADE DEPTH & RICH VISUAL BLOCKS: Inside any note tag above, write cleanly structured Markdown notes (## / ### / #### headings, bullet lists, numbered steps, Markdown tables, fenced code blocks, LaTeX math $...$ / $$...$$, callout quotes > ..., and *** dividers) AND you can directly insert native Aether-Note visual blocks whenever helpful:
   1. **Native Image Block (from uploaded source, chat attachment, or AI-generated)**: Put one of these exact directives on its own line inside the note tag:
      - To embed an EXACT uploaded workspace source image or document image (PNG/JPG/WebP/PPTX/DOCX): [[NOTE_IMAGE: SOURCE_IMAGE: exact source title or filename | Optional short caption]]
      - To embed an EXACT page/diagram from an uploaded PDF source: [[NOTE_IMAGE: PDF_PAGE: exact PDF source title | page number (e.g. 2) | Optional short caption]]
@@ -63,32 +76,24 @@ The user explicitly asked you to write, save, add, append, insert, draw, or upda
      {"title":"Sketch Title","template":"dots","height":380,"shapes":[{"kind":"rect","x1":240,"y1":140,"x2":380,"y2":220,"color":"#38bdf8","size":2.5},{"kind":"arrow","x1":310,"y1":140,"x2":310,"y2":60,"color":"#34d399","size":2.5}],"texts":[{"x":325,"y":85,"text":"Label","color":"#34d399","fontSize":15}],"strokes":[]}
      \`\`\`
      Supported shape kinds: "line", "arrow", "rect", "ellipse", "triangle". Templates: "blank", "dots", "grid", "ruled", "cornell". Optional strokes: [{"pen":"fountain","color":"#38bdf8","size":3,"points":[{"x":100,"y":100},{"x":180,"y":120}]}].
-- ZERO CONVERSATIONAL FILLER INSIDE TAGS (CRITICAL): Inside the [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] block, write PURE study note Markdown / visual blocks ONLY. NEVER include greetings ("I have appended..."), confirmations, or follow-up questions inside the note tag. Put your brief 1-sentence chat confirmation OUTSIDE the closing tag.
-- ALWAYS CLOSE YOUR TAGS: Every opening tag MUST be closed with its exact matching closing tag.
-- To APPEND new blocks onto an EXISTING Aether-Note page (use this whenever the user asks to add/append/save/put/insert/draw/update content on an existing page, an existing section's notes, or their current page):
-  [[APPEND_ONENOTE: Exact Existing Page Title | Exact Existing Section Name | Exact Existing Notebook Name]]
-  ...pure structured Markdown and/or visual blocks to append (NO greetings or follow-up questions)...
-  [[/APPEND_ONENOTE]]
-- To CREATE a NEW Aether-Note page (use this when the user asks to create/make a new page or when no matching page exists in the target section):
-  [[SAVE_ONENOTE: Concise New Page Title | Exact Existing or New Section Name | Exact Existing Notebook Name]]
-  ...pure structured Markdown and/or visual blocks for the new page (NO greetings or follow-up questions)...
-  [[/SAVE_ONENOTE]]`;
+- ZERO CONVERSATIONAL FILLER INSIDE TAGS (CRITICAL): Inside [[SAVE_ONENOTE:...]], [[APPEND_ONENOTE:...]], or [[UPDATE_ONENOTE:...]], write PURE study note Markdown / visual blocks ONLY. NEVER include greetings ("I have updated..."), confirmations, or follow-up questions inside the note tag. Put your brief 1-sentence chat confirmation OUTSIDE the closing tag.
+- ALWAYS CLOSE YOUR TAGS: Every opening tag MUST be closed with its exact matching closing tag.`;
 
 export const ONENOTE_PROPOSAL_PROTOCOL = `[Aether-Note Live Awareness & Read-Only Mode for This Turn]:
 You are connected to the user's Aether-Note Canvas (Notebooks > Sections > Pages), and the user did NOT ask to write or modify notes in this message.
 - FULL PAGE AWARENESS: You know EVERY notebook, section, and page in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below, and you can read the full verbatim text of every page provided in [Active Knowledge Sources for Grounding]. If asked about any page or topic in their notes, answer thoroughly and cite exact Notebook / Section / Page titles.
-- STRICT NO-WRITE RULE: Do NOT output [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] tags in this reply, and NEVER claim that you saved, added, or appended anything to Aether-Note.
+- STRICT NO-WRITE RULE: Do NOT output [[SAVE_ONENOTE:...]], [[APPEND_ONENOTE:...]], or [[UPDATE_ONENOTE:...]] tags in this reply, and NEVER claim that you created, saved, updated, or appended anything to Aether-Note.
 - STRICT LIVE DIRECTORY RULE: ONLY mention notebooks, sections, and pages that actually exist in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below.
 - Answer the user's question directly, thoroughly, and cleanly according to their selected Response Length setting.`;
 
 const CLOSED_ONENOTE_RE =
-  /(?:```[^\n]*\n)?\[\[\s*(SAVE_ONENOTE|APPEND_ONENOTE)\s*:\s*([^\]]+?)\s*\]\]([\s\S]*?)\[\[\s*\/\s*(?:SAVE_ONENOTE|APPEND_ONENOTE)\s*\]\](?:\n```)?/gi;
+  /(?:```[^\n]*\n)?\[\[\s*(SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)\s*:\s*([^\]]+?)\s*\]\]([\s\S]*?)\[\[\s*\/\s*(?:SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)\s*\]\](?:\n```)?/gi;
 
 const UNCLOSED_ONENOTE_RE =
-  /(?:```[^\n]*\n)?\[\[\s*(SAVE_ONENOTE|APPEND_ONENOTE)\s*:\s*([^\]]+?)\s*\]\]([\s\S]*?)(?=(?:\[\[\s*(?:SAVE_ONENOTE|APPEND_ONENOTE)\s*:)|$)/gi;
+  /(?:```[^\n]*\n)?\[\[\s*(SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)\s*:\s*([^\]]+?)\s*\]\]([\s\S]*?)(?=(?:\[\[\s*(?:SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)\s*:)|$)/gi;
 
 const STRAY_ONENOTE_TAG_RE =
-  /`?\[\[\s*\/?\s*(?:SAVE_ONENOTE|APPEND_ONENOTE)(?:\s*:[^\]]*)?\s*\]\]`?/gi;
+  /`?\[\[\s*\/?\s*(?:SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)(?:\s*:[^\]]*)?\s*\]\]`?/gi;
 
 const LEADING_CHAT_FILLER_LINE_RE =
   /^(?:(?:hey|hi|hello|sure|certainly|absolutely|of course|done|alright|okay|ok|great|got it)[\s,!.:—-]*)?(?:[a-z0-9_.-]{2,28},\s+)?(?:i(?:'ve| have)\s+(?:successfully\s+)?(?:appended|added|saved|written|inserted|updated|created|placed|put|synced|generated)\b|here(?:'s| is| are)\s+(?:the\s+)?(?:updated\s+|requested\s+)?(?:notes?|table|content|summary|section|breakdown)\b[^\n]*(?:appended|added|saved|for your notes?|to your|below)[:.]?\s*$)/i;
@@ -212,7 +217,7 @@ export function extractOneNoteDirectives(rawReply: string): {
     return { cleanedText: '', notes: [] };
   }
 
-  const hasDirective = /\[\[\s*(?:SAVE_ONENOTE|APPEND_ONENOTE)\s*:/i.test(rawReply);
+  const hasDirective = /\[\[\s*(?:SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)\s*:/i.test(rawReply);
   if (!hasDirective) {
     return {
       cleanedText: rawReply.replace(STRAY_ONENOTE_TAG_RE, '').trim(),
@@ -222,6 +227,13 @@ export function extractOneNoteDirectives(rawReply: string): {
 
   const notes: ParsedOneNoteSpec[] = [];
   let working = rawReply;
+
+  const parseMode = (tagType: string): 'create' | 'append' | 'update' => {
+    const upper = tagType.toUpperCase();
+    if (upper === 'UPDATE_ONENOTE') return 'update';
+    if (upper === 'APPEND_ONENOTE') return 'append';
+    return 'create';
+  };
 
   // Pass 1: Extract all properly closed directives
   const closedMatches = [...working.matchAll(CLOSED_ONENOTE_RE)];
@@ -241,13 +253,13 @@ export function extractOneNoteDirectives(rawReply: string): {
       sectionName,
       notebookName,
       markdown: cleanedBody,
-      mode: tagType === 'APPEND_ONENOTE' ? 'append' : 'create',
+      mode: parseMode(tagType),
     });
   }
   working = working.replace(CLOSED_ONENOTE_RE, '\n');
 
-  // Pass 2: Recover any unclosed [[SAVE_ONENOTE:...]] or [[APPEND_ONENOTE:...]] directives
-  if (/\[\[\s*(?:SAVE_ONENOTE|APPEND_ONENOTE)\s*:/i.test(working)) {
+  // Pass 2: Recover any unclosed [[SAVE_ONENOTE:...]], [[APPEND_ONENOTE:...]], or [[UPDATE_ONENOTE:...]] directives
+  if (/\[\[\s*(?:SAVE_ONENOTE|APPEND_ONENOTE|UPDATE_ONENOTE)\s*:/i.test(working)) {
     const unclosedMatches = [...working.matchAll(UNCLOSED_ONENOTE_RE)];
     for (const match of unclosedMatches) {
       const tagType = (match[1] || '').toUpperCase();
@@ -266,7 +278,7 @@ export function extractOneNoteDirectives(rawReply: string): {
         sectionName,
         notebookName,
         markdown: cleanedBody,
-        mode: tagType === 'APPEND_ONENOTE' ? 'append' : 'create',
+        mode: parseMode(tagType),
       });
     }
     working = working.replace(UNCLOSED_ONENOTE_RE, '\n');
@@ -1181,7 +1193,7 @@ export function detectExplicitMakeNotesIntent(
   if (detectAnnoteKeywordIntent(q)) return true;
 
   const hasWriteVerb =
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|place|paste|drop|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|edit|rewrite|modify|fix|replace|reorganize|revise|reformat|polish|expand|shorten|restructure|rename|place|paste|drop|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
       q
     );
 
@@ -1190,7 +1202,7 @@ export function detectExplicitMakeNotesIntent(
     /^(?:what|where|when|why|how|can you explain|explain|check|read|find|search|look up|tell me|show me|quote|summarize)\b[^.!?\n]{0,100}\b(?:in|from|of)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
       q
     ) &&
-    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[^.!?\n]{0,120}\b(?:to|into|onto|in|on)\b/i.test(
+    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|edit|rewrite|modify|fix|replace|revise|polish|reorganize|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
       q
     )
   ) {
@@ -1199,7 +1211,7 @@ export function detectExplicitMakeNotesIntent(
 
   if (!hasWriteVerb) return false;
 
-  // 0. Short bare commands like "add to notes", "add this to notes", "save to notes", "put in notes"
+  // 0. Short bare commands like "add to notes", "edit notes", "save to notes", "create a new page"
   if (
     /^(?:please\s+)?(?:can\s+you\s+)?(?:add|append|save|put|insert|push|copy|send|move|place|paste|attach|embed|write|drop)(?:\s+(?:this|it|that|them|above|the\s+above))?\s+(?:to|into|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:notes?|note\s*page|aether[\s-]?note|onenote|page)\b/i.test(
       q
@@ -1208,9 +1220,21 @@ export function detectExplicitMakeNotesIntent(
     return true;
   }
 
+  // 0b. Explicit create new note page or edit/rewrite existing note commands
+  if (
+    /\b(?:create|make|add|start|open|build|generate|write)\s+(?:a\s+|an\s+)?(?:new|fresh|separate|blank|another)?\s*(?:note\s+)?page\b/i.test(
+      q
+    ) ||
+    /\b(?:edit|rewrite|modify|revise|reorganize|restructure|reformat|polish|fix|replace|update)\b[\s\S]{0,120}\b(?:notes?|note\s*page|aether[\s-]?note|onenote|page|section)\b/i.test(
+      q
+    )
+  ) {
+    return true;
+  }
+
   // 1. Direct write verbs targeting notes / Aether-Note / OneNote / page / section
   if (
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|edit|rewrite|modify|revise|polish|fix|replace|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
       q
     )
   ) {
@@ -1229,18 +1253,18 @@ export function detectExplicitMakeNotesIntent(
   // 3. Destination commands with optional section/page name in between:
   //    e.g., "add this to this page", "put it on my Kinematics page", "save this to module 1 notes", "draw a diagram in notes"
   if (
-    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log|update|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:(?:into|to|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:[a-z0-9_\-]+\s+){0,6}(?:notes?|page|section|notebook|aether[\s-]?note|onenote)|(?:this|current|active)\s+(?:note\s+)?(?:page|section|notebook))\b/i.test(
+    /\b(save|put|add|append|insert|write|push|send|sync|copy|move|export|record|log|update|edit|rewrite|modify|revise|polish|fix|replace|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:(?:into|to|onto|in|on)\s+(?:the\s+|my\s+|this\s+|current\s+|active\s+)?(?:[a-z0-9_\-]+\s+){0,6}(?:notes?|page|section|notebook|aether[\s-]?note|onenote)|(?:this|current|active)\s+(?:note\s+)?(?:page|section|notebook))\b/i.test(
       q
     )
   ) {
     return true;
   }
 
-  // 4. Explicit "append/add/save/put/insert/write/update ... to/into/on [Existing Notebook, Section, or Page Title]"
+  // 4. Explicit "append/add/save/put/insert/write/update/edit ... to/into/on [Existing Notebook, Section, or Page Title]"
   if (
     notebooks &&
     notebooks.length > 0 &&
-    /\b(save|put|add|append|insert|write|push|update|place|paste|create|make)\b[\s\S]{0,160}\b(?:into|to|onto|in|on|under)\b/i.test(
+    /\b(save|put|add|append|insert|write|push|update|edit|rewrite|modify|revise|polish|fix|replace|place|paste|create|make)\b[\s\S]{0,160}\b(?:into|to|onto|in|on|under|for|about)?\b/i.test(
       q
     )
   ) {
@@ -1281,7 +1305,7 @@ export function inferTargetFromUserPrompt(
   activeContext?: ActiveOneNoteContext,
   options?: { scope?: OneNoteReadScope }
 ): {
-  mode: 'create' | 'append';
+  mode: 'create' | 'append' | 'update';
   notebookName?: string;
   sectionName?: string;
   pageTitle?: string;
@@ -1294,11 +1318,24 @@ export function inferTargetFromUserPrompt(
   const qNorm = normalizeLookup(q, false);
   const isAnnote = detectAnnoteKeywordIntent(q);
   const explicitCreateNewPage =
-    /\b(?:create|make|start|open)\s+(?:a\s+)?new\s+(?:note\s+)?page\b/i.test(q);
+    /\b(?:create|make|add|start|open|build|generate|write)\s+(?:a\s+|an\s+)?(?:new|fresh|separate|blank|another)\s+(?:note\s+)?page\b/i.test(
+      q
+    ) ||
+    /^(?:please\s+)?(?:can\s+you\s+)?(?:create|make|start|open)\s+(?:a\s+)?(?:note\s+)?page\b/i.test(q);
+  const explicitUpdateVerb =
+    !explicitCreateNewPage &&
+    !isAnnote &&
+    /\b(?:edit|rewrite|modify|revise|reorganize|restructure|reformat|polish|fix|replace)\b/i.test(q);
+  const wantsUpdateVerb =
+    explicitUpdateVerb ||
+    (!explicitCreateNewPage &&
+      !isAnnote &&
+      /\bupdate\b[\s\S]{0,80}\b(?:the\s+|my\s+|this\s+|existing\s+|current\s+)?(?:note|notes|page)\b/i.test(q));
   const wantsAppendVerb =
     !explicitCreateNewPage &&
+    !wantsUpdateVerb &&
     (isAnnote ||
-      /\b(append|add|save|put|insert|update|place|attach|include|write|paste|drop|draw|sketch|diagram|illustrate|embed)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
+      /\b(append|add|save|put|insert|place|attach|include|write|paste|drop|draw|sketch|diagram|illustrate|embed)\b[\s\S]{0,160}\b(?:to|into|onto|in|under|on|here|this\s+page|current\s+page|active\s+page)\b/i.test(
         q
       ));
 
@@ -1350,7 +1387,7 @@ export function inferTargetFromUserPrompt(
     const active = resolveActivePage();
     if (active) {
       return {
-        mode: 'append',
+        mode: wantsUpdateVerb ? 'update' : 'append',
         notebookName: active.nb.title,
         sectionName: active.sec.title,
         pageTitle: active.pg.title,
@@ -1432,10 +1469,10 @@ export function inferTargetFromUserPrompt(
     }
   }
 
-  // If user named an existing page and used an append/add/save/write/update verb -> append directly to that exact page!
-  if (bestPageMatch && wantsAppendVerb) {
+  // If user named an existing page and used an edit/update or append verb -> target that exact page!
+  if (bestPageMatch && (wantsUpdateVerb || wantsAppendVerb) && !explicitCreateNewPage) {
     return {
-      mode: 'append',
+      mode: wantsUpdateVerb ? 'update' : 'append',
       notebookName: bestPageMatch.nb.title,
       sectionName: bestPageMatch.sec.title,
       pageTitle: bestPageMatch.page.title,
@@ -1446,15 +1483,15 @@ export function inferTargetFromUserPrompt(
     };
   }
 
-  // If user named an existing section (e.g. "save ___ to module 1 notes")
+  // If user named an existing section (e.g. "save ___ to module 1 notes" or "create a new page in module 1")
   if (bestSecMatch) {
-    if (wantsAppendVerb && bestSecMatch.sec.pages.length > 0) {
+    if (!explicitCreateNewPage && (wantsUpdateVerb || wantsAppendVerb) && bestSecMatch.sec.pages.length > 0) {
       const activeInSec = activeContext?.pageId
         ? bestSecMatch.sec.pages.find((p) => p.id === activeContext.pageId)
         : undefined;
       const chosenPage = activeInSec || bestSecMatch.sec.pages[0];
       return {
-        mode: 'append',
+        mode: wantsUpdateVerb ? 'update' : 'append',
         notebookName: bestSecMatch.nb.title,
         sectionName: bestSecMatch.sec.title,
         pageTitle: chosenPage.title,
@@ -1472,19 +1509,19 @@ export function inferTargetFromUserPrompt(
     };
   }
 
-  // If user named an existing notebook (e.g. "add this to Physics notebook")
+  // If user named an existing notebook (e.g. "add this to Physics notebook" or "new page in Physics")
   if (bestNbMatch) {
     const activeSecInNb = activeContext?.sectionId
       ? bestNbMatch.nb.sections.find((s) => s.id === activeContext.sectionId)
       : undefined;
     const chosenSec = activeSecInNb || bestNbMatch.nb.sections[0];
-    if (wantsAppendVerb && chosenSec && chosenSec.pages.length > 0) {
+    if (!explicitCreateNewPage && (wantsUpdateVerb || wantsAppendVerb) && chosenSec && chosenSec.pages.length > 0) {
       const activePageInSec = activeContext?.pageId
         ? chosenSec.pages.find((p) => p.id === activeContext.pageId)
         : undefined;
       const chosenPage = activePageInSec || chosenSec.pages[0];
       return {
-        mode: 'append',
+        mode: wantsUpdateVerb ? 'update' : 'append',
         notebookName: bestNbMatch.nb.title,
         sectionName: chosenSec.title,
         pageTitle: chosenPage.title,
@@ -1502,13 +1539,28 @@ export function inferTargetFromUserPrompt(
     };
   }
 
-  // When scope is limited to the Current Page and user did not ask to create a new page,
-  // generic commands like "add to notes" / "save to notes" MUST append directly to the current active page.
-  if (options?.scope === 'current_page' && !explicitCreateNewPage) {
+  // When explicitly creating a new page without naming a section/notebook, place in active section/notebook
+  if (explicitCreateNewPage) {
     const active = resolveActivePage();
     if (active) {
       return {
-        mode: 'append',
+        mode: 'create',
+        notebookName: active.nb.title,
+        sectionName: active.sec.title,
+        targetNotebookId: active.nb.id,
+        targetSectionId: active.sec.id,
+      };
+    }
+    return { mode: 'create' };
+  }
+
+  // When scope is limited to the Current Page and user did not ask to create a new page,
+  // generic commands like "add to notes" / "edit my notes" target the current active page.
+  if (options?.scope === 'current_page') {
+    const active = resolveActivePage();
+    if (active) {
+      return {
+        mode: wantsUpdateVerb ? 'update' : 'append',
         notebookName: active.nb.title,
         sectionName: active.sec.title,
         pageTitle: active.pg.title,
@@ -1520,13 +1572,13 @@ export function inferTargetFromUserPrompt(
     }
   }
 
-  // If user said "append/add/save this to my notes" without naming a specific page/section,
-  // append to the currently active page on screen if one exists
-  if (wantsAppendVerb) {
+  // If user asked to update/append/save without naming a specific page/section,
+  // target the currently active page on screen if one exists
+  if (wantsUpdateVerb || wantsAppendVerb) {
     const active = resolveActivePage();
     if (active) {
       return {
-        mode: 'append',
+        mode: wantsUpdateVerb ? 'update' : 'append',
         notebookName: active.nb.title,
         sectionName: active.sec.title,
         pageTitle: active.pg.title,
@@ -1828,6 +1880,38 @@ export function createOneNotePagesFromSpecs(
     });
   };
 
+  const updateTarget = (
+    nbIdx: number,
+    secIdx: number,
+    pageIdx: number,
+    spec: ParsedOneNoteSpec
+  ) => {
+    const targetNb = nextNotebooks[nbIdx];
+    const targetSec = targetNb.sections[secIdx];
+    const existingPage = targetSec.pages[pageIdx];
+    const nextTitle = (spec.title || '').trim() || existingPage.title;
+    const nextBlocks = buildBlocksForNote(spec, nextTitle);
+    if (nextBlocks.length === 0) return;
+
+    const updatedPage: OneNotePage = {
+      ...existingPage,
+      title: existingPage.title,
+      updatedAt: 'Just now',
+      blocks: nextBlocks,
+    };
+    targetSec.pages[pageIdx] = updatedPage;
+    savedPages.push({
+      notebookId: targetNb.id,
+      sectionId: targetSec.id,
+      pageId: updatedPage.id,
+      notebookName: targetNb.title,
+      sectionName: targetSec.title,
+      pageTitle: updatedPage.title,
+      blockCount: nextBlocks.length,
+      action: 'updated',
+    });
+  };
+
   for (let i = 0; i < specs.length; i++) {
     const rawSpec = specs[i];
     const cleanedMarkdown = sanitizeNoteMarkdown(rawSpec.markdown);
@@ -1839,10 +1923,14 @@ export function createOneNotePagesFromSpecs(
     };
 
     // 0. Direct targetPageId override (used by active-page Save Note button and exact prompt target resolution)
-    if (spec.targetPageId) {
+    if (spec.targetPageId && spec.mode !== 'create') {
       const loc = findPageById(nextNotebooks, spec.targetPageId);
       if (loc) {
-        appendToTarget(loc.nbIdx, loc.secIdx, loc.pageIdx, spec);
+        if (spec.mode === 'update') {
+          updateTarget(loc.nbIdx, loc.secIdx, loc.pageIdx, spec);
+        } else {
+          appendToTarget(loc.nbIdx, loc.secIdx, loc.pageIdx, spec);
+        }
         continue;
       }
     }
@@ -1873,30 +1961,39 @@ export function createOneNotePagesFromSpecs(
         const idx = nextNotebooks.findIndex((nb) => nb.id === promptHint.targetNotebookId);
         if (idx !== -1) return idx;
       }
+      if (activeContext?.notebookId) {
+        const idx = nextNotebooks.findIndex((nb) => nb.id === activeContext.notebookId);
+        if (idx !== -1) return idx;
+      }
       return -1;
     };
 
     const preferredNbIdx = findPreferredNotebookIdx();
 
-    // Determine whether this spec should append to an existing page:
-    // If the user unambiguously named an existing page with an append/add/put/write verb
-    // (e.g. "add this to Kinematics" or "add this to this page"), enforce append mode even if the AI used SAVE_ONENOTE.
+    // Determine whether this spec should create, update, or append:
+    // Respect explicit `spec.mode === 'update'` or explicit `promptHint.mode === 'create'` (when user asked to create a new page).
     const forceExplicitPromptAppend = Boolean(
       specs.length === 1 &&
-        promptHint?.mode === 'append' &&
+        spec.mode !== 'update' &&
+        (promptHint?.mode === 'append' || promptHint?.mode === 'update') &&
         promptHint?.explicitPageMatched &&
         promptHint?.targetPageId
     );
-    const effectiveMode: 'create' | 'append' = forceExplicitPromptAppend
-      ? 'append'
-      : spec.mode || (promptHint?.mode === 'append' ? 'append' : 'create');
+    const effectiveMode: 'create' | 'append' | 'update' =
+      spec.mode === 'update'
+        ? 'update'
+        : promptHint?.mode === 'update' && promptHint?.explicitPageMatched
+        ? 'update'
+        : forceExplicitPromptAppend
+        ? 'append'
+        : spec.mode || promptHint?.mode || 'create';
 
-    if (effectiveMode === 'append') {
+    if (effectiveMode === 'append' || effectiveMode === 'update') {
       let resolved: { nbIdx: number; secIdx: number; pageIdx: number; subheading?: string } | null = null;
 
-      // Pass 0a: If the user unambiguously named an existing page ("add this to <Page>" / "add this to this page"),
+      // Pass 0a: If the user unambiguously named an existing page ("add this to <Page>" / "edit this page"),
       // resolve straight to that exact page so AI title variations never misroute or duplicate it.
-      if (forceExplicitPromptAppend && promptHint?.targetPageId) {
+      if (promptHint?.explicitPageMatched && promptHint?.targetPageId) {
         const loc = findPageById(nextNotebooks, promptHint.targetPageId);
         if (loc) {
           resolved = loc;
@@ -1948,7 +2045,7 @@ export function createOneNotePagesFromSpecs(
                 nbIdx: ni,
                 secIdx: si,
                 pageIdx: pi,
-                subheading: !isRealSec && requestedSection ? requestedSection : undefined,
+                subheading: !isRealSec && requestedSection && effectiveMode === 'append' ? requestedSection : undefined,
               };
             }
           }
@@ -1971,7 +2068,7 @@ export function createOneNotePagesFromSpecs(
               nbIdx: swappedSecLoc.nbIdx,
               secIdx: swappedSecLoc.secIdx,
               pageIdx: activeInSec !== -1 ? activeInSec : 0,
-              subheading: requestedSection,
+              subheading: effectiveMode === 'append' ? requestedSection : undefined,
             };
           }
         }
@@ -2011,13 +2108,17 @@ export function createOneNotePagesFromSpecs(
       }
 
       if (resolved) {
-        appendToTarget(resolved.nbIdx, resolved.secIdx, resolved.pageIdx, spec, resolved.subheading);
+        if (effectiveMode === 'update') {
+          updateTarget(resolved.nbIdx, resolved.secIdx, resolved.pageIdx, spec);
+        } else {
+          appendToTarget(resolved.nbIdx, resolved.secIdx, resolved.pageIdx, spec, resolved.subheading);
+        }
         continue;
       }
     }
 
     // CREATE NEW PAGE PATH
-    let targetNbIdx = 0;
+    let targetNbIdx = preferredNbIdx !== -1 ? preferredNbIdx : 0;
     let targetSecIdx = 0;
     let matchedSection = false;
 
@@ -2031,17 +2132,27 @@ export function createOneNotePagesFromSpecs(
       }
     }
 
-    // 2. Match requestedSection by exact or normalized name
+    // 2. Match requestedSection by exact or normalized name (preferring preferredNbIdx if known)
     if (!matchedSection && requestedSection) {
-      const loc = findMatchingSection(nextNotebooks, requestedSection);
-      if (loc) {
-        targetNbIdx = loc.nbIdx;
-        targetSecIdx = loc.secIdx;
-        matchedSection = true;
+      if (preferredNbIdx !== -1) {
+        const localLoc = findMatchingSection([nextNotebooks[preferredNbIdx]], requestedSection);
+        if (localLoc) {
+          targetNbIdx = preferredNbIdx;
+          targetSecIdx = localLoc.secIdx;
+          matchedSection = true;
+        }
+      }
+      if (!matchedSection) {
+        const loc = findMatchingSection(nextNotebooks, requestedSection);
+        if (loc) {
+          targetNbIdx = loc.nbIdx;
+          targetSecIdx = loc.secIdx;
+          matchedSection = true;
+        }
       }
     }
 
-    // 3. If no section explicitly specified in spec, check promptHint section or currently active section on screen
+    // 3. If no section explicitly matched yet, check promptHint section or currently active section on screen
     if (!matchedSection && !requestedSection) {
       const hintLoc = promptHint?.targetSectionId
         ? findSectionById(nextNotebooks, promptHint.targetSectionId)
@@ -2074,17 +2185,16 @@ export function createOneNotePagesFromSpecs(
       matchedSection = true;
     }
 
-    // 5. If user/AI requested a genuinely new section name that doesn't exist yet, create it cleanly
+    // 5. If user/AI requested a genuinely new section name that doesn't exist yet, create it in the target notebook
     if (requestedSection && !matchedSection) {
       const newSecId = `sec-ai-${Date.now()}-${i}`;
-      nextNotebooks[0].sections.push({
+      nextNotebooks[targetNbIdx].sections.push({
         id: newSecId,
         title: requestedSection,
         color: '#a78bfa',
         pages: [],
       });
-      targetNbIdx = 0;
-      targetSecIdx = nextNotebooks[0].sections.length - 1;
+      targetSecIdx = nextNotebooks[targetNbIdx].sections.length - 1;
     }
 
     const blocks = buildBlocksForNote(spec);

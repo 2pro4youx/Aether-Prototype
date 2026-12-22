@@ -1151,13 +1151,13 @@ html.dark[data-bg-texture="dots"] .bg-topo {
   background-repeat: no-repeat, no-repeat, repeat;
 }
 
-/* 3rd Texture: Classic Topographic Contour Lines (Seamless Tiled Vector Contours) */
+/* 3rd Texture: Topographic Horizontal Flow Lines (Seamless Tiled Horizontal Vector Contours) */
 html[data-bg-texture="topographic"] .bg-topo {
   background-image:
     radial-gradient(ellipse 80% 55% at 50% 0%, var(--palette-shadow) 0%, transparent 65%),
     radial-gradient(ellipse 60% 45% at 85% 95%, color-mix(in srgb, var(--palette-accent, #dc2626) 9%, transparent) 0%, transparent 70%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400' viewBox='0 0 400 400'%3E%3Cg fill='none' stroke='rgba(15,23,42,0.068)' stroke-width='1.05'%3E%3Cpath d='M0 72 C75 44 135 110 215 84 C295 58 340 94 400 72'/%3E%3Cpath d='M0 198 C68 232 142 154 220 190 C295 224 345 168 400 198'/%3E%3Cpath d='M0 328 C82 296 154 364 238 334 C312 308 356 346 400 328'/%3E%3Cpath d='M84 0 C112 72 48 148 78 228 C104 298 62 352 84 400'/%3E%3Cpath d='M292 0 C258 84 328 158 296 244 C268 318 318 358 292 400'/%3E%3Cpath d='M124 44 C178 36 218 76 206 124 C194 170 132 184 94 152 C56 120 72 52 124 44 Z'/%3E%3Cpath d='M132 68 C168 62 192 92 182 122 C172 150 132 158 108 136 C84 114 96 74 132 68 Z'/%3E%3Cpath d='M138 92 C158 88 170 106 164 122 C158 136 136 140 124 128 C112 116 118 96 138 92 Z'/%3E%3Cpath d='M278 214 C338 206 378 254 364 308 C350 362 276 376 234 338 C192 300 218 222 278 214 Z'/%3E%3Cpath d='M282 240 C322 234 348 268 338 304 C328 340 278 348 250 322 C222 296 242 246 282 240 Z'/%3E%3Cpath d='M286 268 C308 264 322 284 316 302 C310 320 284 324 268 310 C252 296 264 272 286 268 Z'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 400px 400px;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(15,23,42,0.068)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 100% 100%, 400px 360px;
   background-position: center top, right bottom, 0 0;
   background-repeat: no-repeat, no-repeat, repeat;
 }
@@ -1166,10 +1166,44 @@ html.dark[data-bg-texture="topographic"] .bg-topo {
   background-image:
     radial-gradient(ellipse 85% 60% at 50% 0%, var(--palette-shadow) 0%, transparent 68%),
     radial-gradient(ellipse 65% 50% at 15% 90%, color-mix(in srgb, var(--palette-accent, #dc2626) 11%, transparent) 0%, transparent 72%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400' viewBox='0 0 400 400'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.056)' stroke-width='1.05'%3E%3Cpath d='M0 72 C75 44 135 110 215 84 C295 58 340 94 400 72'/%3E%3Cpath d='M0 198 C68 232 142 154 220 190 C295 224 345 168 400 198'/%3E%3Cpath d='M0 328 C82 296 154 364 238 334 C312 308 356 346 400 328'/%3E%3Cpath d='M84 0 C112 72 48 148 78 228 C104 298 62 352 84 400'/%3E%3Cpath d='M292 0 C258 84 328 158 296 244 C268 318 318 358 292 400'/%3E%3Cpath d='M124 44 C178 36 218 76 206 124 C194 170 132 184 94 152 C56 120 72 52 124 44 Z'/%3E%3Cpath d='M132 68 C168 62 192 92 182 122 C172 150 132 158 108 136 C84 114 96 74 132 68 Z'/%3E%3Cpath d='M138 92 C158 88 170 106 164 122 C158 136 136 140 124 128 C112 116 118 96 138 92 Z'/%3E%3Cpath d='M278 214 C338 206 378 254 364 308 C350 362 276 376 234 338 C192 300 218 222 278 214 Z'/%3E%3Cpath d='M282 240 C322 234 348 268 338 304 C328 340 278 348 250 322 C222 296 242 246 282 240 Z'/%3E%3Cpath d='M286 268 C308 264 322 284 316 302 C310 320 284 324 268 310 C252 296 264 272 286 268 Z'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 400px 400px;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.056)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 100% 100%, 400px 360px;
   background-position: center top, left bottom, 0 0;
   background-repeat: no-repeat, no-repeat, repeat;
+}
+
+/* Solid Mode: strictly uniform canvas with zero radial brightness falloff or ambient glows */
+html[data-palette-finish="solid"] .bg-topo,
+html.dark[data-palette-finish="solid"] .bg-topo {
+  background-image: none;
+}
+
+html[data-palette-finish="solid"][data-bg-texture="dots"] .bg-topo {
+  background-image: radial-gradient(circle at 1px 1px, rgba(15, 23, 42, 0.08) 1px, transparent 0);
+  background-size: 24px 24px;
+  background-position: 0 0;
+  background-repeat: repeat;
+}
+
+html.dark[data-palette-finish="solid"][data-bg-texture="dots"] .bg-topo {
+  background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.065) 1px, transparent 0);
+  background-size: 24px 24px;
+  background-position: 0 0;
+  background-repeat: repeat;
+}
+
+html[data-palette-finish="solid"][data-bg-texture="topographic"] .bg-topo {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(15,23,42,0.068)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 400px 360px;
+  background-position: 0 0;
+  background-repeat: repeat;
+}
+
+html.dark[data-palette-finish="solid"][data-bg-texture="topographic"] .bg-topo {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.056)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 400px 360px;
+  background-position: 0 0;
+  background-repeat: repeat;
 }
 
 /* Global Icon Pack Modes: Gradient (default), All White, All Black */

@@ -30,6 +30,7 @@ import {
   buildLiveTabNotifications,
 } from './NotificationCenterPopover';
 import { TIMETABLE_PAUSE_EVENT, TIMETABLE_PAUSE_STORAGE_KEY } from '../utils/scheduleStatus';
+import { getReadableAccentTextColor } from '../utils/contrastUtils';
 
 export type StudioSurface = 'gemini' | 'notebooklm' | 'onenote';
 
@@ -1298,17 +1299,35 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                     >
                       {/* Core Main Navigation Items (measured independently so Variant 1 always snaps to exact width) */}
                       <div ref={mainCoreRef} className="flex items-center gap-2 sm:gap-3 w-max shrink-0">
-                      {/* Brand / Home anchor with clean white A icon */}
+                      {/* Brand / Home anchor with adaptive crisp black (light) / white (dark) A icon */}
                       <button
                         onClick={() => onSelectTab('lander')}
-                        className="header-adaptive-btn flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full hover:bg-white/10 cursor-pointer"
+                        className={`header-adaptive-btn flex items-center gap-2 px-2 py-1 text-xs font-bold tracking-tight transition shrink-0 group rounded-full cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-900/5'
+                        }`}
                         title="Return to Lander & Polygon Mesh"
                         aria-label="Aether Home"
                       >
-                        <div className="w-5 h-5 rounded-full border border-white/30 bg-white/10 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform">
-                          <span className="text-[11px] font-black text-white leading-none tracking-normal font-sans">A</span>
+                        <div
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 shadow-inner group-hover:scale-105 transition-transform ${
+                            darkMode
+                              ? 'border-white/30 bg-white/10'
+                              : 'border-slate-900/25 bg-slate-900/5'
+                          }`}
+                        >
+                          <span
+                            className={`text-[11px] font-black leading-none tracking-normal font-sans ${
+                              darkMode ? 'text-white' : 'text-black'
+                            }`}
+                          >
+                            A
+                          </span>
                         </div>
-                        <span className="hidden md:inline header-adaptive-label font-sans text-[11px] uppercase tracking-wider font-extrabold text-white">
+                        <span
+                          className={`hidden md:inline header-adaptive-label font-sans text-[11px] uppercase tracking-wider font-extrabold ${
+                            darkMode ? 'text-white' : 'text-black'
+                          }`}
+                        >
                           AETHER
                         </span>
                       </button>
@@ -1326,7 +1345,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         onClick={() => onSelectTab('dashboard')}
                         style={
                           activeTab === 'dashboard'
-                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
                             : undefined
                         }
                         className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
@@ -1356,7 +1375,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         onClick={() => onSelectTab('library')}
                         style={
                           activeTab === 'library'
-                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
                             : undefined
                         }
                         className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
@@ -1443,7 +1462,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         onClick={onOpenNotebookLM}
                         style={
                           activeTab === 'notebooklm'
-                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
                             : undefined
                         }
                         className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
@@ -1473,7 +1492,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         onClick={() => onSelectTab('analytics')}
                         style={
                           activeTab === 'analytics'
-                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
                             : undefined
                         }
                         className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
@@ -1503,7 +1522,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         onClick={() => onSelectTab('settings')}
                         style={
                           activeTab === 'settings'
-                            ? { color: darkMode ? '#ffffff' : activePalette.primary }
+                            ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
                             : undefined
                         }
                         className={`header-adaptive-btn relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border border-transparent cursor-pointer ${
@@ -1556,13 +1575,13 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               style={{
                                 backgroundColor: `${activePalette.primary}20`,
                                 borderColor: `${activePalette.primary}50`,
-                                color: darkMode ? '#ffffff' : activePalette.primary,
+                                color: getReadableAccentTextColor(activePalette.primary, darkMode),
                               }}
                               className="header-adaptive-btn flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap shrink-0 border cursor-pointer hover:brightness-110 active:scale-95"
                               title="Return to Studio Switcher header"
                               aria-label="Studios"
                             >
-                              <AppWindow className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                              <AppWindow className="w-3.5 h-3.5 shrink-0" style={{ color: getReadableAccentTextColor(activePalette.primary, darkMode) }} />
                               <span className="header-adaptive-label">Studios</span>
                             </button>
                           </motion.div>
@@ -1594,7 +1613,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                                   ? {
                                       backgroundColor: `${activePalette.primary}25`,
                                       borderColor: `${activePalette.primary}60`,
-                                      color: darkMode ? '#ffffff' : activePalette.primary,
+                                      color: getReadableAccentTextColor(activePalette.primary, darkMode),
                                       boxShadow: `0 2px 10px ${activePalette.primary}20`,
                                     }
                                   : undefined

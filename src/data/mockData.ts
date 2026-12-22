@@ -124,6 +124,16 @@ export const PALETTES: ColorPalette[] = [
     bgDark: '#130804',
     textAccent: 'text-orange-400',
   },
+  {
+    id: 'oled-gradient',
+    name: 'OLED Pitch',
+    description: 'True #000000 AMOLED void with luminous silver-cyan refraction shimmer',
+    primary: '#e2e8f0',
+    accent: '#38bdf8',
+    gradient: 'from-slate-100 via-sky-400 to-indigo-500',
+    bgDark: '#000000',
+    textAccent: 'text-sky-300',
+  },
 ];
 
 export const SOLID_PALETTES: ColorPalette[] = [
@@ -248,6 +258,17 @@ export const SOLID_PALETTES: ColorPalette[] = [
     textAccent: 'text-orange-400',
     isSolid: true,
   },
+  {
+    id: 'oled-solid',
+    name: 'OLED Black',
+    description: 'Absolute true #000000 pitch canvas with crisp pure alabaster accents',
+    primary: '#f8fafc',
+    accent: '#f8fafc',
+    gradient: 'from-white to-slate-200',
+    bgDark: '#000000',
+    textAccent: 'text-white',
+    isSolid: true,
+  },
 ];
 
 export const DEFAULT_CUSTOM_PALETTE_CONFIG: CustomPaletteConfig = {
@@ -277,6 +298,7 @@ const GRADIENT_TO_SOLID_PAIR: Record<string, string> = {
   'tokyo-neon': 'solid-magenta',
   'titanium-mono': 'solid-titanium',
   autumn: 'solid-sienna',
+  'oled-gradient': 'oled-solid',
 };
 
 const SOLID_TO_GRADIENT_PAIR: Record<string, string> = Object.fromEntries(

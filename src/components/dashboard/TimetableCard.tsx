@@ -249,6 +249,7 @@ interface SyncableCandidate {
   room?: string;
   kind: TimetableSlot['kind'];
   metaLabel: string;
+  linkedTaskId?: string;
 }
 
 const SmoothModalScrollBox: React.FC<{
@@ -992,6 +993,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         room: task.category || undefined,
         kind: 'Study',
         metaLabel: `Task · ${task.category}`,
+        linkedTaskId: task.id,
       });
     }
 
@@ -1013,6 +1015,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
             room: task.category || undefined,
             kind: 'Task',
             metaLabel: `Task · ${task.category}`,
+            linkedTaskId: task.id,
           });
         }
       } else {
@@ -1028,6 +1031,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
           room: task.category || undefined,
           kind: 'Task',
           metaLabel: `Task · ${task.category}`,
+          linkedTaskId: task.id,
         });
       }
     }
@@ -1053,8 +1057,9 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     slots.some(
       (s) =>
         s.day === item.day &&
-        s.subject.trim().toLowerCase() === item.title.trim().toLowerCase() &&
-        (s.startTime || '') === (item.startTime || '')
+        ((item.linkedTaskId && s.linkedTaskId === item.linkedTaskId) ||
+          (s.subject.trim().toLowerCase() === item.title.trim().toLowerCase() &&
+            (s.startTime || '') === (item.startTime || '')))
     );
 
   const importCandidatesToTimetable = (items: SyncableCandidate[]) => {
@@ -1090,7 +1095,14 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         endTime: item.endTime,
         room: item.room,
         kind: item.kind,
-        ...(groupCount > 1 ? { seriesId: `series-imp-${batchTs}-${taskPrefix}` } : {}),
+        ...(item.linkedTaskId ? { linkedTaskId: item.linkedTaskId } : {}),
+        ...(groupCount > 1
+          ? {
+              seriesId: item.linkedTaskId
+                ? `series-task-${item.linkedTaskId}`
+                : `series-imp-${batchTs}-${taskPrefix}`,
+            }
+          : {}),
       });
     }
 

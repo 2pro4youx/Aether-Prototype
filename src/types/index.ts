@@ -33,8 +33,34 @@ export interface GeminiChatMessage {
     sectionName: string;
     pageTitle: string;
     blockCount: number;
-    action?: 'created' | 'appended';
+    action?: 'created' | 'appended' | 'updated';
   }>;
+  actionProposals?: EclipseProposedAction[];
+}
+
+export type EclipseActionType =
+  | 'create_task'
+  | 'update_task'
+  | 'delete_task'
+  | 'create_timetable_slot'
+  | 'update_timetable_slot'
+  | 'delete_timetable_slot'
+  | 'create_dashboard_card'
+  | 'update_dashboard_card'
+  | 'delete_dashboard_card'
+  | 'create_workspace'
+  | 'update_workspace'
+  | 'create_folder'
+  | 'update_folder';
+
+export interface EclipseProposedAction {
+  id: string;
+  type: EclipseActionType;
+  title: string;
+  summary: string;
+  details?: string[];
+  status: 'pending' | 'applied' | 'dismissed';
+  payload: Record<string, any>;
 }
 
 export interface GeminiConversation {
@@ -175,6 +201,7 @@ export interface TimetableSlot {
   accentColor?: string;
   notes?: string;
   seriesId?: string;
+  linkedTaskId?: string;
 }
 
 export interface CalendarEventEntry {
@@ -436,7 +463,8 @@ export type SolidColorPaletteId =
   | 'solid-amethyst'
   | 'solid-magenta'
   | 'solid-titanium'
-  | 'solid-sienna';
+  | 'solid-sienna'
+  | 'oled-solid';
 
 export type ColorPaletteId =
   | 'gold-obsidian'
@@ -450,6 +478,7 @@ export type ColorPaletteId =
   | 'tokyo-neon'
   | 'titanium-mono'
   | 'autumn'
+  | 'oled-gradient'
   | 'black-night'
   | SolidColorPaletteId
   | 'custom'

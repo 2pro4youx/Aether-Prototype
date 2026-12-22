@@ -80,13 +80,24 @@ import {
   BackgroundTextureId,
   CursorStyleId,
   DashboardCardInstance,
+  DashboardCardType,
   SyllabusCourse,
   ExamScheduleEntry,
   TimetableSlot,
   TimetableLunchWindow,
   WeekdayShort,
   CalendarEventEntry,
+  EclipseProposedAction,
 } from './types';
+import {
+  syncSingleTaskIntoTimetable,
+  removeTaskFromTimetable,
+  reconcileAllRepeatingTasksToTimetable,
+  sortTimetableSlots,
+  computeDefaultEndTime,
+  WEEKDAY_ORDER,
+} from './utils/taskTimetableSync';
+import type { EclipseAppControlContext } from './utils/eclipseActions';
 import { getCursorCss, getCursorGradient } from './utils/cursorUtils';
 import {
   INITIAL_TASKS,
@@ -2669,17 +2680,19 @@ export default function App() {
       savedCustomSolidPalettes
     );
 
-    // Trigger top-to-bottom glowing blur morph animation (only when not on lander page)
+    // Play the signature Window Change animation + color wave morph whenever switching palettes/gradient-solid on live workspace tabs
     if (activeTabRef.current !== 'lander') {
       setPaletteMorph({
         id: Date.now(),
         palette: nextPalette,
       });
 
-      // Update palette state safely behind peak blur curtain
-      setTimeout(() => {
-        setActivePaletteId(id);
-      }, 140);
+      scheduleWindowBlurCommit(
+        () => {
+          setActivePaletteId(id);
+        },
+        { mode: 'full' }
+      );
 
       if (paletteMorphTimeoutRef.current) {
         clearTimeout(paletteMorphTimeoutRef.current);
@@ -2690,7 +2703,7 @@ export default function App() {
     } else {
       setActivePaletteId(id);
     }
-  }, [activePaletteId, customPaletteConfig, savedCustomPalettes, customSolidPaletteConfig, savedCustomSolidPalettes, resolvePaletteById]);
+  }, [activePaletteId, customPaletteConfig, savedCustomPalettes, customSolidPaletteConfig, savedCustomSolidPalettes, resolvePaletteById, scheduleWindowBlurCommit]);
 
   const handleLanderPaletteChange = useCallback((id: ColorPaletteId) => {
     lastLocalPaletteChangeAtRef.current = Date.now();
@@ -3229,6 +3242,8 @@ export default function App() {
     localStorage.setItem('aether_palette', activePaletteId);
 
     document.documentElement.dataset.paletteFinish = activePalette.isSolid ? 'solid' : 'gradient';
+    const isOledTheme = activePaletteId === 'oled-gradient' || activePaletteId === 'oled-solid';
+    document.documentElement.dataset.oled = isOledTheme ? 'true' : 'false';
     document.documentElement.style.setProperty('--palette-primary', activePalette.primary);
     document.documentElement.style.setProperty('--palette-accent', activePalette.accent);
     document.documentElement.style.setProperty(
@@ -3245,8 +3260,10 @@ export default function App() {
     const r = Number.isNaN(pr) ? 245 : pr;
     const g = Number.isNaN(pg) ? 158 : pg;
     const b = Number.isNaN(pb) ? 11 : pb;
-    const shadowColor = activePalette.id === 'black-night'
+    const shadowColor = activePalette.id === 'black-night' || activePalette.id === 'oled-solid'
       ? 'rgba(0, 0, 0, 0.98)'
+      : activePalette.id === 'oled-gradient'
+      ? `rgba(56, 189, 248, ${darkMode ? 0.22 : 0.16})`
       : `rgba(${r}, ${g}, ${b}, ${darkMode ? 0.35 : 0.2})`;
     document.documentElement.style.setProperty('--palette-shadow', shadowColor);
 
@@ -3261,11 +3278,11 @@ export default function App() {
     );
     document.documentElement.style.setProperty(
       '--button-glow-start',
-      activePalette.id === 'black-night' ? '#000000' : activePalette.primary
+      activePalette.id === 'black-night' || activePalette.id === 'oled-solid' ? '#000000' : activePalette.primary
     );
     document.documentElement.style.setProperty(
       '--button-glow-end',
-      activePalette.id === 'black-night' ? '#000000' : activePalette.accent
+      activePalette.id === 'black-night' || activePalette.id === 'oled-solid' ? '#000000' : activePalette.accent
     );
     document.documentElement.style.setProperty('--button-shadow', shadowColor);
 
@@ -4019,6 +4036,12 @@ export default function App() {
   activeWorkspaceRef.current = activeWorkspace;
   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
   activeWorkspaceIdRef.current = activeWorkspaceId;
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+  const timetableSlotsRef = useRef(timetableSlots);
+  timetableSlotsRef.current = timetableSlots;
+  const dashboardCardsRef = useRef(dashboardCards);
+  dashboardCardsRef.current = dashboardCards;
   const isGeminiOpenRef = useRef(isGeminiWorkspaceOpen);
   isGeminiOpenRef.current = isGeminiWorkspaceOpen;
   const isOneNoteOpenRef = useRef(isOneNoteOpen);
@@ -6783,6 +6806,21 @@ export default function App() {
     );
   };
 
+  // One-time startup reconciliation: ensures pre-existing repeating tasks stay mirrored cleanly in Timetable
+  const didInitialTaskTimetableSyncRef = useRef(false);
+  useEffect(() => {
+    if (didInitialTaskTimetableSyncRef.current) return;
+    didInitialTaskTimetableSyncRef.current = true;
+    const { slots: reconciled, changed } = reconcileAllRepeatingTasksToTimetable(
+      tasksRef.current,
+      timetableSlotsRef.current
+    );
+    if (changed) {
+      setTimetableSlots(reconciled);
+      safeSetLocalStorage('aether_timetable_v1', JSON.stringify(reconciled));
+    }
+  }, []);
+
   const handleAddTask = (
     title: string,
     category: string,
@@ -6804,21 +6842,49 @@ export default function App() {
       ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
       ...(repeatTimes && Object.keys(repeatTimes).length > 0 ? { repeatTimes } : {}),
     };
-    setTasks((prev) => [newTask, ...prev]);
+    const nextTasks = [newTask, ...tasksRef.current];
+    tasksRef.current = nextTasks;
+    setTasks(nextTasks);
+    safeSetLocalStorage('aether_tasks', JSON.stringify(nextTasks));
+
+    if (newTask.repeatDays && newTask.repeatDays.length > 0) {
+      const { slots: syncedSlots, changed } = syncSingleTaskIntoTimetable(
+        newTask,
+        timetableSlotsRef.current
+      );
+      if (changed) {
+        timetableSlotsRef.current = syncedSlots;
+        setTimetableSlots(syncedSlots);
+        safeSetLocalStorage('aether_timetable_v1', JSON.stringify(syncedSlots));
+      }
+    }
+
+    markSliceDirty('dashboard');
     logAudit('Chore Added', `Created new task in category ${category}`, 'task');
   };
 
   const handleDeleteTask = (taskId: string) => {
-    setTasks((prev) => {
-      const next = prev.filter((t) => t.id !== taskId);
-      safeSetLocalStorage('aether_tasks', JSON.stringify(next));
-      return next;
-    });
+    const nextTasks = tasksRef.current.filter((t) => t.id !== taskId);
+    tasksRef.current = nextTasks;
+    setTasks(nextTasks);
+    safeSetLocalStorage('aether_tasks', JSON.stringify(nextTasks));
+
+    const { slots: nextSlots, changed } = removeTaskFromTimetable(
+      taskId,
+      timetableSlotsRef.current
+    );
+    if (changed) {
+      timetableSlotsRef.current = nextSlots;
+      setTimetableSlots(nextSlots);
+      safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextSlots));
+    }
+
     markSliceDirty('dashboard');
   };
 
   const handleUpdateTimetableSlotsImmediate = useCallback(
     (nextSlots: TimetableSlot[]) => {
+      timetableSlotsRef.current = nextSlots;
       setTimetableSlots(nextSlots);
       safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextSlots));
       markSliceDirty('dashboard');
@@ -6846,6 +6912,7 @@ export default function App() {
 
   const handleUpdateDashboardCardsImmediate = useCallback(
     (nextCards: DashboardCardInstance[]) => {
+      dashboardCardsRef.current = nextCards;
       setDashboardCards(nextCards);
       safeSetLocalStorage('aether_dashboard_cards_v1', JSON.stringify(nextCards));
       markSliceDirty('dashboard');
@@ -6854,6 +6921,7 @@ export default function App() {
   );
 
   const handleReorderTasks = (nextTasks: TaskItem[]) => {
+    tasksRef.current = nextTasks;
     setTasks(nextTasks);
   };
 
@@ -6861,9 +6929,46 @@ export default function App() {
     taskId: string,
     updates: Partial<Omit<TaskItem, 'id'>>
   ) => {
-    setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, ...updates } : t))
-    );
+    const prevTask = tasksRef.current.find((t) => t.id === taskId);
+    let updatedTask: TaskItem | undefined;
+    const nextTasks = tasksRef.current.map((t) => {
+      if (t.id !== taskId) return t;
+      updatedTask = { ...t, ...updates };
+      return updatedTask;
+    });
+    tasksRef.current = nextTasks;
+    setTasks(nextTasks);
+    safeSetLocalStorage('aether_tasks', JSON.stringify(nextTasks));
+
+    if (updatedTask) {
+      const touchesRepeatOrMeta =
+        'repeatDays' in updates ||
+        'repeatTimes' in updates ||
+        'title' in updates ||
+        'category' in updates ||
+        'highlighted' in updates ||
+        'dueAt' in updates;
+      const hasLinkedSlot = timetableSlotsRef.current.some(
+        (s) => s.linkedTaskId === taskId || s.seriesId === `series-task-${taskId}`
+      );
+      if (
+        touchesRepeatOrMeta &&
+        (hasLinkedSlot || (updatedTask.repeatDays && updatedTask.repeatDays.length > 0))
+      ) {
+        const { slots: syncedSlots, changed } = syncSingleTaskIntoTimetable(
+          updatedTask,
+          timetableSlotsRef.current,
+          prevTask?.title
+        );
+        if (changed) {
+          timetableSlotsRef.current = syncedSlots;
+          setTimetableSlots(syncedSlots);
+          safeSetLocalStorage('aether_timetable_v1', JSON.stringify(syncedSlots));
+        }
+      }
+    }
+
+    markSliceDirty('dashboard');
   };
 
   const handleAddPlanner = (entry: Omit<PlannerEntry, 'id'>) => {
@@ -7760,6 +7865,592 @@ export default function App() {
     });
     logAudit('Folder Created', `Added folder "${fullPath}" to Library`, 'system');
   }, []);
+
+  const eclipseControlContext = useMemo<EclipseAppControlContext>(
+    () => ({
+      tasks,
+      timetableSlots,
+      dashboardCards,
+      workspaces,
+      folders,
+    }),
+    [tasks, timetableSlots, dashboardCards, workspaces, folders]
+  );
+
+  const handleApplyEclipseAction = useCallback(
+    async (proposal: EclipseProposedAction): Promise<{ ok: boolean; summary: string }> => {
+      const p = proposal.payload || {};
+
+      const normalizeDay = (val: unknown): WeekdayShort | null => {
+        if (typeof val !== 'string') return null;
+        const clean = val.trim().slice(0, 3).toLowerCase();
+        const found = WEEKDAY_ORDER.find((d) => d.toLowerCase() === clean);
+        return found || null;
+      };
+
+      const normalizeSlotKind = (val: unknown): TimetableSlot['kind'] => {
+        const valid: TimetableSlot['kind'][] = [
+          'Lecture',
+          'Lab',
+          'Tutorial',
+          'Study',
+          'Task',
+          'Workshop',
+          'Break',
+        ];
+        if (typeof val === 'string') {
+          const matched = valid.find((k) => k.toLowerCase() === val.trim().toLowerCase());
+          if (matched) return matched;
+          if (/class|course/i.test(val)) return 'Lecture';
+        }
+        return 'Lecture';
+      };
+
+      const CARD_DEFAULT_DIMENSIONS: Record<
+        DashboardCardType,
+        { colSpan: number; widthPct: number; height: number }
+      > = {
+        study_matrix: { colSpan: 12, widthPct: 100, height: 290 },
+        tasks: { colSpan: 6, widthPct: 50, height: 460 },
+        planner: { colSpan: 5, widthPct: 41.66, height: 460 },
+        syllabus: { colSpan: 6, widthPct: 50, height: 440 },
+        exam_schedule: { colSpan: 6, widthPct: 50, height: 440 },
+        timetable: { colSpan: 6, widthPct: 50, height: 440 },
+        study_graph: { colSpan: 6, widthPct: 50, height: 320 },
+        scratchpad: { colSpan: 6, widthPct: 50, height: 380 },
+        calendar: { colSpan: 6, widthPct: 50, height: 500 },
+      };
+
+      try {
+        switch (proposal.type) {
+          case 'create_task': {
+            const title = String(p.title || proposal.title || 'New Task').trim();
+            const category = String(p.category || 'General').trim() || 'General';
+            const priority: TaskItem['priority'] =
+              p.priority === 'high' || p.priority === 'low' ? p.priority : 'medium';
+            const dueAt = typeof p.dueAt === 'string' && p.dueAt.trim() ? p.dueAt.trim() : null;
+            const highlighted = Boolean(p.highlighted);
+            const repeatDays = Array.isArray(p.repeatDays)
+              ? p.repeatDays
+                  .map(normalizeDay)
+                  .filter((d): d is WeekdayShort => Boolean(d))
+              : undefined;
+            const repeatTimes =
+              p.repeatTimes && typeof p.repeatTimes === 'object'
+                ? Object.entries(p.repeatTimes as Record<string, unknown>).reduce<
+                    Partial<Record<WeekdayShort, string>>
+                  >((acc, [k, v]) => {
+                    const dayKey = normalizeDay(k);
+                    if (dayKey && typeof v === 'string' && v.trim()) {
+                      acc[dayKey] = v.trim();
+                    }
+                    return acc;
+                  }, {})
+                : undefined;
+
+            handleAddTask(
+              title,
+              category,
+              priority,
+              dueAt,
+              highlighted,
+              repeatDays && repeatDays.length > 0 ? repeatDays : undefined,
+              repeatTimes && Object.keys(repeatTimes).length > 0 ? repeatTimes : undefined
+            );
+            return {
+              ok: true,
+              summary:
+                repeatDays && repeatDays.length > 0
+                  ? `Created repeating task "${title}" (${repeatDays.join(', ')}) and synced to Timetable.`
+                  : `Created task "${title}".`,
+            };
+          }
+
+          case 'update_task': {
+            const rawId = typeof p.taskId === 'string' ? p.taskId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match =
+              tasksRef.current.find((t) => t.id === rawId) ||
+              (typeof p.title === 'string'
+                ? tasksRef.current.find(
+                    (t) => t.title.toLowerCase() === String(p.title).trim().toLowerCase()
+                  )
+                : undefined);
+            if (!match) {
+              return { ok: false, summary: 'Could not find that task anymore.' };
+            }
+            const nextUpdates: Partial<Omit<TaskItem, 'id'>> = {};
+            if (typeof updatesObj.title === 'string' && updatesObj.title.trim()) {
+              nextUpdates.title = updatesObj.title.trim();
+            }
+            if (typeof updatesObj.category === 'string' && updatesObj.category.trim()) {
+              nextUpdates.category = updatesObj.category.trim();
+            }
+            if (
+              updatesObj.priority === 'low' ||
+              updatesObj.priority === 'medium' ||
+              updatesObj.priority === 'high'
+            ) {
+              nextUpdates.priority = updatesObj.priority;
+            }
+            if (typeof updatesObj.completed === 'boolean') {
+              nextUpdates.completed = updatesObj.completed;
+            }
+            if (typeof updatesObj.highlighted === 'boolean') {
+              nextUpdates.highlighted = updatesObj.highlighted;
+            }
+            if ('dueAt' in updatesObj) {
+              nextUpdates.dueAt =
+                typeof updatesObj.dueAt === 'string' && updatesObj.dueAt.trim()
+                  ? updatesObj.dueAt.trim()
+                  : null;
+              nextUpdates.dueDate = nextUpdates.dueAt ? 'Timed' : 'No time until completion';
+            }
+            if (Array.isArray(updatesObj.repeatDays)) {
+              nextUpdates.repeatDays = updatesObj.repeatDays
+                .map(normalizeDay)
+                .filter((d): d is WeekdayShort => Boolean(d));
+            }
+            if (updatesObj.repeatTimes && typeof updatesObj.repeatTimes === 'object') {
+              nextUpdates.repeatTimes = Object.entries(
+                updatesObj.repeatTimes as Record<string, unknown>
+              ).reduce<Partial<Record<WeekdayShort, string>>>((acc, [k, v]) => {
+                const dayKey = normalizeDay(k);
+                if (dayKey && typeof v === 'string' && v.trim()) {
+                  acc[dayKey] = v.trim();
+                }
+                return acc;
+              }, {});
+            }
+            handleUpdateTask(match.id, nextUpdates);
+            logAudit('Task Updated', `Eclipse updated "${nextUpdates.title || match.title}"`, 'task');
+            return {
+              ok: true,
+              summary: `Updated task "${nextUpdates.title || match.title}".`,
+            };
+          }
+
+          case 'delete_task': {
+            const rawId = typeof p.taskId === 'string' ? p.taskId.trim() : '';
+            const match =
+              tasksRef.current.find((t) => t.id === rawId) ||
+              (typeof p.title === 'string'
+                ? tasksRef.current.find(
+                    (t) => t.title.toLowerCase() === String(p.title).trim().toLowerCase()
+                  )
+                : undefined);
+            if (!match) {
+              return { ok: false, summary: 'Task was already removed or not found.' };
+            }
+            handleDeleteTask(match.id);
+            logAudit('Task Deleted', `Eclipse deleted "${match.title}"`, 'task');
+            return { ok: true, summary: `Deleted task "${match.title}".` };
+          }
+
+          case 'create_timetable_slot': {
+            const day = normalizeDay(p.day) || 'Mon';
+            const startTime =
+              typeof p.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(p.startTime.trim())
+                ? p.startTime.trim().padStart(5, '0')
+                : '09:00';
+            const endTime =
+              typeof p.endTime === 'string' && /^\d{1,2}:\d{2}$/.test(p.endTime.trim())
+                ? p.endTime.trim().padStart(5, '0')
+                : computeDefaultEndTime(startTime, 60);
+            const subject = String(p.subject || proposal.title || 'Study Session').trim();
+            const newSlot: TimetableSlot = {
+              id: `tt-eclipse-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              day,
+              startTime,
+              endTime,
+              subject,
+              kind: normalizeSlotKind(p.kind),
+              ...(typeof p.room === 'string' && p.room.trim() ? { room: p.room.trim() } : {}),
+              ...(typeof p.linkedTaskId === 'string' && p.linkedTaskId.trim()
+                ? { linkedTaskId: p.linkedTaskId.trim() }
+                : {}),
+            };
+            const nextSlots = sortTimetableSlots([...timetableSlotsRef.current, newSlot]);
+            handleUpdateTimetableSlotsImmediate(nextSlots);
+            logAudit('Timetable Added', `Eclipse added ${day} ${startTime} "${subject}"`, 'task');
+            return { ok: true, summary: `Added "${subject}" (${day} ${startTime}–${endTime}).` };
+          }
+
+          case 'update_timetable_slot': {
+            const slotId = typeof p.slotId === 'string' ? p.slotId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match = timetableSlotsRef.current.find((s) => s.id === slotId);
+            if (!match) {
+              return { ok: false, summary: 'Timetable slot not found.' };
+            }
+            const nextSlots = sortTimetableSlots(
+              timetableSlotsRef.current.map((s) => {
+                if (s.id !== match.id) return s;
+                const nextDay = normalizeDay(updatesObj.day) || s.day;
+                const nextStart =
+                  typeof updatesObj.startTime === 'string' && updatesObj.startTime.trim()
+                    ? updatesObj.startTime.trim().padStart(5, '0')
+                    : s.startTime;
+                const nextEnd =
+                  typeof updatesObj.endTime === 'string' && updatesObj.endTime.trim()
+                    ? updatesObj.endTime.trim().padStart(5, '0')
+                    : s.endTime;
+                return {
+                  ...s,
+                  day: nextDay,
+                  startTime: nextStart,
+                  endTime: nextEnd,
+                  subject:
+                    typeof updatesObj.subject === 'string' && updatesObj.subject.trim()
+                      ? updatesObj.subject.trim()
+                      : s.subject,
+                  room:
+                    'room' in updatesObj
+                      ? typeof updatesObj.room === 'string' && updatesObj.room.trim()
+                        ? updatesObj.room.trim()
+                        : undefined
+                      : s.room,
+                  kind: updatesObj.kind ? normalizeSlotKind(updatesObj.kind) : s.kind,
+                };
+              })
+            );
+            handleUpdateTimetableSlotsImmediate(nextSlots);
+            logAudit('Timetable Updated', `Eclipse updated slot "${match.subject}"`, 'task');
+            return { ok: true, summary: `Updated timetable block "${match.subject}".` };
+          }
+
+          case 'delete_timetable_slot': {
+            const slotId = typeof p.slotId === 'string' ? p.slotId.trim() : '';
+            const match = timetableSlotsRef.current.find((s) => s.id === slotId);
+            if (!match) {
+              return { ok: false, summary: 'Timetable slot already removed or not found.' };
+            }
+            handleUpdateTimetableSlotsImmediate(
+              timetableSlotsRef.current.filter((s) => s.id !== match.id)
+            );
+            logAudit('Timetable Deleted', `Eclipse removed "${match.subject}"`, 'task');
+            return { ok: true, summary: `Removed timetable block "${match.subject}".` };
+          }
+
+          case 'create_dashboard_card': {
+            const rawType = String(p.cardType || p.type || 'tasks').trim() as DashboardCardType;
+            const validType: DashboardCardType =
+              rawType in CARD_DEFAULT_DIMENSIONS ? rawType : 'tasks';
+            const dims = CARD_DEFAULT_DIMENSIONS[validType];
+            const colSpan =
+              typeof p.colSpan === 'number'
+                ? Math.max(3, Math.min(12, Math.round(p.colSpan)))
+                : dims.colSpan;
+            const height =
+              typeof p.height === 'number'
+                ? Math.max(200, Math.min(820, Math.round(p.height)))
+                : dims.height;
+            if (validType === 'study_matrix') {
+              try {
+                localStorage.removeItem('aether_study_matrix_deleted_v1');
+              } catch {
+                // ignore
+              }
+            }
+            const nextCard: DashboardCardInstance = {
+              id: `card-${validType}-${Date.now()}`,
+              type: validType,
+              ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title.trim() } : {}),
+              colSpan,
+              widthPct: Math.round((colSpan / 12) * 10000) / 100,
+              height,
+              ...(typeof p.pinned === 'boolean'
+                ? { pinned: p.pinned }
+                : validType === 'study_matrix'
+                ? { pinned: true }
+                : {}),
+              isolated: Boolean(p.isolated),
+            };
+            handleUpdateDashboardCardsImmediate([...dashboardCardsRef.current, nextCard]);
+            logAudit(
+              'Dashboard Block Added',
+              `Eclipse added ${nextCard.title || validType} block`,
+              'system'
+            );
+            return {
+              ok: true,
+              summary: `Added Dashboard block "${nextCard.title || validType}".`,
+            };
+          }
+
+          case 'update_dashboard_card': {
+            const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
+            if (!match) {
+              return { ok: false, summary: 'Dashboard block not found.' };
+            }
+            const nextCards = dashboardCardsRef.current.map((c) => {
+              if (c.id !== match.id) return c;
+              const nextColSpan =
+                typeof updatesObj.colSpan === 'number'
+                  ? Math.max(3, Math.min(12, Math.round(updatesObj.colSpan)))
+                  : c.colSpan;
+              const nextHeight =
+                typeof updatesObj.height === 'number'
+                  ? Math.max(200, Math.min(820, Math.round(updatesObj.height)))
+                  : c.height;
+              return {
+                ...c,
+                ...(typeof updatesObj.title === 'string'
+                  ? { title: updatesObj.title.trim() || undefined }
+                  : {}),
+                colSpan: nextColSpan,
+                widthPct:
+                  typeof updatesObj.widthPct === 'number'
+                    ? updatesObj.widthPct
+                    : Math.round((nextColSpan / 12) * 10000) / 100,
+                height: nextHeight,
+                ...(typeof updatesObj.pinned === 'boolean' ? { pinned: updatesObj.pinned } : {}),
+              };
+            });
+            handleUpdateDashboardCardsImmediate(nextCards);
+            logAudit(
+              'Dashboard Block Updated',
+              `Eclipse updated "${match.title || match.type}"`,
+              'system'
+            );
+            return {
+              ok: true,
+              summary: `Updated Dashboard block "${updatesObj.title || match.title || match.type}".`,
+            };
+          }
+
+          case 'delete_dashboard_card': {
+            const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
+            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
+            if (!match) {
+              return { ok: false, summary: 'Dashboard block not found.' };
+            }
+            if (match.type === 'study_matrix') {
+              try {
+                localStorage.setItem('aether_study_matrix_deleted_v1', '1');
+              } catch {
+                // ignore
+              }
+            }
+            handleUpdateDashboardCardsImmediate(
+              dashboardCardsRef.current.filter((c) => c.id !== match.id)
+            );
+            logAudit(
+              'Dashboard Block Removed',
+              `Eclipse removed "${match.title || match.type}"`,
+              'system'
+            );
+            return {
+              ok: true,
+              summary: `Removed Dashboard block "${match.title || match.type}".`,
+            };
+          }
+
+          case 'create_workspace': {
+            const wsName = String(p.name || proposal.title || 'New Workspace').trim();
+            const targetFolder =
+              typeof p.folder === 'string' && p.folder.trim()
+                ? p.folder.trim()
+                : 'Assorted Workspaces';
+            const wsDesc =
+              typeof p.description === 'string' && p.description.trim()
+                ? p.description.trim()
+                : undefined;
+            const mode: 'full' | 'onenote-only' =
+              p.mode === 'onenote-only' ? 'onenote-only' : 'full';
+            if (
+              targetFolder !== 'Assorted Workspaces' &&
+              targetFolder !== 'Starred' &&
+              !foldersRef.current.some((f) => f.toLowerCase() === targetFolder.toLowerCase())
+            ) {
+              handleAddFolder(targetFolder);
+            }
+            if (p.openNow === true) {
+              handleCreateNewWorkspace(targetFolder, wsName, wsDesc, mode);
+            } else {
+              const newId = `ws-${Date.now()}`;
+              const newWs: Workspace = {
+                id: newId,
+                name: wsName,
+                description:
+                  wsDesc ||
+                  (mode === 'onenote-only'
+                    ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
+                    : 'Synchronized workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.'),
+                folder: targetFolder === 'Starred' ? 'Assorted Workspaces' : targetFolder,
+                mode,
+                starred: Boolean(p.starred) || targetFolder === 'Starred',
+                createdAt: 'Just now',
+                updatedAt: 'Just now',
+                lastOpenedAt: 'Just now',
+                isClosed: false,
+                color: activePalette.primary,
+                sources: [],
+                notebooks: [
+                  {
+                    id: `nb-${Date.now()}`,
+                    title: 'Notebook 1',
+                    description: 'Dedicated notebook for this workspace',
+                    sections: [
+                      {
+                        id: `sec-${Date.now()}`,
+                        title: '01. Notes',
+                        color: activePalette.primary,
+                        pages: [
+                          {
+                            id: `p-${Date.now()}`,
+                            title: 'Untitled Page',
+                            updatedAt: 'Just now',
+                            blocks: [{ id: `b-${Date.now()}`, type: 'paragraph', content: '' }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                conversations: [],
+              };
+              setWorkspaces((prev) => [newWs, ...prev]);
+              logAudit('Workspace Created', `Eclipse created "${wsName}"`, 'system');
+            }
+            return { ok: true, summary: `Created workspace "${wsName}".` };
+          }
+
+          case 'update_workspace': {
+            const wsId = typeof p.workspaceId === 'string' ? p.workspaceId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match =
+              workspacesRef.current.find((w) => w.id === wsId) ||
+              (typeof p.name === 'string'
+                ? workspacesRef.current.find(
+                    (w) => w.name.toLowerCase() === String(p.name).trim().toLowerCase()
+                  )
+                : activeWorkspaceRef.current);
+            if (!match) {
+              return { ok: false, summary: 'Workspace not found.' };
+            }
+            const nextUpdates: Partial<Workspace> = {};
+            if (typeof updatesObj.name === 'string' && updatesObj.name.trim()) {
+              nextUpdates.name = updatesObj.name.trim();
+            }
+            if (typeof updatesObj.description === 'string') {
+              nextUpdates.description = updatesObj.description.trim();
+            }
+            if (typeof updatesObj.folder === 'string' && updatesObj.folder.trim()) {
+              const targetFolder = updatesObj.folder.trim();
+              if (
+                targetFolder !== 'Assorted Workspaces' &&
+                targetFolder !== 'Starred' &&
+                !foldersRef.current.some((f) => f.toLowerCase() === targetFolder.toLowerCase())
+              ) {
+                handleAddFolder(targetFolder);
+              }
+              nextUpdates.folder =
+                targetFolder === 'Starred' ? match.folder : targetFolder;
+              if (targetFolder === 'Starred') {
+                nextUpdates.starred = true;
+              }
+            }
+            if (typeof updatesObj.starred === 'boolean') {
+              nextUpdates.starred = updatesObj.starred;
+            }
+            if (typeof updatesObj.color === 'string' && updatesObj.color.trim()) {
+              nextUpdates.color = updatesObj.color.trim();
+            }
+            if (typeof updatesObj.isClosed === 'boolean') {
+              nextUpdates.isClosed = updatesObj.isClosed;
+            }
+
+            handleUpdateWorkspace(match.id, nextUpdates);
+            setLibraryItems((prev) =>
+              prev.map((it) =>
+                it.workspaceId === match.id
+                  ? {
+                      ...it,
+                      ...(nextUpdates.name ? { title: nextUpdates.name } : {}),
+                      ...(nextUpdates.description !== undefined
+                        ? { description: nextUpdates.description }
+                        : {}),
+                      ...(nextUpdates.folder ? { folder: nextUpdates.folder } : {}),
+                      ...(typeof nextUpdates.starred === 'boolean'
+                        ? { star: nextUpdates.starred }
+                        : {}),
+                      updatedAt: 'Just now',
+                    }
+                  : it
+              )
+            );
+            return {
+              ok: true,
+              summary: `Updated workspace "${nextUpdates.name || match.name}".`,
+            };
+          }
+
+          case 'create_folder': {
+            const folderName = String(p.name || p.folder || '').trim();
+            if (!folderName) {
+              return { ok: false, summary: 'Folder name was empty.' };
+            }
+            const parentFolder =
+              typeof p.parentFolder === 'string' && p.parentFolder.trim()
+                ? p.parentFolder.trim()
+                : undefined;
+            handleAddFolder(folderName, parentFolder);
+            return {
+              ok: true,
+              summary: `Created folder "${parentFolder ? `${parentFolder} / ${folderName}` : folderName}".`,
+            };
+          }
+
+          case 'update_folder': {
+            const oldFolderPath = String(p.oldFolderPath || p.oldName || '').trim();
+            const newLeafName = String(p.newLeafName || p.newName || p.name || '').trim();
+            const newParentPath =
+              typeof p.newParentPath === 'string' ? p.newParentPath : undefined;
+            if (!oldFolderPath || !newLeafName) {
+              return { ok: false, summary: 'Missing source or destination folder name.' };
+            }
+            const renamed = handleRenameFolder(oldFolderPath, newLeafName, newParentPath);
+            if (!renamed) {
+              return {
+                ok: false,
+                summary: `Could not update folder "${oldFolderPath}" (it may not exist or already exists).`,
+              };
+            }
+            return {
+              ok: true,
+              summary: `Updated folder "${oldFolderPath}" → "${renamed}".`,
+            };
+          }
+
+          default:
+            return { ok: false, summary: `Unsupported action type "${proposal.type}".` };
+        }
+      } catch (err) {
+        console.error('Failed to apply Eclipse action:', err);
+        return { ok: false, summary: 'Failed to apply change.' };
+      }
+    },
+    [
+      activePalette.primary,
+      handleAddFolder,
+      handleAddTask,
+      handleCreateNewWorkspace,
+      handleDeleteTask,
+      handleRenameFolder,
+      handleUpdateDashboardCardsImmediate,
+      handleUpdateTask,
+      handleUpdateTimetableSlotsImmediate,
+      handleUpdateWorkspace,
+      logAudit,
+    ]
+  );
 
   const handleToggleStar = useCallback((id: string) => {
     const matchedLibraryItem = libraryItemsRef.current.find((i) => i.id === id);
@@ -10283,13 +10974,25 @@ export default function App() {
                   onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
                   iconPack={iconPack}
                   onChangeIconPack={(pack) => {
-                    setIconPack(pack);
-                    logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
+                    if (pack === iconPack) return;
+                    scheduleWindowBlurCommit(
+                      () => {
+                        setIconPack(pack);
+                        logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
+                      },
+                      { mode: 'full' }
+                    );
                   }}
                   backgroundTexture={backgroundTexture}
                   onChangeBackgroundTexture={(tex) => {
-                    setBackgroundTexture(tex);
-                    logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
+                    if (tex === backgroundTexture) return;
+                    scheduleWindowBlurCommit(
+                      () => {
+                        setBackgroundTexture(tex);
+                        logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
+                      },
+                      { mode: 'full' }
+                    );
                   }}
                   selectedModel={selectedModel}
                   onChangeModel={handleChangeModelGlobal}
@@ -10449,6 +11152,8 @@ export default function App() {
           }
           hasGeminiApiKey={hasGeminiApiKey}
           onOpenSettings={handleOpenSettingsFromAi}
+          eclipseControlContext={eclipseControlContext}
+          onExecuteEclipseAction={handleApplyEclipseAction}
         />
       )}
 

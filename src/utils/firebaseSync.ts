@@ -37,6 +37,8 @@ import {
 import type { LearnedMemoryItem } from './personalization';
 import type { TimelineGraphViewState } from '../components/analytics/StudyTimelineGraph';
 
+import type { EclipseProposedAction } from '../types';
+
 export interface FloatingChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -60,6 +62,7 @@ export interface FloatingChatMessage {
     sectionName: string;
     pageTitle: string;
     blockCount: number;
+    action?: 'created' | 'appended' | 'updated';
   }>;
   pendingOneNoteSpecs?: Array<{
     title: string;
@@ -67,8 +70,9 @@ export interface FloatingChatMessage {
     markdown: string;
     sourceHint?: string;
     includeSourceBanner?: boolean;
-    mode?: 'create' | 'append';
+    mode?: 'create' | 'append' | 'update';
   }>;
+  actionProposals?: EclipseProposedAction[];
   replyTo?: {
     id: string;
     role: 'user' | 'assistant';
