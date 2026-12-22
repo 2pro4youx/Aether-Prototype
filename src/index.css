@@ -1151,13 +1151,13 @@ html.dark[data-bg-texture="dots"] .bg-topo {
   background-repeat: no-repeat, no-repeat, repeat;
 }
 
-/* 3rd Texture: Topographic Horizontal Flow Lines (Seamless Tiled Horizontal Vector Contours) */
+/* 3rd Texture: Topographic Horizontal Flow Strata (Sculpted Seamless Contours) */
 html[data-bg-texture="topographic"] .bg-topo {
   background-image:
     radial-gradient(ellipse 80% 55% at 50% 0%, var(--palette-shadow) 0%, transparent 65%),
     radial-gradient(ellipse 60% 45% at 85% 95%, color-mix(in srgb, var(--palette-accent, #dc2626) 9%, transparent) 0%, transparent 70%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(15,23,42,0.068)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 400px 360px;
+    url('/assets/topo-light.svg');
+  background-size: 100% 100%, 100% 100%, 720px 420px;
   background-position: center top, right bottom, 0 0;
   background-repeat: no-repeat, no-repeat, repeat;
 }
@@ -1166,8 +1166,8 @@ html.dark[data-bg-texture="topographic"] .bg-topo {
   background-image:
     radial-gradient(ellipse 85% 60% at 50% 0%, var(--palette-shadow) 0%, transparent 68%),
     radial-gradient(ellipse 65% 50% at 15% 90%, color-mix(in srgb, var(--palette-accent, #dc2626) 11%, transparent) 0%, transparent 72%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.056)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 100% 100%, 400px 360px;
+    url('/assets/topo-dark.svg');
+  background-size: 100% 100%, 100% 100%, 720px 420px;
   background-position: center top, left bottom, 0 0;
   background-repeat: no-repeat, no-repeat, repeat;
 }
@@ -1193,15 +1193,15 @@ html.dark[data-palette-finish="solid"][data-bg-texture="dots"] .bg-topo {
 }
 
 html[data-palette-finish="solid"][data-bg-texture="topographic"] .bg-topo {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(15,23,42,0.068)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 400px 360px;
+  background-image: url('/assets/topo-light.svg');
+  background-size: 720px 420px;
   background-position: 0 0;
   background-repeat: repeat;
 }
 
 html.dark[data-palette-finish="solid"][data-bg-texture="topographic"] .bg-topo {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='360' viewBox='0 0 400 360'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.056)' stroke-width='1.05'%3E%3Cpath d='M0 28 C80 12 140 44 210 28 C280 12 330 44 400 28'/%3E%3Cpath d='M0 78 C75 94 145 62 215 78 C285 94 335 62 400 78'/%3E%3Cpath d='M0 128 C90 108 160 148 235 128 C305 110 345 144 400 128'/%3E%3Cpath d='M0 180 C70 198 150 162 225 180 C295 196 340 164 400 180'/%3E%3Cpath d='M0 232 C85 212 155 252 230 232 C300 214 345 248 400 232'/%3E%3Cpath d='M0 284 C75 302 145 266 218 284 C290 302 340 268 400 284'/%3E%3Cpath d='M0 334 C82 318 152 350 226 334 C296 318 344 350 400 334'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 400px 360px;
+  background-image: url('/assets/topo-dark.svg');
+  background-size: 720px 420px;
   background-position: 0 0;
   background-repeat: repeat;
 }

@@ -1965,9 +1965,17 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 );
               })}
 
-              {/* Make Your Own Theme (Custom Gradient Studio Draft Card) */}
+              {/* Custom Gradient Studio Draft Card — expands cleanly to fill the row (3 whole blocks when 0 saved) */}
               {(() => {
                 const isCustomSelected = activePaletteId === 'custom';
+                const savedCount = savedCustomPalettes.length;
+                const smSpanClass = savedCount % 2 === 0 ? 'col-span-2' : 'col-span-1';
+                const lgSpanClass =
+                  savedCount % 3 === 0
+                    ? 'lg:col-span-3'
+                    : savedCount % 3 === 1
+                    ? 'lg:col-span-2'
+                    : 'lg:col-span-1';
                 return (
                   <div
                     onClick={() => {
@@ -1986,7 +1994,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                           }
                         : {}
                     }
-                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                    className={`${smSpanClass} ${lgSpanClass} p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
                       isCustomSelected ? 'ring-1 ring-offset-1 ring-white/40' : 'border-dashed'
                     }`}
                   >
@@ -2542,91 +2550,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 );
               })}
 
-              {/* 1 Custom Solid Creator Card */}
-              {(() => {
-                const isCustomSolidSelected = activePaletteId === 'custom-solid';
-                return (
-                  <div
-                    onClick={() => {
-                      setEditingSavedSolidPaletteId(null);
-                      onSelectPalette('custom-solid');
-                      setIsCustomBuilderOpen(true);
-                    }}
-                    style={
-                      isCustomSolidSelected
-                        ? {
-                            borderColor: customSolidPaletteConfig.primary,
-                            backgroundColor: darkMode
-                              ? `${customSolidPaletteConfig.primary}18`
-                              : `${customSolidPaletteConfig.primary}15`,
-                            boxShadow: `0 0 18px ${customSolidPaletteConfig.primary}35`,
-                          }
-                        : {}
-                    }
-                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
-                      isCustomSolidSelected ? 'ring-1 ring-offset-1 ring-white/40' : 'border-dashed'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
-                      <div
-                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
-                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
-                      >
-                        {isCustomSolidSelected ? (
-                          <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />
-                        ) : (
-                          <Wand2 className="w-3.5 h-3.5 md:w-4 md:h-4 drop-shadow-md" />
-                        )}
-                      </div>
-
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <h4
-                            className={`text-[11px] md:text-xs font-bold truncate ${
-                              isCustomSolidSelected
-                                ? darkMode
-                                  ? 'text-white'
-                                  : 'text-slate-900'
-                                : darkMode
-                                ? 'text-slate-200 group-hover:text-white'
-                                : 'text-slate-800 group-hover:text-slate-950'
-                            }`}
-                          >
-                            {customSolidPaletteConfig.name || 'Solid Studio'}
-                          </h4>
-                          <span
-                            className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
-                            style={{
-                              borderColor: `${customSolidPaletteConfig.primary}50`,
-                              color: darkMode ? '#ffffff' : customSolidPaletteConfig.primary,
-                              backgroundColor: `${customSolidPaletteConfig.primary}18`,
-                            }}
-                          >
-                            Creator
-                          </span>
-                        </div>
-                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                          Create custom solid theme
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
-                      <span
-                        className="w-3 h-3 rounded-full border border-white/25"
-                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
-                        title="Custom Solid Hue"
-                      />
-                      <span
-                        className="w-3 h-3 rounded-full border border-white/25"
-                        style={{ backgroundColor: customSolidPaletteConfig.bgDark }}
-                        title="Canvas Dark Base"
-                      />
-                    </div>
-                  </div>
-                );
-              })()}
-
               {/* 1 Saved Solid Theme Slot Card(s) */}
               {savedCustomSolidPalettes.map((savedPal) => {
                 const savedPalId = `custom-solid:${savedPal.id}` as ColorPaletteId;
@@ -2745,6 +2668,99 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </div>
                 );
               })}
+
+              {/* 1 Custom Solid Creator Card — expands cleanly to fill the row */}
+              {(() => {
+                const isCustomSolidSelected = activePaletteId === 'custom-solid';
+                const savedSolidCount = savedCustomSolidPalettes.length;
+                const smSpanClass = savedSolidCount % 2 === 0 ? 'col-span-2' : 'col-span-1';
+                const lgSpanClass =
+                  savedSolidCount % 3 === 0
+                    ? 'lg:col-span-3'
+                    : savedSolidCount % 3 === 1
+                    ? 'lg:col-span-2'
+                    : 'lg:col-span-1';
+                return (
+                  <div
+                    onClick={() => {
+                      setEditingSavedSolidPaletteId(null);
+                      onSelectPalette('custom-solid');
+                      setIsCustomBuilderOpen(true);
+                    }}
+                    style={
+                      isCustomSolidSelected
+                        ? {
+                            borderColor: customSolidPaletteConfig.primary,
+                            backgroundColor: darkMode
+                              ? `${customSolidPaletteConfig.primary}18`
+                              : `${customSolidPaletteConfig.primary}15`,
+                            boxShadow: `0 0 18px ${customSolidPaletteConfig.primary}35`,
+                          }
+                        : {}
+                    }
+                    className={`${smSpanClass} ${lgSpanClass} p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isCustomSolidSelected ? 'ring-1 ring-offset-1 ring-white/40' : 'border-dashed'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                      >
+                        {isCustomSolidSelected ? (
+                          <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />
+                        ) : (
+                          <Wand2 className="w-3.5 h-3.5 md:w-4 md:h-4 drop-shadow-md" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <h4
+                            className={`text-[11px] md:text-xs font-bold truncate ${
+                              isCustomSolidSelected
+                                ? darkMode
+                                  ? 'text-white'
+                                  : 'text-slate-900'
+                                : darkMode
+                                ? 'text-slate-200 group-hover:text-white'
+                                : 'text-slate-800 group-hover:text-slate-950'
+                            }`}
+                          >
+                            {customSolidPaletteConfig.name || 'Solid Studio'}
+                          </h4>
+                          <span
+                            className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
+                            style={{
+                              borderColor: `${customSolidPaletteConfig.primary}50`,
+                              color: darkMode ? '#ffffff' : customSolidPaletteConfig.primary,
+                              backgroundColor: `${customSolidPaletteConfig.primary}18`,
+                            }}
+                          >
+                            Creator
+                          </span>
+                        </div>
+                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          Create custom solid theme
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                        title="Custom Solid Hue"
+                      />
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customSolidPaletteConfig.bgDark }}
+                        title="Canvas Dark Base"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Custom Solid Theme Creator & Solid Theme Saver Studio */}
@@ -3281,45 +3297,37 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     borderColor: isSelected ? `${activePalette.primary}60` : darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)',
                     backgroundImage:
                       tex.id === 'dots'
-                        ? darkMode
+                        ? activePalette.isSolid
+                          ? darkMode
+                            ? 'radial-gradient(rgba(255,255,255,0.22) 1px, transparent 1px)'
+                            : 'radial-gradient(rgba(15,23,42,0.18) 1px, transparent 1px)'
+                          : darkMode
                           ? `radial-gradient(rgba(255,255,255,0.22) 1px, transparent 1px), radial-gradient(circle at 22% 28%, ${activePalette.primary}32, transparent 70%)`
                           : `radial-gradient(rgba(15,23,42,0.18) 1px, transparent 1px), radial-gradient(circle at 22% 28%, ${activePalette.primary}24, transparent 70%)`
+                        : tex.id === 'topographic'
+                        ? activePalette.isSolid
+                          ? darkMode
+                            ? "url('/assets/topo-dark.svg')"
+                            : "url('/assets/topo-light.svg')"
+                          : darkMode
+                          ? `url('/assets/topo-dark.svg'), radial-gradient(circle at 22% 28%, ${activePalette.primary}28, transparent 70%)`
+                          : `url('/assets/topo-light.svg'), radial-gradient(circle at 22% 28%, ${activePalette.primary}22, transparent 70%)`
+                        : activePalette.isSolid
+                        ? 'none'
                         : `radial-gradient(circle at 22% 28%, ${activePalette.primary}30, transparent 70%)`,
-                    backgroundSize: tex.id === 'dots' ? '10px 10px, 100% 100%' : '100% 100%',
+                    backgroundSize:
+                      tex.id === 'dots'
+                        ? activePalette.isSolid
+                          ? '10px 10px'
+                          : '10px 10px, 100% 100%'
+                        : tex.id === 'topographic'
+                        ? activePalette.isSolid
+                          ? '220px 128px'
+                          : '220px 128px, 100% 100%'
+                        : '100% 100%',
+                    backgroundRepeat: tex.id === 'none' ? 'no-repeat' : 'repeat',
                   }}
                 >
-                  {tex.id === 'topographic' && (
-                    <svg
-                      data-icon-preserve="true"
-                      viewBox="0 0 220 70"
-                      preserveAspectRatio="none"
-                      className="w-full h-full opacity-75"
-                      fill="none"
-                    >
-                      <path
-                        d="M0 14 C 55 8, 95 20, 145 14 C 185 9, 204 18, 220 14"
-                        stroke={darkMode ? 'rgba(255,255,255,0.34)' : 'rgba(15,23,42,0.26)'}
-                        strokeWidth="1.15"
-                      />
-                      <path
-                        d="M0 28 C 50 36, 100 20, 150 28 C 188 34, 204 22, 220 28"
-                        stroke={activePalette.primary}
-                        strokeOpacity="0.45"
-                        strokeWidth="1.15"
-                      />
-                      <path
-                        d="M0 42 C 58 34, 98 50, 148 42 C 186 36, 204 48, 220 42"
-                        stroke={darkMode ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.22)'}
-                        strokeWidth="1.15"
-                      />
-                      <path
-                        d="M0 56 C 48 64, 102 48, 152 56 C 188 62, 206 50, 220 56"
-                        stroke={darkMode ? 'rgba(255,255,255,0.2)' : 'rgba(15,23,42,0.16)'}
-                        strokeWidth="1.1"
-                      />
-                    </svg>
-                  )}
-
                   {isSelected && (
                     <div
                       className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center text-slate-950 shadow-sm"
