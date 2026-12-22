@@ -22,6 +22,8 @@ import {
   CursorStyleId,
   CustomPaletteConfig,
   SavedCustomPalette,
+  IconPackId,
+  BackgroundTextureId,
   DashboardCardInstance,
   ExamScheduleEntry,
   LibraryItem,
@@ -112,6 +114,10 @@ export interface PreferencesStatePayload {
   activePaletteId: ColorPaletteId;
   customPaletteConfig: CustomPaletteConfig;
   savedCustomPalettes?: SavedCustomPalette[];
+  customSolidPaletteConfig?: CustomPaletteConfig;
+  savedCustomSolidPalettes?: SavedCustomPalette[];
+  iconPack?: IconPackId;
+  backgroundTexture?: BackgroundTextureId;
   selectedModel: string;
   enableThinking: boolean;
   cursorStyle: CursorStyleId;

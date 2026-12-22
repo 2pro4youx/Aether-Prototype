@@ -76,6 +76,8 @@ import {
   ColorPalette,
   CustomPaletteConfig,
   SavedCustomPalette,
+  IconPackId,
+  BackgroundTextureId,
   CursorStyleId,
   DashboardCardInstance,
   SyllabusCourse,
@@ -97,7 +99,9 @@ import {
   INITIAL_AUDIT_LOGS,
   generateYearStudyData,
   PALETTES,
+  SOLID_PALETTES,
   DEFAULT_CUSTOM_PALETTE_CONFIG,
+  DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG,
   buildCustomPalette,
 } from './data/mockData';
 
@@ -2514,11 +2518,117 @@ export default function App() {
     localStorage.setItem('aether_custom_palette', JSON.stringify(customPaletteConfig));
   }, [customPaletteConfig]);
 
+  const CUSTOM_SOLID_PALETTE_STORAGE_KEY = 'aether_custom_solid_palette_v1';
+  const SAVED_CUSTOM_SOLID_PALETTES_STORAGE_KEY = 'aether_saved_custom_solid_palettes_v1';
+
+  const [customSolidPaletteConfig, setCustomSolidPaletteConfig] = useState<CustomPaletteConfig>(() => {
+    try {
+      const saved = localStorage.getItem(CUSTOM_SOLID_PALETTE_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.primary === 'string') {
+          return {
+            ...DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG,
+            ...parsed,
+            accent: parsed.primary,
+            isSolid: true,
+          };
+        }
+      }
+    } catch {
+      // ignore malformed saved solid custom palette
+    }
+    return DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG;
+  });
+
+  const [savedCustomSolidPalettes, setSavedCustomSolidPalettes] = useState<SavedCustomPalette[]>(() => {
+    try {
+      const saved = localStorage.getItem(SAVED_CUSTOM_SOLID_PALETTES_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter(
+              (item): item is SavedCustomPalette =>
+                Boolean(item && typeof item.id === 'string' && item.id.trim() && typeof item.primary === 'string')
+            )
+            .map((item) => ({ ...item, accent: item.primary, isSolid: true }));
+        }
+      }
+    } catch {
+      // ignore malformed saved custom solid palettes
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOM_SOLID_PALETTE_STORAGE_KEY, JSON.stringify(customSolidPaletteConfig));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [customSolidPaletteConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_CUSTOM_SOLID_PALETTES_STORAGE_KEY, JSON.stringify(savedCustomSolidPalettes));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [savedCustomSolidPalettes]);
+
+  const ICON_PACK_STORAGE_KEY = 'aether_icon_pack_v1';
+  const BACKGROUND_TEXTURE_STORAGE_KEY = 'aether_background_texture_v1';
+
+  const [iconPack, setIconPack] = useState<IconPackId>(() => {
+    try {
+      const saved = localStorage.getItem(ICON_PACK_STORAGE_KEY);
+      if (saved === 'gradient' || saved === 'white' || saved === 'black') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'gradient';
+  });
+
+  const [backgroundTexture, setBackgroundTexture] = useState<BackgroundTextureId>(() => {
+    try {
+      const saved = localStorage.getItem(BACKGROUND_TEXTURE_STORAGE_KEY);
+      if (saved === 'none' || saved === 'dots' || saved === 'topographic') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'none';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ICON_PACK_STORAGE_KEY, iconPack);
+    } catch {
+      // ignore storage quota errors
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.iconPack = iconPack;
+    }
+  }, [iconPack]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BACKGROUND_TEXTURE_STORAGE_KEY, backgroundTexture);
+    } catch {
+      // ignore storage quota errors
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.bgTexture = backgroundTexture;
+    }
+  }, [backgroundTexture]);
+
   const resolvePaletteById = useCallback(
     (
       id: ColorPaletteId,
       draft: CustomPaletteConfig,
-      savedList: SavedCustomPalette[]
+      savedList: SavedCustomPalette[],
+      solidDraft: CustomPaletteConfig = DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG,
+      savedSolidList: SavedCustomPalette[] = []
     ): ColorPalette => {
       if (id === 'custom') return buildCustomPalette(draft, 'custom');
       if (id.startsWith('custom:')) {
@@ -2527,6 +2637,15 @@ export default function App() {
         if (found) return buildCustomPalette(found, id);
         return buildCustomPalette(draft, 'custom');
       }
+      if (id === 'custom-solid') return buildCustomPalette({ ...solidDraft, isSolid: true }, 'custom-solid');
+      if (id.startsWith('custom-solid:')) {
+        const targetId = id.slice('custom-solid:'.length);
+        const found = savedSolidList.find((item) => item.id === targetId);
+        if (found) return buildCustomPalette({ ...found, isSolid: true }, id);
+        return buildCustomPalette({ ...solidDraft, isSolid: true }, 'custom-solid');
+      }
+      const solidMatch = SOLID_PALETTES.find((p) => p.id === id);
+      if (solidMatch) return solidMatch;
       return PALETTES.find((p) => p.id === id) || PALETTES[0];
     },
     []
@@ -2542,7 +2661,13 @@ export default function App() {
   const handleSelectPalette = useCallback((id: ColorPaletteId) => {
     if (id === activePaletteId) return;
     lastLocalPaletteChangeAtRef.current = Date.now();
-    const nextPalette = resolvePaletteById(id, customPaletteConfig, savedCustomPalettes);
+    const nextPalette = resolvePaletteById(
+      id,
+      customPaletteConfig,
+      savedCustomPalettes,
+      customSolidPaletteConfig,
+      savedCustomSolidPalettes
+    );
 
     // Trigger top-to-bottom glowing blur morph animation (only when not on lander page)
     if (activeTabRef.current !== 'lander') {
@@ -2565,7 +2690,7 @@ export default function App() {
     } else {
       setActivePaletteId(id);
     }
-  }, [activePaletteId, customPaletteConfig, savedCustomPalettes, resolvePaletteById]);
+  }, [activePaletteId, customPaletteConfig, savedCustomPalettes, customSolidPaletteConfig, savedCustomSolidPalettes, resolvePaletteById]);
 
   const handleLanderPaletteChange = useCallback((id: ColorPaletteId) => {
     lastLocalPaletteChangeAtRef.current = Date.now();
@@ -2630,6 +2755,80 @@ export default function App() {
     },
     [activePaletteId]
   );
+
+  const handleUpdateCustomSolidPalette = useCallback(
+    (updates: Partial<CustomPaletteConfig>, activate: boolean = true) => {
+      lastLocalPaletteChangeAtRef.current = Date.now();
+      setCustomSolidPaletteConfig((prev) => {
+        const nextPrimary = updates.primary ?? prev.primary;
+        return {
+          ...prev,
+          ...updates,
+          primary: nextPrimary,
+          accent: nextPrimary,
+          isSolid: true,
+        };
+      });
+      if (activate && activePaletteId !== 'custom-solid') {
+        setActivePaletteId('custom-solid');
+      }
+    },
+    [activePaletteId]
+  );
+
+  const handleSaveCustomSolidPalette = useCallback(
+    (config: CustomPaletteConfig, existingId?: string): string => {
+      lastLocalPaletteChangeAtRef.current = Date.now();
+      const safePrimary = /^#[0-9A-Fa-f]{6}$/.test(config.primary)
+        ? config.primary
+        : DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG.primary;
+      const sanitized: CustomPaletteConfig = {
+        name: (config.name || '').trim() || 'Solid Palette',
+        primary: safePrimary,
+        accent: safePrimary,
+        bgDark: /^#[0-9A-Fa-f]{6}$/.test(config.bgDark)
+          ? config.bgDark
+          : DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG.bgDark,
+        isSolid: true,
+      };
+      const targetId =
+        existingId && savedCustomSolidPalettes.some((p) => p.id === existingId)
+          ? existingId
+          : `spal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+      setSavedCustomSolidPalettes((prev) => {
+        const idx = prev.findIndex((p) => p.id === targetId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...prev[idx], ...sanitized };
+          return next;
+        }
+        return [
+          {
+            id: targetId,
+            ...sanitized,
+            createdAt: Date.now(),
+          },
+          ...prev,
+        ];
+      });
+      setCustomSolidPaletteConfig(sanitized);
+      setActivePaletteId(`custom-solid:${targetId}` as ColorPaletteId);
+      return targetId;
+    },
+    [savedCustomSolidPalettes]
+  );
+
+  const handleDeleteSavedCustomSolidPalette = useCallback(
+    (id: string) => {
+      lastLocalPaletteChangeAtRef.current = Date.now();
+      setSavedCustomSolidPalettes((prev) => prev.filter((p) => p.id !== id));
+      if (activePaletteId === `custom-solid:${id}`) {
+        setActivePaletteId('solid-amber');
+      }
+    },
+    [activePaletteId]
+  );
   const LAST_AI_MODEL_STORAGE_KEY = 'aether_last_ai_model_v1';
   const lastLocalModelChangeAtRef = useRef<number>(0);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
@@ -2678,8 +2877,22 @@ export default function App() {
   });
 
   const activePalette = useMemo(
-    () => resolvePaletteById(activePaletteId, customPaletteConfig, savedCustomPalettes),
-    [activePaletteId, customPaletteConfig, savedCustomPalettes, resolvePaletteById]
+    () =>
+      resolvePaletteById(
+        activePaletteId,
+        customPaletteConfig,
+        savedCustomPalettes,
+        customSolidPaletteConfig,
+        savedCustomSolidPalettes
+      ),
+    [
+      activePaletteId,
+      customPaletteConfig,
+      savedCustomPalettes,
+      customSolidPaletteConfig,
+      savedCustomSolidPalettes,
+      resolvePaletteById,
+    ]
   );
 
   useEffect(() => {
@@ -3015,11 +3228,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('aether_palette', activePaletteId);
 
+    document.documentElement.dataset.paletteFinish = activePalette.isSolid ? 'solid' : 'gradient';
     document.documentElement.style.setProperty('--palette-primary', activePalette.primary);
     document.documentElement.style.setProperty('--palette-accent', activePalette.accent);
     document.documentElement.style.setProperty(
       '--palette-gradient',
-      `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`
+      activePalette.isSolid
+        ? activePalette.primary
+        : `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`
     );
 
     const hex = activePalette.primary.replace('#', '');
@@ -3837,6 +4053,10 @@ export default function App() {
       activePaletteId,
       customPaletteConfig,
       savedCustomPalettes,
+      customSolidPaletteConfig,
+      savedCustomSolidPalettes,
+      iconPack,
+      backgroundTexture,
       selectedModel,
       enableThinking,
       cursorStyle,
@@ -3884,6 +4104,10 @@ export default function App() {
       activePaletteId,
       customPaletteConfig,
       savedCustomPalettes,
+      customSolidPaletteConfig,
+      savedCustomSolidPalettes,
+      iconPack,
+      backgroundTexture,
       selectedModel,
       enableThinking,
       cursorStyle,
@@ -4087,6 +4311,15 @@ export default function App() {
       Array.isArray(p.savedCustomPalettes) &&
       stableStringify(p.savedCustomPalettes) !== stableStringify(cur.savedCustomPalettes ?? []);
 
+    const customSolidPaletteChanged =
+      !hasRecentLocalThemeEdit &&
+      Boolean(p.customSolidPaletteConfig && typeof p.customSolidPaletteConfig.primary === 'string') &&
+      stableStringify(p.customSolidPaletteConfig) !== stableStringify(cur.customSolidPaletteConfig);
+    const savedCustomSolidPalettesChanged =
+      !hasRecentLocalThemeEdit &&
+      Array.isArray(p.savedCustomSolidPalettes) &&
+      stableStringify(p.savedCustomSolidPalettes) !== stableStringify(cur.savedCustomSolidPalettes ?? []);
+
     const hasIncomingPersonalization =
       typeof p.customUserName === 'string' ||
       typeof p.geminiName === 'string' ||
@@ -4123,6 +4356,20 @@ export default function App() {
       if (typeof p.activePaletteId === 'string' && p.activePaletteId !== cur.activePaletteId) willUpdateState = true;
       if (customPaletteChanged) willUpdateState = true;
       if (savedCustomPalettesChanged) willUpdateState = true;
+      if (customSolidPaletteChanged) willUpdateState = true;
+      if (savedCustomSolidPalettesChanged) willUpdateState = true;
+      if (
+        (p.iconPack === 'gradient' || p.iconPack === 'white' || p.iconPack === 'black') &&
+        p.iconPack !== cur.iconPack
+      ) {
+        willUpdateState = true;
+      }
+      if (
+        (p.backgroundTexture === 'none' || p.backgroundTexture === 'dots' || p.backgroundTexture === 'topographic') &&
+        p.backgroundTexture !== cur.backgroundTexture
+      ) {
+        willUpdateState = true;
+      }
     }
     const hasRecentLocalModelEdit = Date.now() - lastLocalModelChangeAtRef.current < 15000;
     if (!hasRecentLocalModelEdit && typeof p.selectedModel === 'string' && p.selectedModel) {
@@ -4155,6 +4402,35 @@ export default function App() {
               Boolean(item && typeof item.id === 'string' && typeof item.primary === 'string' && typeof item.accent === 'string')
           )
         );
+      }
+      if (customSolidPaletteChanged && p.customSolidPaletteConfig) {
+        setCustomSolidPaletteConfig({
+          ...p.customSolidPaletteConfig,
+          accent: p.customSolidPaletteConfig.primary,
+          isSolid: true,
+        });
+      }
+      if (savedCustomSolidPalettesChanged && Array.isArray(p.savedCustomSolidPalettes)) {
+        setSavedCustomSolidPalettes(
+          p.savedCustomSolidPalettes
+            .filter(
+              (item): item is SavedCustomPalette =>
+                Boolean(item && typeof item.id === 'string' && typeof item.primary === 'string')
+            )
+            .map((item) => ({ ...item, accent: item.primary, isSolid: true }))
+        );
+      }
+      if (
+        (p.iconPack === 'gradient' || p.iconPack === 'white' || p.iconPack === 'black') &&
+        p.iconPack !== cur.iconPack
+      ) {
+        setIconPack(p.iconPack);
+      }
+      if (
+        (p.backgroundTexture === 'none' || p.backgroundTexture === 'dots' || p.backgroundTexture === 'topographic') &&
+        p.backgroundTexture !== cur.backgroundTexture
+      ) {
+        setBackgroundTexture(p.backgroundTexture);
       }
     }
     if (!hasRecentLocalModelEdit && typeof p.selectedModel === 'string' && p.selectedModel) {
@@ -5574,6 +5850,10 @@ export default function App() {
     activePaletteId,
     customPaletteConfig,
     savedCustomPalettes,
+    customSolidPaletteConfig,
+    savedCustomSolidPalettes,
+    iconPack,
+    backgroundTexture,
     selectedModel,
     enableThinking,
     cursorStyle,
@@ -6031,6 +6311,10 @@ export default function App() {
       prev.activePaletteId !== activePaletteId ||
       prev.customPaletteConfig !== customPaletteConfig ||
       prev.savedCustomPalettes !== savedCustomPalettes ||
+      prev.customSolidPaletteConfig !== customSolidPaletteConfig ||
+      prev.savedCustomSolidPalettes !== savedCustomSolidPalettes ||
+      prev.iconPack !== iconPack ||
+      prev.backgroundTexture !== backgroundTexture ||
       prev.selectedModel !== selectedModel ||
       prev.enableThinking !== enableThinking ||
       prev.cursorStyle !== cursorStyle ||
@@ -6044,6 +6328,10 @@ export default function App() {
       activePaletteId,
       customPaletteConfig,
       savedCustomPalettes,
+      customSolidPaletteConfig,
+      savedCustomSolidPalettes,
+      iconPack,
+      backgroundTexture,
       selectedModel,
       enableThinking,
       cursorStyle,
@@ -6117,6 +6405,10 @@ export default function App() {
     activePaletteId,
     customPaletteConfig,
     savedCustomPalettes,
+    customSolidPaletteConfig,
+    savedCustomSolidPalettes,
+    iconPack,
+    backgroundTexture,
     selectedModel,
     enableThinking,
     cursorStyle,
@@ -8152,6 +8444,10 @@ export default function App() {
           activePaletteId: latestSlicesRef.current.preferences.activePaletteId,
           customPaletteConfig: latestSlicesRef.current.preferences.customPaletteConfig,
           savedCustomPalettes: latestSlicesRef.current.preferences.savedCustomPalettes,
+          customSolidPaletteConfig: latestSlicesRef.current.preferences.customSolidPaletteConfig,
+          savedCustomSolidPalettes: latestSlicesRef.current.preferences.savedCustomSolidPalettes,
+          iconPack: latestSlicesRef.current.preferences.iconPack,
+          backgroundTexture: latestSlicesRef.current.preferences.backgroundTexture,
           selectedModel: latestSlicesRef.current.preferences.selectedModel,
           enableThinking: latestSlicesRef.current.preferences.enableThinking,
           cursorStyle: latestSlicesRef.current.preferences.cursorStyle,
@@ -8360,6 +8656,18 @@ export default function App() {
             : {}),
           ...(Array.isArray(p.savedCustomPalettes)
             ? { savedCustomPalettes: p.savedCustomPalettes }
+            : {}),
+          ...(p.customSolidPaletteConfig && typeof p.customSolidPaletteConfig.primary === 'string'
+            ? { customSolidPaletteConfig: { ...p.customSolidPaletteConfig, accent: p.customSolidPaletteConfig.primary, isSolid: true } }
+            : {}),
+          ...(Array.isArray(p.savedCustomSolidPalettes)
+            ? { savedCustomSolidPalettes: p.savedCustomSolidPalettes }
+            : {}),
+          ...(p.iconPack === 'gradient' || p.iconPack === 'white' || p.iconPack === 'black'
+            ? { iconPack: p.iconPack }
+            : {}),
+          ...(p.backgroundTexture === 'none' || p.backgroundTexture === 'dots' || p.backgroundTexture === 'topographic'
+            ? { backgroundTexture: p.backgroundTexture }
             : {}),
           ...(typeof p.selectedModel === 'string' && p.selectedModel ? { selectedModel: p.selectedModel } : {}),
           ...(typeof p.enableThinking === 'boolean' ? { enableThinking: p.enableThinking } : {}),
@@ -8671,6 +8979,33 @@ export default function App() {
                 Boolean(item && typeof item.id === 'string' && typeof item.primary === 'string' && typeof item.accent === 'string')
             )
           );
+        }
+        if (nextPrefs.customSolidPaletteConfig && typeof nextPrefs.customSolidPaletteConfig.primary === 'string') {
+          setCustomSolidPaletteConfig({
+            ...nextPrefs.customSolidPaletteConfig,
+            accent: nextPrefs.customSolidPaletteConfig.primary,
+            isSolid: true,
+          });
+        }
+        if (Array.isArray(nextPrefs.savedCustomSolidPalettes)) {
+          setSavedCustomSolidPalettes(
+            nextPrefs.savedCustomSolidPalettes
+              .filter(
+                (item): item is SavedCustomPalette =>
+                  Boolean(item && typeof item.id === 'string' && typeof item.primary === 'string')
+              )
+              .map((item) => ({ ...item, accent: item.primary, isSolid: true }))
+          );
+        }
+        if (nextPrefs.iconPack === 'gradient' || nextPrefs.iconPack === 'white' || nextPrefs.iconPack === 'black') {
+          setIconPack(nextPrefs.iconPack);
+        }
+        if (
+          nextPrefs.backgroundTexture === 'none' ||
+          nextPrefs.backgroundTexture === 'dots' ||
+          nextPrefs.backgroundTexture === 'topographic'
+        ) {
+          setBackgroundTexture(nextPrefs.backgroundTexture);
         }
         if (nextPrefs.selectedModel) setSelectedModel(mapClientRestModel(nextPrefs.selectedModel));
         if (typeof nextPrefs.enableThinking === 'boolean') setEnableThinking(nextPrefs.enableThinking);
@@ -9941,6 +10276,21 @@ export default function App() {
                   savedCustomPalettes={savedCustomPalettes}
                   onSaveCustomPalette={handleSaveCustomPalette}
                   onDeleteSavedCustomPalette={handleDeleteSavedCustomPalette}
+                  customSolidPaletteConfig={customSolidPaletteConfig}
+                  onUpdateCustomSolidPalette={handleUpdateCustomSolidPalette}
+                  savedCustomSolidPalettes={savedCustomSolidPalettes}
+                  onSaveCustomSolidPalette={handleSaveCustomSolidPalette}
+                  onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
+                  iconPack={iconPack}
+                  onChangeIconPack={(pack) => {
+                    setIconPack(pack);
+                    logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
+                  }}
+                  backgroundTexture={backgroundTexture}
+                  onChangeBackgroundTexture={(tex) => {
+                    setBackgroundTexture(tex);
+                    logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
+                  }}
                   selectedModel={selectedModel}
                   onChangeModel={handleChangeModelGlobal}
                   enableThinking={enableThinking}

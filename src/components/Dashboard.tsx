@@ -3181,6 +3181,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
             {/* Mechanical Animated Padlock SVG (shackle physically snaps shut & swings open) */}
             <motion.svg
+              data-ui-icon="true"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"

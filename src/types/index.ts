@@ -425,6 +425,19 @@ export interface AuditLog {
   targetContext?: 'notebooklm' | 'onenote' | 'gemini' | 'library' | 'dashboard' | 'settings';
 }
 
+export type SolidColorPaletteId =
+  | 'solid-amber'
+  | 'solid-crimson'
+  | 'solid-cyan'
+  | 'solid-emerald'
+  | 'solid-gold'
+  | 'solid-sapphire'
+  | 'solid-terracotta'
+  | 'solid-amethyst'
+  | 'solid-magenta'
+  | 'solid-titanium'
+  | 'solid-sienna';
+
 export type ColorPaletteId =
   | 'gold-obsidian'
   | 'crimson-velvet'
@@ -438,14 +451,18 @@ export type ColorPaletteId =
   | 'titanium-mono'
   | 'autumn'
   | 'black-night'
+  | SolidColorPaletteId
   | 'custom'
-  | `custom:${string}`;
+  | `custom:${string}`
+  | 'custom-solid'
+  | `custom-solid:${string}`;
 
 export interface CustomPaletteConfig {
   name: string;
   primary: string;
   accent: string;
   bgDark: string;
+  isSolid?: boolean;
 }
 
 export interface SavedCustomPalette extends CustomPaletteConfig {
@@ -462,7 +479,12 @@ export interface ColorPalette {
   gradient: string;
   bgDark: string;
   textAccent: string;
+  isSolid?: boolean;
 }
+
+export type IconPackId = 'gradient' | 'white' | 'black';
+
+export type BackgroundTextureId = 'none' | 'dots' | 'topographic';
 
 export type CursorStyleId =
   | 'arrow'

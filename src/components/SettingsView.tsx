@@ -33,9 +33,25 @@ import {
   ShieldCheck,
   MousePointerClick,
   Pencil,
+  Layers,
+  Compass,
 } from 'lucide-react';
-import { PALETTES } from '../data/mockData';
-import { ColorPaletteId, ColorPalette, CustomPaletteConfig, SavedCustomPalette, CursorStyleId } from '../types';
+import {
+  PALETTES,
+  SOLID_PALETTES,
+  DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG,
+  isSolidPaletteId,
+  getCounterpartPaletteId,
+} from '../data/mockData';
+import {
+  ColorPaletteId,
+  ColorPalette,
+  CustomPaletteConfig,
+  SavedCustomPalette,
+  CursorStyleId,
+  IconPackId,
+  BackgroundTextureId,
+} from '../types';
 import { CURSOR_OPTIONS, CursorOption, getCursorGradient, generateCursorSvg, normalizeCursorStyle } from '../utils/cursorUtils';
 import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
@@ -86,6 +102,15 @@ interface SettingsViewProps {
   savedCustomPalettes?: SavedCustomPalette[];
   onSaveCustomPalette?: (config: CustomPaletteConfig, existingId?: string) => string | void;
   onDeleteSavedCustomPalette?: (id: string) => void;
+  customSolidPaletteConfig?: CustomPaletteConfig;
+  onUpdateCustomSolidPalette?: (updates: Partial<CustomPaletteConfig>, activate?: boolean) => void;
+  savedCustomSolidPalettes?: SavedCustomPalette[];
+  onSaveCustomSolidPalette?: (config: CustomPaletteConfig, existingId?: string) => string | void;
+  onDeleteSavedCustomSolidPalette?: (id: string) => void;
+  iconPack?: IconPackId;
+  onChangeIconPack?: (pack: IconPackId) => void;
+  backgroundTexture?: BackgroundTextureId;
+  onChangeBackgroundTexture?: (texture: BackgroundTextureId) => void;
   selectedModel: string;
   onChangeModel: (model: string) => void;
   enableThinking: boolean;
@@ -896,6 +921,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   savedCustomPalettes = [],
   onSaveCustomPalette,
   onDeleteSavedCustomPalette,
+  customSolidPaletteConfig = DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG,
+  onUpdateCustomSolidPalette,
+  savedCustomSolidPalettes = [],
+  onSaveCustomSolidPalette,
+  onDeleteSavedCustomSolidPalette,
+  iconPack = 'gradient',
+  onChangeIconPack,
+  backgroundTexture = 'none',
+  onChangeBackgroundTexture,
   selectedModel,
   onChangeModel,
   enableThinking,
@@ -1188,11 +1222,42 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     };
   }, []);
 
+  const isSolidActive = isSolidPaletteId(activePaletteId);
+  const [paletteFinishTab, setPaletteFinishTab] = useState<'gradient' | 'solid'>(() =>
+    isSolidActive ? 'solid' : 'gradient'
+  );
+  const [paletteSliderPos, setPaletteSliderPos] = useState<number>(() =>
+    isSolidActive ? 100 : 0
+  );
+  useEffect(() => {
+    const nextSolid = isSolidPaletteId(activePaletteId);
+    setPaletteFinishTab(nextSolid ? 'solid' : 'gradient');
+    setPaletteSliderPos(nextSolid ? 100 : 0);
+  }, [activePaletteId]);
+
+  const handleSwitchPaletteFinish = useCallback(
+    (targetSolid: boolean) => {
+      setPaletteFinishTab(targetSolid ? 'solid' : 'gradient');
+      setPaletteSliderPos(targetSolid ? 100 : 0);
+      const counterpartId = getCounterpartPaletteId(activePaletteId, targetSolid);
+      if (counterpartId !== activePaletteId) {
+        onSelectPalette(counterpartId);
+      }
+    },
+    [activePaletteId, onSelectPalette]
+  );
+
   const [isCustomBuilderOpen, setIsCustomBuilderOpen] = useState(
-    activePaletteId === 'custom' || activePaletteId.startsWith('custom:')
+    activePaletteId === 'custom' ||
+      activePaletteId.startsWith('custom:') ||
+      activePaletteId === 'custom-solid' ||
+      activePaletteId.startsWith('custom-solid:')
   );
   const [editingSavedPaletteId, setEditingSavedPaletteId] = useState<string | null>(
     activePaletteId.startsWith('custom:') ? activePaletteId.slice('custom:'.length) : null
+  );
+  const [editingSavedSolidPaletteId, setEditingSavedSolidPaletteId] = useState<string | null>(
+    activePaletteId.startsWith('custom-solid:') ? activePaletteId.slice('custom-solid:'.length) : null
   );
   const [paletteSaveFeedback, setPaletteSaveFeedback] = useState<string | null>(null);
   const paletteSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1497,9 +1562,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* Curated Color Palettes + Make Your Own Custom Theme */}
+      {/* Curated Color Palettes + Gradient/Solid Slider + Make Your Own Custom Theme */}
       <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
-        <div className="flex flex-row items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <h3
               className={`text-sm md:text-base font-bold flex items-center gap-2 ${
@@ -1510,675 +1575,1662 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <span className="truncate">Color Themes &amp; Custom Palette</span>
             </h3>
             <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Click any curated gradient or design your own custom theme with primary, accent, and canvas base colors.
+              {paletteFinishTab === 'solid'
+                ? '11 monocolor solid themes with 1 custom solid studio and 1 saved theme slot.'
+                : 'Slide between dual-tone gradients and pure solid themes, or build & save your own palette.'}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              const nextOpen = !isCustomBuilderOpen;
-              setIsCustomBuilderOpen(nextOpen);
-              if (nextOpen && activePaletteId !== 'custom' && !activePaletteId.startsWith('custom:')) {
-                setEditingSavedPaletteId(null);
-                onSelectPalette('custom');
-              }
-            }}
-            style={{
-              backgroundColor: `${activePalette.primary}18`,
-              borderColor: `${activePalette.primary}45`,
-              color: darkMode ? '#ffffff' : activePalette.primary,
-            }}
-            className="px-2.5 py-1 md:px-3 md:py-1.5 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 transition hover:opacity-90 shrink-0 cursor-pointer"
-          >
-            <Wand2 className="w-3 h-3 md:w-3.5 md:h-3.5" />
-            <span className="sm:hidden">{isCustomBuilderOpen ? 'Hide Studio' : 'Custom'}</span>
-            <span className="hidden sm:inline">{isCustomBuilderOpen ? 'Hide Palette Studio' : 'Make Your Own Theme'}</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 md:gap-3.5 pt-1 md:pt-2">
-          {PALETTES.map((pal) => {
-            const isSelected = activePaletteId === pal.id;
-            return (
-              <div
-                key={pal.id}
-                onClick={() => {
-                  setEditingSavedPaletteId(null);
-                  onSelectPalette(pal.id);
-                }}
-                style={
-                  isSelected
-                    ? {
-                        borderColor: pal.primary,
-                        backgroundColor: darkMode ? `${pal.primary}18` : `${pal.primary}15`,
-                        boxShadow: `0 0 16px ${pal.primary}30`,
-                      }
-                    : {}
-                }
-                className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
-                  isSelected ? 'ring-1 ring-offset-1 ring-amber-400/50' : ''
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Gradient <-> Solid Palette Slider */}
+            <div
+              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                darkMode ? 'bg-slate-900/90 border-white/10' : 'bg-slate-100/90 border-slate-300'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => handleSwitchPaletteFinish(false)}
+                className={`text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  paletteFinishTab === 'gradient'
+                    ? darkMode
+                      ? 'text-white'
+                      : 'text-slate-900'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <div className="flex items-center gap-2 md:gap-3 min-w-0">
-                  {/* Color Swatch */}
+                Gradient
+              </button>
+
+              <div className="relative w-20 sm:w-24 h-5 flex items-center">
+                <div
+                  className={`w-full h-2 rounded-full overflow-hidden border ${
+                    darkMode ? 'bg-slate-800 border-white/15' : 'bg-slate-200 border-slate-300'
+                  }`}
+                >
                   <div
-                    className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                    className="h-full rounded-full transition-all duration-150"
                     style={{
-                      background: `linear-gradient(135deg, ${pal.primary}, ${pal.accent})`,
+                      width: `${Math.max(18, paletteSliderPos)}%`,
+                      background:
+                        paletteFinishTab === 'solid'
+                          ? activePalette.primary
+                          : `linear-gradient(90deg, ${activePalette.primary}, ${activePalette.accent})`,
                     }}
+                  />
+                </div>
+                <div
+                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-4 h-4 rounded-full shadow-md border border-white/70 transition-all duration-150"
+                  style={{
+                    left: `calc(${paletteSliderPos}% - ${(paletteSliderPos / 100) * 16}px)`,
+                    backgroundColor: activePalette.primary,
+                  }}
+                />
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={paletteSliderPos}
+                  aria-label="Switch palette finish between Gradient and Solid themes"
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setPaletteSliderPos(v);
+                    const wantsSolid = v >= 50;
+                    if ((paletteFinishTab === 'solid') !== wantsSolid) {
+                      handleSwitchPaletteFinish(wantsSolid);
+                    }
+                  }}
+                  onMouseUp={() => setPaletteSliderPos(paletteFinishTab === 'solid' ? 100 : 0)}
+                  onTouchEnd={() => setPaletteSliderPos(paletteFinishTab === 'solid' ? 100 : 0)}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSwitchPaletteFinish(true)}
+                className={`text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  paletteFinishTab === 'solid'
+                    ? darkMode
+                      ? 'text-white'
+                      : 'text-slate-900'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-slate-200'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Solid
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextOpen = !isCustomBuilderOpen;
+                setIsCustomBuilderOpen(nextOpen);
+                if (nextOpen) {
+                  if (paletteFinishTab === 'solid') {
+                    if (activePaletteId !== 'custom-solid' && !activePaletteId.startsWith('custom-solid:')) {
+                      setEditingSavedSolidPaletteId(null);
+                      onSelectPalette('custom-solid');
+                    }
+                  } else if (activePaletteId !== 'custom' && !activePaletteId.startsWith('custom:')) {
+                    setEditingSavedPaletteId(null);
+                    onSelectPalette('custom');
+                  }
+                }
+              }}
+              style={{
+                backgroundColor: `${activePalette.primary}18`,
+                borderColor: `${activePalette.primary}45`,
+                color: darkMode ? '#ffffff' : activePalette.primary,
+              }}
+              className="px-2.5 py-1.5 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1 md:gap-1.5 transition hover:opacity-90 shrink-0 cursor-pointer whitespace-nowrap"
+            >
+              <Wand2 className="w-3 h-3 md:w-3.5 md:h-3.5" />
+              <span className="sm:hidden">{isCustomBuilderOpen ? 'Hide Studio' : 'Custom'}</span>
+              <span className="hidden sm:inline">
+                {isCustomBuilderOpen
+                  ? 'Hide Studio'
+                  : paletteFinishTab === 'solid'
+                  ? 'Custom Solid Studio'
+                  : 'Make Your Own Theme'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {paletteFinishTab === 'gradient' ? (
+          <>
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 md:gap-3.5 pt-1 md:pt-2">
+              {PALETTES.map((pal) => {
+                const isSelected = activePaletteId === pal.id;
+                return (
+                  <div
+                    key={pal.id}
+                    onClick={() => {
+                      setEditingSavedPaletteId(null);
+                      onSelectPalette(pal.id);
+                    }}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: pal.primary,
+                            backgroundColor: darkMode ? `${pal.primary}18` : `${pal.primary}15`,
+                            boxShadow: `0 0 16px ${pal.primary}30`,
+                          }
+                        : {}
+                    }
+                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isSelected ? 'ring-1 ring-offset-1 ring-amber-400/50' : ''
+                    }`}
                   >
-                    {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      {/* Color Swatch */}
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{
+                          background: `linear-gradient(135deg, ${pal.primary}, ${pal.accent})`,
+                        }}
+                      >
+                        {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <h4
+                          className={`text-[11px] md:text-xs font-bold truncate ${
+                            isSelected
+                              ? darkMode
+                                ? 'text-white'
+                                : 'text-slate-900'
+                              : darkMode
+                              ? 'text-slate-200 group-hover:text-white'
+                              : 'text-slate-800 group-hover:text-slate-950'
+                          }`}
+                        >
+                          {pal.name}
+                        </h4>
+                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {pal.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/20"
+                        style={{ backgroundColor: pal.primary }}
+                        title="Primary"
+                      />
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/20"
+                        style={{ backgroundColor: pal.accent }}
+                        title="Accent"
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* User-Saved Custom Gradient Palettes */}
+              {savedCustomPalettes.map((savedPal) => {
+                const savedPalId = `custom:${savedPal.id}` as ColorPaletteId;
+                const isSelected = activePaletteId === savedPalId;
+                return (
+                  <div
+                    key={savedPal.id}
+                    onClick={() => {
+                      onSelectPalette(savedPalId);
+                      setEditingSavedPaletteId(savedPal.id);
+                    }}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: savedPal.primary,
+                            backgroundColor: darkMode ? `${savedPal.primary}18` : `${savedPal.primary}15`,
+                            boxShadow: `0 0 18px ${savedPal.primary}35`,
+                          }
+                        : {}
+                    }
+                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isSelected ? 'ring-1 ring-offset-1 ring-white/40' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{
+                          background: `linear-gradient(135deg, ${savedPal.primary}, ${savedPal.accent})`,
+                        }}
+                      >
+                        {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <h4
+                            className={`text-[11px] md:text-xs font-bold truncate ${
+                              isSelected
+                                ? darkMode
+                                  ? 'text-white'
+                                  : 'text-slate-900'
+                                : darkMode
+                                ? 'text-slate-200 group-hover:text-white'
+                                : 'text-slate-800 group-hover:text-slate-950'
+                            }`}
+                          >
+                            {savedPal.name || 'Saved Palette'}
+                          </h4>
+                          <span
+                            className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
+                            style={{
+                              borderColor: `${savedPal.primary}50`,
+                              color: darkMode ? '#ffffff' : savedPal.primary,
+                              backgroundColor: `${savedPal.primary}18`,
+                            }}
+                          >
+                            Saved
+                          </span>
+                        </div>
+                        <p className={`hidden md:block text-[10px] font-mono truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {savedPal.primary.toUpperCase()} · {savedPal.accent.toUpperCase()}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 pl-1.5 shrink-0">
+                      <div className="hidden lg:flex items-center gap-1 mr-1 group-hover:hidden">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-white/25"
+                          style={{ backgroundColor: savedPal.primary }}
+                          title="Primary"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-white/25"
+                          style={{ backgroundColor: savedPal.accent }}
+                          title="Accent"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-white/25"
+                          style={{ backgroundColor: savedPal.bgDark }}
+                          title="Canvas Dark Base"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdateCustomPalette(
+                            {
+                              name: savedPal.name,
+                              primary: savedPal.primary,
+                              accent: savedPal.accent,
+                              bgDark: savedPal.bgDark,
+                            },
+                            false
+                          );
+                          setEditingSavedPaletteId(savedPal.id);
+                          setIsCustomBuilderOpen(true);
+                          onSelectPalette(savedPalId);
+                        }}
+                        title="Edit saved palette"
+                        aria-label={`Edit ${savedPal.name}`}
+                        className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
+                            : 'border-slate-300 bg-white/80 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      {onDeleteSavedCustomPalette && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSavedCustomPalette(savedPal.id);
+                            if (editingSavedPaletteId === savedPal.id) {
+                              setEditingSavedPaletteId(null);
+                            }
+                          }}
+                          title="Delete saved palette"
+                          aria-label={`Delete ${savedPal.name}`}
+                          className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
+                            darkMode
+                              ? 'border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/25'
+                              : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                          }`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Make Your Own Theme (Custom Gradient Studio Draft Card) */}
+              {(() => {
+                const isCustomSelected = activePaletteId === 'custom';
+                return (
+                  <div
+                    onClick={() => {
+                      setEditingSavedPaletteId(null);
+                      onSelectPalette('custom');
+                      setIsCustomBuilderOpen(true);
+                    }}
+                    style={
+                      isCustomSelected
+                        ? {
+                            borderColor: customPaletteConfig.primary,
+                            backgroundColor: darkMode
+                              ? `${customPaletteConfig.primary}18`
+                              : `${customPaletteConfig.primary}15`,
+                            boxShadow: `0 0 18px ${customPaletteConfig.primary}35`,
+                          }
+                        : {}
+                    }
+                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isCustomSelected ? 'ring-1 ring-offset-1 ring-white/40' : 'border-dashed'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{
+                          background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                        }}
+                      >
+                        {isCustomSelected ? (
+                          <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />
+                        ) : (
+                          <Wand2 className="w-3.5 h-3.5 md:w-4 md:h-4 drop-shadow-md" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <h4
+                            className={`text-[11px] md:text-xs font-bold truncate ${
+                              isCustomSelected
+                                ? darkMode
+                                  ? 'text-white'
+                                  : 'text-slate-900'
+                                : darkMode
+                                ? 'text-slate-200 group-hover:text-white'
+                                : 'text-slate-800 group-hover:text-slate-950'
+                            }`}
+                          >
+                            {customPaletteConfig.name || 'Custom Studio'}
+                          </h4>
+                          <span
+                            className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
+                            style={{
+                              borderColor: `${customPaletteConfig.primary}50`,
+                              color: darkMode ? '#ffffff' : customPaletteConfig.primary,
+                              backgroundColor: `${customPaletteConfig.primary}18`,
+                            }}
+                          >
+                            Studio
+                          </span>
+                        </div>
+                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          Create & save your own theme
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customPaletteConfig.primary }}
+                        title="Custom Primary"
+                      />
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customPaletteConfig.accent }}
+                        title="Custom Accent"
+                      />
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customPaletteConfig.bgDark }}
+                        title="Custom Dark Canvas"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Custom Gradient Palette Builder Studio */}
+            {(isCustomBuilderOpen || activePaletteId === 'custom' || activePaletteId.startsWith('custom:')) && (
+              <div
+                className={`mt-1.5 md:mt-2 p-3.5 md:p-5 rounded-xl md:rounded-2xl border space-y-3 md:space-y-4 transition-colors ${
+                  darkMode
+                    ? 'bg-slate-950/60 border-white/10'
+                    : 'bg-white/80 border-slate-200/90 shadow-sm'
+                }`}
+                style={{
+                  borderColor: `${customPaletteConfig.primary}45`,
+                }}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm"
+                      style={{
+                        background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                      }}
+                    >
+                      <Wand2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className={`text-xs font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                        Custom Palette Studio
+                      </h4>
+                      <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                        Pick primary, accent, and canvas base colors — changes apply live across the workspace.
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="min-w-0 space-y-0.5">
-                    <h4
-                      className={`text-[11px] md:text-xs font-bold truncate ${
-                        isSelected
-                          ? darkMode
-                            ? 'text-white'
-                            : 'text-slate-900'
-                          : darkMode
-                          ? 'text-slate-200 group-hover:text-white'
-                          : 'text-slate-800 group-hover:text-slate-950'
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activePaletteId !== 'custom' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCustomPalette(
+                            {
+                              name: `${activePalette.name.split(' ')[0]} Remix`,
+                              primary: activePalette.primary,
+                              accent: activePalette.accent,
+                              bgDark: activePalette.bgDark,
+                            },
+                            true
+                          )
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Copy currently active preset colors into your custom palette"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Clone Current</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const hue = Math.floor(Math.random() * 360);
+                        const hue2 = (hue + 38 + Math.floor(Math.random() * 45)) % 360;
+                        const hslToHex = (h: number, s: number, l: number) => {
+                          s /= 100;
+                          l /= 100;
+                          const a = s * Math.min(l, 1 - l);
+                          const f = (n: number) => {
+                            const k = (n + h / 30) % 12;
+                            const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+                            return Math.round(255 * color)
+                              .toString(16)
+                              .padStart(2, '0');
+                          };
+                          return `#${f(0)}${f(8)}${f(4)}`;
+                        };
+                        onUpdateCustomPalette(
+                          {
+                            primary: hslToHex(hue, 84, 58),
+                            accent: hslToHex(hue2, 82, 56),
+                            bgDark: hslToHex(hue, 38, 6),
+                          },
+                          true
+                        );
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                      title="Generate a fresh harmonious color combination"
+                    >
+                      <Shuffle className="w-3 h-3" />
+                      <span>Randomize</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-4">
+                  {/* Theme Name */}
+                  <div className="space-y-1.5">
+                    <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Theme Name
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={28}
+                      value={customPaletteConfig.name}
+                      onChange={(e) => onUpdateCustomPalette({ name: e.target.value }, true)}
+                      placeholder="My Custom Theme"
+                      className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 ${
+                        darkMode
+                          ? 'bg-slate-900/80 border-white/15 text-white focus:ring-white/20'
+                          : 'bg-white border-slate-300 text-slate-900 focus:ring-slate-300'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Primary Color Picker */}
+                  <div className="space-y-1.5">
+                    <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Primary Color
+                    </label>
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
                       }`}
                     >
-                      {pal.name}
-                    </h4>
-                    <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {pal.description}
-                    </p>
+                      <input
+                        type="color"
+                        value={customPaletteConfig.primary}
+                        onChange={(e) => onUpdateCustomPalette({ primary: e.target.value }, true)}
+                        className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick primary color"
+                      />
+                      <input
+                        type="text"
+                        value={customPaletteConfig.primary.toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomPalette({ primary: val }, true);
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomPalette({ primary: val }, false);
+                          }
+                        }}
+                        className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Accent Color Picker */}
+                  <div className="space-y-1.5">
+                    <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Accent Color
+                    </label>
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="color"
+                        value={customPaletteConfig.accent}
+                        onChange={(e) => onUpdateCustomPalette({ accent: e.target.value }, true)}
+                        className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick accent color"
+                      />
+                      <input
+                        type="text"
+                        value={customPaletteConfig.accent.toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomPalette({ accent: val }, true);
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomPalette({ accent: val }, false);
+                          }
+                        }}
+                        className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Dark Canvas Base Picker */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className={`text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                        Canvas Dark Base
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {['#090d16', '#050507', '#060b19', '#12081c'].map((bgHex) => (
+                          <button
+                            key={bgHex}
+                            type="button"
+                            onClick={() => onUpdateCustomPalette({ bgDark: bgHex }, true)}
+                            className="w-3.5 h-3.5 rounded-full border border-white/30 cursor-pointer hover:scale-110 transition-transform"
+                            style={{ backgroundColor: bgHex }}
+                            title={`Set base ${bgHex}`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="color"
+                        value={customPaletteConfig.bgDark}
+                        onChange={(e) => onUpdateCustomPalette({ bgDark: e.target.value }, true)}
+                        className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick dark background base color"
+                      />
+                      <input
+                        type="text"
+                        value={customPaletteConfig.bgDark.toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomPalette({ bgDark: val }, true);
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomPalette({ bgDark: val }, false);
+                          }
+                        }}
+                        className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
-                  <span
-                    className="w-3 h-3 rounded-full border border-white/20"
-                    style={{ backgroundColor: pal.primary }}
-                    title="Primary"
-                  />
-                  <span
-                    className="w-3 h-3 rounded-full border border-white/20"
-                    style={{ backgroundColor: pal.accent }}
-                    title="Accent"
-                  />
+                {/* Live Gradient & Surface Preview */}
+                <div
+                  className="rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: darkMode ? customPaletteConfig.bgDark : '#f8fafc',
+                    borderColor: `${customPaletteConfig.primary}45`,
+                  }}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="h-7 w-24 rounded-lg shadow-sm border border-white/25"
+                      style={{
+                        background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                      }}
+                    />
+                    <span className={`text-xs font-medium ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                      Live preview · Primary glow + Gradient accent
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    {paletteSaveFeedback && (
+                      <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1 px-2">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {paletteSaveFeedback}
+                      </span>
+                    )}
+                    {onSaveCustomPalette && editingSavedPaletteId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updatedId = onSaveCustomPalette(customPaletteConfig, editingSavedPaletteId);
+                          if (typeof updatedId === 'string') setEditingSavedPaletteId(updatedId);
+                          triggerPaletteSaveFeedback('Updated');
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
+                        style={{
+                          background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                        }}
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        Update Saved
+                      </button>
+                    )}
+                    {onSaveCustomPalette && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newId = onSaveCustomPalette(customPaletteConfig);
+                          if (typeof newId === 'string') setEditingSavedPaletteId(newId);
+                          triggerPaletteSaveFeedback('Saved to themes');
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold shadow-sm transition cursor-pointer flex items-center gap-1.5 ${
+                          editingSavedPaletteId
+                            ? darkMode
+                              ? 'border border-white/20 bg-white/10 text-white hover:bg-white/15'
+                              : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                            : 'text-slate-950 hover:opacity-90'
+                        }`}
+                        style={
+                          editingSavedPaletteId
+                            ? undefined
+                            : {
+                                background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                              }
+                        }
+                      >
+                        {editingSavedPaletteId ? <Plus className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+                        {editingSavedPaletteId ? 'Save as New' : 'Save Palette'}
+                      </button>
+                    )}
+                    {activePaletteId === 'custom' ? (
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                          darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
+                        }`}
+                      >
+                        Live Draft
+                      </span>
+                    ) : activePaletteId.startsWith('custom:') ? (
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                          darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
+                        }`}
+                      >
+                        Active Saved
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSelectPalette('custom')}
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer"
+                        style={{
+                          background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                        }}
+                      >
+                        Apply Draft
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
-            );
-          })}
+            )}
+          </>
+        ) : (
+          <>
+            {/* Solid Mode: 11 Solid Themes + Saved Solid Theme Saver + Custom Solid Creator */}
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 md:gap-3.5 pt-1 md:pt-2">
+              {SOLID_PALETTES.map((pal) => {
+                const isSelected = activePaletteId === pal.id;
+                return (
+                  <div
+                    key={pal.id}
+                    onClick={() => {
+                      setEditingSavedSolidPaletteId(null);
+                      onSelectPalette(pal.id);
+                    }}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: pal.primary,
+                            backgroundColor: darkMode ? `${pal.primary}18` : `${pal.primary}15`,
+                            boxShadow: `0 0 16px ${pal.primary}30`,
+                          }
+                        : {}
+                    }
+                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isSelected ? 'ring-1 ring-offset-1 ring-white/50' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{ backgroundColor: pal.primary }}
+                      >
+                        {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
+                      </div>
 
-          {/* User-Saved Custom Palettes */}
-          {savedCustomPalettes.map((savedPal) => {
-            const savedPalId = `custom:${savedPal.id}` as ColorPaletteId;
-            const isSelected = activePaletteId === savedPalId;
-            return (
+                      <div className="min-w-0 space-y-0.5">
+                        <h4
+                          className={`text-[11px] md:text-xs font-bold truncate ${
+                            isSelected
+                              ? darkMode
+                                ? 'text-white'
+                                : 'text-slate-900'
+                              : darkMode
+                              ? 'text-slate-200 group-hover:text-white'
+                              : 'text-slate-800 group-hover:text-slate-950'
+                          }`}
+                        >
+                          {pal.name}
+                        </h4>
+                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {pal.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: pal.primary }}
+                        title={`Solid ${pal.primary}`}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* 1 Custom Solid Creator Card */}
+              {(() => {
+                const isCustomSolidSelected = activePaletteId === 'custom-solid';
+                return (
+                  <div
+                    onClick={() => {
+                      setEditingSavedSolidPaletteId(null);
+                      onSelectPalette('custom-solid');
+                      setIsCustomBuilderOpen(true);
+                    }}
+                    style={
+                      isCustomSolidSelected
+                        ? {
+                            borderColor: customSolidPaletteConfig.primary,
+                            backgroundColor: darkMode
+                              ? `${customSolidPaletteConfig.primary}18`
+                              : `${customSolidPaletteConfig.primary}15`,
+                            boxShadow: `0 0 18px ${customSolidPaletteConfig.primary}35`,
+                          }
+                        : {}
+                    }
+                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isCustomSolidSelected ? 'ring-1 ring-offset-1 ring-white/40' : 'border-dashed'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                      >
+                        {isCustomSolidSelected ? (
+                          <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />
+                        ) : (
+                          <Wand2 className="w-3.5 h-3.5 md:w-4 md:h-4 drop-shadow-md" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <h4
+                            className={`text-[11px] md:text-xs font-bold truncate ${
+                              isCustomSolidSelected
+                                ? darkMode
+                                  ? 'text-white'
+                                  : 'text-slate-900'
+                                : darkMode
+                                ? 'text-slate-200 group-hover:text-white'
+                                : 'text-slate-800 group-hover:text-slate-950'
+                            }`}
+                          >
+                            {customSolidPaletteConfig.name || 'Solid Studio'}
+                          </h4>
+                          <span
+                            className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
+                            style={{
+                              borderColor: `${customSolidPaletteConfig.primary}50`,
+                              color: darkMode ? '#ffffff' : customSolidPaletteConfig.primary,
+                              backgroundColor: `${customSolidPaletteConfig.primary}18`,
+                            }}
+                          >
+                            Creator
+                          </span>
+                        </div>
+                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          Create custom solid theme
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                        title="Custom Solid Hue"
+                      />
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: customSolidPaletteConfig.bgDark }}
+                        title="Canvas Dark Base"
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* 1 Saved Solid Theme Slot Card(s) */}
+              {savedCustomSolidPalettes.map((savedPal) => {
+                const savedPalId = `custom-solid:${savedPal.id}` as ColorPaletteId;
+                const isSelected = activePaletteId === savedPalId;
+                return (
+                  <div
+                    key={savedPal.id}
+                    onClick={() => {
+                      onSelectPalette(savedPalId);
+                      setEditingSavedSolidPaletteId(savedPal.id);
+                    }}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: savedPal.primary,
+                            backgroundColor: darkMode ? `${savedPal.primary}18` : `${savedPal.primary}15`,
+                            boxShadow: `0 0 18px ${savedPal.primary}35`,
+                          }
+                        : {}
+                    }
+                    className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                      isSelected ? 'ring-1 ring-offset-1 ring-white/40' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                      <div
+                        className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
+                        style={{ backgroundColor: savedPal.primary }}
+                      >
+                        {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <h4
+                            className={`text-[11px] md:text-xs font-bold truncate ${
+                              isSelected
+                                ? darkMode
+                                  ? 'text-white'
+                                  : 'text-slate-900'
+                                : darkMode
+                                ? 'text-slate-200 group-hover:text-white'
+                                : 'text-slate-800 group-hover:text-slate-950'
+                            }`}
+                          >
+                            {savedPal.name || 'Saved Solid Theme'}
+                          </h4>
+                          <span
+                            className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
+                            style={{
+                              borderColor: `${savedPal.primary}50`,
+                              color: darkMode ? '#ffffff' : savedPal.primary,
+                              backgroundColor: `${savedPal.primary}18`,
+                            }}
+                          >
+                            Saved
+                          </span>
+                        </div>
+                        <p className={`hidden md:block text-[10px] font-mono truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                          SOLID · {savedPal.primary.toUpperCase()}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 pl-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdateCustomSolidPalette?.(
+                            {
+                              name: savedPal.name,
+                              primary: savedPal.primary,
+                              accent: savedPal.primary,
+                              bgDark: savedPal.bgDark,
+                              isSolid: true,
+                            },
+                            false
+                          );
+                          setEditingSavedSolidPaletteId(savedPal.id);
+                          setIsCustomBuilderOpen(true);
+                          onSelectPalette(savedPalId);
+                        }}
+                        title="Edit saved solid theme"
+                        aria-label={`Edit ${savedPal.name}`}
+                        className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
+                            : 'border-slate-300 bg-white/80 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      {onDeleteSavedCustomSolidPalette && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSavedCustomSolidPalette(savedPal.id);
+                            if (editingSavedSolidPaletteId === savedPal.id) {
+                              setEditingSavedSolidPaletteId(null);
+                            }
+                          }}
+                          title="Delete saved solid theme"
+                          aria-label={`Delete ${savedPal.name}`}
+                          className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
+                            darkMode
+                              ? 'border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/25'
+                              : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                          }`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Custom Solid Theme Creator & Solid Theme Saver Studio */}
+            {(isCustomBuilderOpen ||
+              activePaletteId === 'custom-solid' ||
+              activePaletteId.startsWith('custom-solid:')) && (
               <div
-                key={savedPal.id}
-                onClick={() => {
-                  onSelectPalette(savedPalId);
-                  setEditingSavedPaletteId(savedPal.id);
+                className={`mt-1.5 md:mt-2 p-3.5 md:p-5 rounded-xl md:rounded-2xl border space-y-3 md:space-y-4 transition-colors ${
+                  darkMode
+                    ? 'bg-slate-950/60 border-white/10'
+                    : 'bg-white/80 border-slate-200/90 shadow-sm'
+                }`}
+                style={{
+                  borderColor: `${customSolidPaletteConfig.primary}45`,
                 }}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm"
+                      style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                    >
+                      <Wand2 className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className={`text-xs font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                        Custom Solid Studio &amp; Theme Saver
+                      </h4>
+                      <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                        Craft a pure single-color theme and save it to your Solid Themes slot.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activePaletteId !== 'custom-solid' && onUpdateCustomSolidPalette && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCustomSolidPalette(
+                            {
+                              name: `${activePalette.name.replace(/^Solid\s+/i, '')} Custom`,
+                              primary: activePalette.primary,
+                              accent: activePalette.primary,
+                              bgDark: activePalette.bgDark,
+                              isSolid: true,
+                            },
+                            true
+                          )
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Copy currently active solid color into your solid creator"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Clone Current</span>
+                      </button>
+                    )}
+
+                    {onUpdateCustomSolidPalette && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const hue = Math.floor(Math.random() * 360);
+                          const hslToHex = (h: number, s: number, l: number) => {
+                            s /= 100;
+                            l /= 100;
+                            const a = s * Math.min(l, 1 - l);
+                            const f = (n: number) => {
+                              const k = (n + h / 30) % 12;
+                              const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+                              return Math.round(255 * color)
+                                .toString(16)
+                                .padStart(2, '0');
+                            };
+                            return `#${f(0)}${f(8)}${f(4)}`;
+                          };
+                          const hex = hslToHex(hue, 80, 56);
+                          onUpdateCustomSolidPalette(
+                            {
+                              primary: hex,
+                              accent: hex,
+                              bgDark: hslToHex(hue, 34, 6),
+                              isSolid: true,
+                            },
+                            true
+                          );
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Generate a crisp single-hue solid color"
+                      >
+                        <Shuffle className="w-3 h-3" />
+                        <span>Randomize</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-4">
+                  {/* Solid Theme Name */}
+                  <div className="space-y-1.5">
+                    <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Solid Theme Name
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={28}
+                      value={customSolidPaletteConfig.name}
+                      onChange={(e) =>
+                        onUpdateCustomSolidPalette?.({ name: e.target.value, isSolid: true }, true)
+                      }
+                      placeholder="Solid Studio"
+                      className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 ${
+                        darkMode
+                          ? 'bg-slate-900/80 border-white/15 text-white focus:ring-white/20'
+                          : 'bg-white border-slate-300 text-slate-900 focus:ring-slate-300'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Single Solid Signature Color */}
+                  <div className="space-y-1.5">
+                    <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Solid Color
+                    </label>
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="color"
+                        value={customSolidPaletteConfig.primary}
+                        onChange={(e) =>
+                          onUpdateCustomSolidPalette?.(
+                            { primary: e.target.value, accent: e.target.value, isSolid: true },
+                            true
+                          )
+                        }
+                        className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick solid theme color"
+                      />
+                      <input
+                        type="text"
+                        value={customSolidPaletteConfig.primary.toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomSolidPalette?.(
+                              { primary: val, accent: val, isSolid: true },
+                              true
+                            );
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomSolidPalette?.(
+                              { primary: val, accent: val, isSolid: true },
+                              false
+                            );
+                          }
+                        }}
+                        className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Canvas Dark Base Picker */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className={`text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                        Canvas Dark Base
+                      </label>
+                      <div className="flex items-center gap-1">
+                        {['#090d16', '#050507', '#060b19', '#12081c'].map((bgHex) => (
+                          <button
+                            key={bgHex}
+                            type="button"
+                            onClick={() =>
+                              onUpdateCustomSolidPalette?.({ bgDark: bgHex, isSolid: true }, true)
+                            }
+                            className="w-3.5 h-3.5 rounded-full border border-white/30 cursor-pointer hover:scale-110 transition-transform"
+                            style={{ backgroundColor: bgHex }}
+                            title={`Set base ${bgHex}`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="color"
+                        value={customSolidPaletteConfig.bgDark}
+                        onChange={(e) =>
+                          onUpdateCustomSolidPalette?.({ bgDark: e.target.value, isSolid: true }, true)
+                        }
+                        className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick solid theme dark canvas base color"
+                      />
+                      <input
+                        type="text"
+                        value={customSolidPaletteConfig.bgDark.toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomSolidPalette?.({ bgDark: val, isSolid: true }, true);
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomSolidPalette?.({ bgDark: val, isSolid: true }, false);
+                          }
+                        }}
+                        className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Solid Preview & Solid Theme Saver */}
+                <div
+                  className="rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: darkMode ? customSolidPaletteConfig.bgDark : '#f8fafc',
+                    borderColor: `${customSolidPaletteConfig.primary}45`,
+                  }}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="h-7 w-24 rounded-lg shadow-sm border border-white/25"
+                      style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                    />
+                    <span className={`text-xs font-medium ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                      Live preview · Pure monocolor surface
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    {paletteSaveFeedback && (
+                      <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1 px-2">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        {paletteSaveFeedback}
+                      </span>
+                    )}
+                    {onSaveCustomSolidPalette && editingSavedSolidPaletteId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updatedId = onSaveCustomSolidPalette(
+                            { ...customSolidPaletteConfig, accent: customSolidPaletteConfig.primary, isSolid: true },
+                            editingSavedSolidPaletteId
+                          );
+                          if (typeof updatedId === 'string') setEditingSavedSolidPaletteId(updatedId);
+                          triggerPaletteSaveFeedback('Updated');
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        Update Saved
+                      </button>
+                    )}
+                    {onSaveCustomSolidPalette && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetSlotId =
+                            editingSavedSolidPaletteId ||
+                            savedCustomSolidPalettes[0]?.id ||
+                            undefined;
+                          const savedId = onSaveCustomSolidPalette(
+                            { ...customSolidPaletteConfig, accent: customSolidPaletteConfig.primary, isSolid: true },
+                            targetSlotId
+                          );
+                          if (typeof savedId === 'string') setEditingSavedSolidPaletteId(savedId);
+                          triggerPaletteSaveFeedback(targetSlotId ? 'Saved slot updated' : 'Saved solid theme');
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savedCustomSolidPalettes.length > 0 && !editingSavedSolidPaletteId
+                          ? 'Overwrite Saved Slot'
+                          : 'Save Solid Theme'}
+                      </button>
+                    )}
+                    {activePaletteId === 'custom-solid' ? (
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                          darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
+                        }`}
+                      >
+                        Live Draft
+                      </span>
+                    ) : activePaletteId.startsWith('custom-solid:') ? (
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
+                          darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
+                        }`}
+                      >
+                        Active Saved
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSelectPalette('custom-solid')}
+                        className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer"
+                        style={{ backgroundColor: customSolidPaletteConfig.primary }}
+                      >
+                        Apply Draft
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Icon Pack Selector */}
+      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+        <div className="space-y-0.5 min-w-0">
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="truncate">Icon Pack</span>
+          </h3>
+          <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            Switch interface icons between theme-reactive gradients, pure monochrome white, or pure black ink.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-3.5">
+          {[
+            {
+              id: 'gradient' as IconPackId,
+              label: 'Gradient',
+              subtitle: 'Current active palette & luminous accents',
+              badge: 'Default',
+            },
+            {
+              id: 'white' as IconPackId,
+              label: 'All White',
+              subtitle: 'Crisp pure #FFFFFF monochrome icons',
+              badge: 'Mono Light',
+            },
+            {
+              id: 'black' as IconPackId,
+              label: 'All Black',
+              subtitle: 'Sharp pure #000000 ink monochrome icons',
+              badge: 'Mono Dark',
+            },
+          ].map((pack) => {
+            const isSelected = iconPack === pack.id;
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                onClick={() => onChangeIconPack?.(pack.id)}
                 style={
                   isSelected
                     ? {
-                        borderColor: savedPal.primary,
-                        backgroundColor: darkMode ? `${savedPal.primary}18` : `${savedPal.primary}15`,
-                        boxShadow: `0 0 18px ${savedPal.primary}35`,
+                        borderColor: activePalette.primary,
+                        backgroundColor: darkMode ? `${activePalette.primary}18` : `${activePalette.primary}14`,
+                        boxShadow: `0 0 18px ${activePalette.primary}28`,
                       }
-                    : {}
+                    : undefined
                 }
-                className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
+                className={`p-3 md:p-4 rounded-xl border text-left transition cursor-pointer flex items-center justify-between gap-3 group liquid-glass-tile ${
                   isSelected ? 'ring-1 ring-offset-1 ring-white/40' : ''
                 }`}
               >
-                <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  {/* True-color Icon Pack Preview Badge (always preserved regardless of active pack) */}
                   <div
-                    className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
-                    style={{
-                      background: `linear-gradient(135deg, ${savedPal.primary}, ${savedPal.accent})`,
-                    }}
+                    data-icon-preserve="true"
+                    className="w-11 h-11 rounded-xl shrink-0 border flex items-center justify-center shadow-sm"
+                    style={
+                      pack.id === 'gradient'
+                        ? {
+                            background: `linear-gradient(135deg, ${activePalette.primary}28, ${activePalette.accent}28)`,
+                            borderColor: `${activePalette.primary}55`,
+                          }
+                        : pack.id === 'white'
+                        ? {
+                            backgroundColor: '#0f172a',
+                            borderColor: 'rgba(255, 255, 255, 0.22)',
+                          }
+                        : {
+                            backgroundColor: '#f8fafc',
+                            borderColor: 'rgba(15, 23, 42, 0.18)',
+                          }
+                    }
                   >
-                    {isSelected && <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />}
-                  </div>
-
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <h4
-                        className={`text-[11px] md:text-xs font-bold truncate ${
-                          isSelected
-                            ? darkMode
-                              ? 'text-white'
-                              : 'text-slate-900'
-                            : darkMode
-                            ? 'text-slate-200 group-hover:text-white'
-                            : 'text-slate-800 group-hover:text-slate-950'
-                        }`}
-                      >
-                        {savedPal.name || 'Saved Palette'}
-                      </h4>
-                      <span
-                        className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
-                        style={{
-                          borderColor: `${savedPal.primary}50`,
-                          color: darkMode ? '#ffffff' : savedPal.primary,
-                          backgroundColor: `${savedPal.primary}18`,
-                        }}
-                      >
-                        Saved
-                      </span>
-                    </div>
-                    <p className={`hidden md:block text-[10px] font-mono truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {savedPal.primary.toUpperCase()} · {savedPal.accent.toUpperCase()}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 pl-1.5 shrink-0">
-                  <div className="hidden lg:flex items-center gap-1 mr-1 group-hover:hidden">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full border border-white/25"
-                      style={{ backgroundColor: savedPal.primary }}
-                      title="Primary"
-                    />
-                    <span
-                      className="w-2.5 h-2.5 rounded-full border border-white/25"
-                      style={{ backgroundColor: savedPal.accent }}
-                      title="Accent"
-                    />
-                    <span
-                      className="w-2.5 h-2.5 rounded-full border border-white/25"
-                      style={{ backgroundColor: savedPal.bgDark }}
-                      title="Canvas Dark Base"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateCustomPalette(
-                        {
-                          name: savedPal.name,
-                          primary: savedPal.primary,
-                          accent: savedPal.accent,
-                          bgDark: savedPal.bgDark,
-                        },
-                        false
-                      );
-                      setEditingSavedPaletteId(savedPal.id);
-                      setIsCustomBuilderOpen(true);
-                      onSelectPalette(savedPalId);
-                    }}
-                    title="Edit saved palette"
-                    aria-label={`Edit ${savedPal.name}`}
-                    className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
-                      darkMode
-                        ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/15'
-                        : 'border-slate-300 bg-white/80 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Pencil className="w-3 h-3" />
-                  </button>
-                  {onDeleteSavedCustomPalette && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSavedCustomPalette(savedPal.id);
-                        if (editingSavedPaletteId === savedPal.id) {
-                          setEditingSavedPaletteId(null);
-                        }
-                      }}
-                      title="Delete saved palette"
-                      aria-label={`Delete ${savedPal.name}`}
-                      className={`p-1.5 rounded-lg border transition cursor-pointer opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 ${
-                        darkMode
-                          ? 'border-rose-400/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/25'
-                          : 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
-                      }`}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Make Your Own Theme (Custom Palette Studio Draft Card) */}
-          {(() => {
-            const isCustomSelected = activePaletteId === 'custom';
-            return (
-              <div
-                onClick={() => {
-                  setEditingSavedPaletteId(null);
-                  onSelectPalette('custom');
-                  setIsCustomBuilderOpen(true);
-                }}
-                style={
-                  isCustomSelected
-                    ? {
-                        borderColor: customPaletteConfig.primary,
-                        backgroundColor: darkMode
-                          ? `${customPaletteConfig.primary}18`
-                          : `${customPaletteConfig.primary}15`,
-                        boxShadow: `0 0 18px ${customPaletteConfig.primary}35`,
-                      }
-                    : {}
-                }
-                className={`p-2.5 md:p-3.5 rounded-xl border transition cursor-pointer flex items-center justify-between group liquid-glass-tile ${
-                  isCustomSelected ? 'ring-1 ring-offset-1 ring-white/40' : 'border-dashed'
-                }`}
-              >
-                <div className="flex items-center gap-2 md:gap-3 min-w-0">
-                  <div
-                    className="w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl shrink-0 shadow-md border border-white/30 flex items-center justify-center text-white"
-                    style={{
-                      background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                    }}
-                  >
-                    {isCustomSelected ? (
-                      <Check className="w-4 h-4 md:w-5 md:h-5 drop-shadow-md stroke-[3]" />
+                    {pack.id === 'gradient' ? (
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <defs>
+                          <linearGradient id="aether-pack-preview-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor={activePalette.primary} />
+                            <stop offset="100%" stopColor={activePalette.accent} />
+                          </linearGradient>
+                        </defs>
+                        <path d="M12 3l1.9 4.7L19 9.5l-5.1 1.8L12 16l-1.9-4.7L5 9.5l5.1-1.8L12 3z" stroke="url(#aether-pack-preview-grad)" />
+                        <circle cx="18.5" cy="17.5" r="2.2" stroke={activePalette.accent} />
+                        <circle cx="6.5" cy="17.5" r="1.5" stroke={activePalette.primary} />
+                      </svg>
+                    ) : pack.id === 'white' ? (
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 3l1.9 4.7L19 9.5l-5.1 1.8L12 16l-1.9-4.7L5 9.5l5.1-1.8L12 3z" />
+                        <circle cx="18.5" cy="17.5" r="2.2" />
+                        <circle cx="6.5" cy="17.5" r="1.5" />
+                      </svg>
                     ) : (
-                      <Wand2 className="w-3.5 h-3.5 md:w-4 md:h-4 drop-shadow-md" />
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 3l1.9 4.7L19 9.5l-5.1 1.8L12 16l-1.9-4.7L5 9.5l5.1-1.8L12 3z" />
+                        <circle cx="18.5" cy="17.5" r="2.2" />
+                        <circle cx="6.5" cy="17.5" r="1.5" />
+                      </svg>
                     )}
                   </div>
 
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-1.5">
                       <h4
-                        className={`text-[11px] md:text-xs font-bold truncate ${
-                          isCustomSelected
-                            ? darkMode
-                              ? 'text-white'
-                              : 'text-slate-900'
-                            : darkMode
-                            ? 'text-slate-200 group-hover:text-white'
-                            : 'text-slate-800 group-hover:text-slate-950'
+                        className={`text-xs font-bold truncate ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
                         }`}
                       >
-                        {customPaletteConfig.name || 'Custom Studio'}
+                        {pack.label}
                       </h4>
                       <span
-                        className="hidden sm:inline-block text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0"
-                        style={{
-                          borderColor: `${customPaletteConfig.primary}50`,
-                          color: darkMode ? '#ffffff' : customPaletteConfig.primary,
-                          backgroundColor: `${customPaletteConfig.primary}18`,
-                        }}
+                        className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-300'
+                            : 'border-slate-300 bg-slate-100 text-slate-600'
+                        }`}
                       >
-                        Studio
+                        {pack.badge}
                       </span>
                     </div>
-                    <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                      Create & save your own theme
+                    <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {pack.subtitle}
                     </p>
                   </div>
                 </div>
 
-                <div className="hidden sm:flex items-center gap-1.5 pl-2 shrink-0">
-                  <span
-                    className="w-3 h-3 rounded-full border border-white/25"
-                    style={{ backgroundColor: customPaletteConfig.primary }}
-                    title="Custom Primary"
-                  />
-                  <span
-                    className="w-3 h-3 rounded-full border border-white/25"
-                    style={{ backgroundColor: customPaletteConfig.accent }}
-                    title="Custom Accent"
-                  />
-                  <span
-                    className="w-3 h-3 rounded-full border border-white/25"
-                    style={{ backgroundColor: customPaletteConfig.bgDark }}
-                    title="Custom Dark Canvas"
-                  />
-                </div>
-              </div>
+                {isSelected && (
+                  <div
+                    className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-slate-950"
+                    style={{ backgroundColor: activePalette.primary }}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[3]" data-icon-preserve="true" />
+                  </div>
+                )}
+              </button>
             );
-          })()}
+          })}
+        </div>
+      </div>
+
+      {/* Background Texture Customisation */}
+      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+        <div className="space-y-0.5 min-w-0">
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="truncate">Background Texture</span>
+          </h3>
+          <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            Choose the canvas backdrop layer across Aether — clean smooth glow, precision dots, or classic topographic contours.
+          </p>
         </div>
 
-        {/* Custom Theme Palette Builder Studio */}
-        {(isCustomBuilderOpen || activePaletteId === 'custom' || activePaletteId.startsWith('custom:')) && (
-          <div
-            className={`mt-1.5 md:mt-2 p-3.5 md:p-5 rounded-xl md:rounded-2xl border space-y-3 md:space-y-4 transition-colors ${
-              darkMode
-                ? 'bg-slate-950/60 border-white/10'
-                : 'bg-white/80 border-slate-200/90 shadow-sm'
-            }`}
-            style={{
-              borderColor: `${customPaletteConfig.primary}45`,
-            }}
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-3.5">
+          {[
+            {
+              id: 'none' as BackgroundTextureId,
+              label: 'Clean Canvas',
+              subtitle: 'No texture pattern — pure atmospheric glow',
+              badge: 'Default',
+            },
+            {
+              id: 'dots' as BackgroundTextureId,
+              label: 'Micro Dots',
+              subtitle: '24px precision dot-matrix grid overlay',
+              badge: 'Grid',
+            },
+            {
+              id: 'topographic' as BackgroundTextureId,
+              label: 'Topographic',
+              subtitle: 'Classic curved contour lines from v1',
+              badge: 'Contours',
+            },
+          ].map((tex) => {
+            const isSelected = backgroundTexture === tex.id;
+            return (
+              <button
+                key={tex.id}
+                type="button"
+                onClick={() => onChangeBackgroundTexture?.(tex.id)}
+                style={
+                  isSelected
+                    ? {
+                        borderColor: activePalette.primary,
+                        backgroundColor: darkMode ? `${activePalette.primary}18` : `${activePalette.primary}14`,
+                        boxShadow: `0 0 18px ${activePalette.primary}28`,
+                      }
+                    : undefined
+                }
+                className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col gap-2.5 group liquid-glass-tile ${
+                  isSelected ? 'ring-1 ring-offset-1 ring-white/40' : ''
+                }`}
+              >
+                {/* Miniature Texture Preview */}
                 <div
-                  className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm"
+                  className="relative h-16 w-full rounded-lg overflow-hidden border"
                   style={{
-                    background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
+                    backgroundColor: darkMode ? activePalette.bgDark : '#f8fafc',
+                    borderColor: isSelected ? `${activePalette.primary}60` : darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)',
+                    backgroundImage:
+                      tex.id === 'dots'
+                        ? darkMode
+                          ? `radial-gradient(rgba(255,255,255,0.22) 1px, transparent 1px), radial-gradient(circle at 22% 28%, ${activePalette.primary}32, transparent 70%)`
+                          : `radial-gradient(rgba(15,23,42,0.18) 1px, transparent 1px), radial-gradient(circle at 22% 28%, ${activePalette.primary}24, transparent 70%)`
+                        : `radial-gradient(circle at 22% 28%, ${activePalette.primary}30, transparent 70%)`,
+                    backgroundSize: tex.id === 'dots' ? '10px 10px, 100% 100%' : '100% 100%',
                   }}
                 >
-                  <Wand2 className="w-4 h-4" />
+                  {tex.id === 'topographic' && (
+                    <svg
+                      data-icon-preserve="true"
+                      viewBox="0 0 220 70"
+                      preserveAspectRatio="none"
+                      className="w-full h-full opacity-60"
+                      fill="none"
+                    >
+                      <path
+                        d="M-10 56 C 40 28, 76 68, 128 38 C 168 14, 198 52, 232 30"
+                        stroke={darkMode ? 'rgba(255,255,255,0.36)' : 'rgba(15,23,42,0.28)'}
+                        strokeWidth="1.2"
+                      />
+                      <path
+                        d="M-10 42 C 38 14, 82 54, 130 24 C 172 2, 198 38, 232 16"
+                        stroke={darkMode ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.22)'}
+                        strokeWidth="1.1"
+                      />
+                      <path
+                        d="M12 72 C 56 44, 92 78, 146 52 C 180 34, 206 62, 232 48"
+                        stroke={darkMode ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.18)'}
+                        strokeWidth="1.1"
+                      />
+                      <ellipse
+                        cx="68"
+                        cy="26"
+                        rx="26"
+                        ry="12"
+                        stroke={activePalette.primary}
+                        strokeOpacity="0.45"
+                        strokeWidth="1.1"
+                      />
+                    </svg>
+                  )}
+
+                  {isSelected && (
+                    <div
+                      className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center text-slate-950 shadow-sm"
+                      style={{ backgroundColor: activePalette.primary }}
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[3]" data-icon-preserve="true" />
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <h4 className={`text-xs font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-                    Custom Palette Studio
-                  </h4>
-                  <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Pick primary, accent, and canvas base colors — changes apply live across the workspace.
+
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <h4
+                      className={`text-xs font-bold truncate ${
+                        darkMode ? 'text-slate-100' : 'text-slate-900'
+                      }`}
+                    >
+                      {tex.label}
+                    </h4>
+                    <span
+                      className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 text-slate-300'
+                          : 'border-slate-300 bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {tex.badge}
+                    </span>
+                  </div>
+                  <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                    {tex.subtitle}
                   </p>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {activePaletteId !== 'custom' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCustomPalette(
-                        {
-                          name: `${activePalette.name.split(' ')[0]} Remix`,
-                          primary: activePalette.primary,
-                          accent: activePalette.accent,
-                          bgDark: activePalette.bgDark,
-                        },
-                        true
-                      )
-                    }
-                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                      darkMode
-                        ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                    title="Copy currently active preset colors into your custom palette"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>Clone Current</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const hue = Math.floor(Math.random() * 360);
-                    const hue2 = (hue + 38 + Math.floor(Math.random() * 45)) % 360;
-                    const hslToHex = (h: number, s: number, l: number) => {
-                      s /= 100;
-                      l /= 100;
-                      const a = s * Math.min(l, 1 - l);
-                      const f = (n: number) => {
-                        const k = (n + h / 30) % 12;
-                        const color = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-                        return Math.round(255 * color)
-                          .toString(16)
-                          .padStart(2, '0');
-                      };
-                      return `#${f(0)}${f(8)}${f(4)}`;
-                    };
-                    onUpdateCustomPalette(
-                      {
-                        primary: hslToHex(hue, 84, 58),
-                        accent: hslToHex(hue2, 82, 56),
-                        bgDark: hslToHex(hue, 38, 6),
-                      },
-                      true
-                    );
-                  }}
-                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                    darkMode
-                      ? 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                  title="Generate a fresh harmonious color combination"
-                >
-                  <Shuffle className="w-3 h-3" />
-                  <span>Randomize</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 md:gap-4">
-              {/* Theme Name */}
-              <div className="space-y-1.5">
-                <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Theme Name
-                </label>
-                <input
-                  type="text"
-                  maxLength={28}
-                  value={customPaletteConfig.name}
-                  onChange={(e) => onUpdateCustomPalette({ name: e.target.value }, true)}
-                  placeholder="My Custom Theme"
-                  className={`w-full px-3 py-2 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 ${
-                    darkMode
-                      ? 'bg-slate-900/80 border-white/15 text-white focus:ring-white/20'
-                      : 'bg-white border-slate-300 text-slate-900 focus:ring-slate-300'
-                  }`}
-                />
-              </div>
-
-              {/* Primary Color Picker */}
-              <div className="space-y-1.5">
-                <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Primary Color
-                </label>
-                <div
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
-                    darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="color"
-                    value={customPaletteConfig.primary}
-                    onChange={(e) => onUpdateCustomPalette({ primary: e.target.value }, true)}
-                    className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
-                    aria-label="Pick primary color"
-                  />
-                  <input
-                    type="text"
-                    value={customPaletteConfig.primary.toUpperCase()}
-                    onChange={(e) => {
-                      const val = e.target.value.trim();
-                      if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
-                        onUpdateCustomPalette({ primary: val }, true);
-                      } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
-                        onUpdateCustomPalette({ primary: val }, false);
-                      }
-                    }}
-                    className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  />
-                </div>
-              </div>
-
-              {/* Accent Color Picker */}
-              <div className="space-y-1.5">
-                <label className={`block text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Accent Color
-                </label>
-                <div
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
-                    darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="color"
-                    value={customPaletteConfig.accent}
-                    onChange={(e) => onUpdateCustomPalette({ accent: e.target.value }, true)}
-                    className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
-                    aria-label="Pick accent color"
-                  />
-                  <input
-                    type="text"
-                    value={customPaletteConfig.accent.toUpperCase()}
-                    onChange={(e) => {
-                      const val = e.target.value.trim();
-                      if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
-                        onUpdateCustomPalette({ accent: val }, true);
-                      } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
-                        onUpdateCustomPalette({ accent: val }, false);
-                      }
-                    }}
-                    className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  />
-                </div>
-              </div>
-
-              {/* Dark Canvas Base Picker */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className={`text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                    Canvas Dark Base
-                  </label>
-                  <div className="flex items-center gap-1">
-                    {['#090d16', '#050507', '#060b19', '#12081c'].map((bgHex) => (
-                      <button
-                        key={bgHex}
-                        type="button"
-                        onClick={() => onUpdateCustomPalette({ bgDark: bgHex }, true)}
-                        className="w-3.5 h-3.5 rounded-full border border-white/30 cursor-pointer hover:scale-110 transition-transform"
-                        style={{ backgroundColor: bgHex }}
-                        title={`Set base ${bgHex}`}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border ${
-                    darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="color"
-                    value={customPaletteConfig.bgDark}
-                    onChange={(e) => onUpdateCustomPalette({ bgDark: e.target.value }, true)}
-                    className="w-7 h-7 rounded-lg border-0 bg-transparent cursor-pointer shrink-0 p-0"
-                    aria-label="Pick dark background base color"
-                  />
-                  <input
-                    type="text"
-                    value={customPaletteConfig.bgDark.toUpperCase()}
-                    onChange={(e) => {
-                      const val = e.target.value.trim();
-                      if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
-                        onUpdateCustomPalette({ bgDark: val }, true);
-                      } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
-                        onUpdateCustomPalette({ bgDark: val }, false);
-                      }
-                    }}
-                    className={`w-full bg-transparent text-xs font-mono focus:outline-none ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Live Gradient & Surface Preview */}
-            <div
-              className="rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              style={{
-                backgroundColor: darkMode ? customPaletteConfig.bgDark : '#f8fafc',
-                borderColor: `${customPaletteConfig.primary}45`,
-              }}
-            >
-              <div className="flex items-center gap-3">
-                <div
-                  className="h-7 w-24 rounded-lg shadow-sm border border-white/25"
-                  style={{
-                    background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                  }}
-                />
-                <span className={`text-xs font-medium ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                  Live preview · Primary glow + Gradient accent
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                {paletteSaveFeedback && (
-                  <span className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1 px-2">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {paletteSaveFeedback}
-                  </span>
-                )}
-                {onSaveCustomPalette && editingSavedPaletteId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const updatedId = onSaveCustomPalette(customPaletteConfig, editingSavedPaletteId);
-                      if (typeof updatedId === 'string') setEditingSavedPaletteId(updatedId);
-                      triggerPaletteSaveFeedback('Updated');
-                    }}
-                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer flex items-center gap-1.5"
-                    style={{
-                      background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                    }}
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    Update Saved
-                  </button>
-                )}
-                {onSaveCustomPalette && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const newId = onSaveCustomPalette(customPaletteConfig);
-                      if (typeof newId === 'string') setEditingSavedPaletteId(newId);
-                      triggerPaletteSaveFeedback('Saved to themes');
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold shadow-sm transition cursor-pointer flex items-center gap-1.5 ${
-                      editingSavedPaletteId
-                        ? darkMode
-                          ? 'border border-white/20 bg-white/10 text-white hover:bg-white/15'
-                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-                        : 'text-slate-950 hover:opacity-90'
-                    }`}
-                    style={
-                      editingSavedPaletteId
-                        ? undefined
-                        : {
-                            background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                          }
-                    }
-                  >
-                    {editingSavedPaletteId ? <Plus className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                    {editingSavedPaletteId ? 'Save as New' : 'Save Palette'}
-                  </button>
-                )}
-                {activePaletteId === 'custom' ? (
-                  <span
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
-                      darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
-                    }`}
-                  >
-                    Live Draft
-                  </span>
-                ) : activePaletteId.startsWith('custom:') ? (
-                  <span
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border ${
-                      darkMode ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-300 bg-white text-slate-700'
-                    }`}
-                  >
-                    Active Saved
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onSelectPalette('custom')}
-                    className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 shadow-sm hover:opacity-90 transition cursor-pointer"
-                    style={{
-                      background: `linear-gradient(135deg, ${customPaletteConfig.primary}, ${customPaletteConfig.accent})`,
-                    }}
-                  >
-                    Apply Draft
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Precision Cursor Selector & Dynamic Color Adapter */}

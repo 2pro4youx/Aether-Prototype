@@ -126,6 +126,130 @@ export const PALETTES: ColorPalette[] = [
   },
 ];
 
+export const SOLID_PALETTES: ColorPalette[] = [
+  {
+    id: 'solid-amber',
+    name: 'Solid Amber',
+    description: 'Pure monocolor auric gold with deep obsidian canvas',
+    primary: '#f59e0b',
+    accent: '#f59e0b',
+    gradient: 'from-amber-500 to-amber-500',
+    bgDark: '#090d16',
+    textAccent: 'text-amber-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-crimson',
+    name: 'Solid Crimson',
+    description: 'Unblended jewel-toned crimson across every surface',
+    primary: '#e11d48',
+    accent: '#e11d48',
+    gradient: 'from-rose-600 to-rose-600',
+    bgDark: '#12070a',
+    textAccent: 'text-rose-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-cyan',
+    name: 'Solid Glacier',
+    description: 'Single-hue frost cyan with crisp Arctic precision',
+    primary: '#06b6d4',
+    accent: '#06b6d4',
+    gradient: 'from-cyan-500 to-cyan-500',
+    bgDark: '#071018',
+    textAccent: 'text-cyan-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-emerald',
+    name: 'Solid Emerald',
+    description: 'Botanical pure emerald with calm obsidian framing',
+    primary: '#10b981',
+    accent: '#10b981',
+    gradient: 'from-emerald-500 to-emerald-500',
+    bgDark: '#05130f',
+    textAccent: 'text-emerald-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-gold',
+    name: 'Solid Cadmium',
+    description: 'High-clarity electric gold without multi-stop fades',
+    primary: '#eab308',
+    accent: '#eab308',
+    gradient: 'from-yellow-500 to-yellow-500',
+    bgDark: '#141005',
+    textAccent: 'text-yellow-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-sapphire',
+    name: 'Solid Sapphire',
+    description: 'Uniform cobalt ultramarine for distraction-free focus',
+    primary: '#3b82f6',
+    accent: '#3b82f6',
+    gradient: 'from-blue-500 to-blue-500',
+    bgDark: '#070b19',
+    textAccent: 'text-blue-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-terracotta',
+    name: 'Solid Terracotta',
+    description: 'Flat editorial clay vermilion on warm charcoal slate',
+    primary: '#c84b31',
+    accent: '#c84b31',
+    gradient: 'from-orange-700 to-orange-700',
+    bgDark: '#140c0b',
+    textAccent: 'text-rose-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-amethyst',
+    name: 'Solid Amethyst',
+    description: 'Saturated royal violet with unified monocolor glow',
+    primary: '#a855f7',
+    accent: '#a855f7',
+    gradient: 'from-purple-500 to-purple-500',
+    bgDark: '#12081c',
+    textAccent: 'text-purple-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-magenta',
+    name: 'Solid Magenta',
+    description: 'Crisp monochrome rose magenta with midnight contrast',
+    primary: '#ec4899',
+    accent: '#ec4899',
+    gradient: 'from-pink-500 to-pink-500',
+    bgDark: '#0e0817',
+    textAccent: 'text-pink-400',
+    isSolid: true,
+  },
+  {
+    id: 'solid-titanium',
+    name: 'Solid Titanium',
+    description: 'Architectural brushed silver steel mono palette',
+    primary: '#94a3b8',
+    accent: '#94a3b8',
+    gradient: 'from-slate-400 to-slate-400',
+    bgDark: '#0a0a0c',
+    textAccent: 'text-slate-300',
+    isSolid: true,
+  },
+  {
+    id: 'solid-sienna',
+    name: 'Solid Sienna',
+    description: 'Warm solid autumnal tangerine over deep espresso slate',
+    primary: '#e05a1b',
+    accent: '#e05a1b',
+    gradient: 'from-orange-600 to-orange-600',
+    bgDark: '#130804',
+    textAccent: 'text-orange-400',
+    isSolid: true,
+  },
+];
+
 export const DEFAULT_CUSTOM_PALETTE_CONFIG: CustomPaletteConfig = {
   name: 'Custom Studio',
   primary: '#6366f1',
@@ -133,19 +257,70 @@ export const DEFAULT_CUSTOM_PALETTE_CONFIG: CustomPaletteConfig = {
   bgDark: '#0a0914',
 };
 
+export const DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG: CustomPaletteConfig = {
+  name: 'Solid Studio',
+  primary: '#3b82f6',
+  accent: '#3b82f6',
+  bgDark: '#090d16',
+  isSolid: true,
+};
+
+const GRADIENT_TO_SOLID_PAIR: Record<string, string> = {
+  'gold-obsidian': 'solid-amber',
+  'crimson-velvet': 'solid-crimson',
+  'nordic-frost': 'solid-cyan',
+  'emerald-solarium': 'solid-emerald',
+  'cyberpunk-amber': 'solid-gold',
+  'midnight-sapphire': 'solid-sapphire',
+  'travertine-minimal': 'solid-terracotta',
+  'amethyst-royal': 'solid-amethyst',
+  'tokyo-neon': 'solid-magenta',
+  'titanium-mono': 'solid-titanium',
+  autumn: 'solid-sienna',
+};
+
+const SOLID_TO_GRADIENT_PAIR: Record<string, string> = Object.fromEntries(
+  Object.entries(GRADIENT_TO_SOLID_PAIR).map(([g, s]) => [s, g])
+);
+
+export function isSolidPaletteId(id: string): boolean {
+  return (
+    id === 'custom-solid' ||
+    id.startsWith('custom-solid:') ||
+    SOLID_PALETTES.some((p) => p.id === id)
+  );
+}
+
+export function getCounterpartPaletteId(id: ColorPalette['id'], targetSolid: boolean): ColorPalette['id'] {
+  if (targetSolid) {
+    if (isSolidPaletteId(id)) return id;
+    if (id === 'custom') return 'custom-solid';
+    if (id.startsWith('custom:')) return 'custom-solid';
+    return (GRADIENT_TO_SOLID_PAIR[id] || SOLID_PALETTES[0].id) as ColorPalette['id'];
+  }
+  if (!isSolidPaletteId(id)) return id;
+  if (id === 'custom-solid' || id.startsWith('custom-solid:')) return 'custom';
+  return (SOLID_TO_GRADIENT_PAIR[id] || PALETTES[0].id) as ColorPalette['id'];
+}
+
 export function buildCustomPalette(
   config: CustomPaletteConfig,
   id: ColorPalette['id'] = 'custom'
 ): ColorPalette {
+  const solid = Boolean(config.isSolid) || id === 'custom-solid' || id.startsWith('custom-solid:');
+  const effectiveAccent = solid ? config.primary : config.accent;
   return {
     id,
-    name: config.name.trim() || 'Custom Theme',
-    description: `Custom ${config.primary.toUpperCase()} & ${config.accent.toUpperCase()} studio palette`,
+    name: config.name.trim() || (solid ? 'Custom Solid Theme' : 'Custom Theme'),
+    description: solid
+      ? `Custom solid ${config.primary.toUpperCase()} studio palette`
+      : `Custom ${config.primary.toUpperCase()} & ${effectiveAccent.toUpperCase()} studio palette`,
     primary: config.primary,
-    accent: config.accent,
+    accent: effectiveAccent,
     gradient: '',
     bgDark: config.bgDark,
     textAccent: '',
+    isSolid: solid,
   };
 }
 
