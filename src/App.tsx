@@ -136,7 +136,11 @@ import { AuthOnboardingModal } from './components/AuthOnboardingModal';
 import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
-import { WindowBlurMotionMain, setWindowBlurSnapshot } from './components/WindowBlurStage';
+import {
+  WindowBlurMotionMain,
+  WindowBlurPreset,
+  setWindowBlurSnapshot,
+} from './components/WindowBlurStage';
 import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
@@ -607,10 +611,12 @@ export default function App() {
         mode?: 'full' | 'reveal-only';
         nextTab?: ActiveTab | null;
         nextStudioSurface?: 'gemini' | 'notebooklm' | 'onenote' | null;
+        timingPreset?: WindowBlurPreset;
       }
     ) => {
       clearWindowBlurTimers();
       const mode = options?.mode ?? 'full';
+      const preset: WindowBlurPreset = options?.timingPreset ?? 'default';
       if (options?.nextTab !== undefined) {
         setPendingHeaderTab(options.nextTab);
       }
@@ -618,9 +624,22 @@ export default function App() {
         setPendingStudioSurface(options.nextStudioSurface);
       }
 
+      const baseTimings = windowBlurTimingsRef.current;
+      const timings =
+        preset === 'workspace-open'
+          ? {
+              ...baseTimings,
+              outSec: +(baseTimings.outSec * 1.28).toFixed(3),
+              outDelayMs: Math.round(baseTimings.outDelayMs * 1.28),
+              alreadyHiddenDelayMs: Math.round(baseTimings.alreadyHiddenDelayMs * 1.2),
+              inSec: +(baseTimings.inSec * 1.56).toFixed(3),
+              inCleanupMs: Math.round(baseTimings.inSec * 1.56 * 1000) + 60,
+            }
+          : baseTimings;
+
       const startRevealFromMid = () => {
         windowBlurPhaseRef.current = 'hold';
-        setWindowBlurSnapshot('hold', windowBlurTimingsRef.current);
+        setWindowBlurSnapshot('hold', timings, preset);
         commit();
         setPendingHeaderTab((prev) => (prev !== null ? null : prev));
         setPendingStudioSurface((prev) => (prev !== null ? null : prev));
@@ -629,9 +648,12 @@ export default function App() {
           windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
             windowBlurTimersRef.current.raf2 = null;
             windowBlurPhaseRef.current = 'in';
-            setWindowBlurSnapshot('in', windowBlurTimingsRef.current);
-            // Defer FloatingGeminiChat backdrop-filter mount past reveal frame 1 so reveal glides at 120 FPS
-            const switchDelayMs = Math.min(260, Math.round(windowBlurTimingsRef.current.inCleanupMs * 0.45));
+            setWindowBlurSnapshot('in', timings, preset);
+            // Defer FloatingGeminiChat backdrop-filter mount past reveal peak so reveal glides at 120 FPS
+            const switchDelayMs =
+              preset === 'workspace-open'
+                ? Math.min(420, Math.round(timings.inCleanupMs * 0.5))
+                : Math.min(260, Math.round(timings.inCleanupMs * 0.45));
             windowBlurTimersRef.current.switchClearTimer = window.setTimeout(() => {
               windowBlurTimersRef.current.switchClearTimer = null;
               setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
@@ -640,8 +662,8 @@ export default function App() {
               windowBlurTimersRef.current.inTimer = null;
               windowBlurPhaseRef.current = 'idle';
               setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
-              setWindowBlurSnapshot('idle', windowBlurTimingsRef.current);
-            }, windowBlurTimingsRef.current.inCleanupMs);
+              setWindowBlurSnapshot('idle', baseTimings, 'default');
+            }, timings.inCleanupMs);
           });
         });
       };
@@ -651,12 +673,11 @@ export default function App() {
         return;
       }
 
-      const timings = windowBlurTimingsRef.current;
       const alreadyHidden =
         windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold';
       if (!alreadyHidden) {
         windowBlurPhaseRef.current = 'out';
-        setWindowBlurSnapshot('out', timings);
+        setWindowBlurSnapshot('out', timings, preset);
       }
       windowBlurTimersRef.current.outTimer = window.setTimeout(
         () => {
@@ -2472,7 +2493,7 @@ export default function App() {
 
   const [activePaletteId, setActivePaletteId] = useState<ColorPaletteId>(() => {
     const saved = localStorage.getItem('aether_palette') as string | null;
-    if (!saved || saved === 'atom') return 'gold-obsidian';
+    if (!saved || saved === 'atom') return 'titanium-mono';
     return saved as ColorPaletteId;
   });
 
@@ -2763,7 +2784,7 @@ export default function App() {
       lastLocalPaletteChangeAtRef.current = Date.now();
       setSavedCustomPalettes((prev) => prev.filter((p) => p.id !== id));
       if (activePaletteId === `custom:${id}`) {
-        setActivePaletteId('gold-obsidian');
+        setActivePaletteId('titanium-mono');
       }
     },
     [activePaletteId]
@@ -2837,7 +2858,7 @@ export default function App() {
       lastLocalPaletteChangeAtRef.current = Date.now();
       setSavedCustomSolidPalettes((prev) => prev.filter((p) => p.id !== id));
       if (activePaletteId === `custom-solid:${id}`) {
-        setActivePaletteId('solid-amber');
+        setActivePaletteId('solid-titanium');
       }
     },
     [activePaletteId]
@@ -7689,6 +7710,7 @@ export default function App() {
         mode: 'full',
         nextTab: 'notebooklm',
         nextStudioSurface: savedSurface,
+        timingPreset: 'workspace-open',
       }
     );
   }, [scheduleWindowBlurCommit]);
@@ -7810,6 +7832,7 @@ export default function App() {
           mode: 'full',
           nextTab: 'notebooklm',
           nextStudioSurface: isOneNoteOnly ? 'onenote' : 'notebooklm',
+          timingPreset: 'workspace-open',
         }
       );
       logAudit(
@@ -9799,7 +9822,7 @@ export default function App() {
     setFloatingChatMessages(DEFAULT_FLOATING_MESSAGES);
     setFloatingChatByWorkspace({});
     setStoredTimelineGraphView({ granularity: 'month' });
-    setActivePaletteId('gold-obsidian');
+    setActivePaletteId('titanium-mono');
     setDarkMode(true);
     setCursorStyle('arrow');
     setCursorColorAdapter(70);
@@ -9885,7 +9908,12 @@ export default function App() {
         setIsGeminiWorkspaceOpen(false);
         setActiveTab('notebooklm');
       },
-      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'notebooklm' }
+      {
+        mode: 'full',
+        nextTab: 'notebooklm',
+        nextStudioSurface: 'notebooklm',
+        timingPreset: 'workspace-open',
+      }
     );
   }, [scheduleWindowBlurCommit]);
   const handleOpenOneNoteModal = useCallback(() => {
@@ -10239,6 +10267,7 @@ export default function App() {
           mode: 'full',
           nextTab: 'notebooklm',
           nextStudioSurface: resumeSurface,
+          timingPreset: 'workspace-open',
         }
       );
     } else {
@@ -10382,6 +10411,7 @@ export default function App() {
           mode: 'full',
           nextTab: tab,
           nextStudioSurface: tab === 'notebooklm' ? resumeSurface : null,
+          timingPreset: tab === 'notebooklm' ? 'workspace-open' : 'default',
         }
       );
     },
@@ -10429,7 +10459,12 @@ export default function App() {
           setIsOneNoteOpen(true);
         }
       },
-      { mode: 'full', nextTab: 'notebooklm', nextStudioSurface: 'onenote' }
+      {
+        mode: 'full',
+        nextTab: 'notebooklm',
+        nextStudioSurface: 'onenote',
+        timingPreset: 'workspace-open',
+      }
     );
   }, [activeWorkspace?.mode, scheduleWindowBlurCommit]);
   const handleDismissActiveExpiredNotice = useCallback(

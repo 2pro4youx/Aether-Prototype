@@ -6,15 +6,18 @@ import {
 } from '../utils/blurTransitionSpeed';
 
 export type WindowBlurPhase = 'idle' | 'out' | 'hold' | 'in';
+export type WindowBlurPreset = 'default' | 'workspace-open';
 
 interface WindowBlurSnapshot {
   phase: WindowBlurPhase;
   timings: BlurTransitionTimings;
+  preset: WindowBlurPreset;
 }
 
 let currentSnapshot: WindowBlurSnapshot = {
   phase: 'idle',
   timings: getBlurTransitionTimings(),
+  preset: 'default',
 };
 
 const listeners = new Set<() => void>();
@@ -25,18 +28,22 @@ export function getWindowBlurSnapshot(): WindowBlurSnapshot {
 
 export function setWindowBlurSnapshot(
   phase: WindowBlurPhase,
-  timings?: BlurTransitionTimings
+  timings?: BlurTransitionTimings,
+  preset?: WindowBlurPreset
 ): void {
   const nextTimings = timings ?? currentSnapshot.timings;
+  const nextPreset = phase === 'idle' ? 'default' : preset ?? currentSnapshot.preset;
   if (
     currentSnapshot.phase === phase &&
-    currentSnapshot.timings === nextTimings
+    currentSnapshot.timings === nextTimings &&
+    currentSnapshot.preset === nextPreset
   ) {
     return;
   }
   currentSnapshot = {
     phase,
     timings: nextTimings,
+    preset: nextPreset,
   };
   if (typeof document !== 'undefined') {
     if (phase !== 'idle') {
@@ -70,7 +77,8 @@ interface WindowBlurMotionMainProps {
 
 export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.memo(
   ({ className, children }) => {
-    const { phase, timings } = useWindowBlurSnapshot();
+    const { phase, timings, preset } = useWindowBlurSnapshot();
+    const isWorkspaceOpen = preset === 'workspace-open';
 
     return (
       <motion.main
@@ -78,9 +86,19 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
         initial={false}
         animate={
           phase === 'out'
-            ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.994 }
+            ? {
+                opacity: 0,
+                filter: isWorkspaceOpen ? 'blur(8px)' : 'blur(7px)',
+                y: isWorkspaceOpen ? -6 : -4,
+                scale: isWorkspaceOpen ? 0.992 : 0.994,
+              }
             : phase === 'hold'
-            ? { opacity: 0, filter: 'blur(7px)', y: 6, scale: 0.994 }
+            ? {
+                opacity: 0,
+                filter: isWorkspaceOpen ? 'blur(9px)' : 'blur(7px)',
+                y: isWorkspaceOpen ? 14 : 6,
+                scale: isWorkspaceOpen ? 0.985 : 0.994,
+              }
             : phase === 'in'
             ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
             : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -89,8 +107,14 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
           phase === 'hold' || phase === 'idle'
             ? { duration: 0 }
             : phase === 'out'
-            ? { duration: timings.outSec, ease: [0.32, 0, 0.24, 1] }
-            : { duration: timings.inSec, ease: [0.22, 1, 0.36, 1] }
+            ? {
+                duration: timings.outSec,
+                ease: isWorkspaceOpen ? [0.32, 0, 0.2, 1] : [0.32, 0, 0.24, 1],
+              }
+            : {
+                duration: timings.inSec,
+                ease: isWorkspaceOpen ? [0.16, 1, 0.3, 1] : [0.22, 1, 0.36, 1],
+              }
         }
         style={{
           willChange: phase === 'idle' ? 'auto' : 'opacity, filter, transform',
@@ -127,8 +151,9 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
     style,
     children,
   }) => {
-    const { phase, timings } = useWindowBlurSnapshot();
+    const { phase, timings, preset } = useWindowBlurSnapshot();
     const useWindowBlurMotion = !standalone && transitionMode === 'frost';
+    const isWorkspaceOpen = preset === 'workspace-open';
 
     const mergedStyle: React.CSSProperties | undefined = standalone
       ? style
@@ -151,9 +176,19 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
             ? !isOpen
               ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
               : phase === 'out'
-              ? { opacity: 0, filter: 'blur(7px)', y: -6, scale: 0.994 }
+              ? {
+                  opacity: 0,
+                  filter: isWorkspaceOpen ? 'blur(8px)' : 'blur(7px)',
+                  y: isWorkspaceOpen ? -7 : -6,
+                  scale: isWorkspaceOpen ? 0.992 : 0.994,
+                }
               : phase === 'hold'
-              ? { opacity: 0, filter: 'blur(7px)', y: 8, scale: 0.994 }
+              ? {
+                  opacity: 0,
+                  filter: isWorkspaceOpen ? 'blur(9px)' : 'blur(7px)',
+                  y: isWorkspaceOpen ? 14 : 8,
+                  scale: isWorkspaceOpen ? 0.985 : 0.994,
+                }
               : phase === 'in'
               ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
               : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -164,8 +199,14 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
             ? !isOpen || phase === 'hold' || phase === 'idle'
               ? { duration: 0 }
               : phase === 'out'
-              ? { duration: timings.outSec, ease: [0.32, 0, 0.24, 1] }
-              : { duration: timings.inSec, ease: [0.22, 1, 0.36, 1] }
+              ? {
+                  duration: timings.outSec,
+                  ease: isWorkspaceOpen ? [0.32, 0, 0.2, 1] : [0.32, 0, 0.24, 1],
+                }
+              : {
+                  duration: timings.inSec,
+                  ease: isWorkspaceOpen ? [0.16, 1, 0.3, 1] : [0.22, 1, 0.36, 1],
+                }
             : undefined
         }
         className={className}

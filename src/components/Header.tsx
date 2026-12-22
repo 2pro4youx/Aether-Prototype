@@ -142,6 +142,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const prevHiddenRef = useRef(false);
   const prevStudioModeRef = useRef(false);
   const popOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoExitTimerRef = useRef<number | null>(null);
+  const autoExitGraceRef = useRef(false);
 
   const DRAG_EXIT_THRESHOLD = 44;
   const isInMobileAetherNotes = isStudioMode && activeStudioSurface === 'onenote';
@@ -272,29 +274,53 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     setSpinCount((prev) => prev + 1);
   }, [activePalette.id]);
 
-  // Auto-hide header above viewport and slide down whenever cursor approaches the top edge
+  // Auto-hide header above viewport after a ~2.5s showcase delay so the user sees it exit upward,
+  // then slide down whenever cursor approaches the top edge
   useEffect(() => {
+    if (autoExitTimerRef.current !== null) {
+      window.clearTimeout(autoExitTimerRef.current);
+      autoExitTimerRef.current = null;
+    }
+
     if (!autoHideOnTopEdge) {
+      autoExitGraceRef.current = false;
       setIsEdgeRevealed(false);
       setIsNavHovered(false);
       navHoveredRef.current = false;
       return;
     }
 
+    // Show header momentarily upon entering workspace, then glide upward off-screen after 2.5s
+    autoExitGraceRef.current = true;
+    setIsEdgeRevealed(true);
+    autoExitTimerRef.current = window.setTimeout(() => {
+      autoExitTimerRef.current = null;
+      autoExitGraceRef.current = false;
+      const pointerAtTopEdge = Boolean(
+        lastNavPointerRef.current && lastNavPointerRef.current.y <= 26
+      );
+      if (!navHoveredRef.current && !draggingExitRef.current && !pointerAtTopEdge) {
+        setIsEdgeRevealed(false);
+      }
+    }, 2500);
+
     const handlePointerMove = (e: PointerEvent) => {
       if (draggingExitRef.current) return;
       if (e.clientY <= 124) {
         lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
+      } else {
+        lastNavPointerRef.current = null;
       }
       if (e.clientY <= 26) {
         setIsEdgeRevealed(true);
-      } else if (e.clientY > 124 && !navHoveredRef.current) {
+      } else if (e.clientY > 124 && !navHoveredRef.current && !autoExitGraceRef.current) {
         setIsEdgeRevealed(false);
       }
     };
 
     const handlePointerLeaveWindow = () => {
-      if (!navHoveredRef.current && !draggingExitRef.current) {
+      lastNavPointerRef.current = null;
+      if (!navHoveredRef.current && !draggingExitRef.current && !autoExitGraceRef.current) {
         setIsEdgeRevealed(false);
       }
     };
@@ -302,6 +328,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     document.addEventListener('mouseleave', handlePointerLeaveWindow);
     return () => {
+      if (autoExitTimerRef.current !== null) {
+        window.clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
+      autoExitGraceRef.current = false;
       window.removeEventListener('pointermove', handlePointerMove);
       document.removeEventListener('mouseleave', handlePointerLeaveWindow);
     };
@@ -309,6 +340,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
   useEffect(() => {
     if (isWorkspaceSelectorOpen || isCreateStudioOpen) {
+      if (autoExitTimerRef.current !== null) {
+        window.clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
+      autoExitGraceRef.current = false;
       setIsEdgeRevealed(false);
       setIsNavHovered(false);
       navHoveredRef.current = false;
@@ -1004,9 +1040,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
             {/* Animate pure Y translation (no opacity/scale reduction) so frosted backdrop-filter stays live on every frame */}
             <motion.header
-              initial={{ y: isHeaderHidden ? -104 : 0 }}
+              initial={{ y: isHeaderHidden ? -112 : 0 }}
               animate={{
-                y: isHeaderHidden ? -104 : 0,
+                y: isHeaderHidden ? -112 : 0,
               }}
               onAnimationComplete={() => {
                 if (!isHeaderHidden && isPoppingOut) {
@@ -1014,12 +1050,19 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   syncNavSpotlight();
                 }
               }}
-              transition={{
-                type: 'spring',
-                stiffness: 380,
-                damping: 32,
-                mass: 0.65,
-              }}
+              transition={
+                isHeaderHidden
+                  ? {
+                      duration: 0.52,
+                      ease: [0.22, 1, 0.36, 1],
+                    }
+                  : {
+                      type: 'spring',
+                      stiffness: 360,
+                      damping: 32,
+                      mass: 0.65,
+                    }
+              }
               className="fixed top-4 inset-x-0 z-[350] hidden md:flex justify-center items-start pointer-events-none px-4"
             >
               <div
@@ -1032,7 +1075,12 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 onPointerLeave={(e) => {
                   navHoveredRef.current = false;
                   setIsNavHovered(false);
-                  if (autoHideOnTopEdge && e.clientY > 124 && !draggingExitRef.current) {
+                  if (
+                    autoHideOnTopEdge &&
+                    e.clientY > 124 &&
+                    !draggingExitRef.current &&
+                    !autoExitGraceRef.current
+                  ) {
                     setIsEdgeRevealed(false);
                   }
                 }}
@@ -1096,7 +1144,13 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                     navHoveredRef.current = false;
                     setIsNavHovered(false);
-                    if (autoHideOnTopEdge && !draggingExitRef.current) setIsEdgeRevealed(false);
+                    if (
+                      autoHideOnTopEdge &&
+                      !draggingExitRef.current &&
+                      !autoExitGraceRef.current
+                    ) {
+                      setIsEdgeRevealed(false);
+                    }
                   }
                 }}
                 style={

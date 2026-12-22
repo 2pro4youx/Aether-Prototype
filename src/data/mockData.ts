@@ -15,6 +15,16 @@ import {
 
 export const PALETTES: ColorPalette[] = [
   {
+    id: 'titanium-mono',
+    name: 'Titanium Monochrome',
+    description: 'Ultra-pure silver steel with surgical contrast',
+    primary: '#94a3b8',
+    accent: '#e2e8f0',
+    gradient: 'from-slate-400 via-slate-600 to-zinc-900',
+    bgDark: '#0a0a0c',
+    textAccent: 'text-slate-300',
+  },
+  {
     id: 'gold-obsidian',
     name: 'Imperial Gold & Obsidian',
     description: 'Bespoke crimson & auric gold with deep interstellar obsidian slate',
@@ -105,16 +115,6 @@ export const PALETTES: ColorPalette[] = [
     textAccent: 'text-pink-400',
   },
   {
-    id: 'titanium-mono',
-    name: 'Titanium Monochrome',
-    description: 'Ultra-pure silver steel with surgical contrast',
-    primary: '#94a3b8',
-    accent: '#e2e8f0',
-    gradient: 'from-slate-400 via-slate-600 to-zinc-900',
-    bgDark: '#0a0a0c',
-    textAccent: 'text-slate-300',
-  },
-  {
     id: 'autumn',
     name: 'Autumn',
     description: 'Crisp autumnal maple leaves, burnt sienna, and warm golden amber',
@@ -137,6 +137,17 @@ export const PALETTES: ColorPalette[] = [
 ];
 
 export const SOLID_PALETTES: ColorPalette[] = [
+  {
+    id: 'solid-titanium',
+    name: 'Solid Titanium',
+    description: 'Architectural brushed silver steel mono palette',
+    primary: '#94a3b8',
+    accent: '#94a3b8',
+    gradient: 'from-slate-400 to-slate-400',
+    bgDark: '#0a0a0c',
+    textAccent: 'text-slate-300',
+    isSolid: true,
+  },
   {
     id: 'solid-amber',
     name: 'Solid Amber',
@@ -234,17 +245,6 @@ export const SOLID_PALETTES: ColorPalette[] = [
     gradient: 'from-pink-500 to-pink-500',
     bgDark: '#0e0817',
     textAccent: 'text-pink-400',
-    isSolid: true,
-  },
-  {
-    id: 'solid-titanium',
-    name: 'Solid Titanium',
-    description: 'Architectural brushed silver steel mono palette',
-    primary: '#94a3b8',
-    accent: '#94a3b8',
-    gradient: 'from-slate-400 to-slate-400',
-    bgDark: '#0a0a0c',
-    textAccent: 'text-slate-300',
     isSolid: true,
   },
   {

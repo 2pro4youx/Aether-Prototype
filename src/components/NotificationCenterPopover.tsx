@@ -105,8 +105,56 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-onenote-butter-reorder-custom-font-native-size',
+    id: 'chg-dec23-titanium-default-oled-studio-span',
     tag: 'Latest',
+    title: 'Titanium Monochrome Default, OLED Themes & Icon Finish Toggle',
+    summary:
+      'Set Titanium Monochrome as Aether’s default & primary first theme alongside Solid Titanium, added animated OLED Pitch and OLED Black themes, introduced an icon-only gradient/solid finish switcher, and expanded Custom Studio and Solid Studio cards to span full grid width cleanly.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
+    id: 'chg-dec23-topographic-solid-drag-frost',
+    tag: 'Design',
+    title: 'Horizontal Topographic Strata, Uniform Solids & Note Drag Frost',
+    summary:
+      'Reworked the topographic canvas background into seamless sculpted horizontal strata contours, enforced strictly flat uniform solid theme backgrounds with zero brightness gradients, restored frosted blur while drag-reordering Aether-Note blocks, and wired icon pack, texture, and palette switches to the window blur transition.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
+    id: 'chg-dec23-repeating-task-timetable-sync',
+    tag: 'Sync',
+    title: 'Auto-Syncing Repeating Tasks & Weekly Timetable',
+    summary:
+      'Creating, updating, toggling, or deleting a repeating Task now automatically creates, updates, and cleans up its linked Weekly Timetable slots—and reconciles stale repeating sessions cleanly on startup without duplicates.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
+    id: 'chg-dec23-eclipse-live-control-confirm-cards',
+    tag: 'AI',
+    title: 'Eclipse Schedule, Dashboard & Workspace Controls with Confirm Cards',
+    summary:
+      'Eclipse can now propose creating, editing, updating, and removing Tasks, Weekly Timetable blocks, Dashboard cards, Workspaces, and Library folders directly from chat, presenting interactive Confirm & Save / Dismiss cards before writing any changes.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
+    id: 'chg-dec23-eclipse-note-create-update',
+    tag: 'Notes',
+    title: 'Eclipse Aether-Note Page Creation & Live Editing',
+    summary:
+      'Enabled Eclipse to create brand-new Aether-Note pages in your chosen notebook section and edit or update existing note pages in place whenever asked from floating chat.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
+    id: 'chg-dec23-smooth-workspace-open-header-exit',
+    tag: 'Nav',
+    title: 'Smoother Workspace Launches, Delayed Header Exit & Adaptive Tabs',
+    summary:
+      'Tuned workspace opening transitions for a silkier, unhurried blurred reveal, kept the workspace top header visible for 2.5 seconds before gliding upward off-screen, styled header branding black in light mode, and switched narrow Settings navigation bars to clean single-row icon tabs.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
+    id: 'chg-onenote-butter-reorder-custom-font-native-size',
+    tag: 'Release',
     title: 'Butter-Smooth Aether-Note Reordering & Custom Font Native Sizing',
     summary:
       'Upgraded Aether-Note block, page, section tab, and notebook drag-reordering for fluid 120 FPS motion—replacing swap throttling with single-frame multi-slot traversal, read-before-write GPU FLIP animations, and jitter-free Framer layout transitions. Added true glyph-level Native Font Size calibration (60%–200% via @font-face size-adjust) with live side-by-side comparison against UI Sans and inline code for both Google Font imports and custom uploaded fonts (.ttf, .otf, .woff, .woff2), resizing only the imported font itself without stretching inline code pills or math.',

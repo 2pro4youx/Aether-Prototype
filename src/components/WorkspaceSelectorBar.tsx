@@ -147,7 +147,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1, transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] } }}
-            exit={{ opacity: 0, transition: { duration: 0.2, ease: [0.32, 0, 0.24, 1] } }}
+            exit={{ opacity: 0, transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] } }}
             onClick={onClose}
             className={`fixed inset-0 pointer-events-auto backdrop-blur-[5px] ${
               darkMode ? 'bg-slate-950/46' : 'bg-slate-900/24'
@@ -159,7 +159,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             />
           </motion.div>
 
-          {/* Outer Slide Wrapper: smooth GPU glide into frame, snappy exit so workspace reveal never overlaps */}
+          {/* Outer Slide Wrapper: smooth GPU glide into frame and silky exit when opening a workspace */}
           <motion.div
             initial={{ y: '-100%' }}
             animate={{
@@ -168,7 +168,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             }}
             exit={{
               y: '-100%',
-              transition: { duration: 0.22, ease: [0.32, 0, 0.24, 1] },
+              transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] },
             }}
             style={{ willChange: 'transform' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
