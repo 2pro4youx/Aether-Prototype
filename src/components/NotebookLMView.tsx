@@ -1123,30 +1123,26 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
     isRestoringScrollRef.current = true;
     let cancelled = false;
-    let raf2 = 0;
 
-    const apply = (forceLenisSync: boolean = false) => {
+    const applyDomOnly = () => {
       if (cancelled) return;
-      if (hasSavedChatScroll) {
-        const targetTop = saved!.chatScrollTop!;
-        if (chatEl && (forceLenisSync || Math.abs(chatEl.scrollTop - targetTop) > 2)) {
-          chatEl.scrollTop = targetTop;
-          scrollToPosition(targetTop, true);
-        }
-      } else {
-        if (chatEl) {
-          const bottomGap = Math.max(0, chatEl.scrollHeight - chatEl.clientHeight - chatEl.scrollTop);
-          if (forceLenisSync || bottomGap > 2) {
-            chatEl.scrollTop = chatEl.scrollHeight;
-            scrollToBottom(true);
+      if (chatEl) {
+        if (hasSavedChatScroll) {
+          const targetTop = saved!.chatScrollTop!;
+          if (Math.abs(chatEl.scrollTop - targetTop) > 2) {
+            chatEl.scrollTop = targetTop;
+          }
+        } else {
+          const targetBottom = chatEl.scrollHeight;
+          if (chatEl.scrollHeight - chatEl.clientHeight - chatEl.scrollTop > 2) {
+            chatEl.scrollTop = targetBottom;
           }
         }
       }
       if (sourcesScrollRef.current) {
         const nextSrc = typeof saved?.sourcesScrollTop === 'number' ? saved.sourcesScrollTop : 0;
-        if (forceLenisSync || Math.abs(sourcesScrollRef.current.scrollTop - nextSrc) > 1) {
+        if (Math.abs(sourcesScrollRef.current.scrollTop - nextSrc) > 1) {
           sourcesScrollRef.current.scrollTop = nextSrc;
-          scrollSourcesToPosition(nextSrc, true);
         }
       }
       if (studioScrollRef.current) {
@@ -1155,6 +1151,22 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           studioScrollRef.current.scrollTop = nextStu;
         }
       }
+    };
+
+    const syncLenisOnce = () => {
+      if (cancelled) return;
+      if (chatEl) {
+        if (hasSavedChatScroll) {
+          scrollToPosition(saved!.chatScrollTop!, true);
+        } else {
+          scrollToBottom(true);
+        }
+      }
+      if (sourcesScrollRef.current) {
+        const nextSrc = typeof saved?.sourcesScrollTop === 'number' ? saved.sourcesScrollTop : 0;
+        scrollSourcesToPosition(nextSrc, true);
+      }
+      isRestoringScrollRef.current = false;
     };
 
     const cancelOnUserScroll = () => {
@@ -1166,23 +1178,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     chatEl?.addEventListener('touchstart', cancelOnUserScroll, { passive: true, once: true });
     chatEl?.addEventListener('pointerdown', cancelOnUserScroll, { passive: true, once: true });
 
-    apply(true);
-    const raf1 = requestAnimationFrame(() => {
-      apply(false);
-      raf2 = requestAnimationFrame(() => {
-        apply(false);
-      });
-    });
-    const settleTimer = window.setTimeout(() => {
-      apply(false);
-      isRestoringScrollRef.current = false;
-    }, 150);
+    applyDomOnly();
+    const raf1 = requestAnimationFrame(syncLenisOnce);
 
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
-      window.clearTimeout(settleTimer);
       chatEl?.removeEventListener('wheel', cancelOnUserScroll);
       chatEl?.removeEventListener('touchstart', cancelOnUserScroll);
       chatEl?.removeEventListener('pointerdown', cancelOnUserScroll);

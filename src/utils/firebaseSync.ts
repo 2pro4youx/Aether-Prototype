@@ -147,6 +147,8 @@ export interface LoadedCloudState {
   knownWorkspaceIds: Set<string>;
   knownStateKeys: Set<AppStateKey>;
   cloudLatestUpdatedAtMs: number;
+  cloudUpdatedAtBySlice?: Partial<Record<AppStateKey, number>>;
+  cloudUpdatedAtByWorkspaceId?: Record<string, number>;
   cloudSyncMeta?: CloudSyncMeta;
 }
 
@@ -475,7 +477,7 @@ function mapRestStatusToCode(httpStatus: number, grpcStatus?: string): string {
 async function firestoreRestFetch<T>(
   url: string,
   init: { method: 'GET' | 'POST' | 'DELETE'; body?: unknown },
-  opts: { label: string; timeoutMs: number; user?: User | null }
+  opts: { label: string; timeoutMs: number; user?: User | null; keepalive?: boolean }
 ): Promise<T> {
   const attempt = async (forceRefreshToken: boolean): Promise<Response> => {
     const token = await getAuthBearerToken(opts.user, forceRefreshToken);
@@ -490,11 +492,14 @@ async function firestoreRestFetch<T>(
         headers['Content-Type'] = 'application/json';
         serializedBody = JSON.stringify(init.body);
       }
+      const canUseKeepalive =
+        Boolean(opts.keepalive) && (!serializedBody || utf8ByteLength(serializedBody) < 60_000);
       return await fetch(url, {
         method: init.method,
         headers,
         body: serializedBody,
         signal: controller.signal,
+        ...(canUseKeepalive ? { keepalive: true } : {}),
       });
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
@@ -636,6 +641,7 @@ async function restCommitDocument(params: {
   existsPrecondition: boolean;
   label: string;
   user?: User | null;
+  keepalive?: boolean;
 }): Promise<void> {
   const { baseUrl, docPrefix } = getFirestoreRestContext();
   const writeEntry: Record<string, unknown> = {
@@ -662,21 +668,27 @@ async function restCommitDocument(params: {
       method: 'POST',
       body: { writes: [writeEntry] },
     },
-    { label: params.label, timeoutMs: REST_WRITE_TIMEOUT_MS, user: params.user }
+    {
+      label: params.label,
+      timeoutMs: REST_WRITE_TIMEOUT_MS,
+      user: params.user,
+      keepalive: params.keepalive,
+    }
   );
 }
 
 async function restDeleteDocument(
   docPath: string,
   label: string,
-  user?: User | null
+  user?: User | null,
+  keepalive?: boolean
 ): Promise<void> {
   const { baseUrl } = getFirestoreRestContext();
   try {
     await firestoreRestFetch(
       `${baseUrl}/${docPath}`,
       { method: 'DELETE' },
-      { label, timeoutMs: REST_WRITE_TIMEOUT_MS, user }
+      { label, timeoutMs: REST_WRITE_TIMEOUT_MS, user, keepalive }
     );
   } catch (err) {
     if ((err as FirestoreRestError)?.code === 'not-found') {
@@ -1317,6 +1329,8 @@ export async function loadUserCloudData(
   };
 
   let cloudLatestUpdatedAtMs = 0;
+  const cloudUpdatedAtByWorkspaceId: Record<string, number> = {};
+  const cloudUpdatedAtBySlice: Partial<Record<AppStateKey, number>> = {};
   const knownWorkspaceIds = new Set<string>();
   const workspaces: Workspace[] = [];
   wsDocs.forEach((docItem) => {
@@ -1327,6 +1341,10 @@ export async function loadUserCloudData(
       cloudLatestUpdatedAtMs = docTs;
     }
     const ws = deserializeWorkspaceFromFirestore(rawData);
+    if (docTs > 0) {
+      cloudUpdatedAtByWorkspaceId[docItem.id] = docTs;
+      if (ws.id) cloudUpdatedAtByWorkspaceId[ws.id] = docTs;
+    }
     workspaces.push(ws);
     if (writtenHashes) {
       const { safeId, payload } = serializeWorkspaceForFirestore(user.uid, ws);
@@ -1347,6 +1365,9 @@ export async function loadUserCloudData(
     const docTs = extractTimestampMs(raw.updatedAt, docItem.updateTimeMs);
     if (docTs > cloudLatestUpdatedAtMs) {
       cloudLatestUpdatedAtMs = docTs;
+    }
+    if (docTs > 0) {
+      cloudUpdatedAtBySlice[key] = docTs;
     }
     const payload = decodeFromFirestore(stripUndefined((raw.payload || {}) as Record<string, unknown>));
     knownStateKeys.add(key);
@@ -1384,6 +1405,8 @@ export async function loadUserCloudData(
     knownWorkspaceIds,
     knownStateKeys,
     cloudLatestUpdatedAtMs,
+    cloudUpdatedAtBySlice,
+    cloudUpdatedAtByWorkspaceId,
     cloudSyncMeta,
   };
 }
@@ -1393,7 +1416,7 @@ export async function upsertWorkspaceDoc(
   ws: Workspace,
   knownWorkspaceIds: Set<string>,
   writtenHashes?: Map<string, string>,
-  options?: { force?: boolean }
+  options?: { force?: boolean; keepalive?: boolean }
 ): Promise<void> {
   if (!options?.force && isSyncQuotaPaused()) {
     return;
@@ -1425,8 +1448,19 @@ export async function upsertWorkspaceDoc(
     writtenHashes.set(`ws:${safeId}`, hash);
   }
 
-  const runUpdate = () =>
-    runWithRestFallback(
+  const runUpdate = () => {
+    const restOp = () =>
+      restCommitDocument({
+        docPath: path,
+        fields: mutableFields,
+        updateMaskPaths: Object.keys(mutableFields),
+        serverTimestampFields: ['updatedAt'],
+        existsPrecondition: true,
+        label: `update workspace ${safeId}`,
+        keepalive: options?.keepalive,
+      });
+    if (options?.keepalive) return restOp();
+    return runWithRestFallback(
       () =>
         withFirestoreTimeout(
           updateDoc(docRef, {
@@ -1436,19 +1470,22 @@ export async function upsertWorkspaceDoc(
           `update workspace ${safeId}`,
           SDK_WRITE_TIMEOUT_MS
         ),
-      () =>
-        restCommitDocument({
-          docPath: path,
-          fields: mutableFields,
-          updateMaskPaths: Object.keys(mutableFields),
-          serverTimestampFields: ['updatedAt'],
-          existsPrecondition: true,
-          label: `update workspace ${safeId}`,
-        })
+      restOp
     );
+  };
 
-  const runCreate = () =>
-    runWithRestFallback(
+  const runCreate = () => {
+    const restOp = () =>
+      restCommitDocument({
+        docPath: path,
+        fields: payload,
+        serverTimestampFields: ['createdAt', 'updatedAt'],
+        existsPrecondition: false,
+        label: `save workspace ${safeId}`,
+        keepalive: options?.keepalive,
+      });
+    if (options?.keepalive) return restOp();
+    return runWithRestFallback(
       () =>
         withFirestoreTimeout(
           setDoc(docRef, {
@@ -1459,15 +1496,9 @@ export async function upsertWorkspaceDoc(
           `save workspace ${safeId}`,
           SDK_WRITE_TIMEOUT_MS
         ),
-      () =>
-        restCommitDocument({
-          docPath: path,
-          fields: payload,
-          serverTimestampFields: ['createdAt', 'updatedAt'],
-          existsPrecondition: false,
-          label: `save workspace ${safeId}`,
-        })
+      restOp
     );
+  };
 
   if (knownWorkspaceIds.has(safeId)) {
     try {
@@ -1523,7 +1554,7 @@ export async function deleteWorkspaceDoc(
   workspaceId: string,
   knownWorkspaceIds: Set<string>,
   writtenHashes?: Map<string, string>,
-  options?: { force?: boolean }
+  options?: { force?: boolean; keepalive?: boolean }
 ): Promise<void> {
   if (!options?.force && isSyncQuotaPaused()) {
     return;
@@ -1531,15 +1562,20 @@ export async function deleteWorkspaceDoc(
   const safeId = sanitizeFirestoreId(workspaceId, 'ws');
   const path = `users/${uid}/workspaces/${safeId}`;
   try {
-    await runWithRestFallback(
-      () =>
-        withFirestoreTimeout(
-          deleteDoc(doc(db, 'users', uid, 'workspaces', safeId)),
-          `delete workspace ${safeId}`,
-          SDK_WRITE_TIMEOUT_MS
-        ),
-      () => restDeleteDocument(path, `delete workspace ${safeId}`)
-    );
+    const restOp = () => restDeleteDocument(path, `delete workspace ${safeId}`, undefined, options?.keepalive);
+    if (options?.keepalive) {
+      await restOp();
+    } else {
+      await runWithRestFallback(
+        () =>
+          withFirestoreTimeout(
+            deleteDoc(doc(db, 'users', uid, 'workspaces', safeId)),
+            `delete workspace ${safeId}`,
+            SDK_WRITE_TIMEOUT_MS
+          ),
+        restOp
+      );
+    }
     knownWorkspaceIds.delete(safeId);
     writtenHashes?.delete(`ws:${safeId}`);
   } catch (error) {
@@ -1554,7 +1590,7 @@ export async function upsertAppStateDoc(
   rawPayload: unknown,
   knownStateKeys: Set<AppStateKey>,
   writtenHashes?: Map<string, string>,
-  options?: { force?: boolean }
+  options?: { force?: boolean; keepalive?: boolean }
 ): Promise<void> {
   if (!options?.force && isSyncQuotaPaused()) {
     return;
@@ -1621,8 +1657,19 @@ export async function upsertAppStateDoc(
     writtenHashes.set(`state:${stateKey}`, hash);
   }
 
-  const runUpdate = () =>
-    runWithRestFallback(
+  const runUpdate = () => {
+    const restOp = () =>
+      restCommitDocument({
+        docPath: path,
+        fields: { payload: sanitizedPayload },
+        updateMaskPaths: ['payload'],
+        serverTimestampFields: ['updatedAt'],
+        existsPrecondition: true,
+        label: `update ${stateKey}`,
+        keepalive: options?.keepalive,
+      });
+    if (options?.keepalive) return restOp();
+    return runWithRestFallback(
       () =>
         withFirestoreTimeout(
           updateDoc(docRef, {
@@ -1632,19 +1679,26 @@ export async function upsertAppStateDoc(
           `update ${stateKey}`,
           SDK_WRITE_TIMEOUT_MS
         ),
-      () =>
-        restCommitDocument({
-          docPath: path,
-          fields: { payload: sanitizedPayload },
-          updateMaskPaths: ['payload'],
-          serverTimestampFields: ['updatedAt'],
-          existsPrecondition: true,
-          label: `update ${stateKey}`,
-        })
+      restOp
     );
+  };
 
-  const runCreate = () =>
-    runWithRestFallback(
+  const runCreate = () => {
+    const restOp = () =>
+      restCommitDocument({
+        docPath: path,
+        fields: {
+          uid,
+          stateKey,
+          payload: sanitizedPayload,
+        },
+        serverTimestampFields: ['createdAt', 'updatedAt'],
+        existsPrecondition: false,
+        label: `save ${stateKey}`,
+        keepalive: options?.keepalive,
+      });
+    if (options?.keepalive) return restOp();
+    return runWithRestFallback(
       () =>
         withFirestoreTimeout(
           setDoc(docRef, {
@@ -1657,19 +1711,9 @@ export async function upsertAppStateDoc(
           `save ${stateKey}`,
           SDK_WRITE_TIMEOUT_MS
         ),
-      () =>
-        restCommitDocument({
-          docPath: path,
-          fields: {
-            uid,
-            stateKey,
-            payload: sanitizedPayload,
-          },
-          serverTimestampFields: ['createdAt', 'updatedAt'],
-          existsPrecondition: false,
-          label: `save ${stateKey}`,
-        })
+      restOp
     );
+  };
 
   if (knownStateKeys.has(stateKey)) {
     try {

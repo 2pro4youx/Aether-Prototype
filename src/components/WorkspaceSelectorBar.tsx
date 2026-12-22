@@ -29,6 +29,7 @@ interface WorkspaceSelectorBarProps {
   onCloseWorkspace?: (workspaceId: string) => void;
   onDeleteWorkspace?: (workspaceId: string) => void;
   onReorderWorkspaces?: (reorderedOpenWorkspaces: Workspace[]) => void;
+  onOpenCreationStudio?: () => void;
   activePalette: ColorPalette;
   darkMode: boolean;
 }
@@ -44,6 +45,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   onCloseWorkspace,
   onDeleteWorkspace,
   onReorderWorkspaces,
+  onOpenCreationStudio,
   activePalette,
   darkMode,
 }) => {
@@ -105,6 +107,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   };
 
   const handleOpenCreateModal = () => {
+    if (onOpenCreationStudio) {
+      onClose();
+      onOpenCreationStudio();
+      return;
+    }
     const nextCount = workspaces.length + 1;
     setNewWsName(`Assorted Workspace ${nextCount}`);
     setNewWsDesc('Synchronized research workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.');
@@ -139,9 +146,8 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
           {/* Background Frosted Dim Backdrop + Subtle Ambient Back Texture */}
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+            animate={{ opacity: 1, transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, transition: { duration: 0.2, ease: [0.32, 0, 0.24, 1] } }}
             onClick={onClose}
             className={`fixed inset-0 pointer-events-auto backdrop-blur-[5px] ${
               darkMode ? 'bg-slate-950/46' : 'bg-slate-900/24'
@@ -153,23 +159,23 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             />
           </motion.div>
 
-          {/* Outer Slide Wrapper: slow, smooth GPU glide into frame */}
+          {/* Outer Slide Wrapper: smooth GPU glide into frame, snappy exit so workspace reveal never overlaps */}
           <motion.div
             initial={{ y: '-100%' }}
             animate={{
               y: 0,
-              transition: { duration: 0.56, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: 0.52, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               y: '-100%',
-              transition: { duration: 0.34, ease: [0.32, 0, 0.24, 1] },
+              transition: { duration: 0.22, ease: [0.32, 0, 0.24, 1] },
             }}
             style={{ willChange: 'transform' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
           >
             {/* Workspace Selector Top Bar — Unified Single-Pass Frosted Liquid Glass Studio */}
             <div
-              className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift workspace-studio-panel ${
+              className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass no-lift workspace-studio-panel ${
                 darkMode
                   ? 'text-slate-100'
                   : 'text-slate-900 shadow-slate-300/60'
@@ -273,35 +279,48 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                         key={ws.id}
                         value={ws}
                         layout="position"
-                        initial={{ opacity: 0, scale: 0.9, y: -12 }}
+                        initial={{ opacity: 0, scale: 0.92, y: -12 }}
                         animate={{
                           opacity: 1,
                           scale: isDragged ? 1.03 : 1,
                           y: 0,
                           transition: {
                             type: 'spring',
-                            stiffness: 420,
-                            damping: 30,
-                            mass: 0.65,
+                            stiffness: 195,
+                            damping: 28,
+                            mass: 0.96,
                           },
                         }}
                         exit={{
                           opacity: 0,
-                          scale: 0.9,
+                          scale: 0.92,
                           y: -10,
-                          transition: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+                          transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
                         }}
                         transition={{
-                          layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                          layout: {
+                            type: 'spring',
+                            stiffness: 170,
+                            damping: 26,
+                            mass: 1.0,
+                          },
+                        }}
+                        dragTransition={{
+                          bounceStiffness: 220,
+                          bounceDamping: 26,
+                          power: 0.18,
+                          timeConstant: 260,
                         }}
                         whileHover={{
-                          y: -6,
-                          scale: 1.02,
+                          y: -5,
+                          scale: 1.018,
+                          transition: { duration: 0.32, ease: [0.16, 1, 0.3, 1] },
                         }}
                         whileDrag={{
-                          scale: 1.04,
-                          y: -8,
+                          scale: 1.035,
+                          y: -7,
                           zIndex: 60,
+                          transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
                         }}
                         onDragStart={() => {
                           justDraggedRef.current = true;
@@ -332,6 +351,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           onPointerLeave={() => {
                             setHoveredWorkspaceId(null);
                           }}
+                          data-active={isActive ? 'true' : 'false'}
                           style={{
                             borderColor: isActive
                               ? activePalette.primary
@@ -340,13 +360,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                               : darkMode
                               ? `${activePalette.primary}45`
                               : `${activePalette.primary}50`,
-                            background: isActive
-                              ? darkMode
-                                ? 'rgba(15, 23, 42, 0.85)'
-                                : 'rgba(255, 255, 255, 0.94)'
-                              : darkMode
-                              ? 'rgba(15, 23, 42, 0.62)'
-                              : 'rgba(255, 255, 255, 0.72)',
                             boxShadow: isActive
                               ? `0 0 28px -2px ${activePalette.primary}50, 0 12px 36px -8px rgba(0,0,0,0.45)`
                               : isHovered
@@ -355,7 +368,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                               ? `0 0 14px -4px ${activePalette.primary}18`
                               : `0 0 14px -4px ${activePalette.primary}14`,
                           }}
-                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-300 flex flex-col justify-between relative overflow-hidden liquid-glass liquid-glass-tile floating-gemini-tile no-lift ${
+                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-300 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
                             isActive ? 'shadow-2xl' : 'shadow-sm'
                           }`}
                         >
@@ -534,7 +547,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       style={{ willChange: 'transform, opacity' }}
                     >
                       <div
-                        className={`py-3.5 relative liquid-glass liquid-glass-tile no-lift workspace-studio-panel border-t ${
+                        className={`py-3.5 relative liquid-glass no-lift workspace-studio-panel overflow-hidden border-t ${
                           darkMode
                             ? 'text-slate-100'
                             : 'text-slate-900'

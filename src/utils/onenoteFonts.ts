@@ -15,6 +15,7 @@ export interface OneNoteFontOption {
   hasNativeItalic?: boolean;
   dataUrl?: string;
   format?: string;
+  nativeScale?: number;
 }
 
 export interface CustomOneNoteFont {
@@ -25,6 +26,7 @@ export interface CustomOneNoteFont {
   googleFamily?: string;
   dataUrl?: string;
   format?: string;
+  nativeScale?: number;
   createdAt: number;
 }
 
@@ -39,8 +41,29 @@ export const ONENOTE_RECALIBRATE_EVENT = 'aether-onenote-recalibrate';
 const CUSTOM_FONTS_STORAGE_KEY = 'aether_onenote_custom_fonts_v1';
 const MAX_UPLOAD_FONT_BYTES = 4 * 1024 * 1024; // 4 MB safety cap
 const loadedGoogleFamilies = new Set<string>();
-const loadedUploadedFontIds = new Set<string>();
+const loadedUploadedFontSigs = new Map<string, string>();
+const loadedCustomGoogleFontSigs = new Map<string, string>();
+const registeredNativeSizeFonts = new Set<string>();
 const detectedFontCapabilities = new Map<string, FontStyleCapabilities>();
+const cachedGoogleFontCss = new Map<string, { cssText: string; caps: FontStyleCapabilities }>();
+const inFlightGoogleFontCss = new Map<
+  string,
+  Promise<{ cssText: string; caps: FontStyleCapabilities } | null>
+>();
+const latestPreviewRequestTokens = new Map<string, string>();
+
+export function getCustomFontScaledFamilyName(fontId: string): string {
+  return `AetherCF_${fontId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
+export function isOneNoteFontNativeSizeCssActive(
+  fontId: string | undefined,
+  customFonts: CustomOneNoteFont[] = []
+): boolean {
+  if (!fontId || fontId === 'default') return false;
+  if (registeredNativeSizeFonts.has(fontId)) return true;
+  return customFonts.some((f) => f.id === fontId && registeredNativeSizeFonts.has(f.id));
+}
 
 function notifyFontReady(): void {
   if (typeof window === 'undefined') return;
@@ -257,24 +280,14 @@ export function parseGoogleFontInput(rawInput: string): { family: string; error?
   return { family: cleaned };
 }
 
-export function loadGoogleFontStylesheet(
+function buildGoogleCssCandidates(
   family: string,
   explicitSpec?: string,
   knownCapabilities?: FontStyleCapabilities
-): void {
-  if (typeof document === 'undefined') return;
+): Array<{ href: string; caps: FontStyleCapabilities }> {
   const cleaned = sanitizeFontFamilyName(family);
-  const key = cleaned.toLowerCase();
-  if (!cleaned || loadedGoogleFamilies.has(key)) return;
-
-  loadedGoogleFamilies.add(key);
   const encoded = encodeURIComponent(cleaned).replace(/%20/g, '+');
-
-  const existing = document.querySelector(`link[data-aether-gfont="${key}"]`);
-  if (existing) return;
-
-  // Build resilient Google Fonts CSS2 fallback chain so fonts lacking italic or specific weights never 400
-  const candidates: Array<{ href: string; caps: FontStyleCapabilities }> = explicitSpec
+  return explicitSpec
     ? [
         {
           href: `https://fonts.googleapis.com/css2?family=${explicitSpec}&display=swap`,
@@ -303,6 +316,180 @@ export function loadGoogleFontStylesheet(
           caps: { hasNativeBold: false, hasNativeItalic: false },
         },
       ];
+}
+
+export async function fetchGoogleFontCssText(
+  family: string,
+  explicitSpec?: string,
+  knownCapabilities?: FontStyleCapabilities
+): Promise<{ cssText: string; caps: FontStyleCapabilities } | null> {
+  const cleaned = sanitizeFontFamilyName(family);
+  if (!cleaned) return null;
+  const key = `${cleaned.toLowerCase()}::${explicitSpec || ''}`;
+  const cached = cachedGoogleFontCss.get(key);
+  if (cached) return cached;
+
+  const existingPromise = inFlightGoogleFontCss.get(key);
+  if (existingPromise) return existingPromise;
+
+  const promise = (async () => {
+    const candidates = buildGoogleCssCandidates(cleaned, explicitSpec, knownCapabilities);
+    for (const entry of candidates) {
+      try {
+        const res = await fetch(entry.href, { mode: 'cors' });
+        if (!res.ok) continue;
+        const cssText = await res.text();
+        if (cssText && cssText.includes('@font-face')) {
+          const result = { cssText, caps: entry.caps };
+          cachedGoogleFontCss.set(key, result);
+          detectedFontCapabilities.set(cleaned.toLowerCase(), entry.caps);
+          return result;
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+    return null;
+  })().finally(() => {
+    inFlightGoogleFontCss.delete(key);
+  });
+
+  inFlightGoogleFontCss.set(key, promise);
+  return promise;
+}
+
+export function buildSizeAdjustedGoogleFontCss(
+  cssText: string,
+  targetFamilyName: string,
+  nativeScale = 1
+): string {
+  const pct = Math.round(Math.min(2.0, Math.max(0.6, nativeScale)) * 100);
+  const safeFamily = targetFamilyName.replace(/'/g, '');
+  return cssText.replace(/@font-face\s*\{([^}]*)\}/gi, (_full, body: string) => {
+    const cleanedBody = body
+      .replace(/font-family\s*:\s*[^;]+;?/gi, '')
+      .replace(/size-adjust\s*:\s*[^;]+;?/gi, '')
+      .trim();
+    const needsSemi = cleanedBody.length > 0 && !cleanedBody.endsWith(';');
+    return `@font-face {\n  font-family: '${safeFamily}';\n  ${cleanedBody}${needsSemi ? ';' : ''}\n  size-adjust: ${pct}%;\n}`;
+  });
+}
+
+export function removePreviewGoogleFontStyle(styleId = 'aether-gfont-import-preview'): void {
+  if (typeof document === 'undefined') return;
+  latestPreviewRequestTokens.delete(styleId);
+  const el = document.getElementById(styleId);
+  if (el) el.remove();
+}
+
+export function mountPreviewGoogleFontStyle(
+  family: string,
+  nativeScale = 1,
+  previewFamilyName = 'AetherGooglePreviewFont',
+  styleId = 'aether-gfont-import-preview',
+  onReady?: (nativeSizeCssActive: boolean) => void
+): void {
+  if (typeof document === 'undefined') return;
+  const cleaned = sanitizeFontFamilyName(family);
+  if (!cleaned) {
+    removePreviewGoogleFontStyle(styleId);
+    onReady?.(false);
+    return;
+  }
+
+  const pct = Math.round(Math.min(2.0, Math.max(0.6, nativeScale)) * 100);
+  const token = `${cleaned.toLowerCase()}::${pct}::${previewFamilyName}`;
+  latestPreviewRequestTokens.set(styleId, token);
+
+  const applyCss = (cssText: string) => {
+    if (latestPreviewRequestTokens.get(styleId) !== token) return;
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = buildSizeAdjustedGoogleFontCss(cssText, previewFamilyName, nativeScale);
+    onReady?.(true);
+  };
+
+  const cacheKey = `${cleaned.toLowerCase()}::`;
+  const cached = cachedGoogleFontCss.get(cacheKey);
+  if (cached) {
+    applyCss(cached.cssText);
+    return;
+  }
+
+  void fetchGoogleFontCssText(cleaned).then((res) => {
+    if (latestPreviewRequestTokens.get(styleId) !== token) return;
+    if (res) {
+      applyCss(res.cssText);
+      notifyFontReady();
+    } else {
+      loadGoogleFontStylesheet(cleaned);
+      onReady?.(false);
+    }
+  });
+}
+
+export function registerCustomGoogleFontFace(font: CustomOneNoteFont): void {
+  if (typeof document === 'undefined' || !font.googleFamily) return;
+  const cleaned = sanitizeFontFamilyName(font.googleFamily);
+  if (!cleaned) return;
+  const sig = String(font.nativeScale ?? 1);
+  if (loadedCustomGoogleFontSigs.get(font.id) === sig && registeredNativeSizeFonts.has(font.id)) {
+    return;
+  }
+  loadedCustomGoogleFontSigs.set(font.id, sig);
+
+  const styleId = `aether-native-font-${font.id}`;
+  const targetFamily = getCustomFontScaledFamilyName(font.id);
+  const applyCss = (cssText: string) => {
+    if (loadedCustomGoogleFontSigs.get(font.id) !== sig) return;
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = buildSizeAdjustedGoogleFontCss(cssText, targetFamily, font.nativeScale ?? 1);
+    registeredNativeSizeFonts.add(font.id);
+    notifyFontReady();
+  };
+
+  const cached = cachedGoogleFontCss.get(`${cleaned.toLowerCase()}::`);
+  if (cached) {
+    applyCss(cached.cssText);
+    return;
+  }
+
+  void fetchGoogleFontCssText(cleaned).then((res) => {
+    if (loadedCustomGoogleFontSigs.get(font.id) !== sig) return;
+    if (res) {
+      applyCss(res.cssText);
+    } else {
+      loadGoogleFontStylesheet(cleaned);
+    }
+  });
+}
+
+export function loadGoogleFontStylesheet(
+  family: string,
+  explicitSpec?: string,
+  knownCapabilities?: FontStyleCapabilities
+): void {
+  if (typeof document === 'undefined') return;
+  const cleaned = sanitizeFontFamilyName(family);
+  const key = cleaned.toLowerCase();
+  if (!cleaned || loadedGoogleFamilies.has(key)) return;
+
+  loadedGoogleFamilies.add(key);
+
+  const existing = document.querySelector(`link[data-aether-gfont="${key}"]`);
+  if (existing) return;
+
+  // Build resilient Google Fonts CSS2 fallback chain so fonts lacking italic or specific weights never 400
+  const candidates = buildGoogleCssCandidates(cleaned, explicitSpec, knownCapabilities);
 
   const tryLoadIndex = (idx: number) => {
     const entry = candidates[idx];
@@ -332,10 +519,16 @@ export function loadGoogleFontStylesheet(
 
 export async function registerUploadedFontFace(font: CustomOneNoteFont): Promise<void> {
   if (typeof document === 'undefined' || !font.dataUrl) return;
-  if (loadedUploadedFontIds.has(font.id)) return;
-  loadedUploadedFontIds.add(font.id);
+  const sig = String(font.nativeScale ?? 1);
+  if (loadedUploadedFontSigs.get(font.id) === sig && registeredNativeSizeFonts.has(font.id)) {
+    return;
+  }
+  loadedUploadedFontSigs.set(font.id, sig);
 
   const faceFamily = sanitizeFontFamilyName(font.label);
+  const scaledFamily = getCustomFontScaledFamilyName(font.id);
+  const pct = Math.round(Math.min(2.0, Math.max(0.6, font.nativeScale ?? 1)) * 100);
+
   if (faceFamily) {
     // Single uploaded font files have one static weight/style, so enable clean synthetic bold & italic
     detectedFontCapabilities.set(faceFamily.toLowerCase(), {
@@ -345,30 +538,34 @@ export async function registerUploadedFontFace(font: CustomOneNoteFont): Promise
   }
 
   try {
-    if (!faceFamily) return;
-    if (typeof FontFace !== 'undefined') {
-      const face = new FontFace(faceFamily, `url(${font.dataUrl})`);
-      const loaded = await face.load();
-      document.fonts.add(loaded);
-      notifyFontReady();
-      return;
+    const styleId = `aether-native-font-${font.id}`;
+    let style = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!style) {
+      style = document.createElement('style');
+      style.id = styleId;
+      document.head.appendChild(style);
     }
-  } catch {
-    // Fallback to injected @font-face style tag below
-  }
-
-  try {
-    const styleId = `aether-font-face-${font.id}`;
-    if (document.getElementById(styleId)) return;
-    const style = document.createElement('style');
-    style.id = styleId;
     const fmt = font.format ? ` format('${font.format}')` : '';
-    style.textContent = `@font-face { font-family: '${faceFamily}'; src: url('${font.dataUrl}')${fmt}; font-display: swap; }`;
-    document.head.appendChild(style);
+    const rules = [
+      `@font-face { font-family: '${scaledFamily}'; src: url('${font.dataUrl}')${fmt}; size-adjust: ${pct}%; font-display: swap; }`,
+      ...(faceFamily
+        ? [
+            `@font-face { font-family: '${faceFamily}'; src: url('${font.dataUrl}')${fmt}; size-adjust: ${pct}%; font-display: swap; }`,
+          ]
+        : []),
+    ];
+    style.textContent = rules.join('\n');
+    registeredNativeSizeFonts.add(font.id);
     notifyFontReady();
   } catch {
     // Ignore DOM injection failures
   }
+}
+
+export function normalizeCustomFontNativeScale(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined;
+  const clamped = Math.round(Math.min(2.0, Math.max(0.6, raw)) * 100) / 100;
+  return Math.abs(clamped - 1) < 0.005 ? undefined : clamped;
 }
 
 export function loadSavedCustomFonts(): CustomOneNoteFont[] {
@@ -378,17 +575,22 @@ export function loadSavedCustomFonts(): CustomOneNoteFont[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    const valid = parsed.filter(
-      (item): item is CustomOneNoteFont =>
-        item &&
-        typeof item.id === 'string' &&
-        typeof item.label === 'string' &&
-        typeof item.cssFamily === 'string' &&
-        (item.source === 'google' || item.source === 'upload')
-    );
+    const valid = parsed
+      .filter(
+        (item): item is CustomOneNoteFont =>
+          item &&
+          typeof item.id === 'string' &&
+          typeof item.label === 'string' &&
+          typeof item.cssFamily === 'string' &&
+          (item.source === 'google' || item.source === 'upload')
+      )
+      .map((item) => {
+        const nativeScale = normalizeCustomFontNativeScale(item.nativeScale);
+        return nativeScale !== undefined ? { ...item, nativeScale } : { ...item, nativeScale: undefined };
+      });
     for (const f of valid) {
       if (f.source === 'google' && f.googleFamily) {
-        loadGoogleFontStylesheet(f.googleFamily);
+        registerCustomGoogleFontFace(f);
       } else if (f.source === 'upload' && f.dataUrl) {
         void registerUploadedFontFace(f);
       }
@@ -412,27 +614,34 @@ export function saveCustomFonts(fonts: CustomOneNoteFont[]): { ok: boolean; erro
   }
 }
 
-export function createGoogleCustomFont(rawInput: string): { font?: CustomOneNoteFont; error?: string } {
+export function createGoogleCustomFont(
+  rawInput: string,
+  nativeScale?: number
+): { font?: CustomOneNoteFont; error?: string } {
   const parsed = parseGoogleFontInput(rawInput);
   if (parsed.error || !parsed.family) {
     return { error: parsed.error || 'Invalid Google Font.' };
   }
   const slug = parsed.family.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const normalizedScale = normalizeCustomFontNativeScale(nativeScale);
+  const id = `custom-google-${slug}-${Date.now().toString(36)}`;
   const font: CustomOneNoteFont = {
-    id: `custom-google-${slug}-${Date.now().toString(36)}`,
+    id,
     label: parsed.family,
     cssFamily: `'${parsed.family}', system-ui, sans-serif`,
     source: 'google',
     googleFamily: parsed.family,
+    ...(normalizedScale !== undefined ? { nativeScale: normalizedScale } : {}),
     createdAt: Date.now(),
   };
-  loadGoogleFontStylesheet(parsed.family);
+  registerCustomGoogleFontFace(font);
   return { font };
 }
 
 export async function createUploadedCustomFont(
   file: File,
-  customLabel?: string
+  customLabel?: string,
+  nativeScale?: number
 ): Promise<{ font?: CustomOneNoteFont; error?: string }> {
   const lower = file.name.toLowerCase();
   const extMatch = lower.match(/\.(ttf|otf|woff2|woff)$/);
@@ -470,6 +679,7 @@ export async function createUploadedCustomFont(
   }
 
   const slug = baseLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const normalizedScale = normalizeCustomFontNativeScale(nativeScale);
   const font: CustomOneNoteFont = {
     id: `custom-upload-${slug}-${Date.now().toString(36)}`,
     label: baseLabel,
@@ -477,6 +687,7 @@ export async function createUploadedCustomFont(
     source: 'upload',
     dataUrl,
     format: formatMap[ext],
+    ...(normalizedScale !== undefined ? { nativeScale: normalizedScale } : {}),
     createdAt: Date.now(),
   };
 
@@ -488,11 +699,12 @@ export function getAllOneNoteFonts(customFonts: CustomOneNoteFont[] = []): OneNo
   const mappedCustom: OneNoteFontOption[] = customFonts.map((f) => ({
     id: f.id,
     label: f.label,
-    cssFamily: f.cssFamily,
+    cssFamily: `'${getCustomFontScaledFamilyName(f.id)}', ${f.cssFamily}`,
     category: f.source,
     googleFamily: f.googleFamily,
     dataUrl: f.dataUrl,
     format: f.format,
+    nativeScale: f.nativeScale,
   }));
   return [...BUILTIN_ONENOTE_FONTS, ...CURATED_GOOGLE_FONTS, ...mappedCustom];
 }
@@ -502,6 +714,15 @@ export function ensureOneNoteFontLoaded(
   customFonts: CustomOneNoteFont[] = []
 ): void {
   if (!fontId || fontId === 'default') return;
+  const customMatch = customFonts.find((c) => c.id === fontId);
+  if (customMatch) {
+    if (customMatch.source === 'google' && customMatch.googleFamily) {
+      registerCustomGoogleFontFace(customMatch);
+    } else if (customMatch.source === 'upload' && customMatch.dataUrl) {
+      void registerUploadedFontFace(customMatch);
+    }
+    return;
+  }
   const all = getAllOneNoteFonts(customFonts);
   const found = all.find((f) => f.id === fontId);
   if (!found) return;
@@ -511,9 +732,6 @@ export function ensureOneNoteFontLoaded(
         ? { hasNativeBold: found.hasNativeBold, hasNativeItalic: found.hasNativeItalic }
         : undefined;
     loadGoogleFontStylesheet(found.googleFamily, found.googleSpec, knownCaps);
-  } else if (found.category === 'upload' && found.dataUrl) {
-    const match = customFonts.find((c) => c.id === found.id);
-    if (match) void registerUploadedFontFace(match);
   }
 }
 
@@ -559,4 +777,17 @@ export function resolveOneNoteFontCss(
   const found = all.find((f) => f.id === fontId);
   if (!found) return undefined;
   return found.cssFamily || undefined;
+}
+
+export function resolveOneNoteFontNativeScale(
+  fontId: string | undefined,
+  customFonts: CustomOneNoteFont[] = []
+): number {
+  if (!fontId || fontId === 'default') return 1;
+  const all = getAllOneNoteFonts(customFonts);
+  const found = all.find((f) => f.id === fontId);
+  if (!found || typeof found.nativeScale !== 'number' || !Number.isFinite(found.nativeScale)) {
+    return 1;
+  }
+  return Math.min(2.0, Math.max(0.6, found.nativeScale));
 }

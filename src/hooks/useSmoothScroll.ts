@@ -66,10 +66,10 @@ export function attachOnDemandLenisRaf(
 
     const stillMoving =
       Boolean(lenis.isScrolling) ||
-      Math.abs(lenis.velocity || 0) > 0.008 ||
-      Math.abs((lenis.targetScroll ?? 0) - (lenis.animatedScroll ?? 0)) > 0.25;
+      Math.abs(lenis.velocity || 0) > 0.004 ||
+      Math.abs((lenis.targetScroll ?? 0) - (lenis.animatedScroll ?? 0)) > 0.18;
 
-    if (stillMoving || performance.now() - lastWakeTime < 220) {
+    if (stillMoving || performance.now() - lastWakeTime < 160) {
       rafId = requestAnimationFrame(tick);
     } else {
       rafId = null;
@@ -221,7 +221,7 @@ export function useSmoothScroll(enabled: boolean = true) {
       const maxScroll = Math.max(0, smoothCardEl.scrollHeight - smoothCardEl.clientHeight);
       smoothCardTarget = Math.max(0, Math.min(maxScroll, smoothCardTarget));
       const diff = smoothCardTarget - smoothCardCurrent;
-      if (Math.abs(diff) <= 0.35) {
+      if (Math.abs(diff) <= 0.25) {
         smoothCardCurrent = smoothCardTarget;
         smoothCardEl.scrollTop = smoothCardCurrent;
         smoothCardRaf = null;
@@ -497,6 +497,7 @@ export function useChatSmoothScroll<
       wheelMultiplier: 1.0,
       touchMultiplier: 1.0,
       lerp: 0.14,
+      naiveDimensions: true,
       infinite: false,
       autoResize: true,
       overscroll: false,
@@ -516,11 +517,13 @@ export function useChatSmoothScroll<
     wrapper.classList.remove('lenis-stopped');
     const rafController = attachOnDemandLenisRaf(lenis, wrapper);
     wakeRef.current = rafController.wake;
-    lenis.resize();
 
     // Observe dynamic size changes (new messages, expanded markdown, loaded images) to keep lenis.limit exact
-    // without wiping active scroll momentum (lenis.resize() resets targetScroll = actualScroll!)
-    let resizeRaf: number | null = null;
+    // without wiping active scroll momentum or forcing a synchronous mount-time layout read.
+    let resizeRaf: number | null = requestAnimationFrame(() => {
+      resizeRaf = null;
+      lenis.resize();
+    });
     const scheduleResize = () => {
       if (resizeRaf !== null) return;
       resizeRaf = requestAnimationFrame(() => {

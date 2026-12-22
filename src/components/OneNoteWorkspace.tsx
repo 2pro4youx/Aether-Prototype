@@ -103,6 +103,8 @@ import {
   saveCustomFonts,
   ensureOneNoteFontLoaded,
   resolveOneNoteFontCss,
+  resolveOneNoteFontNativeScale,
+  isOneNoteFontNativeSizeCssActive,
   getAllOneNoteFonts,
   getOneNoteFontCapabilities,
   ONENOTE_FONTS_UPDATED_EVENT,
@@ -1090,6 +1092,7 @@ interface NoteBlockItemProps {
   highlighterColor?: string;
   customFonts?: CustomOneNoteFont[];
   pageFontFamily?: string;
+  pageFontSizeScale?: number;
   fontCapsVersion?: number;
   onTextSelect?: (sel: ActiveTextSelection | null) => void;
   onApplyInlineShortcut?: (
@@ -1143,6 +1146,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
   highlighterColor = '#fde047',
   customFonts = [],
   pageFontFamily,
+  pageFontSizeScale = 1,
   fontCapsVersion = 0,
   onTextSelect,
   onApplyInlineShortcut,
@@ -4944,10 +4948,10 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
     onUpdateContent(block.id, cleanVal);
   };
 
-  const effectiveFontId =
-    block.fontFamily && block.fontFamily !== 'default'
-      ? block.fontFamily
-      : pageFontFamily || 'default';
+  const hasExplicitBlockFont = Boolean(block.fontFamily && block.fontFamily !== 'default');
+  const effectiveFontId = hasExplicitBlockFont
+    ? block.fontFamily!
+    : pageFontFamily || 'default';
   const resolvedFontCss = resolveOneNoteFontCss(effectiveFontId, customFonts);
   const blockFontCaps = useMemo(
     () => getOneNoteFontCapabilities(effectiveFontId, customFonts),
@@ -4981,8 +4985,22 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         }
       : undefined;
 
-  const hasBlockScale =
+  const pageNativeScale = isOneNoteFontNativeSizeCssActive(
+    pageFontFamily || 'default',
+    customFonts
+  )
+    ? 1
+    : resolveOneNoteFontNativeScale(pageFontFamily || 'default', customFonts);
+  const blockNativeScale = isOneNoteFontNativeSizeCssActive(effectiveFontId, customFonts)
+    ? 1
+    : resolveOneNoteFontNativeScale(effectiveFontId, customFonts);
+  const hasExplicitBlockScale =
     typeof block.fontSizeScale === 'number' && Math.abs(block.fontSizeScale - 1) > 0.001;
+  const effectiveBlockScale =
+    (hasExplicitBlockScale ? block.fontSizeScale! : pageFontSizeScale) * blockNativeScale;
+  const hasBlockScale =
+    hasExplicitBlockScale ||
+    (hasExplicitBlockFont && Math.abs(blockNativeScale - pageNativeScale) > 0.001);
 
   const handleDiagramChange = useCallback(
     (nextDiagram: DiagramData) => onUpdateBlock(block.id, { diagramData: nextDiagram }),
@@ -5106,7 +5124,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         y: itemY,
         willChange: isElevatedMotion ? 'transform' : undefined,
         ...(hasBlockScale
-          ? ({ '--onenote-font-scale': String(block.fontSizeScale) } as React.CSSProperties)
+          ? ({ '--onenote-font-scale': String(effectiveBlockScale) } as React.CSSProperties)
           : {}),
       }}
     >
@@ -5132,8 +5150,8 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow] duration-150 ease-out ${
           isVisuallyDragged
             ? darkMode
-              ? 'bg-slate-950/35 ring-1 ring-white/25'
-              : 'bg-white/45 ring-1 ring-slate-300'
+              ? 'bg-slate-950/65 ring-1 ring-white/25'
+              : 'bg-white/80 ring-1 ring-slate-300'
             : isReadMode || (isSelectMode && isBlockSelected)
             ? ''
             : darkMode
@@ -5144,19 +5162,13 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           isVisuallyDragged || (isSelectMode && isBlockSelected)
             ? {
                 backgroundColor: darkMode
-                  ? `${effectiveThemeColor}18`
-                  : `${effectiveThemeColor}14`,
-                ...(isVisuallyDragged
-                  ? {
-                      backdropFilter: 'blur(2.5px)',
-                      WebkitBackdropFilter: 'blur(2.5px)',
-                    }
-                  : {}),
+                  ? `${effectiveThemeColor}1f`
+                  : `${effectiveThemeColor}18`,
                 boxShadow: isVisuallyDragged
-                  ? `inset 0 0 0 1.5px ${effectiveThemeColor}78, ${
+                  ? `inset 0 0 0 1.5px ${effectiveThemeColor}88, ${
                       darkMode
-                        ? `0 18px 40px -8px rgba(0, 0, 0, 0.6), 0 0 0 1px ${effectiveThemeColor}42`
-                        : `0 16px 36px -8px rgba(15, 23, 42, 0.18), 0 0 0 1px ${effectiveThemeColor}36`
+                        ? `0 16px 34px -8px rgba(0, 0, 0, 0.56), 0 0 0 1px ${effectiveThemeColor}45`
+                        : `0 14px 30px -8px rgba(15, 23, 42, 0.16), 0 0 0 1px ${effectiveThemeColor}3a`
                     }`
                   : `inset 0 0 0 1.5px ${effectiveThemeColor}78, 0 4px 16px -6px ${effectiveThemeColor}32`,
               }
@@ -8761,9 +8773,9 @@ const PageBubbleItem = React.memo<PageBubbleItemProps>(({
         onClick={() => {
           onSelect(page.id);
         }}
-        className={`w-8 h-8 rounded-full border transition-[transform,background-color,border-color,box-shadow,color] duration-180 ease-out active:scale-90 flex items-center justify-center text-xs font-mono tabular-nums font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
+        className={`w-8 h-8 rounded-full border transition-[background-color,border-color,box-shadow,color] duration-150 ease-out flex items-center justify-center text-xs font-mono tabular-nums font-bold select-none cursor-pointer liquid-glass-tile onenote-page-tile ${
           isSelected
-            ? 'scale-110 shadow-lg text-white font-extrabold'
+            ? 'shadow-lg text-white font-extrabold'
             : darkMode
             ? 'border-white/10 bg-slate-900/60 text-slate-400 hover:text-white hover:border-white/30 hover:bg-slate-800/80'
             : 'border-slate-300 bg-white/90 text-slate-600 hover:text-slate-900 hover:border-slate-400 shadow-sm'
@@ -8832,9 +8844,7 @@ const PageListItem = React.memo<PageListItemProps>(({
       onClick={() => {
         onSelect(page.id);
       }}
-      className={`group/pageitem p-3 rounded-xl cursor-pointer transition-[transform,background-color,border-color,box-shadow,color] duration-180 ease-out active:scale-[0.97] select-none liquid-glass-tile onenote-page-tile relative ${
-        isSelected ? 'onenote-card-click-pop' : ''
-      } ${
+      className={`group/pageitem p-3 rounded-xl cursor-pointer transition-[background-color,border-color,box-shadow,color] duration-150 ease-out select-none liquid-glass-tile onenote-page-tile relative ${
         isSelected
           ? darkMode
             ? 'border shadow-md font-semibold'
@@ -8948,7 +8958,8 @@ interface OneNoteWorkspaceProps {
   notebooks: OneNoteNotebook[];
   isOpen: boolean;
   onCloseBack: () => void;
-  onUpdateNotebooks: (notebooks: OneNoteNotebook[]) => void;
+  onUpdateNotebooks: (notebooks: OneNoteNotebook[], targetWorkspaceId?: string) => void;
+  onWorkspaceLocalActivity?: (workspaceId: string) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
   smoothScroll?: boolean;
@@ -8987,20 +8998,26 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   isOpen,
   onCloseBack,
   onUpdateNotebooks,
+  onWorkspaceLocalActivity,
   activePalette,
   darkMode,
   smoothScroll = true,
   standalone = false,
 }) => {
   // Local instant draft state isolates rapid typing from App.tsx's root tree & localStorage serialization.
-  // Typing updates local state in <1ms and flushes upstream to App.tsx after 220ms idle (or immediately on
-  // structural edits, page/workspace switches, close, tab hide, or unmount).
+  // Typing updates local state in <1ms and flushes upstream to App.tsx after 160ms idle (or immediately on
+  // structural edits, page/workspace switches, close, tab hide, or unmount) bound to its originating workspaceId.
   const [notebooks, setLocalNotebooks] = useState<OneNoteNotebook[]>(propNotebooks);
   const lastCommittedNotebooksRef = useRef<OneNoteNotebook[]>(propNotebooks);
   const pendingUpstreamNotebooksRef = useRef<OneNoteNotebook[] | null>(null);
+  const pendingUpstreamWorkspaceIdRef = useRef<string | undefined>(workspaceId);
+  const workspaceIdRef = useRef<string | undefined>(workspaceId);
+  workspaceIdRef.current = workspaceId;
   const upstreamCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onUpdateNotebooksRef = useRef(onUpdateNotebooks);
   onUpdateNotebooksRef.current = onUpdateNotebooks;
+  const onWorkspaceLocalActivityRef = useRef(onWorkspaceLocalActivity);
+  onWorkspaceLocalActivityRef.current = onWorkspaceLocalActivity;
 
   const flushPendingUpstreamNotebooks = useCallback(() => {
     if (upstreamCommitTimerRef.current) {
@@ -9008,10 +9025,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       upstreamCommitTimerRef.current = null;
     }
     const pending = pendingUpstreamNotebooksRef.current;
+    const targetWsId = pendingUpstreamWorkspaceIdRef.current;
     if (pending) {
       pendingUpstreamNotebooksRef.current = null;
-      lastCommittedNotebooksRef.current = pending;
-      onUpdateNotebooksRef.current(pending);
+      pendingUpstreamWorkspaceIdRef.current = undefined;
+      if (!targetWsId || targetWsId === workspaceIdRef.current) {
+        lastCommittedNotebooksRef.current = pending;
+      }
+      onUpdateNotebooksRef.current(pending, targetWsId);
     }
   }, []);
 
@@ -9020,42 +9041,59 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       clearTimeout(upstreamCommitTimerRef.current);
       upstreamCommitTimerRef.current = null;
     }
+    const targetWsId = workspaceIdRef.current;
     pendingUpstreamNotebooksRef.current = null;
+    pendingUpstreamWorkspaceIdRef.current = undefined;
     lastCommittedNotebooksRef.current = next;
     setLocalNotebooks(next);
-    onUpdateNotebooksRef.current(next);
+    if (targetWsId) {
+      onWorkspaceLocalActivityRef.current?.(targetWsId);
+    }
+    onUpdateNotebooksRef.current(next, targetWsId);
   }, []);
 
   const commitNotebooksDebounced = useCallback((next: OneNoteNotebook[]) => {
+    const targetWsId = workspaceIdRef.current;
     setLocalNotebooks(next);
     pendingUpstreamNotebooksRef.current = next;
+    pendingUpstreamWorkspaceIdRef.current = targetWsId;
+    if (targetWsId) {
+      onWorkspaceLocalActivityRef.current?.(targetWsId);
+    }
     if (upstreamCommitTimerRef.current) {
       clearTimeout(upstreamCommitTimerRef.current);
     }
     upstreamCommitTimerRef.current = setTimeout(() => {
       upstreamCommitTimerRef.current = null;
       const pending = pendingUpstreamNotebooksRef.current;
+      const flushWsId = pendingUpstreamWorkspaceIdRef.current;
       if (pending) {
         pendingUpstreamNotebooksRef.current = null;
-        lastCommittedNotebooksRef.current = pending;
+        pendingUpstreamWorkspaceIdRef.current = undefined;
+        if (!flushWsId || flushWsId === workspaceIdRef.current) {
+          lastCommittedNotebooksRef.current = pending;
+        }
         startTransition(() => {
-          onUpdateNotebooksRef.current(pending);
+          onUpdateNotebooksRef.current(pending, flushWsId);
         });
       }
-    }, 240);
+    }, 160);
   }, []);
 
-  // Adopt external notebook changes (AI note writes, cloud sync, workspace switch, backup restore) immediately
+  // Adopt external notebook changes (AI note writes, cloud sync, workspace switch, backup restore)
+  // without ever discarding pending local typed drafts that haven't committed upstream yet.
   useEffect(() => {
     if (propNotebooks === lastCommittedNotebooksRef.current) return;
-    if (upstreamCommitTimerRef.current) {
-      clearTimeout(upstreamCommitTimerRef.current);
-      upstreamCommitTimerRef.current = null;
+    if (
+      pendingUpstreamNotebooksRef.current &&
+      pendingUpstreamWorkspaceIdRef.current === workspaceIdRef.current
+    ) {
+      flushPendingUpstreamNotebooks();
+      return;
     }
-    pendingUpstreamNotebooksRef.current = null;
     lastCommittedNotebooksRef.current = propNotebooks;
     setLocalNotebooks(propNotebooks);
-  }, [propNotebooks]);
+  }, [propNotebooks, flushPendingUpstreamNotebooks]);
 
   // Flush any pending typed edits whenever closing Aether-Note, switching workspace, hiding tab, or unmounting
   useEffect(() => {
@@ -9333,6 +9371,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [selectCopiedFeedback, setSelectCopiedFeedback] = useState<'copy' | 'cut' | null>(null);
   const selectCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSelectedBlockIdRef = useRef<string | null>(null);
+  const [activeNavReorderGroup, setActiveNavReorderGroup] = useState<'notebooks' | 'sections' | 'pages' | null>(null);
   const [activeDragLeadId, setActiveDragLeadId] = useState<string | null>(null);
   const [activeDragClusterIds, setActiveDragClusterIds] = useState<Set<string>>(() => new Set());
   const [settlingLeadId, setSettlingLeadId] = useState<string | null>(null);
@@ -9387,7 +9426,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   // Snapshot live visual Y positions of visible active blocks right before a reorder or paste
   // so remaining blocks glide smoothly into their new slots on the GPU compositor thread.
-  const captureBlockFlipPositions = useCallback((excludeIds?: Set<string>) => {
+  const captureBlockFlipPositions = useCallback((excludeIds?: Set<string>, preserveExisting = false) => {
+    if (preserveExisting && pendingBlockFlipRef.current) return;
     const listEl = blockListRef.current;
     if (!listEl) return;
     const activeIds = new Set(
@@ -9397,8 +9437,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     const viewportRect = scrollEl
       ? scrollEl.getBoundingClientRect()
       : { top: 0, bottom: window.innerHeight };
-    const minTop = viewportRect.top - 520;
-    const maxBottom = viewportRect.bottom + 720;
+    const minTop = viewportRect.top - 640;
+    const maxBottom = viewportRect.bottom + 840;
 
     const map = new Map<string, number>();
     const children = listEl.children;
@@ -9819,23 +9859,26 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const [blurTransitionSpeed] = useBlurTransitionSpeed();
   const blurTimings = useMemo(() => getBlurTransitionTimings(blurTransitionSpeed), [blurTransitionSpeed]);
   const noteSwitchTimings = useMemo(() => {
-    const s = blurTimings.speed;
+    const outSec = blurTimings.outSec;
+    const pageInSec = blurTimings.inSec;
+    const sectionInSec = blurTimings.inSectionSec;
+    const notebookInSec = blurTimings.inNotebookSec;
     return {
-      pageOutSec: Math.max(0.06, +(0.105 / s).toFixed(3)),
-      sectionOutSec: Math.max(0.065, +(0.12 / s).toFixed(3)),
-      notebookOutSec: Math.max(0.075, +(0.135 / s).toFixed(3)),
-      pageOutDelayMs: Math.max(48, Math.round(92 / s)),
-      sectionOutDelayMs: Math.max(54, Math.round(108 / s)),
-      notebookOutDelayMs: Math.max(62, Math.round(122 / s)),
-      alreadyHiddenDelayMs: Math.max(22, Math.round(42 / s)),
-      pageInSec: Math.max(0.11, +(0.23 / s).toFixed(3)),
-      sectionInSec: Math.max(0.12, +(0.265 / s).toFixed(3)),
-      notebookInSec: Math.max(0.135, +(0.295 / s).toFixed(3)),
-      pageInCleanupMs: Math.round(Math.max(0.11, +(0.23 / s).toFixed(3)) * 1000) + 30,
-      sectionInCleanupMs: Math.round(Math.max(0.12, +(0.265 / s).toFixed(3)) * 1000) + 30,
-      notebookInCleanupMs: Math.round(Math.max(0.135, +(0.295 / s).toFixed(3)) * 1000) + 30,
+      pageOutSec: outSec,
+      sectionOutSec: outSec,
+      notebookOutSec: outSec,
+      pageOutDelayMs: blurTimings.outDelayMs,
+      sectionOutDelayMs: blurTimings.outDelayMs,
+      notebookOutDelayMs: blurTimings.outDelayMs,
+      alreadyHiddenDelayMs: blurTimings.alreadyHiddenDelayMs,
+      pageInSec,
+      sectionInSec,
+      notebookInSec,
+      pageInCleanupMs: Math.round(pageInSec * 1000) + 45,
+      sectionInCleanupMs: Math.round(sectionInSec * 1000) + 45,
+      notebookInCleanupMs: Math.round(notebookInSec * 1000) + 45,
     };
-  }, [blurTimings.speed]);
+  }, [blurTimings]);
   const blurTimingsRef = useRef(blurTimings);
   blurTimingsRef.current = blurTimings;
   const noteSwitchTimingsRef = useRef(noteSwitchTimings);
@@ -9917,25 +9960,28 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           setPendingNavHighlight(null);
         }
 
-        // Single rAF ensures the committed DOM + scroll restoration have painted before liquid blur-in starts
+        // Double rAF guarantees committed target page & scroll restoration paint cleanly behind hold before liquid blur-in starts
         revealRaf1Ref.current = requestAnimationFrame(() => {
           revealRaf1Ref.current = null;
-          setCanvasPhase('in');
-          const latestT = blurTimingsRef.current;
-          const latestNt = noteSwitchTimingsRef.current;
-          const revealMs =
-            kind === 'eclipse'
-              ? Math.round(Math.max(0.2, +(latestT.inSec * 0.56).toFixed(3)) * 1000) + 45
-              : kind === 'notebook'
-              ? latestNt.notebookInCleanupMs
-              : kind === 'section'
-              ? latestNt.sectionInCleanupMs
-              : latestNt.pageInCleanupMs;
-          revealIdleTimerRef.current = setTimeout(() => {
-            revealIdleTimerRef.current = null;
-            setCanvasPhase('idle');
-            setLastTransition('none');
-          }, revealMs);
+          revealRaf2Ref.current = requestAnimationFrame(() => {
+            revealRaf2Ref.current = null;
+            setCanvasPhase('in');
+            const latestT = blurTimingsRef.current;
+            const latestNt = noteSwitchTimingsRef.current;
+            const revealMs =
+              kind === 'eclipse'
+                ? Math.round(Math.max(0.2, +(latestT.inSec * 0.56).toFixed(3)) * 1000) + 45
+                : kind === 'notebook'
+                ? latestNt.notebookInCleanupMs
+                : kind === 'section'
+                ? latestNt.sectionInCleanupMs
+                : latestNt.pageInCleanupMs;
+            revealIdleTimerRef.current = setTimeout(() => {
+              revealIdleTimerRef.current = null;
+              setCanvasPhase('idle');
+              setLastTransition('none');
+            }, revealMs);
+          });
         });
       }, delayMs);
     },
@@ -9973,20 +10019,22 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     const key = ++fxNonceRef.current;
     setPagesSidebarBlurFx({ key, kind });
     if (pagesBlurTimerRef.current) clearTimeout(pagesBlurTimerRef.current);
+    const ms = Math.max(280, Math.round(blurTimingsRef.current.inSectionSec * 840));
     pagesBlurTimerRef.current = setTimeout(() => {
       pagesBlurTimerRef.current = null;
       setPagesSidebarBlurFx((cur) => (cur?.key === key ? null : cur));
-    }, 210);
+    }, ms);
   }, []);
 
   const triggerSectionsBarBlur = useCallback(() => {
     const key = ++fxNonceRef.current;
     setSectionsBarBlurFx(key);
     if (sectionsBlurTimerRef.current) clearTimeout(sectionsBlurTimerRef.current);
+    const ms = Math.max(280, Math.round(blurTimingsRef.current.inSectionSec * 840));
     sectionsBlurTimerRef.current = setTimeout(() => {
       sectionsBlurTimerRef.current = null;
       setSectionsBarBlurFx((cur) => (cur === key ? null : cur));
-    }, 210);
+    }, ms);
   }, []);
 
   useEffect(() => {
@@ -10027,6 +10075,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     }
     const outgoingWsId = prevWorkspaceIdRef.current;
     const outgoingPageId = activePageIdRef.current;
+    if (
+      pendingUpstreamNotebooksRef.current &&
+      (!outgoingWsId || pendingUpstreamWorkspaceIdRef.current === outgoingWsId)
+    ) {
+      flushPendingUpstreamNotebooks();
+    }
     flushCurrentOneNoteScrollToMemory(outgoingWsId, outgoingPageId);
     prevWorkspaceIdRef.current = workspaceId;
 
@@ -10069,7 +10123,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     lastHistorySnapRef.current = null;
     setHistoryState({ canUndo: false, canRedo: false });
     setSyncedWorkspaceId(workspaceId);
-  }, [workspaceId, propNotebooks, syncedWorkspaceId, flushCurrentOneNoteScrollToMemory, clearCanvasTransitionTimers]);
+  }, [
+    workspaceId,
+    propNotebooks,
+    syncedWorkspaceId,
+    flushPendingUpstreamNotebooks,
+    flushCurrentOneNoteScrollToMemory,
+    clearCanvasTransitionTimers,
+  ]);
 
   // Persist active notebook / section / page / sidebar collapse / read mode state per workspace
   useEffect(() => {
@@ -10577,8 +10638,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           `${b.id}:${b.fontSizeScale ?? ''}:${b.fontFamily ?? ''}:${b.letterSpacingEm ?? ''}:${b.wordSpacingEm ?? ''}`
       )
       .join('|');
-    return `${currentPage.fontSizeScale ?? 1}|${currentPage.fontFamily ?? 'default'}|${currentPage.letterSpacingEm ?? 0}|${currentPage.wordSpacingEm ?? 0}|${currentPage.pageMargin ?? 'normal'}|${customFonts.length}|${fontCapsVersion}|${isPagesSidebarCollapsed ? 1 : 0}|${blockTypo}`;
-  }, [currentPage, customFonts.length, fontCapsVersion, isPagesSidebarCollapsed]);
+    const customSig = customFonts.map((f) => `${f.id}:${f.nativeScale ?? 1}`).join(',');
+    return `${currentPage.fontSizeScale ?? 1}|${currentPage.fontFamily ?? 'default'}|${currentPage.letterSpacingEm ?? 0}|${currentPage.wordSpacingEm ?? 0}|${currentPage.pageMargin ?? 'normal'}|${customSig}|${fontCapsVersion}|${isPagesSidebarCollapsed ? 1 : 0}|${blockTypo}`;
+  }, [currentPage, customFonts, fontCapsVersion, isPagesSidebarCollapsed]);
 
   useLayoutEffect(() => {
     if (!isOpen || !currentPage) return;
@@ -10617,6 +10679,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     setCustomFonts(next);
     void ensureOneNoteFontLoaded(font.id, next);
     return { ok: true };
+  };
+
+  const handleUpdateCustomFont = (fontId: string, patch: Partial<CustomOneNoteFont>) => {
+    const next = customFonts.map((f) => (f.id === fontId ? { ...f, ...patch } : f));
+    saveCustomFonts(next);
+    setCustomFonts(next);
+    void ensureOneNoteFontLoaded(fontId, next);
   };
 
   const handleDeleteCustomFont = (fontId: string) => {
@@ -11424,19 +11493,21 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         (scrollTop - session.startScrollTop);
       const currentY = desiredDocTop - (leadSlot.top + scrollTop);
 
-      session.clusterIds.forEach((id) => {
-        const mv = blockMotionYMapRef.current.get(id);
-        // Use jump() instead of set() so swap slot offsets never poison release spring velocity
-        mv?.jump(currentY);
-        if (flushDomTransform) {
-          const innerEl = listEl.querySelector<HTMLElement>(
-            `[data-block-id="${CSS.escape(id)}"]`
-          );
-          if (innerEl) {
-            innerEl.style.transform = `translateY(${currentY}px) translateZ(0)`;
+      const flushClusterTransform = () => {
+        session.clusterIds.forEach((id) => {
+          const mv = blockMotionYMapRef.current.get(id);
+          // Use jump() instead of set() so swap slot offsets never poison release spring velocity
+          mv?.jump(currentY);
+          if (flushDomTransform) {
+            const innerEl = listEl.querySelector<HTMLElement>(
+              `[data-block-id="${CSS.escape(id)}"]`
+            );
+            if (innerEl) {
+              innerEl.style.transform = `translate3d(0, ${currentY}px, 0)`;
+            }
           }
-        }
-      });
+        });
+      };
 
       const docStep = desiredDocTop - session.prevDesiredDocTop;
       session.prevDesiredDocTop = desiredDocTop;
@@ -11448,21 +11519,25 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       } else {
         session.dirAccum += docStep;
       }
-      if (session.dirAccum >= 2.2) session.dragDir = 'down';
-      else if (session.dirAccum <= -2.2) session.dragDir = 'up';
+      if (session.dirAccum >= 2) session.dragDir = 'down';
+      else if (session.dirAccum <= -2) session.dragDir = 'up';
 
-      if (!allowSwap) return currentY;
-      const now = performance.now();
-      if (now - session.lastSwapAt < 75) return currentY;
+      if (!allowSwap) {
+        flushClusterTransform();
+        return currentY;
+      }
 
       const blocks = draftReorderBlocksRef.current ?? currentPageRef.current?.blocks ?? [];
-      if (blocks.length <= 1) return currentY;
+      if (blocks.length <= 1) {
+        flushClusterTransform();
+        return currentY;
+      }
 
       const dir = session.dragDir;
-      if (!dir) return currentY;
-
-      const isReversingSwap = Boolean(session.lastSwapDir && session.lastSwapDir !== dir);
-      if (isReversingSwap && now - session.lastSwapAt < 150) return currentY;
+      if (!dir) {
+        flushClusterTransform();
+        return currentY;
+      }
 
       const isStructuredInsertType = (t: NoteBlock['type']) =>
         t === 'table' ||
@@ -11483,29 +11558,36 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         const neighborIsInsert = isStructuredInsertType(neighborType) || neighborHeight > 88;
         const isInsertBoundary = dragHasInsert || neighborIsInsert || dragHeight > 88;
         // Invisible collision margins around tables, media, code, diagrams & tall blocks prevent over-pulling
-        const invisibleMargin = neighborIsInsert ? 20 : isInsertBoundary ? 14 : 8;
+        const invisibleMargin = neighborIsInsert ? 18 : isInsertBoundary ? 12 : 8;
         const targetPenetration = Math.min(
-          Math.max(neighborHeight * 0.45, neighborIsInsert ? 24 : 18),
-          neighborIsInsert ? 44 : 34
+          Math.max(neighborHeight * 0.44, neighborIsInsert ? 22 : 16),
+          neighborIsInsert ? 42 : 32
         );
-        const reverseTravelGuard = Math.max(28, Math.min(48, Math.round(neighborHeight * 0.34)));
+        const reverseTravelGuard = Math.max(24, Math.min(44, Math.round(neighborHeight * 0.3)));
         return { invisibleMargin, targetPenetration, reverseTravelGuard };
       };
 
       if (session.clusterIds.size === 1) {
-        const dragIdx = blocks.findIndex((b) => b.id === session.leadBlockId);
-        if (dragIdx === -1) return currentY;
+        let dragIdx = blocks.findIndex((b) => b.id === session.leadBlockId);
+        if (dragIdx === -1) {
+          flushClusterTransform();
+          return currentY;
+        }
         const dragBlock = blocks[dragIdx];
         const dragIsInsert = isStructuredInsertType(dragBlock.type) || leadSlot.height > 88;
-        const visualTop = leadSlot.top + currentY;
+        const visualTop = desiredDocTop - scrollTop;
         const visualBottom = visualTop + leadSlot.height;
 
-        if (dir === 'down' && dragIdx < blocks.length - 1) {
-          const nextBlock = blocks[dragIdx + 1];
-          const nextSlotEl = listEl.querySelector<HTMLElement>(
-            `[data-block-slot-id="${CSS.escape(nextBlock.id)}"]`
-          );
-          if (nextSlotEl) {
+        let workingOrder: NoteBlock[] | null = null;
+
+        if (dir === 'down') {
+          while (dragIdx < (workingOrder ?? blocks).length - 1) {
+            const listSnapshot = workingOrder ?? blocks;
+            const nextBlock = listSnapshot[dragIdx + 1];
+            const nextSlotEl = listEl.querySelector<HTMLElement>(
+              `[data-block-slot-id="${CSS.escape(nextBlock.id)}"]`
+            );
+            if (!nextSlotEl) break;
             const nextSlot = getBlockSlotMetrics(listEl, nextSlotEl, listRectTop);
             const { invisibleMargin, targetPenetration, reverseTravelGuard } = computeSwapThresholds(
               dragIsInsert,
@@ -11517,30 +11599,26 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               session.lastSwapDir !== 'up' ||
               session.lastSwapDesiredDocTop === null ||
               desiredDocTop - session.lastSwapDesiredDocTop > reverseTravelGuard;
-            if (clearedReversal && visualBottom + invisibleMargin > nextSlot.top + targetPenetration) {
-              const nextOrder = [...blocks];
-              [nextOrder[dragIdx], nextOrder[dragIdx + 1]] = [
-                nextOrder[dragIdx + 1],
-                nextOrder[dragIdx],
-              ];
-              session.lastSwapAt = now;
-              session.lastSwapDir = 'down';
-              session.lastSwapDesiredDocTop = desiredDocTop;
-              captureBlockFlipPositions(session.clusterIds);
-              pendingDragSyncRef.current = true;
-              draftReorderBlocksRef.current = nextOrder;
-              setDraftReorderBlocks(nextOrder);
-              return currentY;
+            if (!clearedReversal || visualBottom + invisibleMargin <= nextSlot.top + targetPenetration) {
+              break;
             }
+            if (!workingOrder) workingOrder = [...blocks];
+            [workingOrder[dragIdx], workingOrder[dragIdx + 1]] = [
+              workingOrder[dragIdx + 1],
+              workingOrder[dragIdx],
+            ];
+            dragIdx += 1;
+            session.lastSwapDir = 'down';
+            session.lastSwapDesiredDocTop = desiredDocTop;
           }
-        }
-
-        if (dir === 'up' && dragIdx > 0) {
-          const prevBlock = blocks[dragIdx - 1];
-          const prevSlotEl = listEl.querySelector<HTMLElement>(
-            `[data-block-slot-id="${CSS.escape(prevBlock.id)}"]`
-          );
-          if (prevSlotEl) {
+        } else {
+          while (dragIdx > 0) {
+            const listSnapshot = workingOrder ?? blocks;
+            const prevBlock = listSnapshot[dragIdx - 1];
+            const prevSlotEl = listEl.querySelector<HTMLElement>(
+              `[data-block-slot-id="${CSS.escape(prevBlock.id)}"]`
+            );
+            if (!prevSlotEl) break;
             const prevSlot = getBlockSlotMetrics(listEl, prevSlotEl, listRectTop);
             const { invisibleMargin, targetPenetration, reverseTravelGuard } = computeSwapThresholds(
               dragIsInsert,
@@ -11552,29 +11630,40 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               session.lastSwapDir !== 'down' ||
               session.lastSwapDesiredDocTop === null ||
               session.lastSwapDesiredDocTop - desiredDocTop > reverseTravelGuard;
-            if (clearedReversal && visualTop - invisibleMargin < prevSlot.top + prevSlot.height - targetPenetration) {
-              const nextOrder = [...blocks];
-              [nextOrder[dragIdx], nextOrder[dragIdx - 1]] = [
-                nextOrder[dragIdx - 1],
-                nextOrder[dragIdx],
-              ];
-              session.lastSwapAt = now;
-              session.lastSwapDir = 'up';
-              session.lastSwapDesiredDocTop = desiredDocTop;
-              captureBlockFlipPositions(session.clusterIds);
-              pendingDragSyncRef.current = true;
-              draftReorderBlocksRef.current = nextOrder;
-              setDraftReorderBlocks(nextOrder);
+            if (!clearedReversal || visualTop - invisibleMargin >= prevSlot.top + prevSlot.height - targetPenetration) {
+              break;
             }
+            if (!workingOrder) workingOrder = [...blocks];
+            [workingOrder[dragIdx], workingOrder[dragIdx - 1]] = [
+              workingOrder[dragIdx - 1],
+              workingOrder[dragIdx],
+            ];
+            dragIdx -= 1;
+            session.lastSwapDir = 'up';
+            session.lastSwapDesiredDocTop = desiredDocTop;
           }
         }
+
+        if (workingOrder) {
+          session.lastSwapAt = performance.now();
+          captureBlockFlipPositions(session.clusterIds, true);
+          flushClusterTransform();
+          pendingDragSyncRef.current = true;
+          draftReorderBlocksRef.current = workingOrder;
+          setDraftReorderBlocks(workingOrder);
+          return currentY;
+        }
+        flushClusterTransform();
         return currentY;
       }
 
-      // Multi-select cluster reordering (entire selected group moves in lockstep over unselected neighbors)
+      // Multi-select cluster reordering (supports rapid multi-slot hops in lockstep over unselected neighbors)
       const selectedBlocks = blocks.filter((b) => session.clusterIds.has(b.id));
       const nonSelectedBlocks = blocks.filter((b) => !session.clusterIds.has(b.id));
-      if (selectedBlocks.length <= 1 || nonSelectedBlocks.length === 0) return currentY;
+      if (selectedBlocks.length <= 1 || nonSelectedBlocks.length === 0) {
+        flushClusterTransform();
+        return currentY;
+      }
 
       let currentInsertSlot = 0;
       for (const b of blocks) {
@@ -11600,17 +11689,19 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         lastSlot.top + lastSlot.height - (leadSlot.top + leadSlot.height)
       );
 
-      const clusterVisualTop = leadSlot.top + currentY - heightAboveLead;
-      const clusterVisualBottom = leadSlot.top + leadSlot.height + currentY + heightBelowLead;
+      const clusterVisualTop = desiredDocTop - scrollTop - heightAboveLead;
+      const clusterVisualBottom = desiredDocTop - scrollTop + leadSlot.height + heightBelowLead;
       const clusterHeight = Math.max(leadSlot.height, clusterVisualBottom - clusterVisualTop);
       const clusterHasInsert = selectedBlocks.some((b) => isStructuredInsertType(b.type));
 
-      if (dir === 'down' && currentInsertSlot < nonSelectedBlocks.length) {
-        const nextUnselected = nonSelectedBlocks[currentInsertSlot];
-        const nextSlotEl = listEl.querySelector<HTMLElement>(
-          `[data-block-slot-id="${CSS.escape(nextUnselected.id)}"]`
-        );
-        if (nextSlotEl) {
+      let nextInsertSlot = currentInsertSlot;
+      if (dir === 'down') {
+        while (nextInsertSlot < nonSelectedBlocks.length) {
+          const nextUnselected = nonSelectedBlocks[nextInsertSlot];
+          const nextSlotEl = listEl.querySelector<HTMLElement>(
+            `[data-block-slot-id="${CSS.escape(nextUnselected.id)}"]`
+          );
+          if (!nextSlotEl) break;
           const nextSlot = getBlockSlotMetrics(listEl, nextSlotEl, listRectTop);
           const { invisibleMargin, targetPenetration, reverseTravelGuard } = computeSwapThresholds(
             clusterHasInsert,
@@ -11622,31 +11713,20 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             session.lastSwapDir !== 'up' ||
             session.lastSwapDesiredDocTop === null ||
             desiredDocTop - session.lastSwapDesiredDocTop > reverseTravelGuard;
-          if (clearedReversal && clusterVisualBottom + invisibleMargin > nextSlot.top + targetPenetration) {
-            const nextSlotIdx = currentInsertSlot + 1;
-            const nextOrder = [
-              ...nonSelectedBlocks.slice(0, nextSlotIdx),
-              ...selectedBlocks,
-              ...nonSelectedBlocks.slice(nextSlotIdx),
-            ];
-            session.lastSwapAt = now;
-            session.lastSwapDir = 'down';
-            session.lastSwapDesiredDocTop = desiredDocTop;
-            captureBlockFlipPositions(session.clusterIds);
-            pendingDragSyncRef.current = true;
-            draftReorderBlocksRef.current = nextOrder;
-            setDraftReorderBlocks(nextOrder);
-            return currentY;
+          if (!clearedReversal || clusterVisualBottom + invisibleMargin <= nextSlot.top + targetPenetration) {
+            break;
           }
+          nextInsertSlot += 1;
+          session.lastSwapDir = 'down';
+          session.lastSwapDesiredDocTop = desiredDocTop;
         }
-      }
-
-      if (dir === 'up' && currentInsertSlot > 0) {
-        const prevUnselected = nonSelectedBlocks[currentInsertSlot - 1];
-        const prevSlotEl = listEl.querySelector<HTMLElement>(
-          `[data-block-slot-id="${CSS.escape(prevUnselected.id)}"]`
-        );
-        if (prevSlotEl) {
+      } else {
+        while (nextInsertSlot > 0) {
+          const prevUnselected = nonSelectedBlocks[nextInsertSlot - 1];
+          const prevSlotEl = listEl.querySelector<HTMLElement>(
+            `[data-block-slot-id="${CSS.escape(prevUnselected.id)}"]`
+          );
+          if (!prevSlotEl) break;
           const prevSlot = getBlockSlotMetrics(listEl, prevSlotEl, listRectTop);
           const { invisibleMargin, targetPenetration, reverseTravelGuard } = computeSwapThresholds(
             clusterHasInsert,
@@ -11658,23 +11738,31 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             session.lastSwapDir !== 'down' ||
             session.lastSwapDesiredDocTop === null ||
             session.lastSwapDesiredDocTop - desiredDocTop > reverseTravelGuard;
-          if (clearedReversal && clusterVisualTop - invisibleMargin < prevSlot.top + prevSlot.height - targetPenetration) {
-            const nextSlotIdx = currentInsertSlot - 1;
-            const nextOrder = [
-              ...nonSelectedBlocks.slice(0, nextSlotIdx),
-              ...selectedBlocks,
-              ...nonSelectedBlocks.slice(nextSlotIdx),
-            ];
-            session.lastSwapAt = now;
-            session.lastSwapDir = 'up';
-            session.lastSwapDesiredDocTop = desiredDocTop;
-            captureBlockFlipPositions(session.clusterIds);
-            pendingDragSyncRef.current = true;
-            draftReorderBlocksRef.current = nextOrder;
-            setDraftReorderBlocks(nextOrder);
+          if (!clearedReversal || clusterVisualTop - invisibleMargin >= prevSlot.top + prevSlot.height - targetPenetration) {
+            break;
           }
+          nextInsertSlot -= 1;
+          session.lastSwapDir = 'up';
+          session.lastSwapDesiredDocTop = desiredDocTop;
         }
       }
+
+      if (nextInsertSlot !== currentInsertSlot) {
+        const nextOrder = [
+          ...nonSelectedBlocks.slice(0, nextInsertSlot),
+          ...selectedBlocks,
+          ...nonSelectedBlocks.slice(nextInsertSlot),
+        ];
+        session.lastSwapAt = performance.now();
+        captureBlockFlipPositions(session.clusterIds, true);
+        flushClusterTransform();
+        pendingDragSyncRef.current = true;
+        draftReorderBlocksRef.current = nextOrder;
+        setDraftReorderBlocks(nextOrder);
+        return currentY;
+      }
+
+      flushClusterTransform();
       return currentY;
     },
     [captureBlockFlipPositions, getBlockSlotMetrics]
@@ -11910,9 +11998,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             hasAnimatedOffset = true;
             const controls = animate(mv, 0, {
               type: 'spring',
-              stiffness: 300,
-              damping: 27,
-              mass: 0.84,
+              stiffness: 360,
+              damping: 32,
+              mass: 0.72,
             });
             animPromises.push(Promise.resolve(controls));
           } else {
@@ -12099,18 +12187,22 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   // Execute synchronous pre-paint drag slot compensation and GPU-composited FLIP glide for siblings
   useLayoutEffect(() => {
-    let syncedClusterY: number | null = null;
-    if (pendingDragSyncRef.current) {
-      pendingDragSyncRef.current = false;
-      syncedClusterY = syncActiveDragPositionsAndMaybeSwap(false, true);
-    }
+    const needsDragSync = pendingDragSyncRef.current;
+    pendingDragSyncRef.current = false;
 
     const beforeTops = pendingBlockFlipRef.current;
     pendingBlockFlipRef.current = null;
 
     const listEl = blockListRef.current;
+    const session = dragSessionRef.current;
+
+    // 1. Collect targets and compute cluster compensation offset BEFORE flushing transforms (zero interleaved reflow)
+    let syncedClusterY: number | null = null;
+    if (needsDragSync) {
+      syncedClusterY = syncActiveDragPositionsAndMaybeSwap(false, false);
+    }
+
     if (beforeTops && listEl && typeof listEl.animate === 'function') {
-      const session = dragSessionRef.current;
       const movedTargets: Array<{
         slotEl: HTMLElement;
         innerEl: HTMLElement;
@@ -12160,8 +12252,19 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
       }
 
-      // 3. Kick off pure GPU compositor translate animations (independent from Motion's transform)
-      const flipDuration = session?.started ? 300 : 340;
+      // 3. Flush active cluster DOM transform & kick off GPU compositor FLIP animations strictly in the write phase
+      if (needsDragSync && syncedClusterY !== null && session && session.started) {
+        session.clusterIds.forEach((id) => {
+          const innerEl = listEl.querySelector<HTMLElement>(
+            `[data-block-id="${CSS.escape(id)}"]`
+          );
+          if (innerEl) {
+            innerEl.style.transform = `translate3d(0, ${syncedClusterY}px, 0)`;
+          }
+        });
+      }
+
+      const flipDuration = session?.started ? 230 : 300;
       for (let i = 0; i < deltas.length; i++) {
         const { innerEl, id, dy } = deltas[i];
         const anim = innerEl.animate(
@@ -12171,7 +12274,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ],
           {
             duration: flipDuration,
-            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            easing: 'cubic-bezier(0.2, 1, 0.28, 1)',
           }
         );
         activeBlockFlipAnimsRef.current.set(id, anim);
@@ -12183,6 +12286,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         anim.onfinish = cleanup;
         anim.oncancel = cleanup;
       }
+    } else if (needsDragSync && syncedClusterY !== null && listEl && session && session.started) {
+      session.clusterIds.forEach((id) => {
+        const innerEl = listEl.querySelector<HTMLElement>(
+          `[data-block-id="${CSS.escape(id)}"]`
+        );
+        if (innerEl) {
+          innerEl.style.transform = `translate3d(0, ${syncedClusterY}px, 0)`;
+        }
+      });
     }
 
     // Hold a temporary bottom cushion synchronously BEFORE exit height-collapse clamps scrollTop,
@@ -13333,6 +13445,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     if (isDeletingActive) {
       scheduleBlurOutCommit('section', commitDelete);
     } else {
+      triggerSectionsBarBlur();
+      triggerPagesSidebarBlur('section');
       commitDelete();
     }
   };
@@ -13399,6 +13513,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     if (isDeletingActive) {
       scheduleBlurOutCommit('page', commitDelete);
     } else {
+      triggerPagesSidebarBlur('section');
       commitDelete();
     }
   };
@@ -13472,6 +13587,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     if (isDeletingActive) {
       scheduleBlurOutCommit('notebook', commitDelete);
     } else {
+      triggerSectionsBarBlur();
+      triggerPagesSidebarBlur('notebook');
       commitDelete();
     }
   };
@@ -14551,8 +14668,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     <Reorder.Group
                       axis="y"
                       values={notebooks}
-                      onReorder={onUpdateNotebooks}
+                      onReorder={commitNotebooksImmediate}
                       layoutScroll
+                      data-onenote-reorder-group="true"
+                      data-reordering={activeNavReorderGroup === 'notebooks' ? 'true' : undefined}
                       className="relative space-y-1 max-h-64 overflow-y-auto custom-scrollbar pr-0.5"
                     >
                       {notebooks.map((nb) => {
@@ -14563,8 +14682,16 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           <Reorder.Item
                             key={nb.id}
                             value={nb}
-                            dragElastic={0.1}
-                            dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                            layout="position"
+                            dragElastic={0.08}
+                            dragTransition={{ bounceStiffness: 290, bounceDamping: 28 }}
+                            transition={{
+                              layout: { type: 'spring', stiffness: 320, damping: 30, mass: 0.82 },
+                            }}
+                            onDragStart={() => setActiveNavReorderGroup('notebooks')}
+                            onDragEnd={() =>
+                              setActiveNavReorderGroup((cur) => (cur === 'notebooks' ? null : cur))
+                            }
                             whileDrag={{
                               scale: 1.02,
                               zIndex: 60,
@@ -14808,6 +14935,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     axis="x"
                     values={currentNotebook?.sections || []}
                     onReorder={handleReorderSections}
+                    layoutScroll
+                    data-onenote-reorder-group="true"
+                    data-reordering={activeNavReorderGroup === 'sections' ? 'true' : undefined}
                     className="flex items-center gap-1 md:gap-1.5 min-w-0 shrink-0"
                   >
                 {currentNotebook?.sections.map((section) => {
@@ -14818,11 +14948,19 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     <Reorder.Item
                       key={section.id}
                       value={section}
+                      layout="position"
                       dragListener={!isReadMode}
-                      dragElastic={0.1}
-                      dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                      dragElastic={0.08}
+                      dragTransition={{ bounceStiffness: 290, bounceDamping: 28 }}
+                      transition={{
+                        layout: { type: 'spring', stiffness: 320, damping: 30, mass: 0.82 },
+                      }}
+                      onDragStart={() => setActiveNavReorderGroup('sections')}
+                      onDragEnd={() =>
+                        setActiveNavReorderGroup((cur) => (cur === 'sections' ? null : cur))
+                      }
                       whileDrag={{
-                        scale: 1.05,
+                        scale: 1.03,
                         zIndex: 60,
                         boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)',
                       }}
@@ -14833,9 +14971,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleSelectSection(section)}
-                        className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition-[transform,background-color,border-color,box-shadow,color] duration-200 ease-out active:scale-[0.94] flex items-center gap-1.5 md:gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile ${
-                          isSelected ? 'onenote-card-click-pop' : ''
-                        } ${
+                        className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg md:rounded-xl text-[11px] md:text-xs font-semibold transition-[background-color,border-color,box-shadow,color] duration-150 ease-out flex items-center gap-1.5 md:gap-2 whitespace-nowrap select-none liquid-glass-tile onenote-section-tile ${
                           isReadMode ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                         } ${
                             isSelected
@@ -15607,6 +15743,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       values={currentSection?.pages || []}
                       onReorder={handleReorderPages}
                       layoutScroll
+                      data-onenote-reorder-group="true"
+                      data-reordering={activeNavReorderGroup === 'pages' ? 'true' : undefined}
                       className={`flex-1 w-full overflow-y-auto no-scrollbar flex flex-col items-center gap-2 py-1 ${
                         canvasPhase === 'idle' &&
                         (lastTransition === 'section' ||
@@ -15621,10 +15759,18 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                         <Reorder.Item
                           key={page.id}
                           value={page}
+                          layout="position"
                           dragListener={!isReadMode}
-                          dragElastic={0.1}
-                          dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
-                          whileDrag={{ scale: 1.08, zIndex: 60 }}
+                          dragElastic={0.08}
+                          dragTransition={{ bounceStiffness: 290, bounceDamping: 28 }}
+                          transition={{
+                            layout: { type: 'spring', stiffness: 320, damping: 30, mass: 0.82 },
+                          }}
+                          onDragStart={() => setActiveNavReorderGroup('pages')}
+                          onDragEnd={() =>
+                            setActiveNavReorderGroup((cur) => (cur === 'pages' ? null : cur))
+                          }
+                          whileDrag={{ scale: 1.06, zIndex: 60 }}
                           className={isReadMode ? 'cursor-pointer select-none' : 'cursor-grab active:cursor-grabbing select-none'}
                         >
                           <PageBubbleItem
@@ -15943,15 +16089,26 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                           axis="y"
                           values={currentSection?.pages || []}
                           onReorder={handleReorderPages}
+                          layoutScroll
+                          data-onenote-reorder-group="true"
+                          data-reordering={activeNavReorderGroup === 'pages' ? 'true' : undefined}
                           className="space-y-1.5"
                         >
                           {currentSection?.pages.map((page) => (
                             <Reorder.Item
                               key={page.id}
                               value={page}
+                              layout="position"
                               dragListener={!isReadMode}
-                              dragElastic={0.1}
-                              dragTransition={{ bounceStiffness: 600, bounceDamping: 30 }}
+                              dragElastic={0.08}
+                              dragTransition={{ bounceStiffness: 290, bounceDamping: 28 }}
+                              transition={{
+                                layout: { type: 'spring', stiffness: 320, damping: 30, mass: 0.82 },
+                              }}
+                              onDragStart={() => setActiveNavReorderGroup('pages')}
+                              onDragEnd={() =>
+                                setActiveNavReorderGroup((cur) => (cur === 'pages' ? null : cur))
+                              }
                               whileDrag={{
                                 scale: 1.02,
                                 zIndex: 60,
@@ -16722,9 +16879,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 initial={false}
                 animate={
                   canvasPhase === 'out'
-                    ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.995 }
+                    ? { opacity: 0, filter: 'blur(7px)', y: -4, scale: 0.994 }
                     : canvasPhase === 'hold'
-                    ? { opacity: 0, filter: 'blur(7px)', y: 6, scale: 0.995 }
+                    ? { opacity: 0, filter: 'blur(7px)', y: 6, scale: 0.994 }
                     : canvasPhase === 'in'
                     ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
                     : { opacity: 1, filter: 'none', y: 0, scale: 1 }
@@ -16771,6 +16928,18 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 data-onenote-read-mode={isReadMode ? 'true' : undefined}
                 className="w-full h-full overflow-y-auto overflow-x-hidden [scroll-behavior:auto] overscroll-contain onenote-editor-canvas onenote-scroll-stage"
               >
+              {(() => {
+                const activePageNativeScale = isOneNoteFontNativeSizeCssActive(
+                  currentPage?.fontFamily,
+                  customFonts
+                )
+                  ? 1
+                  : resolveOneNoteFontNativeScale(currentPage?.fontFamily, customFonts);
+                const effectivePageFontScale =
+                  (currentPage?.fontSizeScale ?? 1) * activePageNativeScale;
+                const hasEffectivePageFontScale =
+                  Math.abs(effectivePageFontScale - 1) > 0.001;
+                return (
               <div
                 ref={contentInnerRef}
                 onMouseUp={handleCanvasPointerUp}
@@ -16782,9 +16951,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                       } as React.CSSProperties)
                     : {}),
                   ...(activePageFontCss ? { fontFamily: activePageFontCss } : {}),
-                  ...(typeof currentPage?.fontSizeScale === 'number' &&
-                  Math.abs(currentPage.fontSizeScale - 1) > 0.001
-                    ? ({ '--onenote-font-scale': String(currentPage.fontSizeScale) } as React.CSSProperties)
+                  ...(hasEffectivePageFontScale
+                    ? ({ '--onenote-font-scale': String(effectivePageFontScale) } as React.CSSProperties)
                     : {}),
                   ...(typeof currentPage?.letterSpacingEm === 'number'
                     ? { letterSpacing: `${currentPage.letterSpacingEm}em` }
@@ -16794,10 +16962,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     : {}),
                 }}
                 className={`max-w-5xl xl:max-w-6xl mx-auto px-4 pt-3 pb-10 md:p-10 space-y-2 md:space-y-4 md:pb-28 onenote-eclip5e-reactive${
-                  typeof currentPage?.fontSizeScale === 'number' &&
-                  Math.abs(currentPage.fontSizeScale - 1) > 0.001
-                    ? ' onenote-scaled-canvas'
-                    : ''
+                  hasEffectivePageFontScale ? ' onenote-scaled-canvas' : ''
                 } ${
                   highlighterMode === 'draw'
                     ? 'cursor-crosshair onenote-highlighter-active'
@@ -17026,6 +17191,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                     highlighterColor={highlighterColor}
                                     customFonts={customFonts}
                                     pageFontFamily={currentPage.fontFamily}
+                                    pageFontSizeScale={currentPage.fontSizeScale ?? 1}
                                     fontCapsVersion={fontCapsVersion}
                                     onTextSelect={setActiveSelection}
                                     onApplyInlineShortcut={handleApplyInlineShortcut}
@@ -17055,6 +17221,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               )}
                 </div>
               </div>
+              );
+              })()}
               </motion.div>
               </motion.div>
 
@@ -17942,6 +18110,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             onChangeTypography={handleUpdateTypographyFromModal}
             customFonts={customFonts}
             onAddCustomFont={handleAddCustomFont}
+            onUpdateCustomFont={handleUpdateCustomFont}
             onDeleteCustomFont={handleDeleteCustomFont}
             darkMode={darkMode}
             activePalette={activePalette}
@@ -18019,6 +18188,7 @@ export const OneNoteWorkspace: React.FC<OneNoteWorkspaceProps> = React.memo(({
     prev.smoothScroll === next.smoothScroll &&
     prev.activePalette === next.activePalette &&
     prev.onCloseBack === next.onCloseBack &&
-    prev.onUpdateNotebooks === next.onUpdateNotebooks
+    prev.onUpdateNotebooks === next.onUpdateNotebooks &&
+    prev.onWorkspaceLocalActivity === next.onWorkspaceLocalActivity
   );
 });

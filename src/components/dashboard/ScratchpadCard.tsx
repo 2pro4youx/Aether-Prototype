@@ -44,6 +44,7 @@ export const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
   darkMode,
   activePalette,
 }) => {
+  const defaultPadCreatedAtRef = useRef<string>(new Date().toISOString());
   const safeNotes = useMemo<ScratchpadNote[]>(() => {
     if (notes && notes.length > 0) return notes;
     return [
@@ -51,7 +52,7 @@ export const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
         id: 'pad-default',
         title: 'Quick Pad',
         content: '',
-        updatedAt: new Date().toISOString(),
+        updatedAt: defaultPadCreatedAtRef.current,
       },
     ];
   }, [notes]);
@@ -72,6 +73,11 @@ export const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
     [safeNotes, activeId]
   );
 
+  const latestNotesRef = useRef<ScratchpadNote[]>(notes && notes.length > 0 ? notes : safeNotes);
+  latestNotesRef.current = notes && notes.length > 0 ? notes : safeNotes;
+  const activeNoteIdRef = useRef<string>(activeNote.id);
+  activeNoteIdRef.current = activeNote.id;
+
   const sortedTabs = useMemo(() => {
     return [...safeNotes].sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
@@ -80,48 +86,57 @@ export const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
   }, [safeNotes]);
 
   const ensurePersisted = (updater: (list: ScratchpadNote[]) => ScratchpadNote[]) => {
-    const base = notes && notes.length > 0 ? notes : safeNotes;
-    onChangeNotes(updater(base));
+    const base = latestNotesRef.current.length > 0 ? latestNotesRef.current : safeNotes;
+    const next = updater(base);
+    latestNotesRef.current = next;
+    onChangeNotes(next);
   };
 
   const handleContentChange = (value: string) => {
     const now = new Date().toISOString();
+    const targetId = activeNoteIdRef.current;
     ensurePersisted((list) =>
       list.map((n) =>
-        n.id === activeNote.id ? { ...n, content: value, updatedAt: now } : n
+        n.id === targetId ? { ...n, content: value, updatedAt: now } : n
       )
     );
   };
 
   const handleRename = (id: string, nextTitle: string) => {
     const cleaned = nextTitle.trim() || 'Untitled Pad';
+    const now = new Date().toISOString();
     ensurePersisted((list) =>
-      list.map((n) => (n.id === id ? { ...n, title: cleaned } : n))
+      list.map((n) => (n.id === id ? { ...n, title: cleaned, updatedAt: now } : n))
     );
   };
 
   const handleAddTab = () => {
-    const nextNote = createDefaultNote(safeNotes.length + 1);
+    const nextNote = createDefaultNote(latestNotesRef.current.length + 1);
     ensurePersisted((list) => [...list, nextNote]);
+    activeNoteIdRef.current = nextNote.id;
     setActiveId(nextNote.id);
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const handleDeleteTab = (id: string) => {
-    if (safeNotes.length <= 1) {
+    const current = latestNotesRef.current;
+    if (current.length <= 1) {
       handleContentChange('');
       return;
     }
-    const remaining = safeNotes.filter((n) => n.id !== id);
+    const remaining = current.filter((n) => n.id !== id);
+    latestNotesRef.current = remaining;
     onChangeNotes(remaining);
     if (activeId === id && remaining.length > 0) {
+      activeNoteIdRef.current = remaining[0].id;
       setActiveId(remaining[0].id);
     }
   };
 
   const handleTogglePin = (id: string) => {
+    const now = new Date().toISOString();
     ensurePersisted((list) =>
-      list.map((n) => (n.id === id ? { ...n, pinned: !n.pinned } : n))
+      list.map((n) => (n.id === id ? { ...n, pinned: !n.pinned, updatedAt: now } : n))
     );
   };
 

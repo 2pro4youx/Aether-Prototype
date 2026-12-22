@@ -153,7 +153,7 @@ body {
 .liquid-glass-tile {
   position: relative;
   isolation: isolate;
-  overflow: clip;
+  overflow: hidden;
   contain: layout style;
   --tilt-x: 0deg;
   --tilt-y: 0deg;
@@ -271,6 +271,7 @@ nav.liquid-glass,
 /* Keep layout containment from splitting backdrop-filter blur boundaries on glass panels */
 .liquid-glass.perf-contain-panel {
   contain: none;
+  overflow: hidden;
 }
 
 /* Standalone Liquid Glass Frost Component */
@@ -375,7 +376,6 @@ nav.liquid-glass,
 .liquid-glass-tile:hover::before,
 .liquid-glass-tile.glow-hover-active::before {
   opacity: var(--tile-glow-opacity, 0.35);
-  will-change: transform, opacity;
 }
 
 .dark .liquid-glass:hover::before,
@@ -383,7 +383,6 @@ nav.liquid-glass,
 .dark .liquid-glass-tile:hover::before,
 .dark .liquid-glass-tile.glow-hover-active::before {
   opacity: var(--tile-glow-opacity, 0.45);
-  will-change: transform, opacity;
 }
 
 /* Pointer-Tracking Specular Border Beam Ring */
@@ -1164,19 +1163,9 @@ html[data-dashboard-active="true"] body::-webkit-scrollbar {
   height: 0 !important;
 }
 
-/* High-FPS GPU Fast-Path while dragging dashboard cards (prevents nested backdrop-filter & spotlight raster storms) */
+/* High-FPS GPU Fast-Path while dragging dashboard cards: keep authentic frosted Liquid Glass texture while pausing spotlight/beam churn */
 [data-cards-dragging="true"] [data-dashboard-card="true"] > [data-card-mover="true"] > .liquid-glass {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: rgba(255, 255, 255, 0.88) !important;
-  contain: layout paint !important;
-}
-
-.dark [data-cards-dragging="true"] [data-dashboard-card="true"] > [data-card-mover="true"] > .liquid-glass {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: rgba(14, 21, 38, 0.90) !important;
-  contain: layout paint !important;
+  contain: layout style;
 }
 
 [data-cards-dragging="true"] .liquid-glass::before,
@@ -1187,7 +1176,6 @@ html[data-dashboard-active="true"] body::-webkit-scrollbar {
   transition: none !important;
 }
 
-[data-cards-dragging="true"] .liquid-glass,
 [data-cards-dragging="true"] .liquid-glass-tile {
   transform: none !important;
 }
@@ -2715,7 +2703,7 @@ html:not(.lenis) {
 }
 
 .onenote-sidebar-blur-load {
-  animation: onenoteSidebarBlurLoad 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: onenoteSidebarBlurLoad 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, filter, transform;
 }
 
@@ -2724,7 +2712,7 @@ html:not(.lenis) {
     opacity: 0;
   }
   25% {
-    opacity: 0.9;
+    opacity: 0.92;
   }
   100% {
     opacity: 0;
@@ -2736,10 +2724,10 @@ html:not(.lenis) {
   inset: 0;
   z-index: 20;
   pointer-events: none;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
   background: transparent;
-  animation: onenoteSidebarBlurVeil 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: onenoteSidebarBlurVeil 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: opacity;
   contain: strict;
 }
@@ -2807,10 +2795,28 @@ html:not(.lenis) {
   animation: onenoteSearchHitPulse 1.35s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Freeze sibling hover & inserter height expansions during active drag-reordering */
+/* Freeze sibling hover, inserter expansions & transition jitter during active 120fps drag-reordering */
 [data-onenote-block-list="true"][data-onenote-reordering="true"] [data-block-slot-id]:not([data-dragging-block="true"]),
 [data-onenote-block-list="true"][data-onenote-reordering="true"] [data-onenote-inserter="true"] {
   pointer-events: none !important;
+  transition: none !important;
+}
+
+[data-onenote-block-list="true"][data-onenote-reordering="true"] [data-block-slot-id] [data-block-id] {
+  will-change: transform;
+}
+
+/* Keep page/section/notebook Reorder.Group items locked cleanly to Framer Motion transforms without CSS transform/glow fights */
+[data-onenote-reorder-group="true"][data-reordering="true"] .liquid-glass-tile,
+[data-onenote-reorder-group="true"][data-reordering="true"] .onenote-page-tile,
+[data-onenote-reorder-group="true"][data-reordering="true"] .onenote-section-tile {
+  transition: none !important;
+}
+
+[data-onenote-reorder-group="true"][data-reordering="true"] .liquid-glass-tile::before,
+[data-onenote-reorder-group="true"][data-reordering="true"] .liquid-glass-tile::after {
+  opacity: 0 !important;
+  transition: none !important;
 }
 
 /* =========================================================================
@@ -2868,7 +2874,7 @@ html:not(.lenis) {
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.22) * var(--glow-opacity-multiplier, 0.95) * 2.0) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.53) * var(--glow-opacity-multiplier, 0.95) * 1.65) !important;
   cursor: pointer;
-  overflow: clip;
+  overflow: hidden;
 }
 
 .dark .onenote-page-tile,
@@ -2915,13 +2921,7 @@ html:not(.lenis) {
 
 .floating-gemini-tile::after {
   inset: 0 !important;
-  transform: translateZ(0);
   pointer-events: none;
-}
-
-.floating-gemini-tile:hover::before,
-.floating-gemini-tile:hover::after {
-  will-change: opacity;
 }
 
 .dark .floating-gemini-tile {
@@ -3241,7 +3241,7 @@ html:not(.lenis) {
 }
 
 .aether-notebook-root .liquid-glass-tile {
-  overflow: clip;
+  overflow: hidden;
   contain: layout style;
   transition:
     transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
@@ -3330,13 +3330,74 @@ html:not(.lenis) {
 .workspace-studio-panel .liquid-glass-tile {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0.15) 100%);
+  overflow: hidden !important;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.52) 0%, rgba(241, 245, 249, 0.30) 52%, rgba(255, 255, 255, 0.42) 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.72),
+    inset 0 -1px 2px rgba(15, 23, 42, 0.06),
+    0 8px 22px -8px rgba(15, 23, 42, 0.14);
 }
 
 .dark .workspace-studio-panel .liquid-glass-tile {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  background: linear-gradient(135deg, rgba(30, 41, 59, 0.25) 0%, rgba(15, 23, 42, 0.32) 100%);
+  overflow: hidden !important;
+  background: linear-gradient(135deg, rgba(30, 41, 66, 0.46) 0%, rgba(15, 23, 42, 0.38) 54%, rgba(9, 14, 28, 0.54) 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.38),
+    0 10px 24px -8px rgba(0, 0, 0, 0.50);
+}
+
+.workspace-studio-panel .workspace-studio-subcard[data-active="true"] {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 16%, rgba(255, 255, 255, 0.78)) 0%,
+    rgba(255, 255, 255, 0.52) 55%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 12%, rgba(255, 255, 255, 0.66)) 100%
+  );
+}
+
+.dark .workspace-studio-panel .workspace-studio-subcard[data-active="true"] {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 18%, rgba(24, 34, 58, 0.66)) 0%,
+    rgba(13, 20, 38, 0.56) 55%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 14%, rgba(10, 16, 32, 0.72)) 100%
+  );
+}
+
+.workspace-studio-panel .workspace-studio-subcard .liquidglass {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: none;
+  background-color: transparent;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(255, 255, 255, 0.04) 44%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.62),
+    inset 0 0 14px 2px rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  contain: strict;
+  pointer-events: none;
+}
+
+.dark .workspace-studio-panel .workspace-studio-subcard .liquidglass {
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(15, 23, 42, 0.02) 45%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.26),
+    inset 0 0 16px 2px rgba(255, 255, 255, 0.06);
 }
 
 .liquid-glass .liquid-glass-tile {

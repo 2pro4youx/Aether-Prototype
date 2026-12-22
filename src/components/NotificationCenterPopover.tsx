@@ -105,8 +105,24 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-mobile-canvas-repeat-prompts-card-reset',
+    id: 'chg-onenote-butter-reorder-custom-font-native-size',
     tag: 'Latest',
+    title: 'Butter-Smooth Aether-Note Reordering & Custom Font Native Sizing',
+    summary:
+      'Upgraded Aether-Note block, page, section tab, and notebook drag-reordering for fluid 120 FPS motion—replacing swap throttling with single-frame multi-slot traversal, read-before-write GPU FLIP animations, and jitter-free Framer layout transitions. Added true glyph-level Native Font Size calibration (60%–200% via @font-face size-adjust) with live side-by-side comparison against UI Sans and inline code for both Google Font imports and custom uploaded fonts (.ttf, .otf, .woff, .woff2), resizing only the imported font itself without stretching inline code pills or math.',
+    dateLabel: 'Dec 22, 2026',
+  },
+  {
+    id: 'chg-120fps-liquid-textures-studio-blur-sync',
+    tag: 'Release',
+    title: 'Workspaces Studio Polish, Sleek Blur Transitions & 120 FPS Pass',
+    summary:
+      'Restored frosted Liquid Glass subcard textures and slower, silkier drag-reordering in Workspaces Studio, and wired + New Workspace directly to Creation Studio. Restored the smooth, unhurried Nov 10 window-change blur animation across Aether-Note page, section, and notebook switches and deletions, preserved full Liquid Glass card textures during Dashboard card dragging, eliminated hover spotlight/border-beam corner clipping, and removed synchronous layout reflows and mid-transition persistence spikes for fluid 120 FPS workspace launches and scrolling.',
+    dateLabel: 'Dec 22, 2026',
+  },
+  {
+    id: 'chg-mobile-canvas-repeat-prompts-card-reset',
+    tag: 'Release',
     title: 'Mobile Block Studio, Timetable Animations, Card Lock & Factory Reset',
     summary:
       'Refined Aether-Note for small screens with zoomed-out mobile scaling, removed bottom dock chrome, touch press-and-hold block controls, consolidated + Add block menu, cleaner notebook/section dropdown headers, and responsive Table, Diagram, and Drawing Canvas toolbars with 1-finger touch panning. Upgraded Weekly Timetable with spring animations, Lenis smooth modal scrolling, and animated Only-This vs All-Days confirmation popups, plus a Dashboard Lock toggle beside Metaverse and a right-click Reset to Factory card option.',

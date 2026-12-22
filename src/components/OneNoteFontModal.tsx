@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Type, Globe, UploadCloud, Trash2, Check, X, Sparkles, AlertCircle, Plus, RotateCcw, Sliders } from 'lucide-react';
 import { ColorPalette } from '../types';
@@ -10,6 +10,12 @@ import {
   createUploadedCustomFont,
   ensureOneNoteFontLoaded,
   resolveOneNoteFontCss,
+  parseGoogleFontInput,
+  mountPreviewGoogleFontStyle,
+  removePreviewGoogleFontStyle,
+  isOneNoteFontNativeSizeCssActive,
+  normalizeCustomFontNativeScale,
+  ONENOTE_FONTS_UPDATED_EVENT,
 } from '../utils/onenoteFonts';
 
 export interface OneNoteTypographySettings {
@@ -25,6 +31,7 @@ interface OneNoteFontModalProps {
   onSelectFont: (fontId: string) => void;
   customFonts: CustomOneNoteFont[];
   onAddCustomFont: (font: CustomOneNoteFont) => { ok: boolean; error?: string } | void;
+  onUpdateCustomFont?: (fontId: string, patch: Partial<CustomOneNoteFont>) => void;
   onDeleteCustomFont: (fontId: string) => void;
   typography?: OneNoteTypographySettings;
   onChangeTypography?: (patch: Partial<OneNoteTypographySettings>) => void;
@@ -51,6 +58,7 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
   onSelectFont,
   customFonts,
   onAddCustomFont,
+  onUpdateCustomFont,
   onDeleteCustomFont,
   typography,
   onChangeTypography,
@@ -60,15 +68,29 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'all' | 'google' | 'upload'>('all');
   const [googleInput, setGoogleInput] = useState('');
+  const [googleNativeScale, setGoogleNativeScale] = useState(1);
   const [uploadLabel, setUploadLabel] = useState('');
+  const [uploadNativeScale, setUploadNativeScale] = useState(1);
+  const [uploadPreviewLoaded, setUploadPreviewLoaded] = useState(false);
+  const [uploadPreviewAsset, setUploadPreviewAsset] = useState<{ url: string; format?: string } | null>(
+    null
+  );
+  const [googlePreviewSizeAdjustActive, setGooglePreviewSizeAdjustActive] = useState(false);
+  const [, setFontsRevision] = useState(0);
+  const [showNativeCalibratorInDock, setShowNativeCalibratorInDock] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastPreviewGoogleFamilyRef = useRef<string>('');
 
   const allFonts: OneNoteFontOption[] = getAllOneNoteFonts(customFonts);
   const activeFontOption = allFonts.find((f) => f.id === activeFontId) || allFonts[0];
   const activeFontCss = resolveOneNoteFontCss(activeFontId, customFonts);
+  const activeNativeScale = activeFontOption?.nativeScale ?? 1;
+  const activeNativeCssReady = isOneNoteFontNativeSizeCssActive(activeFontId, customFonts);
+  const isCustomActiveFont =
+    activeFontOption?.category === 'google' || activeFontOption?.category === 'upload';
   const fontSizeScale = typography?.fontSizeScale ?? 1;
   const letterSpacingEm = typography?.letterSpacingEm ?? 0;
   const wordSpacingEm = typography?.wordSpacingEm ?? 0;
@@ -76,6 +98,95 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
     Math.abs(fontSizeScale - 1) > 0.005 ||
     Math.abs(letterSpacingEm) > 0.002 ||
     Math.abs(wordSpacingEm) > 0.002;
+
+  const parsedGooglePreview = useMemo(() => {
+    if (!googleInput.trim()) return { family: '' };
+    return parseGoogleFontInput(googleInput);
+  }, [googleInput]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onFontsUpdated = () => setFontsRevision((v) => v + 1);
+    window.addEventListener(ONENOTE_FONTS_UPDATED_EVENT, onFontsUpdated);
+    return () => window.removeEventListener(ONENOTE_FONTS_UPDATED_EVENT, onFontsUpdated);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || tab !== 'google' || !parsedGooglePreview.family || parsedGooglePreview.error) {
+      setGooglePreviewSizeAdjustActive(false);
+      removePreviewGoogleFontStyle('aether-gfont-import-preview');
+      lastPreviewGoogleFamilyRef.current = '';
+      return;
+    }
+    const familyChanged =
+      lastPreviewGoogleFamilyRef.current.toLowerCase() !== parsedGooglePreview.family.toLowerCase();
+    lastPreviewGoogleFamilyRef.current = parsedGooglePreview.family;
+    const runMount = () => {
+      mountPreviewGoogleFontStyle(
+        parsedGooglePreview.family,
+        googleNativeScale,
+        'AetherGooglePreviewFont',
+        'aether-gfont-import-preview',
+        (active) => setGooglePreviewSizeAdjustActive(active)
+      );
+    };
+    if (!familyChanged) {
+      runMount();
+      return;
+    }
+    const timer = window.setTimeout(runMount, 200);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, tab, parsedGooglePreview.family, parsedGooglePreview.error, googleNativeScale]);
+
+  useEffect(() => {
+    if (!isOpen || !selectedFile) {
+      setUploadPreviewAsset(null);
+      return;
+    }
+    const extMatch = selectedFile.name.toLowerCase().match(/\.(ttf|otf|woff2|woff)$/);
+    const formatMap: Record<string, string> = {
+      ttf: 'truetype',
+      otf: 'opentype',
+      woff: 'woff',
+      woff2: 'woff2',
+    };
+    const objectUrl = URL.createObjectURL(selectedFile);
+    setUploadPreviewAsset({
+      url: objectUrl,
+      format: extMatch ? formatMap[extMatch[1]] : undefined,
+    });
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [isOpen, selectedFile]);
+
+  useEffect(() => {
+    const styleId = 'aether-upload-import-preview';
+    if (!isOpen || tab !== 'upload' || !uploadPreviewAsset) {
+      setUploadPreviewLoaded(false);
+      const existing = document.getElementById(styleId);
+      if (existing) existing.remove();
+      return;
+    }
+    const pct = Math.round(Math.min(2.0, Math.max(0.6, uploadNativeScale)) * 100);
+    const fmt = uploadPreviewAsset.format ? ` format('${uploadPreviewAsset.format}')` : '';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = `@font-face { font-family: 'AetherUploadPreviewFont'; src: url('${uploadPreviewAsset.url}')${fmt}; size-adjust: ${pct}%; font-display: swap; }`;
+    setUploadPreviewLoaded(true);
+  }, [isOpen, tab, uploadPreviewAsset, uploadNativeScale]);
+
+  useEffect(() => {
+    return () => {
+      removePreviewGoogleFontStyle('aether-gfont-import-preview');
+      const uploadEl = document.getElementById('aether-upload-import-preview');
+      if (uploadEl) uploadEl.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -98,20 +209,32 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
       return;
     }
 
-    const { font, error } = createGoogleCustomFont(query);
+    const { font, error } = createGoogleCustomFont(query, googleNativeScale);
     if (error || !font) {
       setStatusMsg({ type: 'error', text: error || 'Could not import Google Font.' });
       return;
     }
 
-    // Avoid duplicate family labels
+    // Avoid duplicate family labels; if re-importing an existing custom font, update its native scale cleanly
     const existing = allFonts.find(
       (f) => f.label.toLowerCase() === font.label.toLowerCase()
     );
     if (existing) {
+      if (existing.category === 'google' && onUpdateCustomFont) {
+        onUpdateCustomFont(existing.id, {
+          nativeScale: normalizeCustomFontNativeScale(googleNativeScale),
+        });
+      }
       ensureOneNoteFontLoaded(existing.id, customFonts);
       onSelectFont(existing.id);
-      setStatusMsg({ type: 'success', text: `Applied "${existing.label}" to ${scopeLabel}.` });
+      const scalePct = Math.round(googleNativeScale * 100);
+      setStatusMsg({
+        type: 'success',
+        text:
+          existing.category === 'google' && onUpdateCustomFont
+            ? `Updated "${existing.label}" (${scalePct}% native size) & applied to ${scopeLabel}.`
+            : `Applied "${existing.label}" to ${scopeLabel}.`,
+      });
       return;
     }
 
@@ -121,8 +244,16 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
       return;
     }
     onSelectFont(font.id);
+    const scalePct = Math.round(googleNativeScale * 100);
     setGoogleInput('');
-    setStatusMsg({ type: 'success', text: `Imported & applied "${font.label}" from Google Fonts!` });
+    setGoogleNativeScale(1);
+    setStatusMsg({
+      type: 'success',
+      text:
+        scalePct !== 100
+          ? `Imported & applied "${font.label}" (${scalePct}% native size)!`
+          : `Imported & applied "${font.label}" from Google Fonts!`,
+    });
     setTab('all');
   };
 
@@ -135,7 +266,11 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
     setIsUploading(true);
     setStatusMsg(null);
     try {
-      const { font, error } = await createUploadedCustomFont(selectedFile, uploadLabel);
+      const { font, error } = await createUploadedCustomFont(
+        selectedFile,
+        uploadLabel,
+        uploadNativeScale
+      );
       if (error || !font) {
         setStatusMsg({ type: 'error', text: error || 'Failed to load uploaded font.' });
         return;
@@ -146,9 +281,17 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
         return;
       }
       onSelectFont(font.id);
+      const scalePct = Math.round(uploadNativeScale * 100);
       setSelectedFile(null);
       setUploadLabel('');
-      setStatusMsg({ type: 'success', text: `Uploaded & applied "${font.label}"!` });
+      setUploadNativeScale(1);
+      setStatusMsg({
+        type: 'success',
+        text:
+          scalePct !== 100
+            ? `Uploaded & applied "${font.label}" (${scalePct}% native size)!`
+            : `Uploaded & applied "${font.label}"!`,
+      });
       setTab('all');
     } catch (err) {
       setStatusMsg({
@@ -310,6 +453,19 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold truncate">{font.label}</span>
                       <div className="flex items-center gap-1 shrink-0">
+                        {typeof font.nativeScale === 'number' && Math.abs(font.nativeScale - 1) > 0.005 && (
+                          <span
+                            className="text-[9px] font-mono px-1.5 py-0.5 rounded border"
+                            style={{
+                              borderColor: `${activePalette.primary}45`,
+                              backgroundColor: `${activePalette.primary}14`,
+                              color: activePalette.primary,
+                            }}
+                            title="Saved native font size ratio"
+                          >
+                            {Math.round(font.nativeScale * 100)}%
+                          </span>
+                        )}
                         <span
                           className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded border ${
                             darkMode
@@ -350,7 +506,14 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
 
                     <p
                       className={`text-sm truncate ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}
-                      style={font.cssFamily ? { fontFamily: font.cssFamily } : undefined}
+                      style={{
+                        ...(font.cssFamily ? { fontFamily: font.cssFamily } : {}),
+                        ...(!isOneNoteFontNativeSizeCssActive(font.id, customFonts) &&
+                        typeof font.nativeScale === 'number' &&
+                        Math.abs(font.nativeScale - 1) > 0.005
+                          ? { fontSize: `${Math.round(14 * font.nativeScale)}px` }
+                          : {}),
+                      }}
                     >
                       The quick brown fox jumps · 012345
                     </p>
@@ -400,6 +563,155 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
                   Only official Google Fonts (<code className="font-mono">fonts.google.com</code> /{' '}
                   <code className="font-mono">fonts.googleapis.com</code>) are loaded and saved locally in your browser.
                 </p>
+              </div>
+
+              {/* Native Font Size Calibration Slider + Live Comparison */}
+              <div
+                className={`rounded-2xl border p-3.5 space-y-3 ${
+                  darkMode
+                    ? 'bg-slate-950/60 border-white/10'
+                    : 'bg-slate-50/90 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold">Native Font Size</span>
+                      <span
+                        className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md"
+                        style={{
+                          backgroundColor: `${activePalette.primary}20`,
+                          color: activePalette.primary,
+                        }}
+                      >
+                        {Math.round(googleNativeScale * 100)}%
+                      </span>
+                    </div>
+                    <p className={`text-[11px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Normalize how large this font renders natively so it matches your other fonts everywhere.
+                    </p>
+                  </div>
+                  {Math.abs(googleNativeScale - 1) > 0.005 && (
+                    <button
+                      type="button"
+                      onClick={() => setGoogleNativeScale(1)}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer shrink-0 ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Reset 100%</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={2.0}
+                    step={0.01}
+                    value={googleNativeScale}
+                    onChange={(e) => setGoogleNativeScale(parseFloat(e.target.value))}
+                    className="w-full h-1.5 rounded-lg cursor-pointer"
+                    style={{ accentColor: activePalette.primary }}
+                    aria-label="Google font native size ratio"
+                  />
+                  <div className="flex items-center justify-between gap-1 flex-wrap">
+                    {[0.75, 0.9, 1.0, 1.2, 1.4, 1.65, 1.9].map((preset) => {
+                      const activePreset = Math.abs(googleNativeScale - preset) < 0.01;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setGoogleNativeScale(preset)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition cursor-pointer ${
+                            activePreset
+                              ? 'text-slate-950 font-bold'
+                              : darkMode
+                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                          }`}
+                          style={
+                            activePreset ? { backgroundColor: activePalette.primary } : undefined
+                          }
+                        >
+                          {Math.round(preset * 100)}%
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Visual baseline comparison against Default UI Sans + inline code */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div
+                    className={`rounded-xl border px-3 py-2 ${
+                      darkMode
+                        ? 'bg-slate-900/70 border-white/10'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1">
+                      Reference · UI Sans (100%)
+                    </p>
+                    <p
+                      className={`truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
+                      style={{ fontSize: '14px', lineHeight: 1.5 }}
+                    >
+                      Quick fox ·{' '}
+                      <code
+                        className={`px-1 py-0.5 rounded font-mono text-[0.86em] ${
+                          darkMode ? 'bg-white/10 text-amber-300' : 'bg-slate-200 text-amber-700'
+                        }`}
+                      >
+                        (nodes)
+                      </code>{' '}
+                      · 0123
+                    </p>
+                  </div>
+                  <div
+                    className={`rounded-xl border px-3 py-2 ${
+                      darkMode
+                        ? 'bg-slate-900/70 border-white/10'
+                        : 'bg-white border-slate-200'
+                    }`}
+                    style={{ borderColor: `${activePalette.primary}40` }}
+                  >
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1 truncate">
+                      {parsedGooglePreview.family || 'Imported Font'} ({Math.round(googleNativeScale * 100)}%)
+                    </p>
+                    <p
+                      className={`truncate ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
+                      style={{
+                        ...(parsedGooglePreview.family
+                          ? {
+                              fontFamily: `'AetherGooglePreviewFont', '${parsedGooglePreview.family}', system-ui, sans-serif`,
+                            }
+                          : activeFontCss
+                          ? { fontFamily: activeFontCss }
+                          : {}),
+                        fontSize:
+                          parsedGooglePreview.family && !googlePreviewSizeAdjustActive
+                            ? `${Math.round(14 * googleNativeScale)}px`
+                            : '14px',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      Quick fox ·{' '}
+                      <code
+                        className={`px-1 py-0.5 rounded font-mono text-[0.86em] ${
+                          darkMode ? 'bg-white/10 text-amber-300' : 'bg-slate-200 text-amber-700'
+                        }`}
+                      >
+                        (nodes)
+                      </code>{' '}
+                      · 0123
+                    </p>
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -481,6 +793,153 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
                 />
               </div>
 
+              {/* Native Font Size Calibration Slider + Live Comparison for Uploaded Fonts */}
+              <div
+                className={`rounded-2xl border p-3.5 space-y-3 ${
+                  darkMode
+                    ? 'bg-slate-950/60 border-white/10'
+                    : 'bg-slate-50/90 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold">Native Font Size</span>
+                      <span
+                        className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md"
+                        style={{
+                          backgroundColor: `${activePalette.primary}20`,
+                          color: activePalette.primary,
+                        }}
+                      >
+                        {Math.round(uploadNativeScale * 100)}%
+                      </span>
+                    </div>
+                    <p className={`text-[11px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Normalize this uploaded font&apos;s natural size so it matches your other fonts everywhere.
+                    </p>
+                  </div>
+                  {Math.abs(uploadNativeScale - 1) > 0.005 && (
+                    <button
+                      type="button"
+                      onClick={() => setUploadNativeScale(1)}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer shrink-0 ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      <span>Reset 100%</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={2.0}
+                    step={0.01}
+                    value={uploadNativeScale}
+                    onChange={(e) => setUploadNativeScale(parseFloat(e.target.value))}
+                    className="w-full h-1.5 rounded-lg cursor-pointer"
+                    style={{ accentColor: activePalette.primary }}
+                    aria-label="Uploaded font native size ratio"
+                  />
+                  <div className="flex items-center justify-between gap-1 flex-wrap">
+                    {[0.75, 0.9, 1.0, 1.2, 1.4, 1.65, 1.9].map((preset) => {
+                      const activePreset = Math.abs(uploadNativeScale - preset) < 0.01;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setUploadNativeScale(preset)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition cursor-pointer ${
+                            activePreset
+                              ? 'text-slate-950 font-bold'
+                              : darkMode
+                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/70'
+                          }`}
+                          style={
+                            activePreset ? { backgroundColor: activePalette.primary } : undefined
+                          }
+                        >
+                          {Math.round(preset * 100)}%
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Live side-by-side comparison */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div
+                    className={`rounded-xl border px-3 py-2 ${
+                      darkMode
+                        ? 'bg-slate-900/70 border-white/10'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1">
+                      Reference · UI Sans (100%)
+                    </p>
+                    <p
+                      className={`truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}
+                      style={{ fontSize: '14px', lineHeight: 1.5 }}
+                    >
+                      Quick fox ·{' '}
+                      <code
+                        className={`px-1 py-0.5 rounded font-mono text-[0.86em] ${
+                          darkMode ? 'bg-white/10 text-amber-300' : 'bg-slate-200 text-amber-700'
+                        }`}
+                      >
+                        (nodes)
+                      </code>{' '}
+                      · 0123
+                    </p>
+                  </div>
+                  <div
+                    className={`rounded-xl border px-3 py-2 ${
+                      darkMode
+                        ? 'bg-slate-900/70 border-white/10'
+                        : 'bg-white border-slate-200'
+                    }`}
+                    style={{ borderColor: `${activePalette.primary}40` }}
+                  >
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1 truncate">
+                      {uploadLabel.trim() || selectedFile?.name.replace(/\.[^.]+$/, '') || 'Uploaded Font'} ({Math.round(uploadNativeScale * 100)}%)
+                    </p>
+                    <p
+                      className={`truncate ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
+                      style={{
+                        ...(uploadPreviewLoaded
+                          ? { fontFamily: "'AetherUploadPreviewFont', system-ui, sans-serif" }
+                          : activeFontCss
+                          ? { fontFamily: activeFontCss }
+                          : {}),
+                        fontSize:
+                          uploadPreviewLoaded || activeNativeCssReady
+                            ? '14px'
+                            : `${Math.round(14 * uploadNativeScale)}px`,
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      Quick fox ·{' '}
+                      <code
+                        className={`px-1 py-0.5 rounded font-mono text-[0.86em] ${
+                          darkMode ? 'bg-white/10 text-amber-300' : 'bg-slate-200 text-amber-700'
+                        }`}
+                      >
+                        (nodes)
+                      </code>{' '}
+                      · 0123
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex justify-end">
                 <button
                   type="submit"
@@ -512,29 +971,100 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
                 <Sliders className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
                 <span className="text-[11px] font-bold uppercase tracking-wider truncate">
                   Font Size &amp; Spacing · {activeFontOption?.label || 'Default'}
+                  {Math.abs(activeNativeScale - 1) > 0.005 ? ` (${Math.round(activeNativeScale * 100)}% native)` : ''}
                 </span>
               </div>
-              {hasTypographyTweaks && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangeTypography({
-                      fontSizeScale: 1,
-                      letterSpacingEm: 0,
-                      wordSpacingEm: 0,
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isCustomActiveFont && onUpdateCustomFont && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNativeCalibratorInDock((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                      showNativeCalibratorInDock
+                        ? 'text-slate-950 font-bold'
+                        : darkMode
+                        ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                    style={
+                      showNativeCalibratorInDock
+                        ? { backgroundColor: activePalette.primary, borderColor: activePalette.primary }
+                        : undefined
+                    }
+                    title="Adjust this custom font's saved native baseline size"
+                  >
+                    <span>Native {Math.round(activeNativeScale * 100)}%</span>
+                  </button>
+                )}
+                {hasTypographyTweaks && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeTypography({
+                        fontSizeScale: 1,
+                        letterSpacingEm: 0,
+                        wordSpacingEm: 0,
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
+                      darkMode
+                        ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {showNativeCalibratorInDock && isCustomActiveFont && onUpdateCustomFont && (
+              <div
+                className={`px-3 py-2 rounded-xl border flex flex-wrap sm:flex-nowrap items-center gap-3 ${
+                  darkMode
+                    ? 'bg-slate-900/75 border-white/10'
+                    : 'bg-white border-slate-200'
+                }`}
+              >
+                <span className="text-[10.5px] font-semibold shrink-0">
+                  Saved Native Size ({activeFontOption.label})
+                </span>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={2.0}
+                  step={0.01}
+                  value={activeNativeScale}
+                  onChange={(e) =>
+                    onUpdateCustomFont(activeFontOption.id, {
+                      nativeScale: normalizeCustomFontNativeScale(parseFloat(e.target.value)),
                     })
                   }
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-semibold border transition cursor-pointer ${
-                    darkMode
-                      ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <RotateCcw className="w-2.5 h-2.5" />
-                  <span>Reset</span>
-                </button>
-              )}
-            </div>
+                  className="flex-1 min-w-[120px] h-1.5 rounded-lg cursor-pointer"
+                  style={{ accentColor: activePalette.primary }}
+                  aria-label="Adjust active custom font native size"
+                />
+                <span className="text-[10.5px] font-mono font-bold shrink-0" style={{ color: activePalette.primary }}>
+                  {Math.round(activeNativeScale * 100)}%
+                </span>
+                {Math.abs(activeNativeScale - 1) > 0.005 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateCustomFont(activeFontOption.id, { nativeScale: undefined })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold border cursor-pointer shrink-0 ${
+                      darkMode
+                        ? 'border-white/15 text-slate-300 hover:bg-white/10'
+                        : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    100%
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Live Preview Bar */}
             <div
@@ -545,12 +1075,22 @@ export const OneNoteFontModal: React.FC<OneNoteFontModalProps> = ({
               }`}
               style={{
                 ...(activeFontCss ? { fontFamily: activeFontCss } : {}),
-                fontSize: `${Math.round(14 * fontSizeScale)}px`,
+                fontSize: `${Math.round(
+                  14 * fontSizeScale * (activeNativeCssReady ? 1 : activeNativeScale)
+                )}px`,
                 letterSpacing: `${letterSpacingEm}em`,
                 wordSpacing: `${wordSpacingEm}em`,
               }}
             >
-              The quick brown fox jumps over the lazy dog · 012345
+              The quick brown fox jumps ·{' '}
+              <code
+                className={`px-1 py-0.5 rounded font-mono text-[0.86em] ${
+                  darkMode ? 'bg-white/10 text-amber-300' : 'bg-slate-200 text-amber-700'
+                }`}
+              >
+                (nodes)
+              </code>{' '}
+              · 012345
             </div>
 
             {/* Three Synchronized Sliders */}

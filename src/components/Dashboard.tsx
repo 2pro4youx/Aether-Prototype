@@ -3504,7 +3504,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 <div data-card-mover="true" className="w-full h-full">
                   <div
                     style={depthVisualStyle}
-                    className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-clip transition-[border-color,box-shadow,transform] duration-200 ${
+                    className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-hidden transition-[border-color,box-shadow,transform] duration-200 ${
                       isResizing || isDragging ? 'select-none no-tilt' : ''
                     }`}
                   >
