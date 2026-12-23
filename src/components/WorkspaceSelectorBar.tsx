@@ -54,8 +54,17 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [draggedWorkspaceId, setDraggedWorkspaceId] = useState<string | null>(null);
+  const [isDrawerAnimating, setIsDrawerAnimating] = useState(false);
   const justDraggedRef = useRef(false);
   const carouselRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setIsDrawerAnimating(true);
+    const t = window.setTimeout(() => {
+      setIsDrawerAnimating(false);
+    }, isOpen ? 380 : 280);
+    return () => window.clearTimeout(t);
+  }, [isOpen]);
 
   useSmoothHoverHorizontalScroll(carouselRef, {
     enabled: isOpen,
@@ -143,38 +152,37 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-[370] pointer-events-none overflow-hidden">
-          {/* Background Frosted Dim Backdrop + Subtle Ambient Back Texture */}
+          {/* Lightweight Compositor-Only Scrim Backdrop (zero full-viewport blur lag during slide) */}
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] } }}
-            exit={{ opacity: 0, transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] } }}
+            animate={{ opacity: 1, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] } }}
+            exit={{ opacity: 0, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } }}
             onClick={onClose}
-            className={`fixed inset-0 pointer-events-auto backdrop-blur-[5px] ${
-              darkMode ? 'bg-slate-950/46' : 'bg-slate-900/24'
+            style={{ willChange: 'opacity' }}
+            className={`fixed inset-0 pointer-events-auto ${
+              darkMode ? 'bg-slate-950/64' : 'bg-slate-900/32'
             }`}
-          >
-            <div
-              className="absolute inset-0 bg-topo opacity-65 pointer-events-none"
-              aria-hidden="true"
-            />
-          </motion.div>
+          />
 
-          {/* Outer Slide Wrapper: smooth GPU glide into frame and silky exit when opening a workspace */}
+          {/* Outer Slide Wrapper: pure GPU translate3d glide into frame and crisp exit */}
           <motion.div
             initial={{ y: '-100%' }}
             animate={{
-              y: 0,
-              transition: { duration: 0.52, ease: [0.22, 1, 0.36, 1] },
+              y: '0%',
+              transition: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
             }}
             exit={{
               y: '-100%',
-              transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
             }}
-            style={{ willChange: 'transform' }}
+            onAnimationStart={() => setIsDrawerAnimating(true)}
+            onAnimationComplete={() => setIsDrawerAnimating(false)}
+            style={{ willChange: 'transform', transform: 'translate3d(0, 0, 0)' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
           >
             {/* Workspace Selector Top Bar — Unified Single-Pass Frosted Liquid Glass Studio */}
             <div
+              data-studio-animating={isDrawerAnimating ? 'true' : 'false'}
               className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass no-lift workspace-studio-panel ${
                 darkMode
                   ? 'text-slate-100'
@@ -183,8 +191,8 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
               style={{
                 borderColor: `${activePalette.primary}45`,
                 boxShadow: darkMode
-                  ? `0 22px 60px -12px rgba(0,0,0,0.75), 0 0 24px -6px ${activePalette.primary}20`
-                  : `0 22px 60px -12px rgba(0,0,0,0.12), 0 0 18px -6px ${activePalette.primary}18`,
+                  ? '0 18px 44px -12px rgba(0,0,0,0.68)'
+                  : '0 18px 44px -12px rgba(15,23,42,0.16)',
               }}
             >
         {/* Liquid Glass Chromatic Specular Layer */}
@@ -278,49 +286,40 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       <Reorder.Item
                         key={ws.id}
                         value={ws}
-                        layout="position"
-                        initial={{ opacity: 0, scale: 0.92, y: -12 }}
-                        animate={{
-                          opacity: 1,
-                          scale: isDragged ? 1.03 : 1,
-                          y: 0,
-                          transition: {
-                            type: 'spring',
-                            stiffness: 195,
-                            damping: 28,
-                            mass: 0.96,
-                          },
-                        }}
+                        layout={isDrawerAnimating ? undefined : 'position'}
                         exit={{
                           opacity: 0,
-                          scale: 0.92,
-                          y: -10,
-                          transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
+                          scale: 0.94,
+                          transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
                         }}
                         transition={{
                           layout: {
                             type: 'spring',
-                            stiffness: 170,
+                            stiffness: 220,
                             damping: 26,
-                            mass: 1.0,
+                            mass: 0.9,
                           },
                         }}
                         dragTransition={{
-                          bounceStiffness: 220,
+                          bounceStiffness: 240,
                           bounceDamping: 26,
                           power: 0.18,
-                          timeConstant: 260,
+                          timeConstant: 240,
                         }}
-                        whileHover={{
-                          y: -5,
-                          scale: 1.018,
-                          transition: { duration: 0.32, ease: [0.16, 1, 0.3, 1] },
-                        }}
+                        whileHover={
+                          isDrawerAnimating
+                            ? undefined
+                            : {
+                                y: -4,
+                                scale: 1.015,
+                                transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+                              }
+                        }
                         whileDrag={{
-                          scale: 1.035,
-                          y: -7,
+                          scale: 1.03,
+                          y: -6,
                           zIndex: 60,
-                          transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+                          transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
                         }}
                         onDragStart={() => {
                           justDraggedRef.current = true;
@@ -332,7 +331,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                             justDraggedRef.current = false;
                           }, 80);
                         }}
-                        style={{ willChange: 'transform, opacity' }}
+                        style={{ willChange: 'transform' }}
                         className={`relative group shrink-0 select-none ${
                           isDragged ? 'cursor-grabbing z-50' : 'cursor-grab active:cursor-grabbing'
                         }`}
@@ -343,7 +342,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           onSelectWorkspace(ws.id);
                         }}
                         onMouseEnter={() => {
-                          if (isOpen && !draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
+                          if (isOpen && !isDrawerAnimating && !draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
                         }}
                         onMouseLeave={() => setHoveredWorkspaceId(null)}
                       >
@@ -361,15 +360,13 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                               ? `${activePalette.primary}45`
                               : `${activePalette.primary}50`,
                             boxShadow: isActive
-                              ? `0 0 28px -2px ${activePalette.primary}50, 0 12px 36px -8px rgba(0,0,0,0.45)`
+                              ? `0 0 22px -4px ${activePalette.primary}48, 0 10px 28px -8px rgba(0,0,0,0.42)`
                               : isHovered
-                              ? `0 0 22px -2px ${activePalette.primary}38`
-                              : darkMode
-                              ? `0 0 14px -4px ${activePalette.primary}18`
-                              : `0 0 14px -4px ${activePalette.primary}14`,
+                              ? `0 0 18px -4px ${activePalette.primary}34`
+                              : undefined,
                           }}
-                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-300 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
-                            isActive ? 'shadow-2xl' : 'shadow-sm'
+                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-200 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
+                            isActive ? 'shadow-xl' : 'shadow-sm'
                           }`}
                         >
                           {/* Liquid Glass Chromatic Specular Layer */}

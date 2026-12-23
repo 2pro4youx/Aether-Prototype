@@ -20,6 +20,8 @@
   --button-glow-start: var(--palette-primary);
   --button-glow-end: var(--palette-accent);
   --button-shadow: var(--palette-shadow);
+  --pointer-x: -9999px;
+  --pointer-y: -9999px;
   --pointer-ratio: 0.5;
   --glow-shift-a: 86%;
   --glow-shift-b: 22%;
@@ -85,18 +87,6 @@ body {
    Integrated with Aaron Iker Adaptive Pointer Glow & Refined Edge Shimmer
    ========================================================================= */
 
-@property --pointer-x {
-  syntax: '<length>';
-  initial-value: -9999px;
-  inherits: false;
-}
-
-@property --pointer-y {
-  syntax: '<length>';
-  initial-value: -9999px;
-  inherits: false;
-}
-
 @property --shine-angle {
   syntax: '<angle>';
   initial-value: 0deg;
@@ -125,6 +115,8 @@ body {
 .liquid-glass {
   position: relative;
   isolation: isolate;
+  --pointer-x: -9999px;
+  --pointer-y: -9999px;
   --tilt-x: 0deg;
   --tilt-y: 0deg;
   --tilt-z: 0px;
@@ -165,6 +157,8 @@ body {
   isolation: isolate;
   overflow: hidden;
   contain: layout style;
+  --pointer-x: -9999px;
+  --pointer-y: -9999px;
   --tilt-x: 0deg;
   --tilt-y: 0deg;
   --tilt-z: 0px;
@@ -192,14 +186,15 @@ body {
 }
 
 .workspace-studio-panel {
+  contain: layout style;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.50) 0%,
-    rgba(241, 245, 249, 0.34) 55%,
-    rgba(255, 255, 255, 0.44) 100%
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(241, 245, 249, 0.56) 55%,
+    rgba(255, 255, 255, 0.64) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.35) !important;
+  backdrop-filter: blur(12px) saturate(1.35) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.25) * var(--glow-opacity-multiplier, 0.95) * 1.38) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.56) * var(--glow-opacity-multiplier, 0.95) * 1.22) !important;
 }
@@ -207,14 +202,23 @@ body {
 .dark .workspace-studio-panel {
   background: linear-gradient(
     180deg,
-    rgba(19, 28, 52, 0.44) 0%,
-    rgba(9, 14, 30, 0.34) 55%,
-    rgba(14, 21, 40, 0.46) 100%
+    rgba(19, 28, 52, 0.66) 0%,
+    rgba(9, 14, 30, 0.58) 55%,
+    rgba(14, 21, 40, 0.68) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.6) !important;
-  backdrop-filter: blur(22px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.35) !important;
+  backdrop-filter: blur(12px) saturate(1.35) !important;
   --tile-glow-opacity: calc(var(--base-glow-spotlight, 0.32) * var(--glow-opacity-multiplier, 0.95) * 1.38) !important;
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 1.22) !important;
+}
+
+/* During drawer slide-in/out, keep glow & subcard shadows static so transform glide stays locked at 120fps */
+.workspace-studio-panel[data-studio-animating="true"]::before,
+.workspace-studio-panel[data-studio-animating="true"]::after,
+.workspace-studio-panel[data-studio-animating="true"] .liquid-glass-tile::before,
+.workspace-studio-panel[data-studio-animating="true"] .liquid-glass-tile::after {
+  opacity: 0 !important;
+  transition: none !important;
 }
 
 /* Pre-rasterized GPU spotlight disc for Workspace Studio background (0 gradient repaints on cursor move) */
@@ -228,11 +232,12 @@ body {
   z-index: 1;
   background: radial-gradient(
     circle closest-side at center,
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc(52% + var(--glow-shift-a, 86%) * 0.42), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 72%, transparent) 24%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) calc(26% + var(--glow-shift-b, 28%) * 0.24), transparent) 52%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 10%, transparent) 76%,
-    transparent 98%
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 92%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 22%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 45%, var(--button-glow-end, var(--palette-accent))) 34%, transparent) 46%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 14%, transparent) 70%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4%, transparent) 86%,
+    transparent 100%
   );
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
@@ -332,12 +337,13 @@ nav.liquid-glass,
   pointer-events: none;
   z-index: 0;
   background: radial-gradient(
-    340px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc(52% + var(--glow-shift-a, 86%) * 0.42), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 72%, transparent) 24%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) calc(26% + var(--glow-shift-b, 28%) * 0.24), transparent) 52%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 10%, transparent) 76%,
-    transparent 98%
+    340px circle at var(--pointer-x, -9999px) var(--pointer-y, -9999px),
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 92%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 22%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 45%, var(--button-glow-end, var(--palette-accent))) 34%, transparent) 46%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 14%, transparent) 70%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4%, transparent) 86%,
+    transparent 100%
   );
   opacity: 0;
   transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1);
@@ -359,11 +365,12 @@ nav.liquid-glass,
   border-radius: 50% !important;
   background: radial-gradient(
     circle closest-side at center,
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc(52% + var(--glow-shift-a, 86%) * 0.42), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 72%, transparent) 24%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) calc(26% + var(--glow-shift-b, 28%) * 0.24), transparent) 52%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 10%, transparent) 76%,
-    transparent 98%
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 92%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 22%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 45%, var(--button-glow-end, var(--palette-accent))) 34%, transparent) 46%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 14%, transparent) 70%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4%, transparent) 86%,
+    transparent 100%
   );
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
@@ -380,11 +387,12 @@ nav.liquid-glass,
   border-radius: 50% !important;
   background: radial-gradient(
     circle closest-side at center,
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc(52% + var(--glow-shift-a, 86%) * 0.42), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 72%, transparent) 24%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) calc(26% + var(--glow-shift-b, 28%) * 0.24), transparent) 52%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 10%, transparent) 76%,
-    transparent 98%
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 92%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 22%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 45%, var(--button-glow-end, var(--palette-accent))) 34%, transparent) 46%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 14%, transparent) 70%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4%, transparent) 86%,
+    transparent 100%
   );
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
@@ -523,12 +531,13 @@ nav.liquid-glass::before {
 /* Keep the header pill spotlight vivid and directly responsive to global Glow Intensity tuning */
 nav.liquid-glass::before {
   background: radial-gradient(
-    260px circle at var(--pointer-x, -999px) var(--pointer-y, -999px),
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc(52% + var(--glow-shift-a, 86%) * 0.42), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 72%, transparent) 24%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) calc(30% + var(--glow-shift-b, 28%) * 0.24), transparent) 52%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 10%, transparent) 76%,
-    transparent 98%
+    260px circle at var(--pointer-x, -9999px) var(--pointer-y, -9999px),
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 92%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 22%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 45%, var(--button-glow-end, var(--palette-accent))) 34%, transparent) 46%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 14%, transparent) 70%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4%, transparent) 86%,
+    transparent 100%
   );
 }
 
@@ -1028,6 +1037,8 @@ body.glow-tuning-active .liquid-glass-tile::after {
   --button-shine-right: var(--palette-accent);
   --button-glow-start: var(--palette-primary);
   --button-glow-end: var(--palette-accent);
+  --pointer-x: -9999px;
+  --pointer-y: -9999px;
 
   appearance: none;
   outline: none;
@@ -3168,11 +3179,12 @@ html:not(.lenis) {
   z-index: 1;
   background: radial-gradient(
     circle closest-side at center,
-    color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) calc(52% + var(--glow-shift-a, 86%) * 0.42), var(--button-glow-end, var(--palette-accent))) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 72%, transparent) 24%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) calc(26% + var(--glow-shift-b, 28%) * 0.24), transparent) 52%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 10%, transparent) 76%,
-    transparent 98%
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 92%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 22%,
+    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 45%, var(--button-glow-end, var(--palette-accent))) 34%, transparent) 46%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 14%, transparent) 70%,
+    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4%, transparent) 86%,
+    transparent 100%
   );
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
 }
@@ -3356,11 +3368,12 @@ html:not(.lenis) {
   transform: translate3d(-9999px, -9999px, 0);
   background: radial-gradient(
     circle closest-side at center,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 88%, var(--palette-accent, #ec4899)) 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 52%, var(--palette-accent, #ec4899)) 26%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 34%, transparent) 54%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 12%, transparent) 78%,
-    transparent 98%
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 90%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--palette-primary, #f59e0b) 62%, var(--palette-accent, #ec4899)) 60%, transparent) 24%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 28%, transparent) 50%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 9%, transparent) 76%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 2%, transparent) 90%,
+    transparent 100%
   );
   opacity: 0;
   transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1);
@@ -3558,11 +3571,12 @@ html:not(.lenis) {
   transform: translate3d(-9999px, -9999px, 0);
   background: radial-gradient(
     circle closest-side at center,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 88%, var(--palette-accent, #ec4899)) 0%,
-    color-mix(in srgb, var(--palette-primary, #f59e0b) 52%, var(--palette-accent, #ec4899)) 26%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 34%, transparent) 54%,
-    color-mix(in srgb, var(--palette-accent, #ec4899) 12%, transparent) 78%,
-    transparent 98%
+    color-mix(in srgb, var(--palette-primary, #f59e0b) 90%, transparent) 0%,
+    color-mix(in srgb, color-mix(in srgb, var(--palette-primary, #f59e0b) 62%, var(--palette-accent, #ec4899)) 60%, transparent) 24%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 28%, transparent) 50%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 9%, transparent) 76%,
+    color-mix(in srgb, var(--palette-accent, #ec4899) 2%, transparent) 90%,
+    transparent 100%
   );
   opacity: 0;
   transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
