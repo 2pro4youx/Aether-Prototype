@@ -51,7 +51,15 @@ import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { OneNoteScopeDropdown } from './OneNoteScopeBar';
 import { ModeToggleButton } from './ModeToggleButton';
-import { callGeminiChat, AVAILABLE_GEMINI_MODELS, GeminiModelInfo, mapClientRestModel } from '../utils/geminiClient';
+import {
+  callGeminiChat,
+  deriveImmediateChatTitle,
+  generateGeminiChatTitle,
+  AVAILABLE_GEMINI_MODELS,
+  GeminiModelInfo,
+  mapClientRestModel,
+} from '../utils/geminiClient';
+import { getThemeBubbleDimStyle } from '../utils/contrastUtils';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import {
   extractFirstName,
@@ -301,6 +309,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   );
   const [deletingConvId, setDeletingConvId] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const onUpdateConversationsRef = useRef(onUpdateConversations);
+  onUpdateConversationsRef.current = onUpdateConversations;
+  const autoTitledConvIdsRef = useRef<Set<string>>(new Set());
   const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId);
   const [syncedWorkspaceId, setSyncedWorkspaceId] = useState<string | undefined>(workspaceId);
   const syncedWorkspaceIdRef = useRef<string | undefined>(syncedWorkspaceId);
@@ -551,20 +562,24 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         stageRafRef.current = null;
         const orb = stageGlowRef.current;
         if (!orb) return;
-        if (stageRectCacheRef.current.el !== el || !stageRectCacheRef.current.rect) {
-          stageRectCacheRef.current = { el, rect: el.getBoundingClientRect(), lastX: -9999, lastY: -9999 };
-        }
         if (document.documentElement.hasAttribute('data-window-transitioning')) return;
-        const rect = stageRectCacheRef.current.rect!;
-        const x = Math.round(clientX - rect.left);
-        const y = Math.round(clientY - rect.top);
+        const rect = el.getBoundingClientRect();
+        const layoutW = el.offsetWidth || rect.width || 1;
+        const layoutH = el.offsetHeight || rect.height || 1;
+        const invScaleX = rect.width > 0 ? layoutW / rect.width : 1;
+        const invScaleY = rect.height > 0 ? layoutH / rect.height : 1;
+        if (stageRectCacheRef.current.el !== el) {
+          stageRectCacheRef.current = { el, rect, lastX: -9999, lastY: -9999 };
+        } else {
+          stageRectCacheRef.current.rect = rect;
+        }
+        const x = Math.round((clientX - rect.left) * invScaleX);
+        const y = Math.round((clientY - rect.top) * invScaleY);
         if (Math.abs(x - stageRectCacheRef.current.lastX) >= 3 || Math.abs(y - stageRectCacheRef.current.lastY) >= 3) {
           stageRectCacheRef.current.lastX = x;
           stageRectCacheRef.current.lastY = y;
-          const w = rect.width || 1;
-          const h = rect.height || 1;
-          const nx = Math.max(0, Math.min(1, x / w));
-          const ny = Math.max(0, Math.min(1, y / h));
+          const nx = Math.max(0, Math.min(1, x / layoutW));
+          const ny = Math.max(0, Math.min(1, y / layoutH));
           const shiftA = Math.round(
             (1 - nx) * (1 - ny) * 96 +
               nx * (1 - ny) * 58 +
@@ -572,7 +587,8 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               nx * ny * 6
           );
           const steppedShiftA = Math.round(shiftA / 8) * 8;
-          orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+          const halfOrb = (orb.offsetWidth || 580) * 0.5;
+          orb.style.transform = `translate3d(${x - halfOrb}px, ${y - halfOrb}px, 0)`;
           if (orb.dataset.lastShiftA !== String(steppedShiftA)) {
             orb.dataset.lastShiftA = String(steppedShiftA);
             orb.style.setProperty('--glow-shift-a', `${steppedShiftA}%`);
@@ -1085,6 +1101,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       setEditingTitleId(null);
       return;
     }
+    autoTitledConvIdsRef.current.delete(convId);
     onUpdateConversations(
       conversations.map((c) =>
         c.id === convId ? { ...c, title: tempTitle.trim(), updatedAt: 'Just now' } : c
@@ -1149,7 +1166,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       const brandNewId = `conv-${Date.now()}`;
       targetConv = {
         id: brandNewId,
-        title: query ? (query.length > 35 ? query.slice(0, 32) + '...' : query) : 'New Conversation',
+        title: deriveImmediateChatTitle(query, attachments),
         createdAt: 'Just now',
         updatedAt: 'Just now',
         model: selectedModel,
@@ -1194,16 +1211,20 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       replyTo: replyMeta,
     };
 
-    // If it's a new conversation or generic title, auto-title from prompt
+    // If it's a new conversation, generic title, or still holds an auto-generated title on turn 1, derive a crisp topic title immediately
+    const hasOnlyFailedTurns =
+      targetConv.messages.length === 0 ||
+      targetConv.messages.every((m) => m.role === 'user' || m.content.trim().startsWith('⚠️'));
     const shouldAutoTitle =
       isBrandNewConv ||
       targetConv.title === 'New Conversation' ||
-      targetConv.messages.length === 0;
+      hasOnlyFailedTurns;
     const autoTitle = shouldAutoTitle
-      ? query.length > 40
-        ? query.slice(0, 37) + '...'
-        : query || (currentAttachments[0]?.name ? `File: ${currentAttachments[0].name}` : 'New Conversation')
+      ? deriveImmediateChatTitle(query, currentAttachments)
       : targetConv.title;
+    if (shouldAutoTitle) {
+      autoTitledConvIdsRef.current.add(targetConv.id);
+    }
 
     const updatedConversation: GeminiConversation = {
       ...targetConv,
@@ -1473,6 +1494,32 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           latestConvs.map((c) => (c.id === targetConv!.id ? finalConversation : c))
         );
       }
+
+      // Automatically refine conversation title with a concise AI-generated topic name after first response
+      const convIdForTitle = targetConv.id;
+      const initialAutoTitle = autoTitle;
+      if (
+        shouldAutoTitle &&
+        autoTitledConvIdsRef.current.has(convIdForTitle) &&
+        !cleanedReply.trim().startsWith('⚠️')
+      ) {
+        void generateGeminiChatTitle({
+          userPrompt: query || displayContent,
+          assistantReply: cleanedReply,
+          attachments: currentAttachments,
+        }).then((smartTitle) => {
+          if (!smartTitle || !autoTitledConvIdsRef.current.has(convIdForTitle)) return;
+          autoTitledConvIdsRef.current.delete(convIdForTitle);
+          const currentList = conversationsRef.current;
+          const matching = currentList.find((c) => c.id === convIdForTitle);
+          if (!matching || matching.title !== initialAutoTitle) return;
+          onUpdateConversationsRef.current(
+            currentList.map((c) =>
+              c.id === convIdForTitle ? { ...c, title: smartTitle } : c
+            )
+          );
+        });
+      }
     } catch (err: unknown) {
       if (ac.signal.aborted) return;
       const errMsg = err instanceof Error ? err.message : 'Unknown network error';
@@ -1553,25 +1600,20 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 style={
                   isUser
                     ? {
-                        background: darkMode
-                          ? activePalette.id === 'black-night'
-                            ? 'rgba(24, 24, 28, 0.95)'
-                            : 'rgba(45, 33, 20, 0.85)'
-                          : 'rgba(254, 243, 199, 0.95)',
-                        borderColor: `${activePalette.primary}85`,
+                        ...getThemeBubbleDimStyle(activePalette.primary, activePalette.accent),
+                        borderColor: `${activePalette.primary}90`,
                         boxShadow: `0 4px 18px -2px ${activePalette.primary}30`,
-                        color: darkMode ? '#f8fafc' : '#451a03',
                       }
                     : {
                         background: darkMode
                           ? activePalette.id === 'black-night'
                             ? 'rgba(12, 14, 20, 0.88)'
                             : 'rgba(15, 23, 42, 0.75)'
-                          : 'rgba(255, 255, 255, 0.95)',
-                        borderColor: darkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(226, 232, 240, 0.9)',
+                          : 'rgba(255, 255, 255, 0.96)',
+                        borderColor: darkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(203, 213, 225, 0.85)',
                         boxShadow: darkMode
                           ? '0 8px 32px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06)'
-                          : '0 8px 24px -4px rgba(0, 0, 0, 0.08)',
+                          : '0 8px 24px -4px rgba(15, 23, 42, 0.08)',
                         color: darkMode ? '#f1f5f9' : '#0f172a',
                       }
                 }
@@ -1581,9 +1623,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   <div
                     className={`mb-2.5 px-3 py-1.5 rounded-xl border-l-2 text-[11px] leading-snug ${
                       isUser
-                        ? darkMode
-                          ? 'bg-black/25 border-amber-400/80 text-slate-200'
-                          : 'bg-amber-950/10 border-amber-700/70 text-amber-950'
+                        ? 'bg-slate-950/30 border-white/75 text-slate-100'
                         : darkMode
                         ? 'bg-white/[0.06] border-amber-400/70 text-slate-300'
                         : 'bg-slate-100 border-amber-500 text-slate-700'
@@ -1687,17 +1727,23 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                               ) : (
                                 <div
                                   className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                                    isPdf ? 'bg-rose-500/20' : 'bg-white/10'
+                                    isUser
+                                      ? 'bg-white/15'
+                                      : isPdf
+                                      ? 'bg-rose-500/18'
+                                      : darkMode
+                                      ? 'bg-white/10'
+                                      : 'bg-white border border-slate-200'
                                   }`}
                                 >
                                   {isPdf ? (
-                                    <FileText className="w-4 h-4 text-rose-400" />
+                                    <FileText className={`w-4 h-4 ${isUser ? 'text-white' : darkMode ? 'text-rose-400' : 'text-rose-600'}`} />
                                   ) : /\.(py|js|ts|tsx|jsx|html|css|c|cpp|rs|go|java)$/i.test(att.name) ? (
-                                    <FileCode className="w-4 h-4 text-cyan-300" />
+                                    <FileCode className={`w-4 h-4 ${isUser ? 'text-white' : darkMode ? 'text-cyan-300' : 'text-cyan-600'}`} />
                                   ) : /\.(csv|xlsx|json)$/i.test(att.name) ? (
-                                    <FileSpreadsheet className="w-4 h-4 text-emerald-300" />
+                                    <FileSpreadsheet className={`w-4 h-4 ${isUser ? 'text-white' : darkMode ? 'text-emerald-300' : 'text-emerald-600'}`} />
                                   ) : (
-                                    <File className="w-4 h-4 text-amber-300" />
+                                    <File className={`w-4 h-4 ${isUser ? 'text-white' : darkMode ? 'text-amber-300' : 'text-amber-600'}`} />
                                   )}
                                 </div>
                               )}
@@ -1775,7 +1821,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <div
                   className={`flex items-center justify-between gap-3 text-[10px] font-mono mt-2.5 pt-2 border-t ${
                     isUser
-                      ? 'border-amber-500/25 text-amber-200/80'
+                      ? 'border-white/25 text-white/85'
                       : darkMode
                       ? 'border-white/10 text-slate-400'
                       : 'border-slate-200 text-slate-500'
@@ -1789,7 +1835,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         setReplyingTo(msg);
                         setTimeout(() => textareaRef.current?.focus(), 30);
                       }}
-                      className="adaptive-icon-btn flex items-center gap-1 hover:text-white transition cursor-pointer"
+                      className={`adaptive-icon-btn flex items-center gap-1 transition cursor-pointer ${
+                        isUser || darkMode ? 'hover:text-white' : 'hover:text-slate-900'
+                      }`}
                       title="Reply to this message"
                       aria-label="Reply"
                     >
@@ -1799,14 +1847,16 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => handleCopyRef.current(msg.id, msg.content)}
-                      className="adaptive-icon-btn flex items-center gap-1 hover:text-white transition cursor-pointer"
+                      className={`adaptive-icon-btn flex items-center gap-1 transition cursor-pointer ${
+                        isUser || darkMode ? 'hover:text-white' : 'hover:text-slate-900'
+                      }`}
                       title="Copy message text"
                       aria-label="Copy message text"
                     >
                       {copiedMsgId === msg.id ? (
                         <>
-                          <Check className="w-3 h-3 shrink-0 text-emerald-400" />
-                          <span className="mobile-hide-icon-text text-emerald-400">Copied</span>
+                          <Check className={`w-3 h-3 shrink-0 ${isUser ? 'text-white' : darkMode ? 'text-emerald-400' : 'text-emerald-600'}`} />
+                          <span className={`mobile-hide-icon-text ${isUser ? 'text-white' : darkMode ? 'text-emerald-400' : 'text-emerald-600'}`}>Copied</span>
                         </>
                       ) : (
                         <>
@@ -1818,7 +1868,13 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => handleDeleteMessageRef.current(msg.id)}
-                      className="p-1 rounded hover:text-rose-400 hover:bg-rose-500/10 text-slate-400 transition cursor-pointer"
+                      className={`p-1 rounded transition cursor-pointer ${
+                        isUser
+                          ? 'text-white/80 hover:text-rose-100 hover:bg-white/15'
+                          : darkMode
+                          ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/10'
+                          : 'text-slate-500 hover:text-rose-600 hover:bg-rose-500/10'
+                      }`}
                       title="Delete message"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -1831,7 +1887,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         })}
       </AnimatePresence>
     );
-  }, [currentMessages, darkMode, activePalette.id, activePalette.primary, geminiName, workspaceId, copiedMsgId]);
+  }, [currentMessages, darkMode, activePalette.id, activePalette.primary, activePalette.accent, geminiName, workspaceId, copiedMsgId]);
 
   return (
     <>
@@ -2711,7 +2767,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         return `What can I help you explore today${firstName ? `, ${firstName}` : ''}?`;
                       })()}
                     </h3>
-                    <p className="text-[11px] sm:text-sm text-slate-400 max-w-md mx-auto mt-1 leading-relaxed">
+                    <p className={`text-[11px] sm:text-sm max-w-md mx-auto mt-1 leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                       {geminiName} Workspace provides fast multimodal intelligence, LaTeX mathematical formatting, and code synthesis.
                     </p>
                   </div>
@@ -2897,7 +2953,11 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
                 {/* Pending Attachments Preview Tray */}
                 {attachments.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 mb-2 pb-1.5 border-b border-white/10 dark:border-white/10 border-slate-200">
+                  <div
+                    className={`flex flex-wrap items-center gap-1.5 mb-2 pb-1.5 border-b ${
+                      darkMode ? 'border-white/10' : 'border-slate-200'
+                    }`}
+                  >
                     {attachments.map((att) => (
                       <div
                         key={att.id}
@@ -2917,13 +2977,17 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                           <FileText className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
                         )}
                         <span className="max-w-[130px] truncate">{att.name}</span>
-                        <span className="text-[9px] text-slate-400 font-mono">
+                        <span className={`text-[9px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                           ({att.sizeFormatted})
                         </span>
                         <button
                           type="button"
                           onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
-                          className="p-0.5 ml-0.5 rounded-full hover:bg-white/20 text-slate-400 hover:text-white transition cursor-pointer"
+                          className={`p-0.5 ml-0.5 rounded-full transition cursor-pointer ${
+                            darkMode
+                              ? 'hover:bg-white/20 text-slate-400 hover:text-white'
+                              : 'hover:bg-slate-200 text-slate-500 hover:text-slate-900'
+                          }`}
                           title="Remove attachment"
                         >
                           <X className="w-3 h-3" />
@@ -3180,15 +3244,21 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               }`}
             >
               <div className="w-10 h-1 rounded-full bg-slate-500/40 mx-auto mb-3 shrink-0" />
-              <div className="flex items-center justify-between pb-3 border-b border-white/10 shrink-0">
+              <div
+                className={`flex items-center justify-between pb-3 border-b shrink-0 ${
+                  darkMode ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
                 <div>
                   <h3 className="text-sm font-bold">Model &amp; Reasoning</h3>
-                  <p className="text-[11px] text-slate-400">Configure {geminiName} Workspace engine</p>
+                  <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>Configure {geminiName} Workspace engine</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsMobileModelSheetOpen(false)}
-                  className="w-9 h-9 rounded-xl border border-white/10 flex items-center justify-center text-slate-400"
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center ${
+                    darkMode ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-500'
+                  }`}
                   aria-label="Close model sheet"
                 >
                   <X className="w-4 h-4" />
@@ -3196,7 +3266,11 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
 
               {/* Quick Reasoning Toggles */}
-              <div className="grid grid-cols-2 gap-2 py-3 border-b border-white/10 shrink-0">
+              <div
+                className={`grid grid-cols-2 gap-2 py-3 border-b shrink-0 ${
+                  darkMode ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
                 <ModeToggleButton
                   mode="thinking"
                   enabled={enableThinking}
@@ -3316,14 +3390,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
               <div>
                 <h3 className="text-sm font-bold">Delete Conversation Permanently?</h3>
-                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  Are you sure you want to delete <span className="font-semibold text-rose-300">"{deleteConfirmation.convTitle}"</span>?
+                <p className={`text-xs mt-1 leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Are you sure you want to delete <span className={`font-semibold ${darkMode ? 'text-rose-300' : 'text-rose-600'}`}>"{deleteConfirmation.convTitle}"</span>?
                   This conversation and all of its messages will be permanently removed and cannot be recovered.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+            <div className={`flex items-center justify-end gap-2 pt-2 border-t ${darkMode ? 'border-white/10' : 'border-slate-200'}`}>
               <button
                 type="button"
                 onClick={() => setDeleteConfirmation({ isOpen: false, convId: '', convTitle: '' })}

@@ -105,6 +105,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec23-fix-glow-light-mode-chat-naming',
+    tag: 'Fix',
+    title: 'Displaced Glow Fix, Light Mode Bubbles & Auto Chat Naming',
+    summary:
+      'Fixed displaced cursor spotlight glows across workspace stages, creation modals, and nested cards by isolating pointer coordinates, recalibrating orb bounds, and syncing post-transition layouts; fixed light-mode Gemini user chat bubbles and Library/Settings card borders & dividers; shortened the workspace header auto-hide delay to 1 second; and added automatic AI conversation naming in Gemini Workspace.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
     id: 'chg-dec23-titanium-default-oled-studio-span',
     tag: 'Latest',
     title: 'Titanium Monochrome Default, OLED Themes & Icon Finish Toggle',

@@ -1473,6 +1473,113 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
   }
 }
 
+/**
+ * Produces a crisp local conversation title immediately when the user sends their first prompt
+ * before the AI-refined title resolves.
+ */
+export function deriveImmediateChatTitle(
+  rawQuery: string,
+  attachments: Array<{ name: string; isImage?: boolean }> = []
+): string {
+  const cleanedRaw = rawQuery
+    .replace(/\s+/g, ' ')
+    .replace(/[`*_#>]+/g, '')
+    .trim();
+
+  if (cleanedRaw) {
+    const stripped = cleanedRaw
+      .replace(
+        /^(?:hey\s+(?:gemini|eclipse|aether)[,!\s]+|(?:please|can\s+you(?:\s+please)?|could\s+you(?:\s+please)?|would\s+you(?:\s+please)?|help\s+me(?:\s+to)?|i\s+need(?:\s+you\s+to)?|give\s+me|give\s+a|tell\s+me(?:\s+about)?|explain(?:\s+to\s+me)?|summarize|write\s+(?:me\s+)?(?:a|an)?|create\s+(?:a|an)?|generate\s+(?:a|an)?|make\s+(?:a|an)?)\s+)/i,
+        ''
+      )
+      .replace(/[?!.:;,\s]+$/g, '')
+      .trim();
+
+    const candidate = stripped.length >= 3 ? stripped : cleanedRaw.replace(/[?!.:;,\s]+$/g, '').trim();
+    if (candidate) {
+      const normalized = candidate.charAt(0).toUpperCase() + candidate.slice(1);
+      if (normalized.length <= 42) return normalized;
+      const truncated = normalized.slice(0, 40);
+      const lastSpace = truncated.lastIndexOf(' ');
+      return `${(lastSpace > 16 ? truncated.slice(0, lastSpace) : truncated).trim()}…`;
+    }
+  }
+
+  if (attachments.length > 0) {
+    const first = attachments[0];
+    const baseName = first.name.replace(/\.[a-z0-9]{1,8}$/i, '').replace(/[_-]+/g, ' ').trim();
+    if (baseName && !/^image$/i.test(baseName) && !/^screenshot/i.test(baseName)) {
+      const formatted = baseName.charAt(0).toUpperCase() + baseName.slice(1);
+      return formatted.length <= 40 ? formatted : `${formatted.slice(0, 38).trim()}…`;
+    }
+    return first.isImage ? 'Image Analysis' : 'Document Analysis';
+  }
+
+  return 'New Conversation';
+}
+
+/**
+ * Generates a short 2–5 word conversation title after the first turn using a lightweight Gemini model.
+ */
+export async function generateGeminiChatTitle(options: {
+  userPrompt: string;
+  assistantReply?: string;
+  attachments?: Array<{ name: string; isImage?: boolean }>;
+  apiKey?: string;
+}): Promise<string | null> {
+  const { userPrompt, assistantReply = '', attachments = [], apiKey } = options;
+  const activeKey = (apiKey || getActiveGeminiApiKey()).trim();
+  if (!activeKey) return null;
+
+  const attSummary =
+    attachments.length > 0
+      ? `Attachments: ${attachments.map((a) => `${a.name}${a.isImage ? ' (image)' : ''}`).join(', ')}\n`
+      : '';
+  const cleanUser = userPrompt.replace(/\s+/g, ' ').trim().slice(0, 500);
+  const cleanAssistant = assistantReply.replace(/```[\s\S]*?```/g, '[code]').replace(/\s+/g, ' ').trim().slice(0, 600);
+  if (!cleanUser && !cleanAssistant && !attSummary) return null;
+
+  try {
+    const res = await callGeminiChat({
+      model: 'gemini-3.5-flash-lite',
+      enableThinking: false,
+      enableWebSearch: false,
+      skipMemoryLearning: true,
+      isolateConversation: true,
+      skipResponseLengthCap: true,
+      apiKey: activeKey,
+      message:
+        `Generate a concise, descriptive 2 to 5 word title for this chat conversation.\n` +
+        `Rules:\n` +
+        `- Return ONLY the plain title text.\n` +
+        `- No quotes, no markdown, no bullets, no prefix like "Title:", and no trailing punctuation.\n` +
+        `- Use Title Case.\n\n` +
+        `${attSummary}` +
+        `User message: ${cleanUser || '(uploaded attachment)'}\n` +
+        (cleanAssistant ? `Assistant reply excerpt: ${cleanAssistant}` : ''),
+    });
+
+    if (!res.success || !res.reply || res.reply.trim().startsWith('⚠️')) {
+      return null;
+    }
+
+    const firstLine = res.reply
+      .split(/\r?\n/)[0]
+      .replace(/^["'`*#\-\s:]+|["'`*.\-:;!\s]+$/g, '')
+      .replace(/^title\s*:\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!firstLine || firstLine.length < 2) return null;
+    if (firstLine.length <= 46) return firstLine;
+    const cut = firstLine.slice(0, 44);
+    const spaceIdx = cut.lastIndexOf(' ');
+    return (spaceIdx > 18 ? cut.slice(0, spaceIdx) : cut).trim();
+  } catch {
+    return null;
+  }
+}
+
 function extractClientImageFromPayload(data: any): {
   dataUrl: string;
   mimeType: string;

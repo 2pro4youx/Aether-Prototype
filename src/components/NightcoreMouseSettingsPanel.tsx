@@ -251,7 +251,7 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
         </div>
 
         {/* Dwell Timing & Calibration */}
-        <div className="liquid-glass rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
+        <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h4
@@ -347,7 +347,7 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
         </div>
 
         {/* Smart Failsafes Grid */}
-        <div className="liquid-glass rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
+        <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
           <div>
             <h4
               className={`text-sm md:text-base font-bold flex items-center gap-2 ${
@@ -415,7 +415,7 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
         </div>
 
         {/* Interactive Live Test Sandbox */}
-        <div className="liquid-glass rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
+        <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h4

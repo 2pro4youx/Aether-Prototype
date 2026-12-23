@@ -274,7 +274,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     setSpinCount((prev) => prev + 1);
   }, [activePalette.id]);
 
-  // Auto-hide header above viewport after a ~2.5s showcase delay so the user sees it exit upward,
+  // Auto-hide header above viewport after a 1s showcase delay so the user sees it exit upward,
   // then slide down whenever cursor approaches the top edge
   useEffect(() => {
     if (autoExitTimerRef.current !== null) {
@@ -290,7 +290,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       return;
     }
 
-    // Show header momentarily upon entering workspace, then glide upward off-screen after 2.5s
+    // Show header momentarily upon entering workspace, then glide upward off-screen after 1s
     autoExitGraceRef.current = true;
     setIsEdgeRevealed(true);
     autoExitTimerRef.current = window.setTimeout(() => {
@@ -302,7 +302,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       if (!navHoveredRef.current && !draggingExitRef.current && !pointerAtTopEdge) {
         setIsEdgeRevealed(false);
       }
-    }, 2500);
+    }, 1000);
 
     const handlePointerMove = (e: PointerEvent) => {
       if (draggingExitRef.current) return;

@@ -39,6 +39,7 @@ import {
   parseAndValidateBackupFile,
 } from '../utils/dataBackup';
 import { getLenis } from '../hooks/useSmoothScroll';
+import { getReadableAccentTextColor } from '../utils/contrastUtils';
 
 const ASSORTED_FOLDER = 'Assorted Workspaces';
 const STARRED_FOLDER = 'Starred';
@@ -1310,7 +1311,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           if (justDraggedRef.current) return;
           handleSelectFolder(folderName);
         }}
-        className={`liquid-glass no-tilt rounded-2xl md:rounded-3xl p-3 md:p-6 shadow-xl flex flex-col justify-between group transition-[opacity,box-shadow,border-color,background-color] duration-200 ${
+        className={`liquid-glass no-tilt overflow-hidden rounded-2xl md:rounded-3xl p-3 md:p-6 shadow-xl flex flex-col justify-between group transition-[opacity,box-shadow,border-color,background-color] duration-200 ${
           isBeingDragged
             ? 'border-2 border-dashed opacity-30 scale-[0.985] cursor-grabbing'
             : `border cursor-pointer ${activeDrag ? '' : 'hover:-translate-y-0.5'}`
@@ -1319,10 +1320,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           borderColor: isBeingDragged
             ? `${activePalette.primary}90`
             : isStarred
-            ? `${activePalette.primary}45`
+            ? `${activePalette.primary}50`
             : isBranchCard
-            ? `${activePalette.primary}28`
-            : 'rgba(255, 255, 255, 0.12)',
+            ? `${activePalette.primary}34`
+            : darkMode
+            ? 'rgba(255, 255, 255, 0.12)'
+            : 'rgba(148, 163, 184, 0.38)',
         }}
       >
         <div className="space-y-2 md:space-y-3 relative z-20">
@@ -1363,8 +1366,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   onClick={(e) => handleExportFolderClick(e, folderName)}
                   className={`p-1 md:p-1.5 rounded-lg transition cursor-pointer ${
                     isExported
-                      ? 'text-emerald-400 bg-emerald-500/15 opacity-100'
-                      : 'opacity-80 md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/15'
+                      ? darkMode
+                        ? 'text-emerald-400 bg-emerald-500/15 opacity-100'
+                        : 'text-emerald-700 bg-emerald-500/15 opacity-100'
+                      : darkMode
+                      ? 'opacity-80 md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/15'
+                      : 'opacity-80 md:opacity-0 md:group-hover:opacity-100 text-slate-500 hover:text-cyan-700 hover:bg-cyan-500/15'
                   }`}
                   title={isExported ? 'Folder exported!' : `Export "${displayName}" folder`}
                   aria-label={`Export ${displayName} folder`}
@@ -1385,7 +1392,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     e.stopPropagation();
                     openCreateFolderModal(folderName);
                   }}
-                  className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/15 cursor-pointer"
+                  className={`opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg cursor-pointer ${
+                    darkMode
+                      ? 'text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/15'
+                      : 'text-slate-500 hover:text-emerald-700 hover:bg-emerald-500/15'
+                  }`}
                   title={`Create branch folder inside "${displayName}"`}
                   aria-label={`Branch folder inside ${displayName}`}
                 >
@@ -1398,7 +1409,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={(e) => openEditFolderModal(e, folderName)}
-                  className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-amber-500/15 cursor-pointer"
+                  className={`opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg cursor-pointer ${
+                    darkMode
+                      ? 'text-slate-400 hover:text-amber-300 hover:bg-amber-500/15'
+                      : 'text-slate-500 hover:text-amber-700 hover:bg-amber-500/15'
+                  }`}
                   title={`Edit "${displayName}" folder`}
                   aria-label={`Edit ${displayName} folder`}
                 >
@@ -1414,7 +1429,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     e.stopPropagation();
                     setFolderToDelete(folderName);
                   }}
-                  className="opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                  className={`opacity-80 md:opacity-0 md:group-hover:opacity-100 transition p-1 md:p-1.5 rounded-lg cursor-pointer ${
+                    darkMode
+                      ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/15'
+                      : 'text-slate-500 hover:text-rose-600 hover:bg-rose-500/15'
+                  }`}
                   title="Delete folder"
                   aria-label={`Delete ${displayName} folder`}
                 >
@@ -1427,8 +1446,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <h3
-                className={`text-xs md:text-base font-bold group-hover:text-cyan-300 transition-colors truncate md:whitespace-normal ${
-                  darkMode ? 'text-white' : 'text-slate-900'
+                className={`text-xs md:text-base font-bold transition-colors truncate md:whitespace-normal ${
+                  darkMode
+                    ? 'text-white group-hover:text-cyan-300'
+                    : 'text-slate-900 group-hover:text-slate-950'
                 }`}
               >
                 {displayName}
@@ -1439,7 +1460,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   style={{
                     backgroundColor: `${activePalette.primary}15`,
                     borderColor: `${activePalette.primary}35`,
-                    color: activePalette.primary,
+                    color: getReadableAccentTextColor(activePalette.primary, darkMode),
                   }}
                 >
                   Branch
@@ -1459,7 +1480,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           </div>
         </div>
 
-        <div className="hidden md:flex mt-5 pt-3 border-t border-white/10 items-center justify-between text-xs text-slate-400 relative z-20">
+        <div
+          className={`hidden md:flex mt-5 pt-3 border-t items-center justify-between text-xs relative z-20 ${
+            darkMode ? 'border-white/10 text-slate-400' : 'border-slate-300/65 text-slate-500'
+          }`}
+        >
           <span className="font-mono text-[11px]">
             {isStarred ? 'Pinned starred projects' : isBranchCard ? 'Open branch folder' : 'Click to view contents'}
           </span>
@@ -1531,7 +1556,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             style={{
               backgroundColor: `${activePalette.primary}25`,
               borderColor: `${activePalette.primary}60`,
-              color: darkMode ? '#ffffff' : activePalette.primary,
+              color: getReadableAccentTextColor(activePalette.primary, darkMode),
             }}
             className="adaptive-icon-btn px-3 sm:px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap hover:opacity-90 shadow-sm cursor-pointer"
             title={canBranchInsideActive ? 'Create branch folder' : 'Create new folder'}
@@ -1553,7 +1578,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       </div>
 
       {/* Breadcrumb Navigation & Folder Actions Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4 border-white/10">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 border-b pb-4 ${
+          darkMode ? 'border-white/10' : 'border-slate-300/65'
+        }`}
+      >
         {activeFolder !== 'all' ? (
           <div className="flex items-center gap-2 flex-wrap min-w-0">
             <button
@@ -2078,7 +2107,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                 style={{
                                   backgroundColor: `${activePalette.primary}18`,
                                   borderColor: `${activePalette.primary}40`,
-                                  color: activePalette.primary,
+                                  color: getReadableAccentTextColor(activePalette.primary, darkMode),
                                 }}
                               >
                                 {isWorkspace && <Layers className="w-3 h-3" />}
@@ -2093,8 +2122,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                 onClick={(e) => handleExportItemClick(e, item)}
                                 className={`p-1 rounded-lg transition cursor-pointer ${
                                   isItemExported
-                                    ? 'text-emerald-400 bg-emerald-500/15'
-                                    : 'text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/15'
+                                    ? darkMode
+                                      ? 'text-emerald-400 bg-emerald-500/15'
+                                      : 'text-emerald-700 bg-emerald-500/15'
+                                    : darkMode
+                                    ? 'text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/15'
+                                    : 'text-slate-500 hover:text-cyan-700 hover:bg-cyan-500/15'
                                 }`}
                                 title={
                                   isItemExported
@@ -2120,7 +2153,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                   <button
                                     type="button"
                                     onClick={() => onRemoveWorkspaceFromFolder?.(item.workspaceId!)}
-                                    className="p-1 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-amber-500/10 transition cursor-pointer"
+                                    className={`p-1 rounded-lg transition cursor-pointer ${
+                                      darkMode
+                                        ? 'text-slate-400 hover:text-amber-300 hover:bg-amber-500/10'
+                                        : 'text-slate-500 hover:text-amber-700 hover:bg-amber-500/15'
+                                    }`}
                                     title="Remove workspace from folder (moves to Assorted Workspaces)"
                                   >
                                     <FolderMinus className="w-3.5 h-3.5" />
@@ -2180,15 +2217,24 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
                           <div>
                             <h3
-                              className={`text-base font-bold tracking-tight line-clamp-1 group-hover:text-cyan-300 transition-colors ${
-                                darkMode ? 'text-white' : 'text-slate-900'
+                              className={`text-base font-bold tracking-tight line-clamp-1 transition-colors ${
+                                darkMode
+                                  ? 'text-white group-hover:text-cyan-300'
+                                  : 'text-slate-900 group-hover:text-slate-950'
                               }`}
                             >
                               {item.title}
                             </h3>
                             {activeFolder === STARRED_FOLDER && item.folder && (
-                              <div className="mt-1 flex items-center gap-1 text-[10px] font-mono text-slate-400 truncate">
-                                <Folder className="w-2.5 h-2.5 shrink-0" style={{ color: activePalette.primary }} />
+                              <div
+                                className={`mt-1 flex items-center gap-1 text-[10px] font-mono truncate ${
+                                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                                }`}
+                              >
+                                <Folder
+                                  className="w-2.5 h-2.5 shrink-0"
+                                  style={{ color: getReadableAccentTextColor(activePalette.primary, darkMode) }}
+                                />
                                 <span className="truncate">{item.folder}</span>
                               </div>
                             )}
@@ -2209,15 +2255,18 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                               }`}
                             >
                               <span className="flex items-center gap-1" title="Sources in Aether-Notebook">
-                                <BookOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
+                                <BookOpen
+                                  className="w-3.5 h-3.5"
+                                  style={{ color: getReadableAccentTextColor(activePalette.primary, darkMode) }}
+                                />
                                 <span>{wsData.sources?.length || 0} src</span>
                               </span>
                               <span className="flex items-center gap-1" title="Notebooks in Aether-Note">
-                                <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                                <FileText className={`w-3.5 h-3.5 ${darkMode ? 'text-cyan-400' : 'text-cyan-600'}`} />
                                 <span>{wsData.notebooks?.length || 0} nb</span>
                               </span>
                               <span className="flex items-center gap-1" title="Gemini chats">
-                                <Bot className="w-3.5 h-3.5 text-emerald-400" />
+                                <Bot className={`w-3.5 h-3.5 ${darkMode ? 'text-emerald-400' : 'text-emerald-600'}`} />
                                 <span>{wsData.conversations?.length || 0} chats</span>
                               </span>
                             </div>
@@ -2225,7 +2274,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                         </div>
 
                         {/* Footer Row */}
-                        <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs text-slate-400 relative z-20">
+                        <div
+                          className={`pt-3 border-t flex items-center justify-between text-xs relative z-20 ${
+                            darkMode ? 'border-white/10 text-slate-400' : 'border-slate-300/65 text-slate-500'
+                          }`}
+                        >
                           <span className="font-mono text-[11px]">{item.updatedAt}</span>
                           <span className="flex items-center gap-1 text-[11px] font-bold group-hover:translate-x-0.5 transition-transform">
                             <span>Open</span>

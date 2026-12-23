@@ -378,7 +378,7 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
   };
 
   return (
-    <div ref={sectionRef} className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-6">
+    <div ref={sectionRef} className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-6">
       {/* Section Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 md:gap-3">
         <div className="space-y-0.5">
@@ -509,7 +509,11 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
               </div>
 
               {/* Bottom badge */}
-              <div className="mt-2 md:mt-3 pt-1.5 md:pt-2 border-t border-white/5 flex items-center justify-between">
+              <div
+                className={`mt-2 md:mt-3 pt-1.5 md:pt-2 border-t flex items-center justify-between ${
+                  darkMode ? 'border-white/5' : 'border-slate-200/80'
+                }`}
+              >
                 <span
                   className="text-[9px] font-mono font-bold uppercase px-1.5 md:px-2 py-0.5 rounded-md border truncate max-w-full"
                   style={{
@@ -743,7 +747,7 @@ const BlurTransitionSpeedCard: React.FC<BlurTransitionSpeedCardProps> = React.me
       100;
 
     return (
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <h3
@@ -1359,7 +1363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         <div
           role="tablist"
           aria-label="Settings sections"
-          className={`inline-flex flex-nowrap items-center gap-1 p-1 md:p-1.5 rounded-xl md:rounded-2xl border liquid-glass w-auto max-w-full self-start lg:self-auto ${
+          className={`inline-flex flex-nowrap items-center gap-1 p-1 md:p-1.5 rounded-xl md:rounded-2xl border liquid-glass overflow-hidden w-auto max-w-full self-start lg:self-auto ${
             darkMode ? 'bg-slate-900/75 border-white/10' : 'bg-white/85 border-slate-300/80'
           }`}
         >
@@ -1509,7 +1513,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {/* Theme: Dark or Light Mode */}
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-4">
           <div className="space-y-0.5">
             <h3
@@ -1562,7 +1566,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   : {}
               }
               className={`px-3 py-1.5 md:px-3.5 md:py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                darkMode ? 'shadow-md' : 'text-slate-400 hover:text-white'
+                darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <Moon className="w-3.5 h-3.5 md:w-4 md:h-4" />
@@ -1573,7 +1577,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {/* Curated Color Palettes + Gradient/Solid Slider + Make Your Own Custom Theme */}
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="space-y-0.5 min-w-0">
             <h3
@@ -2078,7 +2082,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   borderColor: `${customPaletteConfig.primary}45`,
                 }}
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b ${
+                    darkMode ? 'border-white/10' : 'border-slate-200/90'
+                  }`}
+                >
                   <div className="flex items-center gap-2.5">
                     <div
                       className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm"
@@ -2777,7 +2785,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   borderColor: `${customSolidPaletteConfig.primary}45`,
                 }}
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+                <div
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b ${
+                    darkMode ? 'border-white/10' : 'border-slate-200/90'
+                  }`}
+                >
                   <div className="flex items-center gap-2.5">
                     <div
                       className="w-8 h-8 rounded-xl flex items-center justify-center text-white shadow-sm"
@@ -3090,7 +3102,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {/* Icon Pack Selector */}
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="space-y-0.5 min-w-0">
           <h3
             className={`text-sm md:text-base font-bold flex items-center gap-2 ${
@@ -3234,7 +3246,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {/* Background Texture Customisation */}
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="space-y-0.5 min-w-0">
           <h3
             className={`text-sm md:text-base font-bold flex items-center gap-2 ${
@@ -3378,7 +3390,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       />
 
       {/* Smooth Scrolling Support (Momentum & Inertia) */}
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="flex flex-row items-center justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
             <h3
@@ -3505,7 +3517,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       {activeSettingsTab === 'gemini-model' && (
       <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
       {/* Gemini AI Model Changer & Thinking Mode */}
-      <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-3">
           <div className="space-y-0.5">
             <h3
@@ -3950,7 +3962,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         return (
           <div className="space-y-3.5 md:space-y-6 onenote-page-content-reveal">
             {/* 1. Customize Your Name Card */}
-            <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
+            <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
                 <div className="space-y-0.5">
                   <h3
@@ -4073,7 +4085,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </div>
 
             {/* 2. Agent Names, Distinct Personalities & Shared Settings Toggle */}
-            <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
+            <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <h3
@@ -4294,7 +4306,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </div>
 
             {/* 3. Functional Characteristic Memory Slider Card */}
-            <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
+            <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
                 <div className="space-y-0.5">
                   <h3
@@ -4427,7 +4439,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => setConfirmClearMemories(false)}
-                          className="px-2 py-1 rounded-lg border border-white/10 text-[11px] text-slate-400 cursor-pointer"
+                          className={`px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                            darkMode ? 'border-white/10 text-slate-400' : 'border-slate-300 text-slate-600'
+                          }`}
                         >
                           Cancel
                         </button>
@@ -4556,7 +4570,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </div>
 
             {/* 4. Custom Instructions Card */}
-            <div className="liquid-glass rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
+            <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
                 <div className="space-y-0.5">
                   <h3
@@ -4721,7 +4735,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         activeSettingsTab !== 'nightcore-mouse' && (
       <>
       {/* Authenticated Account & Session Management */}
-      <div className="p-3.5 md:p-5 rounded-2xl liquid-glass flex flex-col gap-3 md:gap-4">
+      <div className="p-3.5 md:p-5 rounded-2xl liquid-glass overflow-hidden flex flex-col gap-3 md:gap-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 md:gap-4">
           <div className={`text-xs space-y-1 md:space-y-1.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
             <div className="flex items-center gap-2 flex-wrap">
@@ -4943,7 +4957,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       {/* Data Backup & Restore (Export / Import) */}
       {(onExportData || onImportData) && (
-        <div className="p-4 md:p-5 rounded-2xl liquid-glass space-y-3.5">
+        <div className="p-4 md:p-5 rounded-2xl liquid-glass overflow-hidden space-y-3.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
               <div
@@ -5140,7 +5154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
 
       {/* Reset & Storage info */}
-      <div className="p-3.5 md:p-4 rounded-2xl liquid-glass flex flex-row items-center justify-between gap-2.5 md:gap-3">
+      <div className="p-3.5 md:p-4 rounded-2xl liquid-glass overflow-hidden flex flex-row items-center justify-between gap-2.5 md:gap-3">
         <div className={`text-xs space-y-0.5 min-w-0 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
           <p className={`font-semibold truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
             Cloud &amp; Local State Management

@@ -368,7 +368,13 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               return (
                 <div
                   key={att.id}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-white/15 bg-white/8 hover:bg-white/12 transition"
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition ${
+                    m.role === 'user'
+                      ? 'border-white/20 bg-white/12 hover:bg-white/18 text-white'
+                      : darkMode
+                      ? 'border-white/15 bg-white/8 hover:bg-white/12 text-slate-100'
+                      : 'border-slate-300/90 bg-slate-100 hover:bg-slate-200/80 text-slate-900'
+                  }`}
                 >
                   <button
                     type="button"
@@ -376,9 +382,17 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                     className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer flex-1"
                     title="Click to preview document"
                   >
-                    <FileText className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <FileText
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        m.role === 'user'
+                          ? 'text-white'
+                          : darkMode
+                          ? 'text-rose-400'
+                          : 'text-rose-600'
+                      }`}
+                    />
                     <span className="text-[11px] font-semibold truncate hover:underline">{att.name}</span>
-                    <span className="text-[9px] opacity-70 font-mono shrink-0">
+                    <span className="text-[9px] opacity-75 font-mono shrink-0">
                       {att.sizeFormatted}
                     </span>
                   </button>
@@ -386,7 +400,13 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                     <a
                       href={safeUrl}
                       download={att.name}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-[10px] font-semibold shrink-0"
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 transition ${
+                        m.role === 'user'
+                          ? 'bg-white/15 text-white hover:bg-white/25'
+                          : darkMode
+                          ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
+                          : 'bg-rose-100 text-rose-700 hover:bg-rose-200'
+                      }`}
                     >
                       <Download className="w-2.5 h-2.5" />
                       Save

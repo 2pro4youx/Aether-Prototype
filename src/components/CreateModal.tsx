@@ -93,18 +93,24 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       st.rafId = null;
       const orb = orbRef.current;
       if (!orb) return;
-      if (st.el !== el || !st.rect) {
+      const rect = el.getBoundingClientRect();
+      const layoutW = el.offsetWidth || rect.width || 1;
+      const layoutH = el.offsetHeight || rect.height || 1;
+      const invScaleX = rect.width > 0 ? layoutW / rect.width : 1;
+      const invScaleY = rect.height > 0 ? layoutH / rect.height : 1;
+      if (st.el !== el) {
         st.el = el;
-        st.rect = el.getBoundingClientRect();
         st.lastX = -9999;
         st.lastY = -9999;
       }
-      const x = Math.round(clientX - st.rect.left);
-      const y = Math.round(clientY - st.rect.top);
+      st.rect = rect;
+      const x = Math.round((clientX - rect.left) * invScaleX);
+      const y = Math.round((clientY - rect.top) * invScaleY);
       if (Math.abs(x - st.lastX) >= 3 || Math.abs(y - st.lastY) >= 3) {
         st.lastX = x;
         st.lastY = y;
-        orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+        const halfOrb = (orb.offsetWidth || 580) * 0.5;
+        orb.style.transform = `translate3d(${x - halfOrb}px, ${y - halfOrb}px, 0)`;
         if (orb.style.opacity !== '1') {
           orb.style.opacity = '1';
         }

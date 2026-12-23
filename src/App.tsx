@@ -561,6 +561,7 @@ export default function App() {
   const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, delayedUnmountMs, keepStudiosWarm);
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
+  const invalidateCachedRectsRef = useRef<(() => void) | null>(null);
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
   const [pendingStudioSurface, setPendingStudioSurface] = useState<'gemini' | 'notebooklm' | 'onenote' | null>(null);
   const [isWorkspaceSwitchPending, setIsWorkspaceSwitchPending] = useState(false);
@@ -663,6 +664,7 @@ export default function App() {
               windowBlurPhaseRef.current = 'idle';
               setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
               setWindowBlurSnapshot('idle', baseTimings, 'default');
+              window.requestAnimationFrame(() => invalidateCachedRectsRef.current?.());
             }, timings.inCleanupMs);
           });
         });
@@ -3161,18 +3163,20 @@ export default function App() {
           continue;
         }
 
-        const clickX = clientX - rect.left;
-        const clickY = clientY - rect.top;
-        const clampedX = Math.max(0, Math.min(rect.width, clickX));
-        const clampedY = Math.max(0, Math.min(rect.height, clickY));
-        const dx = clickX - clampedX;
-        const dy = clickY - clampedY;
+        const invScaleX = card.offsetWidth > 0 ? card.offsetWidth / rect.width : 1;
+        const invScaleY = card.offsetHeight > 0 ? card.offsetHeight / rect.height : 1;
+        const rawClickX = clientX - rect.left;
+        const rawClickY = clientY - rect.top;
+        const clampedX = Math.max(0, Math.min(rect.width, rawClickX));
+        const clampedY = Math.max(0, Math.min(rect.height, rawClickY));
+        const dx = rawClickX - clampedX;
+        const dy = rawClickY - clampedY;
         const distSq = dx * dx + dy * dy;
 
         measurements.push({
           card,
-          clickX: Math.round(clickX),
-          clickY: Math.round(clickY),
+          clickX: Math.round(rawClickX * invScaleX),
+          clickY: Math.round(rawClickY * invScaleY),
           distSq,
           isClicked: Boolean(clickedTarget && (card === clickedTarget || card.contains(clickedTarget))),
         });
@@ -3698,6 +3702,13 @@ export default function App() {
           prev.lastY = y;
           tile.style.setProperty('--pointer-x', `${x}px`);
           tile.style.setProperty('--pointer-y', `${y}px`);
+          const glowBtnSpan = tile.classList.contains('glow-button')
+            ? (tile.querySelector(':scope > span') as HTMLElement | null)
+            : null;
+          if (glowBtnSpan) {
+            glowBtnSpan.style.setProperty('--pointer-x', `${x}px`);
+            glowBtnSpan.style.setProperty('--pointer-y', `${y}px`);
+          }
 
           // Only apply inherited color-shift CSS vars on the innermost hovered element or small containers
           // to avoid subtree style recalculations on large Dashboard / workspace wrappers
@@ -3728,6 +3739,9 @@ export default function App() {
               prev.lastShiftB = shiftB;
               tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
               tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
+              if (glowBtnSpan) {
+                glowBtnSpan.style.setProperty('--glow-shift-a', `${shiftA}%`);
+              }
             }
             if (forceFreshWrite || Math.abs(angleDeg - prev.lastAngle) >= 10) {
               prev.lastAngle = angleDeg;
@@ -4004,7 +4018,10 @@ export default function App() {
       }
     };
 
+    invalidateCachedRectsRef.current = invalidateCachedRects;
+
     window.addEventListener('pointerdown', handlePointerDown, { capture: true });
+    window.addEventListener('pointerover', handlePointerMove, { capture: true, passive: true });
     window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
     window.addEventListener('click', handleClickInvalidateRect, { capture: true, passive: true });
     window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
@@ -4016,7 +4033,9 @@ export default function App() {
     window.addEventListener('contextmenu', handleContextMenu, { capture: true });
 
     return () => {
+      invalidateCachedRectsRef.current = null;
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+      window.removeEventListener('pointerover', handlePointerMove, { capture: true });
       window.removeEventListener('pointermove', handlePointerMove, { capture: true });
       window.removeEventListener('click', handleClickInvalidateRect, { capture: true });
       window.removeEventListener('scroll', handleScrollGlow, { capture: true });

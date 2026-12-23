@@ -49,18 +49,18 @@ export function getThemeBubbleDimStyle(
   const leftLum = getRelativeLuminance(primary);
   const rightLum = getRelativeLuminance(accent);
 
-  // Subtle adaptive dimming scrim: nearly unnoticeable on deep tones, gently stronger on bright/pastel edges
+  // Subtle adaptive dimming scrim: gentle on deep tones, stronger on bright silver/yellow/pastel edges
   const leftDim = Math.round(
-    Math.max(0.12, Math.min(0.56, 0.12 + Math.max(0, leftLum - 0.16) * 0.62)) * 100
+    Math.max(0.16, Math.min(0.66, 0.16 + Math.max(0, leftLum - 0.14) * 0.68)) * 100
   ) / 100;
   const rightDim = Math.round(
-    Math.max(0.12, Math.min(0.58, 0.12 + Math.max(0, rightLum - 0.16) * 0.66)) * 100
+    Math.max(0.16, Math.min(0.68, 0.16 + Math.max(0, rightLum - 0.14) * 0.7)) * 100
   ) / 100;
 
   return {
     background: `linear-gradient(135deg, rgba(6, 10, 20, ${leftDim}) 0%, rgba(6, 10, 20, ${rightDim}) 100%), linear-gradient(135deg, ${primary} 0%, ${accent} 100%)`,
-    color: '#f1f5f9',
-    textShadow: '0 1px 2px rgba(2, 6, 23, 0.28)',
+    color: '#f8fafc',
+    textShadow: '0 1px 2px rgba(2, 6, 23, 0.34)',
   };
 }
 

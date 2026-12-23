@@ -703,22 +703,25 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         st.rafId = null;
         const orb = orbRef.current;
         if (!orb) return;
-        if (st.el !== el || !st.rect) {
+        if (document.documentElement.hasAttribute('data-window-transitioning')) return;
+        const rect = el.getBoundingClientRect();
+        const layoutW = el.offsetWidth || rect.width || 1;
+        const layoutH = el.offsetHeight || rect.height || 1;
+        const invScaleX = rect.width > 0 ? layoutW / rect.width : 1;
+        const invScaleY = rect.height > 0 ? layoutH / rect.height : 1;
+        if (st.el !== el) {
           st.el = el;
-          st.rect = el.getBoundingClientRect();
           st.lastX = -9999;
           st.lastY = -9999;
         }
-        if (document.documentElement.hasAttribute('data-window-transitioning')) return;
-        const x = Math.round(clientX - st.rect.left);
-        const y = Math.round(clientY - st.rect.top);
+        st.rect = rect;
+        const x = Math.round((clientX - rect.left) * invScaleX);
+        const y = Math.round((clientY - rect.top) * invScaleY);
         if (Math.abs(x - st.lastX) >= 3 || Math.abs(y - st.lastY) >= 3) {
           st.lastX = x;
           st.lastY = y;
-          const w = st.rect.width || 1;
-          const h = st.rect.height || 1;
-          const nx = Math.max(0, Math.min(1, x / w));
-          const ny = Math.max(0, Math.min(1, y / h));
+          const nx = Math.max(0, Math.min(1, x / layoutW));
+          const ny = Math.max(0, Math.min(1, y / layoutH));
           const shiftA = Math.round(
             (1 - nx) * (1 - ny) * 96 +
               nx * (1 - ny) * 58 +
@@ -726,7 +729,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               nx * ny * 6
           );
           const steppedShiftA = Math.round(shiftA / 8) * 8;
-          orb.style.transform = `translate3d(${x - 260}px, ${y - 260}px, 0)`;
+          const halfOrb = (orb.offsetWidth || 580) * 0.5;
+          orb.style.transform = `translate3d(${x - halfOrb}px, ${y - halfOrb}px, 0)`;
           if (orb.dataset.lastShiftA !== String(steppedShiftA)) {
             orb.dataset.lastShiftA = String(steppedShiftA);
             orb.style.setProperty('--glow-shift-a', `${steppedShiftA}%`);
