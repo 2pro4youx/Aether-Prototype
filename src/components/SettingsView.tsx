@@ -381,16 +381,11 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
     <div ref={sectionRef} className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-6">
       {/* Section Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 md:gap-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <MousePointer className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-            <h3 className={`text-sm md:text-base font-bold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
-              Precision Cursor Selector & Dynamic Color Adapter
-            </h3>
-          </div>
-          <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Select your preferred pointer style and calibrate the dynamic color adapter to match the curated gradient.
-          </p>
+        <div className="flex items-center gap-2">
+          <MousePointer className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+          <h3 className={`text-sm md:text-base font-bold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+            Precision Cursor &amp; Color Adapter
+          </h3>
         </div>
 
         {/* Active status pill */}
@@ -485,7 +480,7 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
               </div>
 
               {/* Info */}
-              <div className="space-y-0.5 md:space-y-1">
+              <div className="space-y-0.5">
                 <h4
                   className={`text-[11px] md:text-xs font-bold truncate ${
                     isSelected
@@ -499,13 +494,6 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
                 >
                   {opt.name}
                 </h4>
-                <p
-                  className={`hidden sm:block text-[11px] leading-tight line-clamp-2 ${
-                    darkMode ? 'text-slate-400' : 'text-slate-500'
-                  }`}
-                >
-                  {opt.description}
-                </p>
               </div>
 
               {/* Bottom badge */}
@@ -541,16 +529,11 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
         }`}
       >
         <div className="flex flex-row items-center justify-between gap-2">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-1.5 md:gap-2">
-              <Sliders className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-              <h4 className={`text-xs font-bold truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                Dynamic Color Adapter Slider
-              </h4>
-            </div>
-            <p className={`hidden sm:block text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Blends the cursor hue from crisp pure white (0%) to your active curated color gradient (100%).
-            </p>
+          <div className="flex items-center gap-1.5 md:gap-2 min-w-0">
+            <Sliders className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            <h4 className={`text-xs font-bold truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+              Color Adapter
+            </h4>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -599,10 +582,6 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-white border border-slate-400 inline-block" />
               <span>0% Pure White</span>
-            </span>
-            <span className="hidden sm:flex items-center gap-1 text-center">
-              <Sparkles className="w-3 h-3" style={{ color: activePalette.primary }} />
-              <span>Dynamic Adapter Interpolator</span>
             </span>
             <span className="flex items-center gap-1">
               <span>100% Theme Gradient</span>
@@ -669,7 +648,7 @@ const PrecisionCursorSection: React.FC<PrecisionCursorSectionProps> = React.memo
               }}
             />
             <span className={darkMode ? 'text-slate-300' : 'text-slate-700'}>
-              Live Hover Zone · Test current cursor here!
+              Hover Test Zone
             </span>
           </div>
         </div>
@@ -749,22 +728,17 @@ const BlurTransitionSpeedCard: React.FC<BlurTransitionSpeedCardProps> = React.me
     return (
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="space-y-0.5 min-w-0">
-            <h3
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              <Sliders
-                className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0"
-                style={{ color: activePalette.primary }}
-              />
-              <span className="truncate">Blur Transition Speed</span>
-            </h3>
-            <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Controls the smooth blur-out &amp; blur-in cadence across Aether-Note pages, Eclipse hide/reveal, Library folders, and Gemini conversations.
-            </p>
-          </div>
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 min-w-0 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Sliders
+              className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0"
+              style={{ color: activePalette.primary }}
+            />
+            <span className="truncate">Blur Transition Speed</span>
+          </h3>
 
           <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
             <span
@@ -1354,9 +1328,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           >
             Settings & Model Hub
           </h1>
-          <p className={`hidden md:block text-sm mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Customize visual themes, Gemini models, and how Gemini remembers & addresses you.
-          </p>
         </div>
 
         {/* Clean Settings Navigation Tabs — hides labels on smaller viewports so tabs always stay on one clean row */}
@@ -1493,45 +1464,27 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 darkMode ? 'text-slate-400' : 'text-slate-600'
               }`}
             >
-              Mode: <strong className="uppercase font-mono">{darkMode ? 'Dark / Night' : 'Light / Day'}</strong> · Model: <strong className="font-mono">{selectedModel}</strong>
+              <strong className="uppercase font-mono">{darkMode ? 'Dark' : 'Light'}</strong> · <strong className="font-mono">{selectedModel}</strong>
             </p>
           </div>
-        </div>
-
-        <div className="hidden sm:flex items-center gap-2 shrink-0">
-          <span
-            className="text-xs font-mono font-bold px-3 py-1 rounded-full border"
-            style={{
-              backgroundColor: `${activePalette.primary}25`,
-              borderColor: `${activePalette.primary}60`,
-              color: darkMode ? '#ffffff' : activePalette.primary,
-            }}
-          >
-            Live Theme Active
-          </span>
         </div>
       </div>
 
       {/* Theme: Dark or Light Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-4">
-          <div className="space-y-0.5">
-            <h3
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              {darkMode ? (
-                <Moon className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              ) : (
-                <Sun className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              )}
-              <span>Theme Appearance (Dark & Light Mode)</span>
-            </h3>
-            <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Instantly toggle between obsidian night mode and crisp editorial day mode.
-            </p>
-          </div>
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            {darkMode ? (
+              <Moon className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            ) : (
+              <Sun className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            )}
+            <span>Theme Appearance</span>
+          </h3>
 
           <div
             className={`grid grid-cols-2 sm:flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto ${
@@ -1579,21 +1532,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       {/* Curated Color Palettes + Gradient/Solid Slider + Make Your Own Custom Theme */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="space-y-0.5 min-w-0">
-            <h3
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              <Palette className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <span className="truncate">Color Themes &amp; Custom Palette</span>
-            </h3>
-            <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {paletteFinishTab === 'solid'
-                ? '12 monocolor solid themes (including OLED Black) with 1 custom solid studio and 1 saved slot.'
-                : '12 dual-tone themes (including OLED Pitch), plus build & save your own palette.'}
-            </p>
-          </div>
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 min-w-0 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="truncate">Color Themes &amp; Custom Palette</span>
+          </h3>
 
           <div className="flex items-center gap-2 shrink-0">
             {/* Interactable Icon-Only Gradient <-> Solid Switcher Button */}
@@ -2042,9 +1988,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                             Studio
                           </span>
                         </div>
-                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                          Create & save your own theme
-                        </p>
                       </div>
                     </div>
 
@@ -2096,14 +2039,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     >
                       <Wand2 className="w-4 h-4" />
                     </div>
-                    <div>
                       <h4 className={`text-xs font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                         Custom Palette Studio
                       </h4>
-                      <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                        Pick primary, accent, and canvas base colors — changes apply live across the workspace.
-                      </p>
-                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -2329,7 +2267,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       }}
                     />
                     <span className={`text-xs font-medium ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                      Live preview · Primary glow + Gradient accent
+                      Live preview
                     </span>
                   </div>
 
@@ -2748,9 +2686,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                             Creator
                           </span>
                         </div>
-                        <p className={`hidden md:block text-[10px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                          Create custom solid theme
-                        </p>
                       </div>
                     </div>
 
@@ -2797,14 +2732,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     >
                       <Wand2 className="w-4 h-4" />
                     </div>
-                    <div>
-                      <h4 className={`text-xs font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-                        Custom Solid Studio &amp; Theme Saver
-                      </h4>
-                      <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                        Craft a pure single-color theme and save it to your Solid Themes slot.
-                      </p>
-                    </div>
+                    <h4 className={`text-xs font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                      Custom Solid Studio &amp; Theme Saver
+                    </h4>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -3014,7 +2944,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       style={{ backgroundColor: customSolidPaletteConfig.primary }}
                     />
                     <span className={`text-xs font-medium ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                      Live preview · Pure monocolor surface
+                      Live preview
                     </span>
                   </div>
 
@@ -3103,38 +3033,30 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       {/* Icon Pack Selector */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
-        <div className="space-y-0.5 min-w-0">
-          <h3
-            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-              darkMode ? 'text-slate-100' : 'text-slate-900'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="truncate">Icon Pack</span>
-          </h3>
-          <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Switch interface icons between theme-reactive gradients, pure monochrome white, or pure black ink.
-          </p>
-        </div>
+        <h3
+          className={`text-sm md:text-base font-bold flex items-center gap-2 min-w-0 ${
+            darkMode ? 'text-slate-100' : 'text-slate-900'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+          <span className="truncate">Icon Pack</span>
+        </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-3.5">
           {[
             {
               id: 'gradient' as IconPackId,
               label: 'Gradient',
-              subtitle: 'Current active palette & luminous accents',
               badge: 'Default',
             },
             {
               id: 'white' as IconPackId,
               label: 'All White',
-              subtitle: 'Crisp pure #FFFFFF monochrome icons',
               badge: 'Mono Light',
             },
             {
               id: 'black' as IconPackId,
               label: 'All Black',
-              subtitle: 'Sharp pure #000000 ink monochrome icons',
               badge: 'Mono Dark',
             },
           ].map((pack) => {
@@ -3206,28 +3128,23 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     )}
                   </div>
 
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <h4
-                        className={`text-xs font-bold truncate ${
-                          darkMode ? 'text-slate-100' : 'text-slate-900'
-                        }`}
-                      >
-                        {pack.label}
-                      </h4>
-                      <span
-                        className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
-                          darkMode
-                            ? 'border-white/15 bg-white/5 text-slate-300'
-                            : 'border-slate-300 bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {pack.badge}
-                      </span>
-                    </div>
-                    <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                      {pack.subtitle}
-                    </p>
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <h4
+                      className={`text-xs font-bold truncate ${
+                        darkMode ? 'text-slate-100' : 'text-slate-900'
+                      }`}
+                    >
+                      {pack.label}
+                    </h4>
+                    <span
+                      className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
+                        darkMode
+                          ? 'border-white/15 bg-white/5 text-slate-300'
+                          : 'border-slate-300 bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {pack.badge}
+                    </span>
                   </div>
                 </div>
 
@@ -3247,38 +3164,30 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       {/* Background Texture Customisation */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
-        <div className="space-y-0.5 min-w-0">
-          <h3
-            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-              darkMode ? 'text-slate-100' : 'text-slate-900'
-            }`}
-          >
-            <Compass className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="truncate">Background Texture</span>
-          </h3>
-          <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Choose the canvas backdrop layer across Aether — clean smooth glow, precision dots, or classic topographic contours.
-          </p>
-        </div>
+        <h3
+          className={`text-sm md:text-base font-bold flex items-center gap-2 min-w-0 ${
+            darkMode ? 'text-slate-100' : 'text-slate-900'
+          }`}
+        >
+          <Compass className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+          <span className="truncate">Background Texture</span>
+        </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 md:gap-3.5">
           {[
             {
               id: 'none' as BackgroundTextureId,
               label: 'Clean Canvas',
-              subtitle: 'No texture pattern — pure atmospheric glow',
               badge: 'Default',
             },
             {
               id: 'dots' as BackgroundTextureId,
               label: 'Micro Dots',
-              subtitle: '24px precision dot-matrix grid overlay',
               badge: 'Grid',
             },
             {
               id: 'topographic' as BackgroundTextureId,
               label: 'Topographic',
-              subtitle: 'Horizontal flowing contour lines passing by',
               badge: 'Contours',
             },
           ].map((tex) => {
@@ -3350,28 +3259,23 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   )}
                 </div>
 
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <h4
-                      className={`text-xs font-bold truncate ${
-                        darkMode ? 'text-slate-100' : 'text-slate-900'
-                      }`}
-                    >
-                      {tex.label}
-                    </h4>
-                    <span
-                      className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
-                        darkMode
-                          ? 'border-white/15 bg-white/5 text-slate-300'
-                          : 'border-slate-300 bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {tex.badge}
-                    </span>
-                  </div>
-                  <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {tex.subtitle}
-                  </p>
+                <div className="min-w-0 flex items-center justify-between gap-1.5">
+                  <h4
+                    className={`text-xs font-bold truncate ${
+                      darkMode ? 'text-slate-100' : 'text-slate-900'
+                    }`}
+                  >
+                    {tex.label}
+                  </h4>
+                  <span
+                    className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
+                      darkMode
+                        ? 'border-white/15 bg-white/5 text-slate-300'
+                        : 'border-slate-300 bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {tex.badge}
+                  </span>
                 </div>
               </button>
             );
@@ -3390,23 +3294,42 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       />
 
       {/* Smooth Scrolling Support (Momentum & Inertia) */}
-      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
+      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl">
         <div className="flex flex-row items-center justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <h3
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              <Waves className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <span className="truncate">Smooth Scrolling Support (Lenis Engine)</span>
-            </h3>
-            <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Powered by Studio Freight Lenis. Delivers buttery-smooth momentum inertia and exponential easing across all study tabs, documents, and feeds.
-            </p>
-          </div>
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 min-w-0 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Waves className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="truncate">Smooth Scrolling</span>
+          </h3>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const targetY = window.scrollY > 200 ? 0 : document.documentElement.scrollHeight;
+                const lenis = getLenis();
+                if (lenis && smoothScroll) {
+                  lenis.scrollTo(targetY, { duration: 1.25 });
+                } else {
+                  window.scrollTo({
+                    top: targetY,
+                    behavior: smoothScroll ? 'smooth' : 'auto',
+                  });
+                }
+              }}
+              className="hidden md:inline-flex px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition shrink-0 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+              style={{
+                borderColor: `${activePalette.primary}40`,
+                backgroundColor: `${activePalette.primary}15`,
+                color: darkMode ? '#ffffff' : activePalette.primary,
+              }}
+            >
+              {window.scrollY > 200 ? 'Test Top ↑' : 'Test Bottom ↓'}
+            </button>
+
             <span
               className="hidden sm:flex text-[11px] font-mono font-bold px-3 py-1 rounded-full border shadow-sm items-center gap-1.5"
               style={{
@@ -3431,7 +3354,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   backgroundColor: smoothScroll ? activePalette.primary : '#94a3b8',
                 }}
               />
-              <span>{smoothScroll ? 'ON · Momentum Enabled' : 'OFF · Native Instant'}</span>
+              <span>{smoothScroll ? 'ON' : 'OFF'}</span>
             </span>
 
             {/* Accessible Pill Toggle Switch */}
@@ -3462,51 +3385,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </button>
           </div>
         </div>
-
-        {/* Live Scroll Testing Strip */}
-        <div
-          className={`hidden md:flex p-3.5 rounded-xl border flex-col sm:flex-row items-center justify-between gap-3 text-xs ${
-            darkMode
-              ? 'bg-slate-900/60 border-white/10 text-slate-300'
-              : 'bg-slate-50/80 border-slate-200 text-slate-700'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <span
-              className="w-2 h-2 rounded-full"
-              style={{ backgroundColor: activePalette.primary }}
-            />
-            <span className="text-[11px]">
-              {smoothScroll
-                ? 'Smooth scrolling is active by default. Wheel gestures glide with physics deceleration.'
-                : 'Smooth scrolling is disabled. Wheel events respond with raw 1:1 instantaneous increments.'}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              const targetY = window.scrollY > 200 ? 0 : document.documentElement.scrollHeight;
-              const lenis = getLenis();
-              if (lenis && smoothScroll) {
-                lenis.scrollTo(targetY, { duration: 1.25 });
-              } else {
-                window.scrollTo({
-                  top: targetY,
-                  behavior: smoothScroll ? 'smooth' : 'auto',
-                });
-              }
-            }}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition shrink-0 hover:scale-[1.02] active:scale-[0.98]"
-            style={{
-              borderColor: `${activePalette.primary}40`,
-              backgroundColor: `${activePalette.primary}15`,
-              color: darkMode ? '#ffffff' : activePalette.primary,
-            }}
-          >
-            {window.scrollY > 200 ? 'Scroll to Top ↑' : 'Scroll to Bottom ↓'}
-          </button>
-        </div>
       </div>
 
       {/* Blur Transition Speed Controller (Aether-Note, Eclipse, Library, Gemini Workspace) */}
@@ -3519,19 +3397,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       {/* Gemini AI Model Changer & Thinking Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-3">
-          <div className="space-y-0.5">
-            <h3
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              <Cpu className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <span>Gemini Intelligence Model Engine</span>
-            </h3>
-            <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Select the active generative model for grounded research queries and AI synthesis.
-            </p>
-          </div>
+          <h3
+            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span>Gemini Intelligence Model Engine</span>
+          </h3>
 
           <div className="flex items-center gap-2 md:gap-2.5 flex-wrap w-full sm:w-auto">
             {/* Portal-Backed Quick On-the-Go Model Selector Dropdown */}
@@ -3591,9 +3464,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400">
-              Loaded automatically from <code className="text-white font-mono">.env</code> or customizable below.
-            </p>
             <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 pt-1">
               <input
                 type="password"
@@ -3630,9 +3500,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               </button>
             </div>
 
-            {/* Helper text link directly underneath the input box */}
-            <p className="text-[11px] text-slate-400 pt-1 flex items-center gap-1.5 flex-wrap">
-              <span>Don&apos;t have a key?</span>
+            {/* Helper links directly underneath the input box */}
+            <div className="text-[11px] text-slate-400 pt-1 flex items-center justify-between gap-2 flex-wrap">
               <a
                 href="https://aistudio.google.com/app/apikey"
                 target="_blank"
@@ -3640,16 +3509,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 className="font-semibold underline hover:brightness-125 transition inline-flex items-center gap-1"
                 style={{ color: activePalette.primary }}
               >
-                <span>Get your free Gemini API key from Google AI Studio.</span>
+                <span>Get a free Gemini API key</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
-            </p>
-            <p className={`text-[11px] pt-1 flex items-start gap-1.5 leading-snug ${darkMode ? 'text-emerald-300/90' : 'text-emerald-700'}`}>
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-              <span>
-                API keys are stored locally on your device and stay safe with you. On sync, API keys are backed up by Google&apos;s security architecture of sync.
+              <span className={`inline-flex items-center gap-1 ${darkMode ? 'text-emerald-300/90' : 'text-emerald-700'}`}>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>Stored locally on device</span>
               </span>
-            </p>
+            </div>
             {keyStatus && (
               <p
                 className={`text-[11px] font-mono mt-1 flex items-center gap-1.5 ${
@@ -3964,19 +3831,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {/* 1. Customize Your Name Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
-                <div className="space-y-0.5">
-                  <h3
-                    className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  >
-                    <User className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>1. Customize Your Name</span>
-                  </h3>
-                  <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Choose what {savedGeminiName} &amp; {savedEclipseName} should call you. We always address you by your first name.
-                  </p>
-                </div>
+                <h3
+                  className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+                  <span>1. Customize Your Name</span>
+                </h3>
 
                 {savedFirstName && (
                   <div
@@ -4087,19 +3949,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {/* 2. Agent Names, Distinct Personalities & Shared Settings Toggle */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <h3
-                    className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>2. Agent Identities &amp; Personalities</span>
-                  </h3>
-                  <p className={`text-[11px] md:text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Rename {savedGeminiName} and {savedEclipseName}. Each agent has a distinct built-in personality.
-                  </p>
-                </div>
+                <h3
+                  className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+                  <span>2. Agent Identities &amp; Personalities</span>
+                </h3>
               </div>
 
               <form onSubmit={handleSaveAgentNames} className="space-y-3">
@@ -4143,9 +4000,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                           : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
                       }`}
                     />
-                    <p className="text-[11px] leading-relaxed text-slate-400">
-                      <strong className={darkMode ? 'text-slate-200' : 'text-slate-700'}>Personality:</strong>{' '}
-                      Calm, articulate, research-grade deep thinker—first-principles depth and composed synthesis.
+                    <p className="text-[11px] text-slate-400">
+                      Calm, research-grade deep thinker.
                     </p>
                   </div>
 
@@ -4188,9 +4044,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                           : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
                       }`}
                     />
-                    <p className="text-[11px] leading-relaxed text-slate-400">
-                      <strong className={darkMode ? 'text-slate-200' : 'text-slate-700'}>Personality:</strong>{' '}
-                      Quick-witted, high-energy, incisive workspace partner—punchy clarity, dry wit, and fast momentum.
+                    <p className="text-[11px] text-slate-400">
+                      Quick-witted, high-energy workspace partner.
                     </p>
                   </div>
                 </div>
@@ -4256,15 +4111,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   className="mt-0.5 w-4 h-4 rounded accent-current cursor-pointer shrink-0"
                   style={{ color: activePalette.primary }}
                 />
-                <div className="space-y-0.5 min-w-0">
-                  <div className={`text-xs md:text-sm font-semibold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
-                    Use the same personalization settings for both {savedGeminiName} and {savedEclipseName}
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    {isShared
-                      ? `Both ${savedGeminiName} and ${savedEclipseName} follow your shared memory depth and custom instructions below while keeping their own distinct personalities.`
-                      : `Independent mode active: customize memory depth and custom instructions separately for ${savedGeminiName} and ${savedEclipseName} below.`}
-                  </p>
+                <div className={`text-xs md:text-sm font-semibold ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+                  Use the same personalization settings for both {savedGeminiName} and {savedEclipseName}
                 </div>
               </label>
 
@@ -4308,21 +4156,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {/* 3. Functional Characteristic Memory Slider Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3.5 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
-                <div className="space-y-0.5">
-                  <h3
-                    className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  >
-                    <Brain className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>
-                      3. Adaptive Characteristics{!isShared ? ` (${activeTargetLabel})` : ''}
-                    </span>
-                  </h3>
-                  <p className={`text-[11px] md:text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {tierInfo.description}
-                  </p>
-                </div>
+                <h3
+                  className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  <Brain className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+                  <span>
+                    3. Adaptive Characteristics{!isShared ? ` (${activeTargetLabel})` : ''}
+                  </span>
+                </h3>
 
                 <div
                   className="px-2.5 py-1 md:px-3 md:py-1.5 rounded-xl border text-[11px] md:text-xs font-mono font-bold flex items-center gap-2 self-start sm:self-auto"
@@ -4414,14 +4257,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               {/* Learned Characteristics Bank + Manual Add */}
               <div className="space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h4 className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                      Learned Characteristics About You ({activePersonalization.memories.length}/40)
-                    </h4>
-                    <p className="text-[11px] text-slate-400">
-                      Learns enduring personal characteristics (learning style, tone, traits)—never your day-to-day tasks, homework, or doings.
-                    </p>
-                  </div>
+                  <h4 className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                    Learned Characteristics ({activePersonalization.memories.length}/40)
+                  </h4>
 
                   {activePersonalization.memories.length > 0 && (
                     confirmClearMemories ? (
@@ -4513,7 +4351,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                         : 'border-slate-300 bg-slate-50/70 text-slate-500'
                     }`}
                   >
-                    No learned characteristics saved yet. As you chat naturally, {savedGeminiName} will pick up on how you think and learn best—never logging your day-to-day tasks or topics.
+                    No learned traits yet.
                   </div>
                 ) : (
                   <div className="max-h-64 overflow-y-auto space-y-2 pr-1 custom-scrollbar">
@@ -4572,21 +4410,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {/* 4. Custom Instructions Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
-                <div className="space-y-0.5">
-                  <h3
-                    className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                      darkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  >
-                    <FileText className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>
-                      4. Instructions for {isShared ? `${savedGeminiName} & ${savedEclipseName}` : activeTargetLabel}
-                    </span>
-                  </h3>
-                  <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Share persistent formatting rules, tone, or preferences so {isShared ? `${savedGeminiName} and ${savedEclipseName}` : activeTargetLabel} automatically tailor every response.
-                  </p>
-                </div>
+                <h3
+                  className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+                  <span>
+                    4. Instructions for {isShared ? `${savedGeminiName} & ${savedEclipseName}` : activeTargetLabel}
+                  </span>
+                </h3>
 
                 <span
                   className={`text-[10px] md:text-[11px] font-mono px-2 md:px-2.5 py-0.5 md:py-1 rounded-lg border self-start sm:self-auto ${
@@ -4809,8 +4642,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             </p>
 
             {isGuestSession && (
-              <p className="hidden sm:block text-[11px] leading-relaxed text-amber-400/90">
-                Guest sessions only stay in this browser and reset if you sign out. Connect your Google mail account below to keep all workspaces, folders, sources &amp; chats synced across sign-outs and devices.
+              <p className="hidden sm:block text-[11px] text-amber-400/90">
+                Guest sessions stay local to this browser. Connect Google to sync across devices.
               </p>
             )}
 
@@ -4987,10 +4820,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </span>
                 </div>
                 <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Export a complete portable JSON snapshot of your name &amp; profile, Gemini &amp; Eclipse personalisations (agent names, memories &amp; instructions), {workspaceCount}{' '}
-                  {workspaceCount === 1 ? 'workspace' : 'workspaces'}, {folderCount}{' '}
-                  {folderCount === 1 ? 'folder' : 'folders'} &amp; library, full dashboard ({taskCount}{' '}
-                  {taskCount === 1 ? 'task' : 'tasks'}, planners, scratchpad, schedules &amp; card layouts), audits, analytics, and all settings.
+                  Export or import a JSON snapshot of your workspaces ({workspaceCount}), folders ({folderCount}), tasks ({taskCount}), and settings.
                 </p>
               </div>
             </div>
@@ -5155,14 +4985,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       {/* Reset & Storage info */}
       <div className="p-3.5 md:p-4 rounded-2xl liquid-glass overflow-hidden flex flex-row items-center justify-between gap-2.5 md:gap-3">
-        <div className={`text-xs space-y-0.5 min-w-0 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+        <div className={`text-xs min-w-0 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
           <p className={`font-semibold truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-            Cloud &amp; Local State Management
-          </p>
-          <p className="hidden sm:block">
-            {isGuestSession
-              ? 'Your guest session stays saved locally on this browser. Resetting clears your workspace data while keeping your login.'
-              : 'Your notes, chats, workspaces, themes, and study logs sync automatically to your Google account across devices.'}
+            {isGuestSession ? 'Local Browser Storage (Guest)' : 'Cloud & Local Storage'}
           </p>
         </div>
         <button

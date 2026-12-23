@@ -10064,6 +10064,7 @@ export default function App() {
           scheduleFeed={notificationScheduleFeed}
           smoothScroll={smoothScroll}
           onOpenCommandPalette={handleOpenCommandPalette}
+          isCommandPaletteOpen={commandPaletteState.open}
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}

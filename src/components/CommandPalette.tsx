@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -23,6 +23,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { ActiveTab, ColorPalette, Workspace } from '../types';
 import { getReadableAccentTextColor } from '../utils/contrastUtils';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import {
   patchOneNoteViewMemory,
   patchGeminiViewMemory,
@@ -124,19 +125,38 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
     const [query, setQuery] = useState('');
     const [mode, setMode] = useState<'search' | 'shortcuts'>(initialMode);
     const [selectedIndex, setSelectedIndex] = useState(0);
+    const [bodyHeight, setBodyHeight] = useState<number | null>(null);
+    const [heightAnimReady, setHeightAnimReady] = useState(false);
+    const hasInitialMeasureRef = useRef(false);
+    const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+    const bodyContentRef = useRef<HTMLDivElement | null>(null);
     const inputRef = useRef<HTMLInputElement | null>(null);
     const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const accentText = getReadableAccentTextColor(activePalette.primary, darkMode);
+
+    const [blurTransitionSpeed] = useBlurTransitionSpeed();
+    const blurTimings = useMemo(
+      () => getBlurTransitionTimings(blurTransitionSpeed),
+      [blurTransitionSpeed]
+    );
+    const enterDuration = Math.max(0.16, blurTimings.eclipseInSec * 0.72);
+    const exitDuration = Math.max(0.12, blurTimings.eclipseOutSec * 0.75);
 
     useEffect(() => {
       if (isOpen) {
         setMode(initialMode);
         setQuery('');
         setSelectedIndex(0);
+        hasInitialMeasureRef.current = false;
+        setHeightAnimReady(false);
         const id = requestAnimationFrame(() => {
           inputRef.current?.focus();
         });
         return () => cancelAnimationFrame(id);
+      } else {
+        setBodyHeight(null);
+        setHeightAnimReady(false);
+        hasInitialMeasureRef.current = false;
       }
     }, [isOpen, initialMode]);
 
@@ -591,7 +611,70 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       return groups;
     }, [query]);
 
+    const maxBodyHeight = useMemo(() => {
+      if (typeof window === 'undefined') return 420;
+      return Math.max(220, Math.min(480, Math.round(window.innerHeight * 0.56)));
+    }, [isOpen]);
+
+    useLayoutEffect(() => {
+      if (!isOpen) return;
+      const node = bodyContentRef.current;
+      if (!node) return;
+
+      const syncHeight = () => {
+        const natural = Math.ceil(node.scrollHeight);
+        if (natural > 0) {
+          const clamped = Math.min(natural, maxBodyHeight);
+          setBodyHeight((prev) => (prev === clamped ? prev : clamped));
+          if (!hasInitialMeasureRef.current) {
+            hasInitialMeasureRef.current = true;
+            requestAnimationFrame(() => setHeightAnimReady(true));
+          }
+        }
+      };
+
+      syncHeight();
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(syncHeight);
+      ro.observe(node);
+      return () => ro.disconnect();
+    }, [isOpen, mode, filteredEntries.length, shortcutGroups.length, maxBodyHeight]);
+
+    // Scroll to top cleanly when switching between Search and Shortcuts
+    useEffect(() => {
+      if (isOpen && bodyScrollRef.current) {
+        bodyScrollRef.current.scrollTop = 0;
+      }
+    }, [isOpen, mode]);
+
+    const modePanelVariants = useMemo(
+      () => ({
+        enter: (currentMode: 'search' | 'shortcuts') => ({
+          opacity: 0,
+          x: currentMode === 'shortcuts' ? 18 : -18,
+        }),
+        center: {
+          opacity: 1,
+          x: 0,
+        },
+        exit: (currentMode: 'search' | 'shortcuts') => ({
+          opacity: 0,
+          x: currentMode === 'shortcuts' ? -18 : 18,
+        }),
+      }),
+      []
+    );
+
+    const switchMode = useCallback((nextMode: 'search' | 'shortcuts') => {
+      setMode(nextMode);
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+    }, []);
+
     if (typeof document === 'undefined') return null;
+
+    let cumulativeShortcutRowIdx = 0;
 
     return createPortal(
       <AnimatePresence>
@@ -600,10 +683,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
             {/* Scrim */}
             <motion.div
               initial={{ opacity: 0 }}
-              animate={{ opacity: 1, transition: { duration: 0.16, ease: 'easeOut' } }}
-              exit={{ opacity: 0, transition: { duration: 0.14, ease: 'easeIn' } }}
+              animate={{ opacity: 1, transition: { duration: enterDuration * 0.85, ease: 'easeOut' } }}
+              exit={{ opacity: 0, transition: { duration: exitDuration, ease: 'easeIn' } }}
               onClick={onClose}
-              className={`fixed inset-0 ${darkMode ? 'bg-slate-950/62' : 'bg-slate-900/28'}`}
+              className={`fixed inset-0 backdrop-blur-[5px] ${
+                darkMode ? 'bg-slate-950/60' : 'bg-slate-900/26'
+              }`}
             />
 
             {/* Palette Surface */}
@@ -611,37 +696,56 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
               role="dialog"
               aria-modal="true"
               aria-label="Aether Command Palette"
-              initial={{ opacity: 0, y: -10, scale: 0.97 }}
+              initial={{ opacity: 0, y: -16, scale: 0.95 }}
               animate={{
                 opacity: 1,
                 y: 0,
                 scale: 1,
-                transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
+                transition: { type: 'spring', stiffness: 460, damping: 32, mass: 0.78 },
               }}
               exit={{
                 opacity: 0,
-                y: -8,
-                scale: 0.97,
-                transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
+                y: -10,
+                scale: 0.96,
+                transition: { duration: exitDuration, ease: [0.22, 1, 0.36, 1] },
               }}
               style={{
                 willChange: 'transform, opacity',
                 borderColor: darkMode ? 'rgba(255,255,255,0.16)' : 'rgba(148,163,184,0.42)',
                 boxShadow: darkMode
-                  ? `0 24px 64px -12px rgba(0,0,0,0.8), 0 0 28px -8px ${activePalette.primary}28`
-                  : `0 24px 64px -12px rgba(15,23,42,0.22), 0 0 24px -8px ${activePalette.primary}20`,
+                  ? `0 24px 64px -12px rgba(0,0,0,0.82), 0 0 32px -8px ${activePalette.primary}30`
+                  : `0 24px 64px -12px rgba(15,23,42,0.22), 0 0 26px -8px ${activePalette.primary}22`,
               }}
               className={`relative z-10 w-full max-w-2xl rounded-2xl border overflow-hidden shadow-2xl liquid-glass no-lift ${
-                darkMode ? 'bg-slate-950/88 text-slate-100' : 'bg-white/92 text-slate-900'
+                darkMode ? 'bg-slate-950/90 text-slate-100' : 'bg-white/93 text-slate-900'
               }`}
             >
-              {/* Search Header */}
+              {/* Search / Mode Header */}
               <div
                 className={`flex items-center gap-2.5 px-4 py-3 border-b ${
                   darkMode ? 'border-white/10' : 'border-slate-200/90'
                 }`}
               >
-                <Search className="w-4 h-4 shrink-0" style={{ color: accentText }} />
+                <div className="relative w-4 h-4 shrink-0 flex items-center justify-center">
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={mode}
+                      initial={{ opacity: 0, scale: 0.65, rotate: mode === 'shortcuts' ? -22 : 22 }}
+                      animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                      exit={{ opacity: 0, scale: 0.65, rotate: mode === 'shortcuts' ? 22 : -22 }}
+                      transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                      className="flex items-center justify-center"
+                      style={{ color: accentText }}
+                    >
+                      {mode === 'shortcuts' ? (
+                        <Keyboard className="w-4 h-4" />
+                      ) : (
+                        <Search className="w-4 h-4" />
+                      )}
+                    </motion.span>
+                  </AnimatePresence>
+                </div>
+
                 <input
                   ref={inputRef}
                   type="text"
@@ -658,35 +762,71 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
                   }`}
                 />
 
-                <button
-                  type="button"
-                  onClick={() => setMode((prev) => (prev === 'search' ? 'shortcuts' : 'search'))}
-                  style={
-                    mode === 'shortcuts'
-                      ? {
-                          backgroundColor: `${activePalette.primary}22`,
-                          borderColor: `${activePalette.primary}55`,
-                          color: accentText,
-                        }
-                      : undefined
-                  }
-                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1 transition cursor-pointer ${
-                    mode === 'shortcuts'
-                      ? ''
-                      : darkMode
-                      ? 'border-white/12 text-slate-300 hover:bg-white/8 hover:text-white'
-                      : 'border-slate-300/80 text-slate-600 hover:bg-slate-100 hover:text-slate-950'
+                {/* Segmented Search / Shortcuts Switcher with sliding glass pill */}
+                <div
+                  role="tablist"
+                  aria-label="Command palette mode"
+                  className={`flex items-center gap-0.5 p-0.5 rounded-xl border shrink-0 ${
+                    darkMode
+                      ? 'bg-white/[0.04] border-white/10'
+                      : 'bg-slate-900/[0.04] border-slate-200/90'
                   }`}
-                  title="Toggle Keyboard Shortcuts View"
                 >
-                  <Keyboard className="w-3 h-3" />
-                  <span>{mode === 'shortcuts' ? 'Search' : 'Shortcuts'}</span>
-                </button>
+                  {(
+                    [
+                      { id: 'search', label: 'Search', icon: <Search className="w-3 h-3" /> },
+                      { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard className="w-3 h-3" /> },
+                    ] as const
+                  ).map((tab) => {
+                    const isActive = mode === tab.id;
+                    return (
+                      <motion.button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => switchMode(tab.id)}
+                        className={`relative px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                          isActive
+                            ? darkMode
+                              ? 'text-white'
+                              : 'text-slate-950'
+                            : darkMode
+                            ? 'text-slate-400 hover:text-slate-200'
+                            : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="command-palette-mode-pill"
+                            transition={{ type: 'spring', stiffness: 520, damping: 35 }}
+                            className="absolute inset-0 rounded-lg border pointer-events-none"
+                            style={{
+                              backgroundColor: `${activePalette.primary}22`,
+                              borderColor: `${activePalette.primary}55`,
+                              boxShadow: `0 2px 10px -2px ${activePalette.primary}30`,
+                            }}
+                          />
+                        )}
+                        <span
+                          className="relative z-10 flex items-center"
+                          style={isActive ? { color: accentText } : undefined}
+                        >
+                          {tab.icon}
+                        </span>
+                        <span className="relative z-10 hidden sm:inline">{tab.label}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
 
-                <button
+                <motion.button
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.9 }}
                   type="button"
                   onClick={onClose}
-                  className={`p-1 rounded-lg transition cursor-pointer ${
+                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                     darkMode
                       ? 'text-slate-400 hover:text-white hover:bg-white/10'
                       : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -694,178 +834,301 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
                   aria-label="Close Command Palette"
                 >
                   <X className="w-4 h-4" />
-                </button>
+                </motion.button>
               </div>
 
-              {/* Scrollable Results / Shortcuts Body */}
-              <div
+              {/* Smooth-Height Scrollable Results / Shortcuts Body */}
+              <motion.div
+                ref={bodyScrollRef}
                 data-lenis-prevent
                 data-lenis-prevent-wheel
-                className="max-h-[56vh] overflow-y-auto p-2 space-y-3 overscroll-contain"
+                initial={false}
+                animate={bodyHeight !== null ? { height: bodyHeight } : undefined}
+                transition={
+                  heightAnimReady
+                    ? { duration: 0.22, ease: [0.22, 1, 0.36, 1] }
+                    : { duration: 0 }
+                }
+                style={{ maxHeight: maxBodyHeight }}
+                className="overflow-y-auto overflow-x-hidden overscroll-contain"
               >
-                {mode === 'shortcuts' ? (
-                  shortcutGroups.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-slate-500">
-                      No matching keyboard shortcuts.
-                    </div>
-                  ) : (
-                    shortcutGroups.map((group) => (
-                      <div key={group.name} className="space-y-1">
-                        <div
-                          className={`px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider ${
-                            darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {group.name}
-                        </div>
-                        {group.items.map((item) => (
-                          <div
-                            key={item.id}
-                            className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs ${
-                              darkMode ? 'bg-white/[0.03]' : 'bg-slate-50/85'
-                            }`}
-                          >
-                            <span className={darkMode ? 'text-slate-200 font-medium' : 'text-slate-800 font-medium'}>
-                              {item.label}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {item.keys.map((k, kIdx) => (
-                                <React.Fragment key={k}>
-                                  {kIdx > 0 && (
-                                    <span className="text-[10px] text-slate-400">+</span>
-                                  )}
-                                  <kbd
-                                    className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border ${
-                                      darkMode
-                                        ? 'bg-slate-900 border-white/15 text-slate-200'
-                                        : 'bg-white border-slate-300 text-slate-800 shadow-2xs'
-                                    }`}
-                                  >
-                                    {k}
-                                  </kbd>
-                                </React.Fragment>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ))
-                  )
-                ) : groupedEntries.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-slate-500">
-                    No matching workspaces, pages, chats, sources, or commands.
-                  </div>
-                ) : (
-                  groupedEntries.map((group) => (
-                    <div key={group.name} className="space-y-0.5">
-                      <div
-                        className={`px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                          darkMode ? 'text-slate-400' : 'text-slate-500'
-                        }`}
+                <div ref={bodyContentRef} className="p-2">
+                  <AnimatePresence mode="wait" initial={false} custom={mode}>
+                    {mode === 'shortcuts' ? (
+                      <motion.div
+                        key="palette-mode-shortcuts"
+                        custom={mode}
+                        variants={modePanelVariants}
+                        initial="enter"
+                        animate="center"
+                        exit="exit"
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="space-y-3"
                       >
-                        {group.name}
-                      </div>
-                      {group.items.map(({ entry, flatIdx }) => {
-                        const isSelected = flatIdx === selectedIndex;
-                        return (
-                          <button
-                            key={entry.id}
-                            ref={(el) => {
-                              itemRefs.current[flatIdx] = el;
-                            }}
-                            type="button"
-                            onMouseEnter={() => setSelectedIndex(flatIdx)}
-                            onClick={() => executeEntry(entry)}
-                            style={
-                              isSelected
-                                ? {
-                                    backgroundColor: `${activePalette.primary}1a`,
-                                    borderColor: `${activePalette.primary}55`,
-                                  }
-                                : undefined
-                            }
-                            className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
-                              isSelected
-                                ? ''
-                                : darkMode
-                                ? 'border-transparent hover:bg-white/[0.04]'
-                                : 'border-transparent hover:bg-slate-100/80'
-                            }`}
+                        {shortcutGroups.length === 0 ? (
+                          <motion.div
+                            initial={{ opacity: 0, scale: 0.95 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            className="py-10 text-center text-xs text-slate-500"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
+                            No matching keyboard shortcuts.
+                          </motion.div>
+                        ) : (
+                          shortcutGroups.map((group, groupIdx) => (
+                            <motion.div
+                              key={group.name}
+                              initial={{ opacity: 0, y: 8 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{
+                                duration: 0.18,
+                                delay: Math.min(groupIdx * 0.04, 0.12),
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                              className="space-y-1"
+                            >
                               <div
-                                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                                style={{
-                                  backgroundColor: isSelected
-                                    ? `${activePalette.primary}25`
-                                    : darkMode
-                                    ? 'rgba(255,255,255,0.06)'
-                                    : 'rgba(15,23,42,0.06)',
-                                  color: isSelected
-                                    ? accentText
-                                    : darkMode
-                                    ? '#cbd5e1'
-                                    : '#475569',
-                                }}
+                                className={`px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider ${
+                                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                                }`}
                               >
-                                {entry.icon}
+                                {group.name}
                               </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`text-xs font-semibold truncate ${
-                                      darkMode ? 'text-slate-100' : 'text-slate-900'
+                              {group.items.map((item) => {
+                                const rowIdx = cumulativeShortcutRowIdx++;
+                                return (
+                                  <motion.div
+                                    key={item.id}
+                                    initial={{ opacity: 0, y: 6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{
+                                      duration: 0.16,
+                                      delay: Math.min(rowIdx * 0.018, 0.18),
+                                      ease: [0.22, 1, 0.36, 1],
+                                    }}
+                                    whileHover={{ x: 3 }}
+                                    className={`group flex items-center justify-between px-3 py-2 rounded-xl border text-xs transition-colors ${
+                                      darkMode
+                                        ? 'bg-white/[0.03] border-white/[0.04] hover:bg-white/[0.06] hover:border-white/12'
+                                        : 'bg-slate-50/85 border-slate-200/60 hover:bg-slate-100/90 hover:border-slate-300/80'
                                     }`}
                                   >
-                                    {entry.title}
-                                  </span>
-                                  {entry.badge && (
-                                    <span
-                                      className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full shrink-0"
-                                      style={{
-                                        backgroundColor: `${activePalette.primary}20`,
-                                        color: accentText,
-                                      }}
-                                    >
-                                      {entry.badge}
-                                    </span>
-                                  )}
-                                </div>
-                                <div
-                                  className={`text-[11px] truncate ${
-                                    darkMode ? 'text-slate-400' : 'text-slate-500'
-                                  }`}
-                                >
-                                  {entry.subtitle}
-                                </div>
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span
+                                        className="w-1.5 h-1.5 rounded-full opacity-45 group-hover:opacity-100 group-hover:scale-125 transition-all shrink-0"
+                                        style={{ backgroundColor: activePalette.primary }}
+                                      />
+                                      <span
+                                        className={`truncate ${
+                                          darkMode
+                                            ? 'text-slate-200 font-medium group-hover:text-white'
+                                            : 'text-slate-800 font-medium group-hover:text-slate-950'
+                                        }`}
+                                      >
+                                        {item.label}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {item.keys.map((k, kIdx) => (
+                                        <React.Fragment key={k}>
+                                          {kIdx > 0 && (
+                                            <span className="text-[10px] text-slate-400">+</span>
+                                          )}
+                                          <kbd
+                                            className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border transition-transform duration-150 group-hover:-translate-y-px ${
+                                              darkMode
+                                                ? 'bg-slate-900 border-white/15 text-slate-200 group-hover:border-white/30'
+                                                : 'bg-white border-slate-300 text-slate-800 shadow-2xs group-hover:border-slate-400'
+                                            }`}
+                                          >
+                                            {k}
+                                          </kbd>
+                                        </React.Fragment>
+                                      ))}
+                                    </div>
+                                  </motion.div>
+                                );
+                              })}
+                            </motion.div>
+                          ))
+                        )}
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="palette-mode-search"
+                        custom={mode}
+                        variants={modePanelVariants}
+                        initial="enter"
+                        animate="center"
+                        exit="exit"
+                        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                        className="space-y-3"
+                      >
+                        {groupedEntries.length === 0 ? (
+                          <motion.div
+                            initial={{ opacity: 0, scale: 0.95 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            className="py-10 text-center text-xs text-slate-500"
+                          >
+                            No matching workspaces, pages, chats, sources, or commands.
+                          </motion.div>
+                        ) : (
+                          groupedEntries.map((group, groupIdx) => (
+                            <motion.div
+                              key={group.name}
+                              initial={{ opacity: 0, y: 7 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{
+                                duration: 0.16,
+                                delay: Math.min(groupIdx * 0.03, 0.11),
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                              className="space-y-0.5"
+                            >
+                              <div
+                                className={`px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                                }`}
+                              >
+                                {group.name}
                               </div>
-                            </div>
+                              {group.items.map(({ entry, flatIdx }) => {
+                                const isSelected = flatIdx === selectedIndex;
+                                return (
+                                  <button
+                                    key={entry.id}
+                                    ref={(el) => {
+                                      itemRefs.current[flatIdx] = el;
+                                    }}
+                                    type="button"
+                                    onMouseEnter={() => setSelectedIndex(flatIdx)}
+                                    onClick={() => executeEntry(entry)}
+                                    className={`relative w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-transparent text-left transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? ''
+                                        : darkMode
+                                        ? 'hover:bg-white/[0.03]'
+                                        : 'hover:bg-slate-100/70'
+                                    }`}
+                                  >
+                                    {/* Smooth sliding active selection pill */}
+                                    {isSelected && (
+                                      <motion.span
+                                        layoutId="command-palette-active-item"
+                                        transition={{
+                                          type: 'spring',
+                                          stiffness: 540,
+                                          damping: 38,
+                                          mass: 0.62,
+                                        }}
+                                        style={{
+                                          backgroundColor: `${activePalette.primary}1a`,
+                                          borderColor: `${activePalette.primary}55`,
+                                          boxShadow: `0 4px 16px -4px ${activePalette.primary}22`,
+                                        }}
+                                        className="absolute inset-0 rounded-xl border pointer-events-none"
+                                      />
+                                    )}
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              {entry.shortcut && (
-                                <kbd
-                                  className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md font-mono text-[10px] font-semibold border ${
-                                    darkMode
-                                      ? 'bg-slate-900/90 border-white/12 text-slate-300'
-                                      : 'bg-slate-100 border-slate-300 text-slate-700'
-                                  }`}
-                                >
-                                  {entry.shortcut}
-                                </kbd>
-                              )}
-                              {isSelected ? (
-                                <CornerDownLeft className="w-3.5 h-3.5" style={{ color: accentText }} />
-                              ) : (
-                                <ArrowRight className="w-3.5 h-3.5 opacity-35" />
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))
-                )}
-              </div>
+                                    <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                                      <div
+                                        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform duration-150 ${
+                                          isSelected ? 'scale-105' : 'scale-100'
+                                        }`}
+                                        style={{
+                                          backgroundColor: isSelected
+                                            ? `${activePalette.primary}26`
+                                            : darkMode
+                                            ? 'rgba(255,255,255,0.06)'
+                                            : 'rgba(15,23,42,0.06)',
+                                          color: isSelected
+                                            ? accentText
+                                            : darkMode
+                                            ? '#cbd5e1'
+                                            : '#475569',
+                                        }}
+                                      >
+                                        {entry.icon}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-2">
+                                          <span
+                                            className={`text-xs font-semibold truncate transition-colors duration-150 ${
+                                              darkMode
+                                                ? isSelected
+                                                  ? 'text-white'
+                                                  : 'text-slate-100'
+                                                : isSelected
+                                                ? 'text-slate-950'
+                                                : 'text-slate-900'
+                                            }`}
+                                          >
+                                            {entry.title}
+                                          </span>
+                                          {entry.badge && (
+                                            <span
+                                              className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full shrink-0"
+                                              style={{
+                                                backgroundColor: `${activePalette.primary}20`,
+                                                color: accentText,
+                                              }}
+                                            >
+                                              {entry.badge}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div
+                                          className={`text-[11px] truncate ${
+                                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                                          }`}
+                                        >
+                                          {entry.subtitle}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <div className="relative z-10 flex items-center gap-2 shrink-0">
+                                      {entry.shortcut && (
+                                        <kbd
+                                          className={`hidden sm:inline-block px-1.5 py-0.5 rounded-md font-mono text-[10px] font-semibold border transition-colors ${
+                                            isSelected
+                                              ? darkMode
+                                                ? 'bg-slate-900 border-white/25 text-white'
+                                                : 'bg-white border-slate-400 text-slate-950'
+                                              : darkMode
+                                              ? 'bg-slate-900/90 border-white/12 text-slate-300'
+                                              : 'bg-slate-100 border-slate-300 text-slate-700'
+                                          }`}
+                                        >
+                                          {entry.shortcut}
+                                        </kbd>
+                                      )}
+                                      {isSelected ? (
+                                        <motion.span
+                                          key={`enter-${entry.id}`}
+                                          initial={{ opacity: 0, x: -4, scale: 0.85 }}
+                                          animate={{ opacity: 1, x: 0, scale: 1 }}
+                                          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                                          className="flex items-center"
+                                        >
+                                          <CornerDownLeft className="w-3.5 h-3.5" style={{ color: accentText }} />
+                                        </motion.span>
+                                      ) : (
+                                        <ArrowRight className="w-3.5 h-3.5 opacity-35" />
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </motion.div>
+                          ))
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </motion.div>
 
               {/* Footer Hints */}
               <div
@@ -880,10 +1143,29 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
                   <span>↵ Select</span>
                   <span>Esc Close</span>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span>⌘K / Ctrl+K Palette</span>
-                  <span>? Shortcuts</span>
-                </div>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.div
+                    key={mode}
+                    initial={{ opacity: 0, y: 3 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -3 }}
+                    transition={{ duration: 0.12 }}
+                    className="flex items-center gap-3"
+                  >
+                    {mode === 'shortcuts' ? (
+                      <>
+                        <span>{KEYBOARD_SHORTCUTS.length} Shortcuts</span>
+                        <span>⌫ Back to Search</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{filteredEntries.length} Results</span>
+                        <span>⌘K / Ctrl+K Palette</span>
+                        <span>? Shortcuts</span>
+                      </>
+                    )}
+                  </motion.div>
+                </AnimatePresence>
               </div>
             </motion.div>
           </div>

@@ -60,6 +60,7 @@ interface HeaderProps {
   scheduleFeed?: NotificationScheduleFeed;
   smoothScroll?: boolean;
   onOpenCommandPalette?: (mode?: 'search' | 'shortcuts') => void;
+  isCommandPaletteOpen?: boolean;
 }
 
 const NOTIF_READ_STORAGE_KEY = 'aether_header_notifications_read_v1';
@@ -101,6 +102,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   scheduleFeed,
   smoothScroll = true,
   onOpenCommandPalette,
+  isCommandPaletteOpen = false,
 }) => {
   const isInitialMount = useRef(true);
   const [spinCount, setSpinCount] = useState(0);
@@ -131,6 +133,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const mainCoreRef = useRef<HTMLDivElement | null>(null);
   const studiosSegmentRef = useRef<HTMLDivElement | null>(null);
   const notificationSegmentRef = useRef<HTMLDivElement | null>(null);
+  const searchOnlySegmentRef = useRef<HTMLDivElement | null>(null);
   const notificationBellRef = useRef<HTMLButtonElement | null>(null);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() =>
@@ -626,21 +629,14 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     if (coreW <= 0) return;
 
     const gapPx = typeof window !== 'undefined' && window.innerWidth >= 640 ? 12 : 8;
-    if (isStudioMode) {
-      const studiosEl = studiosSegmentRef.current;
-      const studiosW = studiosEl ? studiosEl.offsetWidth : 0;
-      const target = coreW + (studiosW > 0 ? studiosW + gapPx : 0) + PILL_CHROME_PX;
-      setMeasuredNavWidth((prev) => (prev === target ? prev : target));
-    } else if (showNotificationBell) {
-      const notifEl = notificationSegmentRef.current;
-      const notifW = notifEl ? notifEl.offsetWidth : 0;
-      const target = coreW + (notifW > 0 ? notifW + gapPx : 0) + PILL_CHROME_PX;
-      setMeasuredNavWidth((prev) => (prev === target ? prev : target));
-    } else {
-      // Variant 1 (Standard Main Bar): strictly measure core items so exiting trailing segments NEVER leaves extra padding
-      const target = coreW + PILL_CHROME_PX;
-      setMeasuredNavWidth((prev) => (prev === target ? prev : target));
-    }
+    const trailingEl = isStudioMode
+      ? studiosSegmentRef.current
+      : showNotificationBell
+      ? notificationSegmentRef.current
+      : searchOnlySegmentRef.current;
+    const trailingW = trailingEl ? trailingEl.offsetWidth : 0;
+    const target = coreW + (trailingW > 0 ? trailingW + gapPx : 0) + PILL_CHROME_PX;
+    setMeasuredNavWidth((prev) => (prev === target ? prev : target));
   }, [isWorkspaceHeader, isStudioMode, showNotificationBell]);
 
   const syncNavSpotlight = useCallback(() => {
@@ -698,7 +694,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [headerVariantKey, activeTab, workspaceMode, isPoppingOut, isHeaderHidden, measureActiveBarWidth, syncNavSpotlight]);
+  }, [headerVariantKey, activeTab, workspaceMode, isPoppingOut, isHeaderHidden, onOpenCommandPalette, measureActiveBarWidth, syncNavSpotlight]);
 
   // Observe active inner content & outer nav capsule so responsive resizing and morphing stay locked and centered
   useEffect(() => {
@@ -707,6 +703,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     const coreEl = mainCoreRef.current;
     const studiosEl = studiosSegmentRef.current;
     const notifEl = notificationSegmentRef.current;
+    const searchOnlyEl = searchOnlySegmentRef.current;
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       measureActiveBarWidth();
@@ -717,10 +714,54 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     if (coreEl) ro.observe(coreEl);
     if (studiosEl) ro.observe(studiosEl);
     if (notifEl) ro.observe(notifEl);
+    if (searchOnlyEl) ro.observe(searchOnlyEl);
     return () => ro.disconnect();
-  }, [headerVariantKey, measureActiveBarWidth, syncNavSpotlight]);
+  }, [headerVariantKey, onOpenCommandPalette, measureActiveBarWidth, syncNavSpotlight]);
 
   if (!isAuthenticated) return null;
+
+  const renderCommandPaletteButton = () =>
+    onOpenCommandPalette ? (
+      <motion.button
+        type="button"
+        whileHover={{ scale: 1.08 }}
+        whileTap={{ scale: 0.9 }}
+        transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+        onClick={() => onOpenCommandPalette('search')}
+        style={
+          isCommandPaletteOpen
+            ? {
+                backgroundColor: `${activePalette.primary}25`,
+                borderColor: `${activePalette.primary}60`,
+                color: getReadableAccentTextColor(activePalette.primary, darkMode),
+                boxShadow: `0 2px 10px ${activePalette.primary}20`,
+              }
+            : undefined
+        }
+        className={`relative flex items-center justify-center w-8 h-8 rounded-full transition-colors shrink-0 border border-transparent cursor-pointer ${
+          isCommandPaletteOpen
+            ? ''
+            : darkMode
+            ? 'text-slate-300 hover:text-white hover:bg-white/5'
+            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+        }`}
+        title="Command Palette & Quick Jump (⌘K / Ctrl+K)"
+        aria-label="Open Command Palette"
+        aria-expanded={isCommandPaletteOpen}
+      >
+        <motion.span
+          animate={
+            isCommandPaletteOpen
+              ? { scale: 1.12, rotate: -10 }
+              : { scale: 1, rotate: 0 }
+          }
+          transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+          className="flex items-center justify-center pointer-events-none"
+        >
+          <Search className="w-3.5 h-3.5 shrink-0" />
+        </motion.span>
+      </motion.button>
+    ) : null;
 
   return (
     <>
@@ -733,6 +774,51 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         !isStageHidden &&
         createPortal(
           <>
+            {/* Mobile Command Palette Button (left of floating Settings) */}
+            {onOpenCommandPalette && (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.92 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                onClick={() => onOpenCommandPalette('search')}
+                style={
+                  isCommandPaletteOpen
+                    ? {
+                        backgroundColor: `${activePalette.primary}30`,
+                        borderColor: `${activePalette.primary}80`,
+                        color: darkMode ? '#ffffff' : activePalette.primary,
+                        boxShadow: `0 8px 24px -4px ${activePalette.primary}55`,
+                      }
+                    : {
+                        borderColor: darkMode ? 'rgba(255,255,255,0.18)' : 'rgba(148,163,184,0.4)',
+                      }
+                }
+                className={`md:hidden fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-[4.25rem] z-40 w-11 h-11 rounded-2xl border backdrop-blur-2xl shadow-xl flex items-center justify-center transition-colors cursor-pointer ${
+                  isCommandPaletteOpen
+                    ? ''
+                    : darkMode
+                    ? 'bg-slate-950/88 text-slate-100 shadow-black/50'
+                    : 'bg-white/92 text-slate-700 shadow-slate-400/25'
+                }`}
+                aria-label="Open Command Palette"
+                aria-expanded={isCommandPaletteOpen}
+                title="Command Palette & Quick Jump"
+              >
+                <motion.span
+                  animate={
+                    isCommandPaletteOpen
+                      ? { scale: 1.1, rotate: -10 }
+                      : { scale: 1, rotate: 0 }
+                  }
+                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                  className="flex items-center justify-center pointer-events-none"
+                >
+                  <Search className="w-5 h-5" />
+                </motion.span>
+              </motion.button>
+            )}
+
             {/* Floating Settings Button (replaces mobile top header; click again to return to previous view) */}
             <button
               type="button"
@@ -1341,6 +1427,18 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         <FileText className="w-3.5 h-3.5 relative z-10 shrink-0" />
                         <span className="header-adaptive-label relative z-10">Aether Notes</span>
                       </button>
+
+                      {onOpenCommandPalette && (
+                        <>
+                          <div
+                            className={`w-px h-3.5 shrink-0 rounded-full ${
+                              darkMode ? 'bg-white/20' : 'bg-slate-900/15'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {renderCommandPaletteButton()}
+                        </>
+                      )}
                     </motion.div>
                   ) : (
                     <motion.div
@@ -1603,25 +1701,9 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         <Settings className="w-3.5 h-3.5 relative z-10 shrink-0" />
                         <span className="header-adaptive-label relative z-10">Settings</span>
                       </button>
-
-                      {onOpenCommandPalette && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenCommandPalette('search')}
-                          className={`flex items-center justify-center w-8 h-8 rounded-full transition-colors shrink-0 border border-transparent cursor-pointer active:scale-95 ${
-                            darkMode
-                              ? 'text-slate-300 hover:text-white hover:bg-white/5'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                          }`}
-                          title="Command Palette & Quick Jump (⌘K / Ctrl+K)"
-                          aria-label="Open Command Palette"
-                        >
-                          <Search className="w-3.5 h-3.5 shrink-0" />
-                        </button>
-                      )}
                       </div>
 
-                      {/* Trailing right segment: Notification bell ONLY when no workspace/studio bar is active, or Studios return when inside a workspace */}
+                      {/* Trailing right segment: Command Palette & Notification bell / Studios return across every top header */}
                       <AnimatePresence mode="popLayout" initial={false}>
                         {isStudioMode ? (
                           <motion.div
@@ -1634,14 +1716,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               duration: 0.16,
                               ease: [0.22, 1, 0.36, 1],
                             }}
-                            className="flex items-center gap-2 sm:gap-3 shrink-0"
+                            className="flex items-center gap-1.5 sm:gap-2 shrink-0"
                           >
                             <div
-                              className={`w-px h-3.5 shrink-0 rounded-full ${
+                              className={`w-px h-3.5 shrink-0 rounded-full mr-0.5 sm:mr-1 ${
                                 darkMode ? 'bg-white/20' : 'bg-slate-900/15'
                               }`}
                               aria-hidden="true"
                             />
+                            {renderCommandPaletteButton()}
                             <button
                               type="button"
                               onClick={() => setShowLegacyBar(false)}
@@ -1669,14 +1752,15 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               duration: 0.16,
                               ease: [0.22, 1, 0.36, 1],
                             }}
-                            className="flex items-center gap-2 sm:gap-3 shrink-0"
+                            className="flex items-center gap-1.5 sm:gap-2 shrink-0"
                           >
                             <div
-                              className={`w-px h-3.5 shrink-0 rounded-full ${
+                              className={`w-px h-3.5 shrink-0 rounded-full mr-0.5 sm:mr-1 ${
                                 darkMode ? 'bg-white/20' : 'bg-slate-900/15'
                               }`}
                               aria-hidden="true"
                             />
+                            {renderCommandPaletteButton()}
                             <button
                               ref={notificationBellRef}
                               type="button"
@@ -1713,6 +1797,27 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                                 />
                               )}
                             </button>
+                          </motion.div>
+                        ) : onOpenCommandPalette ? (
+                          <motion.div
+                            key="header-search-only-segment"
+                            ref={searchOnlySegmentRef}
+                            initial={{ opacity: 0, x: -10 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -10 }}
+                            transition={{
+                              duration: 0.16,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="flex items-center gap-1.5 sm:gap-2 shrink-0"
+                          >
+                            <div
+                              className={`w-px h-3.5 shrink-0 rounded-full mr-0.5 sm:mr-1 ${
+                                darkMode ? 'bg-white/20' : 'bg-slate-900/15'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            {renderCommandPaletteButton()}
                           </motion.div>
                         ) : null}
                       </AnimatePresence>

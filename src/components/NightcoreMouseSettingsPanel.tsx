@@ -100,36 +100,31 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
       {
         key: 'typingAndScrollGuard',
         title: 'Typing, Scroll, Drag & Canvas Guard',
-        description:
-          'Automatically suspends dwell timers while you type on the keyboard, scroll pages, select text, drag cards, or draw on Aether-Note canvases.',
+        description: 'Pauses dwell timers while typing, scrolling, dragging, or drawing.',
         icon: <Keyboard className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />,
       },
       {
         key: 'destructiveShield',
         title: 'Destructive Action Shield',
-        description:
-          'Blocks automatic clicks on Delete, Remove, Reset, Clear All, and Sign Out buttons so resting the pointer over dangerous controls never triggers them.',
+        description: 'Blocks auto-clicks on Delete, Remove, Reset, and Sign Out.',
         icon: <ShieldCheck className="w-4 h-4 shrink-0 text-rose-400" />,
       },
       {
         key: 'requireFreshEntry',
         title: 'Fresh Entry & Anti-Repeat Lock',
-        description:
-          'Requires deliberate pointer movement onto a button, ignores newly opened modals appearing under an idle mouse, and never repeat-clicks until you move away.',
+        description: 'Requires fresh pointer entry and prevents repeat clicks.',
         icon: <Lock className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />,
       },
       {
         key: 'showVisualRing',
         title: 'Live Radial Charge Ring',
-        description:
-          'Displays a smooth countdown ring around your cursor while dwelling so you always see a click coming and can slide off effortlessly to cancel.',
+        description: 'Shows a countdown ring around the cursor while dwelling.',
         icon: <Eye className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />,
       },
       {
         key: 'modifierSuppress',
         title: 'Instant Escape & Modifier Abort',
-        description:
-          'Press Esc to cancel any charging click immediately, hold Ctrl / Alt / Meta to temporarily pause dwell, or press Alt + N anywhere to toggle Nightcore Mouse.',
+        description: 'Esc cancels · Hold Alt / Ctrl / Meta pauses · Alt + N toggles.',
         icon: <Zap className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />,
       },
     ];
@@ -199,13 +194,12 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
                       : 'DISABLED'}
                   </span>
                 </div>
-                <p className={`text-xs md:text-sm leading-relaxed max-w-2xl ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                  Hands-free precision clicking for everything across Aether — buttons, workspace blocks,
-                  header controls, cards, menus, and inputs. Keep your cursor over any control for{' '}
+                <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Hold cursor over any control for{' '}
                   <strong className={darkMode ? 'text-white' : 'text-slate-900'}>
                     {formatNightcoreSeconds(config.dwellMs)}
                   </strong>{' '}
-                  to automatically left-click, backed by smart failsafes while typing, scrolling, or dragging.
+                  to auto-click.
                 </p>
               </div>
             </div>
@@ -253,19 +247,14 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
         {/* Dwell Timing & Calibration */}
         <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h4
-                className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                  darkMode ? 'text-slate-100' : 'text-slate-900'
-                }`}
-              >
-                <Zap className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
-                <span>Hover Dwell Threshold</span>
-              </h4>
-              <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Tune dwell timing from <strong>0.10s</strong> to <strong>2.00s</strong> — Nightcore preset is <strong>1.20s</strong>.
-              </p>
-            </div>
+            <h4
+              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <Zap className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+              <span>Hover Dwell Threshold</span>
+            </h4>
             <div className="flex items-center gap-2 shrink-0">
               <span
                 className="text-xs font-mono font-extrabold px-3 py-1 rounded-xl border tabular-nums"
@@ -348,19 +337,14 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
 
         {/* Smart Failsafes Grid */}
         <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
-          <div>
-            <h4
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <span>Failsafes & Accidental Click Prevention</span>
-            </h4>
-            <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-              Multi-layer protection ensures Nightcore Mouse never triggers clicks when your mouse isn&apos;t actively being used to click.
-            </p>
-          </div>
+          <h4
+            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span>Failsafes</span>
+          </h4>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {failsafeRows.map((row) => {
@@ -417,21 +401,14 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
         {/* Interactive Live Test Sandbox */}
         <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h4
-                className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-                  darkMode ? 'text-slate-100' : 'text-slate-900'
-                }`}
-              >
-                <Sparkles className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
-                <span>Live Test Pad</span>
-              </h4>
-              <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                {config.enabled
-                  ? `Rest your cursor on the target button for ${formatNightcoreSeconds(config.dwellMs)} to test hands-free clicking, or hover the protected button to verify the failsafe.`
-                  : 'Turn on Nightcore Mouse above, then hover over the buttons below to try it live.'}
-              </p>
-            </div>
+            <h4
+              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+              <span>Live Test Pad</span>
+            </h4>
             <span
               className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-xl border shrink-0 self-start sm:self-center ${
                 darkMode
