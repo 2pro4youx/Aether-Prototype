@@ -15,6 +15,7 @@ import {
   FileText,
   AppWindow,
   Bell,
+  Search,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActiveTab, ColorPalette } from '../types';
@@ -58,6 +59,7 @@ interface HeaderProps {
   notifications?: AppNotificationItem[];
   scheduleFeed?: NotificationScheduleFeed;
   smoothScroll?: boolean;
+  onOpenCommandPalette?: (mode?: 'search' | 'shortcuts') => void;
 }
 
 const NOTIF_READ_STORAGE_KEY = 'aether_header_notifications_read_v1';
@@ -98,6 +100,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   notifications = [],
   scheduleFeed,
   smoothScroll = true,
+  onOpenCommandPalette,
 }) => {
   const isInitialMount = useRef(true);
   const [spinCount, setSpinCount] = useState(0);
@@ -1180,11 +1183,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                     <motion.div
                       key="workspace-header-bar"
                       ref={workspaceContentRef}
-                      initial={{ opacity: 0, x: 16, filter: 'blur(5px)' }}
-                      animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
-                      exit={{ opacity: 0, x: 16, filter: 'blur(5px)' }}
+                      initial={{ opacity: 0, x: 14 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 14 }}
                       transition={{
-                        duration: 0.22,
+                        duration: 0.18,
                         ease: [0.22, 1, 0.36, 1],
                       }}
                       className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
@@ -1342,11 +1345,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                   ) : (
                     <motion.div
                       key="main-header-bar"
-                      initial={{ opacity: 0, x: -16, filter: 'blur(5px)' }}
-                      animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
-                      exit={{ opacity: 0, x: -16, filter: 'blur(5px)' }}
+                      initial={{ opacity: 0, x: -14 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -14 }}
                       transition={{
-                        duration: 0.22,
+                        duration: 0.18,
                         ease: [0.22, 1, 0.36, 1],
                       }}
                       className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
@@ -1600,6 +1603,22 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         <Settings className="w-3.5 h-3.5 relative z-10 shrink-0" />
                         <span className="header-adaptive-label relative z-10">Settings</span>
                       </button>
+
+                      {onOpenCommandPalette && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCommandPalette('search')}
+                          className={`flex items-center justify-center w-8 h-8 rounded-full transition-colors shrink-0 border border-transparent cursor-pointer active:scale-95 ${
+                            darkMode
+                              ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                          title="Command Palette & Quick Jump (⌘K / Ctrl+K)"
+                          aria-label="Open Command Palette"
+                        >
+                          <Search className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                      )}
                       </div>
 
                       {/* Trailing right segment: Notification bell ONLY when no workspace/studio bar is active, or Studios return when inside a workspace */}
@@ -1608,11 +1627,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                           <motion.div
                             key="studios-return-segment"
                             ref={studiosSegmentRef}
-                            initial={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
-                            animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
-                            exit={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
+                            initial={{ opacity: 0, x: -10 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -10 }}
                             transition={{
-                              duration: 0.2,
+                              duration: 0.16,
                               ease: [0.22, 1, 0.36, 1],
                             }}
                             className="flex items-center gap-2 sm:gap-3 shrink-0"
@@ -1643,11 +1662,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                           <motion.div
                             key="header-notification-segment"
                             ref={notificationSegmentRef}
-                            initial={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
-                            animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
-                            exit={{ opacity: 0, x: -10, filter: 'blur(4px)' }}
+                            initial={{ opacity: 0, x: -10 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -10 }}
                             transition={{
-                              duration: 0.2,
+                              duration: 0.16,
                               ease: [0.22, 1, 0.36, 1],
                             }}
                             className="flex items-center gap-2 sm:gap-3 shrink-0"

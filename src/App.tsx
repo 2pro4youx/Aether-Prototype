@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from 'react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
 import { GoogleAuthProvider, onAuthStateChanged, signOut, signInWithPopup, User } from 'firebase/auth';
@@ -123,16 +123,34 @@ import type {
   NotificationScheduleFeed,
 } from './components/NotificationCenterPopover';
 import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
-import { Dashboard, DEFAULT_DASHBOARD_CARDS, normalizeDashboardCards } from './components/Dashboard';
-import { NotebookLMView } from './components/NotebookLMView';
-import { OneNoteWorkspace } from './components/OneNoteWorkspace';
-import { GeminiWorkspace } from './components/GeminiWorkspace';
-import { LibraryView } from './components/LibraryView';
-import { CreateModal, CreationItemType } from './components/CreateModal';
-import { AnalyticsView } from './components/AnalyticsView';
-import { SettingsView, SettingsTabId } from './components/SettingsView';
-import { FloatingGeminiChat } from './components/FloatingGeminiChat';
-import { AuthOnboardingModal } from './components/AuthOnboardingModal';
+import { DEFAULT_DASHBOARD_CARDS, normalizeDashboardCards } from './utils/dashboardDefaults';
+import type { CreationItemType } from './components/CreateModal';
+import type { SettingsTabId } from './components/SettingsView';
+import { usePointerSpotlightEngine } from './hooks/usePointerSpotlightEngine';
+import { CommandPalette, type CommandPaletteActionTarget } from './components/CommandPalette';
+
+const loadDashboard = () => import('./components/Dashboard').then((m) => ({ default: m.Dashboard }));
+const loadNotebookLMView = () => import('./components/NotebookLMView').then((m) => ({ default: m.NotebookLMView }));
+const loadOneNoteWorkspace = () => import('./components/OneNoteWorkspace').then((m) => ({ default: m.OneNoteWorkspace }));
+const loadGeminiWorkspace = () => import('./components/GeminiWorkspace').then((m) => ({ default: m.GeminiWorkspace }));
+const loadLibraryView = () => import('./components/LibraryView').then((m) => ({ default: m.LibraryView }));
+const loadCreateModal = () => import('./components/CreateModal').then((m) => ({ default: m.CreateModal }));
+const loadAnalyticsView = () => import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }));
+const loadSettingsView = () => import('./components/SettingsView').then((m) => ({ default: m.SettingsView }));
+const loadFloatingGeminiChat = () => import('./components/FloatingGeminiChat').then((m) => ({ default: m.FloatingGeminiChat }));
+const loadAuthOnboardingModal = () => import('./components/AuthOnboardingModal').then((m) => ({ default: m.AuthOnboardingModal }));
+
+const Dashboard = lazy(loadDashboard);
+const NotebookLMView = lazy(loadNotebookLMView);
+const OneNoteWorkspace = lazy(loadOneNoteWorkspace);
+const GeminiWorkspace = lazy(loadGeminiWorkspace);
+const LibraryView = lazy(loadLibraryView);
+const CreateModal = lazy(loadCreateModal);
+const AnalyticsView = lazy(loadAnalyticsView);
+const SettingsView = lazy(loadSettingsView);
+const FloatingGeminiChat = lazy(loadFloatingGeminiChat);
+const AuthOnboardingModal = lazy(loadAuthOnboardingModal);
+
 import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
@@ -2990,254 +3008,30 @@ export default function App() {
     }
   }, [cursorCss]);
 
-  // Glow Opacity Multiplier (Default 0.95 = 15% reduction from 1.12)
-  const [glowMultiplier, setGlowMultiplier] = useState<number>(() => {
-    const saved = localStorage.getItem('aether_glow_multiplier_v3');
-    return saved ? Math.max(0.15, Math.min(2.5, parseFloat(saved))) : 0.95;
+  // Extracted interactive pointer spotlight, ripple, 3D tilt, and opacity HUD engine
+  const {
+    glowMultiplier,
+    glowMultiplierRef,
+    setGlowMultiplier,
+    updateGlowMultiplier,
+    isHudMounted,
+    isHudVisible,
+    setIsHudVisible,
+    isAdjustingGlow,
+    setIsAdjustingGlow,
+    isRightClickHeldRef,
+    isHudMountedRef,
+    hideHudTimerRef,
+    unmountHudTimerRef,
+    hudBadgeRef,
+    hudInputRef,
+    showHud,
+    dismissHud,
+  } = usePointerSpotlightEngine({
+    activeTabRef,
+    windowBlurPhaseRef,
+    invalidateCachedRectsRef,
   });
-  const [isHudMounted, setIsHudMounted] = useState(false);
-  const [isHudVisible, setIsHudVisible] = useState(false);
-  const isHudMountedRef = useRef(false);
-  isHudMountedRef.current = isHudMounted;
-  const [isAdjustingGlow, setIsAdjustingGlow] = useState(false);
-
-  const glowMultiplierRef = useRef(glowMultiplier);
-  glowMultiplierRef.current = glowMultiplier;
-
-  const isRightClickHeldRef = useRef(false);
-  const dragStartYRef = useRef(0);
-  const startMultiplierRef = useRef(0.95);
-  const hasDraggedRef = useRef(false);
-  const hideHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const unmountHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pointerRafRef = useRef<number | null>(null);
-  const lastPointerPosRef = useRef<{ clientX: number; clientY: number; target: EventTarget | null; buttons?: number } | null>(null);
-  const activeHoverTileRef = useRef<HTMLElement | null>(null);
-  const activeParentCardRef = useRef<HTMLElement | null>(null);
-  const pressedTileRef = useRef<HTMLElement | null>(null);
-  const pressedCandidateRef = useRef<HTMLElement | null>(null);
-  const isLeftClickDownRef = useRef(false);
-  const wasHoldTriggeredRef = useRef(false);
-  const leftClickHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollGlowRafRef = useRef<number | null>(null);
-
-  const showHud = useCallback(() => {
-    if (hideHudTimerRef.current) {
-      clearTimeout(hideHudTimerRef.current);
-      hideHudTimerRef.current = null;
-    }
-    if (unmountHudTimerRef.current) {
-      clearTimeout(unmountHudTimerRef.current);
-      unmountHudTimerRef.current = null;
-    }
-    if (!isHudMountedRef.current) {
-      isHudMountedRef.current = true;
-      setIsHudMounted(true);
-      setIsHudVisible(false);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          setIsHudVisible(true);
-        });
-      });
-    } else {
-      setIsHudVisible(true);
-    }
-  }, []);
-
-  const dismissHud = useCallback((delayMs = 0) => {
-    if (hideHudTimerRef.current) {
-      clearTimeout(hideHudTimerRef.current);
-      hideHudTimerRef.current = null;
-    }
-    if (unmountHudTimerRef.current) {
-      clearTimeout(unmountHudTimerRef.current);
-      unmountHudTimerRef.current = null;
-    }
-    if (delayMs <= 0) {
-      setIsHudVisible(false);
-      unmountHudTimerRef.current = setTimeout(() => {
-        isHudMountedRef.current = false;
-        setIsHudMounted(false);
-      }, 300);
-      return;
-    }
-    hideHudTimerRef.current = setTimeout(() => {
-      setIsHudVisible(false);
-      unmountHudTimerRef.current = setTimeout(() => {
-        isHudMountedRef.current = false;
-        setIsHudMounted(false);
-      }, 300);
-    }, delayMs);
-  }, []);
-  const clickedCardRef = useRef<HTMLElement | null>(null);
-
-  // Performance DOM refs for zero-re-render HUD updates
-  const hudBadgeRef = useRef<HTMLSpanElement | null>(null);
-  const hudInputRef = useRef<HTMLInputElement | null>(null);
-  const hudRafRef = useRef<number | null>(null);
-
-  // Synchronize CSS variable across document
-  const updateGlowMultiplier = (val: number) => {
-    const clamped = Math.max(0.15, Math.min(2.5, Math.round(val * 100) / 100));
-    document.documentElement.style.setProperty('--glow-opacity-multiplier', String(clamped));
-    return clamped;
-  };
-
-  useEffect(() => {
-    updateGlowMultiplier(glowMultiplier);
-  }, []);
-
-  // Optimized Far-Reaching Right-Click Glow Ripple (Works on Dashboard & All App Views Except Lander; Zero Forced Reflows; Multi-Click Stacking)
-  const triggerAllSurfacesGlowRipple = (
-    clientX: number,
-    clientY: number,
-    clickedTarget: HTMLElement | null = null
-  ) => {
-    // Lander handles its own WebGL PolygonCanvas right-click theme wave
-    if (activeTabRef.current === 'lander') {
-      return;
-    }
-
-    try {
-      const BASE_TEXTURE_PX = 220;
-      const MAX_RIPPLE_SURFACES = 14;
-      const MAX_CONCURRENT_WAVES_PER_CARD = 4;
-      const winWidth = window.innerWidth;
-      const winHeight = window.innerHeight;
-
-      // Compute one unified viewport-wide wave scale so the wavefront travels far across every card smoothly
-      const maxCornerDist = Math.max(
-        Math.hypot(clientX, clientY),
-        Math.hypot(winWidth - clientX, clientY),
-        Math.hypot(clientX, winHeight - clientY),
-        Math.hypot(winWidth - clientX, winHeight - clientY)
-      );
-      const targetDiameter = Math.max(960, maxCornerDist * 2.15);
-      const endScale = Math.min(26, Math.max(4.5, Math.round((targetDiameter / BASE_TEXTURE_PX) * 100) / 100));
-
-      const isEligibleSurface = (el: HTMLElement): boolean => {
-        if (
-          el instanceof HTMLInputElement ||
-          el.tagName === 'INPUT' ||
-          el.tagName === 'TEXTAREA' ||
-          el.closest('.onenote-editor-canvas, .gemini-chat-canvas')
-        ) {
-          return false;
-        }
-        return true;
-      };
-
-      // Phase 1: Pure DOM geometry reads (zero style/DOM writes inside loop -> zero forced reflows)
-      const rawSurfaces = Array.from(document.querySelectorAll<HTMLElement>('.liquid-glass'));
-      const candidateSet = new Set<HTMLElement>();
-
-      if (clickedTarget && clickedTarget.isConnected && isEligibleSurface(clickedTarget)) {
-        const topHost = (clickedTarget.closest('.liquid-glass') as HTMLElement | null) || clickedTarget;
-        if (isEligibleSurface(topHost)) {
-          candidateSet.add(topHost);
-        }
-      }
-
-      for (const el of rawSurfaces) {
-        if (!isEligibleSurface(el)) continue;
-        const parentGlass = el.parentElement?.closest('.liquid-glass');
-        if (parentGlass && parentGlass !== el) continue;
-        candidateSet.add(el);
-      }
-
-      if (candidateSet.size === 0) return;
-
-      interface RippleMeasurement {
-        card: HTMLElement;
-        clickX: number;
-        clickY: number;
-        distSq: number;
-        isClicked: boolean;
-      }
-
-      const measurements: RippleMeasurement[] = [];
-      for (const card of candidateSet) {
-        const rect = card.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        if (rect.bottom < 0 || rect.top > winHeight || rect.right < 0 || rect.left > winWidth) {
-          continue;
-        }
-
-        const invScaleX = card.offsetWidth > 0 ? card.offsetWidth / rect.width : 1;
-        const invScaleY = card.offsetHeight > 0 ? card.offsetHeight / rect.height : 1;
-        const rawClickX = clientX - rect.left;
-        const rawClickY = clientY - rect.top;
-        const clampedX = Math.max(0, Math.min(rect.width, rawClickX));
-        const clampedY = Math.max(0, Math.min(rect.height, rawClickY));
-        const dx = rawClickX - clampedX;
-        const dy = rawClickY - clampedY;
-        const distSq = dx * dx + dy * dy;
-
-        measurements.push({
-          card,
-          clickX: Math.round(rawClickX * invScaleX),
-          clickY: Math.round(rawClickY * invScaleY),
-          distSq,
-          isClicked: Boolean(clickedTarget && (card === clickedTarget || card.contains(clickedTarget))),
-        });
-      }
-
-      if (measurements.length === 0) return;
-
-      // Prioritize clicked card and sweep outward across all visible surfaces up to MAX_RIPPLE_SURFACES
-      measurements.sort((a, b) => {
-        if (a.isClicked !== b.isClicked) return a.isClicked ? -1 : 1;
-        return a.distSq - b.distSq;
-      });
-
-      const targets = measurements.slice(0, MAX_RIPPLE_SURFACES);
-
-      // Phase 2: Pure batched DOM writes in a single animation frame (supports multiple overlapping right clicks)
-      requestAnimationFrame(() => {
-        for (const item of targets) {
-          const { card, clickX, clickY } = item;
-          if (!card.isConnected) continue;
-
-          // Reuse existing clip layer so multiple rapid right-clicks stack cleanly without interrupting active waves
-          let clip = card.querySelector(':scope > .card-glow-ripple-clip') as HTMLSpanElement | null;
-          if (!clip) {
-            clip = document.createElement('span');
-            clip.className = 'card-glow-ripple-clip';
-            clip.setAttribute('aria-hidden', 'true');
-            card.prepend(clip);
-          }
-
-          // Cap simultaneous overlapping waves per card to keep GPU smooth during rapid clicking
-          while (clip.childElementCount >= MAX_CONCURRENT_WAVES_PER_CARD && clip.firstElementChild) {
-            clip.firstElementChild.remove();
-          }
-
-          const ripple = document.createElement('span');
-          ripple.className = 'card-glow-ripple';
-          ripple.style.left = `${clickX}px`;
-          ripple.style.top = `${clickY}px`;
-          ripple.style.setProperty('--ripple-end-scale', String(endScale));
-
-          clip.appendChild(ripple);
-
-          const hostClip = clip;
-          const cleanup = () => {
-            if (ripple.parentNode === hostClip) {
-              hostClip.removeChild(ripple);
-            }
-            if (hostClip.childElementCount === 0 && hostClip.parentNode === card) {
-              card.removeChild(hostClip);
-            }
-          };
-
-          ripple.addEventListener('animationend', cleanup, { once: true });
-          setTimeout(cleanup, 1020);
-        }
-      });
-    } catch {
-      // Graceful fallback
-    }
-  };
 
   // Dynamically synchronize theme (dark/light) & palette variables
   useEffect(() => {
@@ -3317,743 +3111,8 @@ export default function App() {
     }
   }, [activePaletteId, activePalette, darkMode]);
 
-  // (Window transitioning attribute is managed synchronously by setWindowBlurSnapshot)
-
-  // Interactive Pointer Spotlight Glow, Right-Click Drag Opacity Calibrator & Windows Start Menu Hit Animation
-  useEffect(() => {
-    const handlePointerDown = (e: MouseEvent | PointerEvent) => {
-      // 1. Automatically dismiss glow slider HUD immediately when a right click is initiated
-      if (e.button === 2) {
-        dismissHud(0);
-      }
-
-      // Disable calibrator/ripple and HUD on the Aether home page (lander)
-      if (activeTabRef.current === 'lander') {
-        return;
-      }
-
-      // Left-click observation: smooth 1s glow surge on simple click + hold detection
-      if (e.button === 0) {
-        if (leftClickHoldTimerRef.current) {
-          clearTimeout(leftClickHoldTimerRef.current);
-          leftClickHoldTimerRef.current = null;
-        }
-        isLeftClickDownRef.current = true;
-        wasHoldTriggeredRef.current = false;
-
-        const isInteractiveInput = Boolean(
-          (e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable="true"]')
-        );
-        if (!isInteractiveInput) {
-          const card = (e.target as HTMLElement | null)?.closest?.(
-            '.liquid-glass-tile'
-          ) as HTMLElement | null;
-          if (
-            card &&
-            !card.classList.contains('no-lift') &&
-            !card.closest('.onenote-editor-canvas')
-          ) {
-            card.classList.remove('card-rebound');
-            pressedCandidateRef.current = card;
-
-            // Only engage 3D displacement animation when holding left click (>110ms)
-            const clickClientX = e.clientX;
-            const clickClientY = e.clientY;
-            leftClickHoldTimerRef.current = setTimeout(() => {
-              if (isLeftClickDownRef.current && pressedCandidateRef.current === card) {
-                wasHoldTriggeredRef.current = true;
-                card.classList.add('card-pressed');
-                pressedTileRef.current = card;
-
-                const rect = card.getBoundingClientRect();
-                const x = clickClientX - rect.left;
-                const y = clickClientY - rect.top;
-                const centerX = rect.width / 2;
-                const centerY = rect.height / 2;
-                const normX = Math.max(-1, Math.min(1, (x - centerX) / (centerX || 1)));
-                const normY = Math.max(-1, Math.min(1, (y - centerY) / (centerY || 1)));
-                // 3D tile tilt: 0.5deg
-                const tiltX = Math.round(normY * 0.5 * 1000) / 1000;
-                const tiltY = Math.round(-normX * 0.5 * 1000) / 1000;
-                card.style.setProperty('--tilt-x', `${tiltX}deg`);
-                card.style.setProperty('--tilt-y', `${tiltY}deg`);
-              }
-            }, 110);
-          }
-        }
-      }
-
-      if (e.button === 2) {
-        // Do not trigger right-click glow ripple or calibrator when interacting with table, drawing, or diagram blocks
-        const isInteractiveBlock = Boolean(
-          (e.target as HTMLElement | null)?.closest?.(
-            '.onenote-table-block, [data-table-block], [data-drawing-block], [data-diagram-block]'
-          )
-        );
-        if (isInteractiveBlock) {
-          return;
-        }
-
-        // Immediately dismiss glow slider HUD upon right click initiation
-        dismissHud(0);
-        isRightClickHeldRef.current = true;
-        dragStartYRef.current = e.clientY;
-        startMultiplierRef.current = glowMultiplierRef.current;
-        hasDraggedRef.current = false;
-
-        // Find the card/tile under the click point
-        const card = (e.target as HTMLElement | null)?.closest?.(
-          '.liquid-glass, .liquid-glass-tile'
-        ) as HTMLElement | null;
-        clickedCardRef.current = card;
-      }
-    };
-
-    const finishRightClick = (e: MouseEvent | PointerEvent) => {
-      if (!isRightClickHeldRef.current) return;
-      isRightClickHeldRef.current = false;
-      document.body.classList.remove('glow-tuning-active', 'glow-rightclick-tuning');
-      setIsAdjustingGlow(false);
-      dismissHud(0);
-
-      if (hasDraggedRef.current) {
-        // Drag occurred: save adjusted opacity setting ONCE upon drag completion
-        const finalVal = glowMultiplierRef.current;
-        setGlowMultiplier(finalVal);
-        localStorage.setItem('aether_glow_multiplier_v3', String(finalVal));
-      } else if (activeTabRef.current !== 'lander') {
-        // Simple right-click (no drag) on Dashboard & all other non-Lander views:
-        // Trigger optimized far-reaching glow ripple (supports rapid multiple right-clicks)
-        const isInteractiveInput = (e.target as HTMLElement | null)?.closest?.(
-          'input, textarea, select, a, button'
-        );
-        const isTable = Boolean(
-          (e.target as HTMLElement | null)?.closest?.('.onenote-table-block, [data-table-block]')
-        );
-        if (!isInteractiveInput && !isTable) {
-          triggerAllSurfacesGlowRipple(e.clientX, e.clientY, clickedCardRef.current);
-        }
-      }
-      clickedCardRef.current = null;
-    };
-
-    const resolveTargetElement = (t: EventTarget | null): HTMLElement | null => {
-      if (!t) return null;
-      if (t instanceof HTMLElement) return t;
-      if (t instanceof Element) return t as unknown as HTMLElement;
-      return (t as Node).parentElement || null;
-    };
-
-    const handlePointerMove = (e: MouseEvent | PointerEvent) => {
-      if ('pointerType' in e && e.pointerType === 'touch') {
-        return;
-      }
-
-      const isLander = activeTabRef.current === 'lander';
-      const targetElem = resolveTargetElement(e.target);
-
-      // Zero global spotlight/tilt DOM queries or style mutations while panning/drawing inside Drawing or Diagram blocks
-      if (!isLander && !isRightClickHeldRef.current && targetElem?.closest?.('[data-drawing-block], [data-diagram-block]')) {
-        return;
-      }
-
-      // Windows Start Menu hit animation: maintain & transfer pressed state as user hovers while holding left click
-      if (!isLander && (e.buttons & 1) && !isRightClickHeldRef.current) {
-        const isInteractiveInput = Boolean(
-          targetElem?.closest?.('input, textarea, [contenteditable="true"]')
-        );
-        const tileUnderCursor = isInteractiveInput
-          ? null
-          : (targetElem?.closest?.('.liquid-glass-tile') as HTMLElement | null);
-
-        if (tileUnderCursor !== pressedTileRef.current) {
-          if (pressedTileRef.current) {
-            pressedTileRef.current.classList.remove('card-pressed');
-            pressedTileRef.current.style.setProperty('--tilt-x', '0deg');
-            pressedTileRef.current.style.setProperty('--tilt-y', '0deg');
-          }
-          if (
-            tileUnderCursor &&
-            !tileUnderCursor.classList.contains('no-lift') &&
-            !tileUnderCursor.closest('.onenote-editor-canvas, .gemini-chat-canvas')
-          ) {
-            tileUnderCursor.classList.add('card-pressed');
-            pressedTileRef.current = tileUnderCursor;
-          } else {
-            pressedTileRef.current = null;
-          }
-        }
-      }
-
-      // 1. Right-Click Drag Opacity Adjustment (Up = increase, Down = decrease)
-      if (!isLander && isRightClickHeldRef.current) {
-        if (e.buttons !== undefined && !(e.buttons & 2)) {
-          finishRightClick(e);
-          return;
-        }
-
-        const deltaY = dragStartYRef.current - e.clientY; // UP is positive, DOWN is negative
-        if (Math.abs(deltaY) > 2) {
-          if (!hasDraggedRef.current) {
-            hasDraggedRef.current = true;
-            document.body.classList.add('glow-tuning-active', 'glow-rightclick-tuning');
-            showHud();
-            setIsAdjustingGlow(true);
-          }
-        }
-
-        if (hasDraggedRef.current) {
-          // 150px cursor vertical displacement maps smoothly to 1.0 change in multiplier
-          const change = deltaY / 150;
-          const clamped = Math.max(
-            0.15,
-            Math.min(2.5, Math.round((startMultiplierRef.current + change) * 100) / 100)
-          );
-          glowMultiplierRef.current = clamped;
-
-          // 1. Direct GPU compositor CSS variable update (Zero React re-render of App)
-          document.documentElement.style.setProperty('--glow-opacity-multiplier', String(clamped));
-
-          // 2. Direct DOM update for HUD badge and slider input in requestAnimationFrame
-          if (!hudRafRef.current) {
-            hudRafRef.current = requestAnimationFrame(() => {
-              hudRafRef.current = null;
-              const cur = glowMultiplierRef.current;
-              if (hudBadgeRef.current) {
-                hudBadgeRef.current.textContent = `${Math.round(cur * 100)}%`;
-              }
-              if (hudInputRef.current) {
-                hudInputRef.current.value = String(cur);
-                const pct = Math.round(((cur - 0.15) / 2.35) * 100);
-                hudInputRef.current.style.background = `linear-gradient(to right, var(--palette-primary, #f59e0b) 0%, var(--palette-accent, #ef4444) ${pct}%, rgba(100, 116, 139, 0.25) ${pct}%)`;
-              }
-            });
-          }
-        }
-
-        // Return immediately during drag to eliminate layout thrashing and hover card tracking
-        return;
-      }
-
-      // 2. High-Performance GPU-Synced Cursor Position Tracking (Zero Layout Thrashing, Live During Scroll)
-      if (activeTabRef.current === 'lander') {
-        return;
-      }
-      if (
-        document.documentElement.hasAttribute('data-cards-dragging') ||
-        windowBlurPhaseRef.current === 'out' ||
-        windowBlurPhaseRef.current === 'hold'
-      ) {
-        return;
-      }
-
-      lastPointerPosRef.current = {
-        clientX: e.clientX,
-        clientY: e.clientY,
-        target: e.target,
-        buttons: e.buttons,
-      };
-
-      if (!pointerRafRef.current) {
-        pointerRafRef.current = requestAnimationFrame(() => {
-          pointerRafRef.current = null;
-          if (document.documentElement.hasAttribute('data-cards-dragging')) return;
-          const pos = lastPointerPosRef.current;
-          if (!pos) return;
-
-          const targetEl = resolveTargetElement(pos.target);
-          if (!targetEl) return;
-
-          updateSpotlightForTarget(
-            targetEl,
-            pos.clientX,
-            pos.clientY,
-            pos.buttons ?? 0,
-            false
-          );
-        });
-      }
-    };
-
-    type LastPointerWrite = { lastX: number; lastY: number; lastShiftA: number; lastShiftB: number; lastAngle: number };
-    const lastWriteMap = new WeakMap<HTMLElement, LastPointerWrite>();
-    let activeGlowChain: HTMLElement[] = [];
-    let isTileTilted = false;
-
-    const resolveEligibleGlowChain = (targetEl: HTMLElement | null): HTMLElement[] => {
-      if (!targetEl) return [];
-      const chain: HTMLElement[] = [];
-      let cursor: HTMLElement | null = targetEl;
-
-      while (cursor) {
-        const rawTile = cursor.closest?.(
-          '.liquid-glass-tile, .liquid-glass, .glow-button'
-        ) as HTMLElement | null;
-        if (!rawTile) break;
-
-        const isDisallowed =
-          rawTile.classList.contains('gemini-conv-tile') ||
-          rawTile.classList.contains('notebook-deck-panel') ||
-          rawTile.classList.contains('creation-frost-panel') ||
-          rawTile.classList.contains('creator-studio-tile-disabled') ||
-          rawTile.dataset.sizeAnimating === 'true' ||
-          rawTile.classList.contains('onenote-editor-canvas') ||
-          rawTile.classList.contains('gemini-chat-canvas') ||
-          (Boolean(rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')) &&
-            !rawTile.classList.contains('onenote-page-tile') &&
-            !rawTile.classList.contains('onenote-section-tile') &&
-            !rawTile.classList.contains('gemini-chat-tile') &&
-            !rawTile.classList.contains('gemini-button-tile'));
-
-        if (!isDisallowed) {
-          chain.push(rawTile);
-        }
-        cursor = rawTile.parentElement;
-      }
-
-      return chain;
-    };
-
-    const updateSpotlightForTarget = (
-      targetEl: HTMLElement | null,
-      clientX: number,
-      clientY: number,
-      buttons: number,
-      forceFreshWrite: boolean
-    ) => {
-      const chain = resolveEligibleGlowChain(targetEl);
-      const primaryTile = chain[0] ?? null;
-
-      // Keep .glow-hover-active synced even during fast wheel / Lenis scrolls when stationary cursor
-      // doesn't re-trigger native CSS :hover hit-testing immediately.
-      for (let i = 0; i < activeGlowChain.length; i++) {
-        const prevEl = activeGlowChain[i];
-        if (!chain.includes(prevEl)) {
-          prevEl.classList.remove('glow-hover-active');
-        }
-      }
-      for (let i = 0; i < chain.length; i++) {
-        const nextEl = chain[i];
-        if (!nextEl.classList.contains('glow-hover-active')) {
-          nextEl.classList.add('glow-hover-active');
-        }
-      }
-
-      // Reset 3D tilt when moving off the previously tilted primary tile
-      if (activeHoverTileRef.current && activeHoverTileRef.current !== primaryTile) {
-        if (isTileTilted) {
-          activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
-          activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
-          isTileTilted = false;
-        }
-      }
-      activeHoverTileRef.current = primaryTile;
-      activeGlowChain = chain;
-
-      if (chain.length === 0) return;
-
-      const isTransitioning = document.documentElement.hasAttribute('data-window-transitioning');
-
-      // PHASE 1 (Batched READS — zero read/write interleaving):
-      // Read live viewport rects & local layout dimensions for the 1–3 hovered surfaces so
-      // sliding drawers (e.g. Workspace dropdown), lifted/scaled cards, and morphing headers NEVER drift.
-      const measurements: Array<{
-        tile: HTMLElement;
-        rect: DOMRect;
-        w: number;
-        h: number;
-        x: number;
-        y: number;
-      }> = [];
-
-      for (let i = 0; i < chain.length; i++) {
-        const tile = chain[i];
-        if (isTransitioning && tile.tagName !== 'NAV') continue;
-        const rect = tile.getBoundingClientRect();
-        const layoutW = tile.offsetWidth;
-        const layoutH = tile.offsetHeight;
-        // Compensate for CSS/Motion hover scale transforms (e.g. scale(1.02)) so --pointer-x/y stays in exact local CSS px
-        const invScaleX = rect.width > 0 && layoutW > 0 ? layoutW / rect.width : 1;
-        const invScaleY = rect.height > 0 && layoutH > 0 ? layoutH / rect.height : 1;
-        const x = Math.round((clientX - rect.left) * invScaleX);
-        const y = Math.round((clientY - rect.top) * invScaleY);
-        measurements.push({
-          tile,
-          rect,
-          w: layoutW || rect.width || 1,
-          h: layoutH || rect.height || 1,
-          x,
-          y,
-        });
-      }
-
-      // PHASE 2 (Batched WRITES — zero layout reads):
-      // Update EVERY hovered glow surface in the ancestor chain in lockstep
-      for (let i = 0; i < measurements.length; i++) {
-        const { tile, rect, w, h, x, y } = measurements[i];
-        let prev = lastWriteMap.get(tile);
-        if (!prev) {
-          prev = { lastX: -9999, lastY: -9999, lastShiftA: -1, lastShiftB: -1, lastAngle: -999 };
-          lastWriteMap.set(tile, prev);
-        }
-
-        if (forceFreshWrite || x !== prev.lastX || y !== prev.lastY) {
-          prev.lastX = x;
-          prev.lastY = y;
-          tile.style.setProperty('--pointer-x', `${x}px`);
-          tile.style.setProperty('--pointer-y', `${y}px`);
-          const glowBtnSpan = tile.classList.contains('glow-button')
-            ? (tile.querySelector(':scope > span') as HTMLElement | null)
-            : null;
-          if (glowBtnSpan) {
-            glowBtnSpan.style.setProperty('--pointer-x', `${x}px`);
-            glowBtnSpan.style.setProperty('--pointer-y', `${y}px`);
-          }
-
-          // Only apply inherited color-shift CSS vars on the innermost hovered element or small containers
-          // to avoid subtree style recalculations on large Dashboard / workspace wrappers
-          const canShiftColor = i === 0 || tile.childElementCount <= 8;
-          if (canShiftColor) {
-            const nx = Math.max(0, Math.min(1, x / w));
-            const ny = Math.max(0, Math.min(1, y / h));
-            // Bilinear 4-corner color interpolation:
-            // TL -> strong primary, TR -> warm primary/accent, BL -> rich accent/primary, BR -> strong accent
-            const shiftA = Math.round(
-              (1 - nx) * (1 - ny) * 96 +
-                nx * (1 - ny) * 58 +
-                (1 - nx) * ny * 34 +
-                nx * ny * 6
-            );
-            const shiftB = Math.round(
-              (1 - nx) * (1 - ny) * 14 +
-                nx * (1 - ny) * 62 +
-                (1 - nx) * ny * 76 +
-                nx * ny * 98
-            );
-            const angleDeg = Math.round(
-              (Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90
-            );
-
-            if (forceFreshWrite || Math.abs(shiftA - prev.lastShiftA) >= 6 || Math.abs(shiftB - prev.lastShiftB) >= 6) {
-              prev.lastShiftA = shiftA;
-              prev.lastShiftB = shiftB;
-              tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
-              tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
-              if (glowBtnSpan) {
-                glowBtnSpan.style.setProperty('--glow-shift-a', `${shiftA}%`);
-              }
-            }
-            if (forceFreshWrite || Math.abs(angleDeg - prev.lastAngle) >= 10) {
-              prev.lastAngle = angleDeg;
-              tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
-            }
-
-            if (tile.classList.contains('glow-button') && rect.width > 0) {
-              const ratio = Math.round(nx * 100) / 100;
-              tile.style.setProperty('--pointer-ratio', String(ratio));
-            }
-          }
-        }
-      }
-
-      // 3D Fluent Tilt Displacement: strictly on the innermost pressed tile while holding left click
-      if (primaryTile) {
-        const isLeftClickHeld = Boolean(
-          (buttons & 1) && primaryTile.classList.contains('card-pressed')
-        );
-
-        if (
-          isLeftClickHeld &&
-          !primaryTile.classList.contains('no-lift') &&
-          !primaryTile.classList.contains('no-tilt') &&
-          !primaryTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')
-        ) {
-          const primaryRect = measurements[0].rect;
-          const x = clientX - primaryRect.left;
-          const y = clientY - primaryRect.top;
-          const centerX = primaryRect.width / 2;
-          const centerY = primaryRect.height / 2;
-          const normX = Math.max(-1, Math.min(1, (x - centerX) / (centerX || 1)));
-          const normY = Math.max(-1, Math.min(1, (y - centerY) / (centerY || 1)));
-
-          const maxAngle = 0.5;
-          const tiltX = Math.round(normY * maxAngle * 1000) / 1000;
-          const tiltY = Math.round(-normX * maxAngle * 1000) / 1000;
-
-          primaryTile.style.setProperty('--tilt-x', `${tiltX}deg`);
-          primaryTile.style.setProperty('--tilt-y', `${tiltY}deg`);
-          isTileTilted = true;
-        } else if (isTileTilted) {
-          primaryTile.style.setProperty('--tilt-x', '0deg');
-          primaryTile.style.setProperty('--tilt-y', '0deg');
-          isTileTilted = false;
-        }
-      }
-    };
-
-    const invalidateCachedRects = () => {
-      if (activeTabRef.current === 'lander') return;
-      if (
-        document.documentElement.hasAttribute('data-cards-dragging') ||
-        windowBlurPhaseRef.current !== 'idle'
-      ) {
-        return;
-      }
-      const pos = lastPointerPosRef.current;
-      if (!pos) return;
-      const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
-      if (hitEl) {
-        pos.target = hitEl;
-        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, 0, true);
-      }
-    };
-
-    let clickGlowRaf1: number | null = null;
-    let clickGlowSettleTimer: number | null = null;
-    const handleClickInvalidateRect = (e: MouseEvent) => {
-      if (activeTabRef.current === 'lander') return;
-      if (document.documentElement.hasAttribute('data-cards-dragging')) return;
-      const targetEl = resolveTargetElement(e.target);
-      // Skip synchronous elementFromPoint layout flushes when clicking inside the Aether-Note blocks canvas
-      if (targetEl?.closest?.('[data-onenote-canvas="true"]')) return;
-      if (e.clientX !== 0 || e.clientY !== 0) {
-        lastPointerPosRef.current = {
-          clientX: e.clientX,
-          clientY: e.clientY,
-          target: targetEl,
-          buttons: e.buttons ?? 0,
-        };
-      }
-      const refreshUnderPointer = () => {
-        if (windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold') return;
-        const pos = lastPointerPosRef.current;
-        if (!pos) return;
-        const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
-        if (hitEl) {
-          pos.target = hitEl;
-          updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, 0, true);
-        }
-      };
-      if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
-      if (clickGlowSettleTimer) window.clearTimeout(clickGlowSettleTimer);
-      clickGlowRaf1 = requestAnimationFrame(() => {
-        clickGlowRaf1 = null;
-        refreshUnderPointer();
-      });
-      // Re-sync once slide-in panels/dropdowns finish settling
-      clickGlowSettleTimer = window.setTimeout(() => {
-        clickGlowSettleTimer = null;
-        refreshUnderPointer();
-      }, 250);
-    };
-
-    const syncGlowAfterScrollSettle = () => {
-      scrollGlowRafRef.current = null;
-      if (activeTabRef.current === 'lander') return;
-      if (
-        document.documentElement.hasAttribute('data-cards-dragging') ||
-        windowBlurPhaseRef.current !== 'idle'
-      ) {
-        return;
-      }
-      const pos = lastPointerPosRef.current;
-      if (!pos) return;
-
-      const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
-      if (hitEl) {
-        pos.target = hitEl;
-        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, false);
-      }
-    };
-
-    const handleScrollGlow = (e: Event) => {
-      // Skip purely internal rich-text editor block scrolls; run per-frame coalesced RAF sync for everything else
-      // so cursor glow follows smoothly at 60–120fps through every scroll tick (zero forced layout thrash).
-      const scrollTarget = e.target instanceof HTMLElement ? e.target : null;
-      if (
-        scrollTarget &&
-        (scrollTarget.hasAttribute('data-onenote-canvas') ||
-          scrollTarget.hasAttribute('data-eclipse-scroll') ||
-          scrollTarget.hasAttribute('data-chat-scroll-container') ||
-          scrollTarget.closest?.('[data-onenote-editor-blocks="true"], [data-eclipse-scroll="true"]'))
-      ) {
-        return;
-      }
-      if (activeTabRef.current === 'lander') return;
-      if (!lastPointerPosRef.current) return;
-      if (scrollGlowRafRef.current === null) {
-        scrollGlowRafRef.current = requestAnimationFrame(syncGlowAfterScrollSettle);
-      }
-    };
-
-    const handlePointerUp = (e: MouseEvent | PointerEvent) => {
-      if (leftClickHoldTimerRef.current) {
-        clearTimeout(leftClickHoldTimerRef.current);
-        leftClickHoldTimerRef.current = null;
-      }
-      isLeftClickDownRef.current = false;
-      const clickedCard = pressedCandidateRef.current;
-      const wasHeld = wasHoldTriggeredRef.current;
-      pressedCandidateRef.current = null;
-
-      if (activeTabRef.current === 'lander') {
-        return;
-      }
-
-      if (e.button === 2 || isRightClickHeldRef.current) {
-        finishRightClick(e);
-      }
-
-      // Simple left click glow opacity surge (zero-reflow rAF animation restart)
-      if (e.button === 0 && !wasHeld && clickedCard) {
-        clickedCard.classList.remove('card-glow-surge');
-        requestAnimationFrame(() => {
-          if (!clickedCard.isConnected) return;
-          clickedCard.classList.add('card-glow-surge');
-          setTimeout(() => {
-            clickedCard.classList.remove('card-glow-surge');
-          }, 1000);
-        });
-      }
-
-      // Windows Start Menu hit animation release: trigger smooth spring rebound to normal state
-      if (e.button === 0 || !(e.buttons & 1)) {
-        if (pressedTileRef.current) {
-          const tile = pressedTileRef.current;
-          const curTiltX = tile.style.getPropertyValue('--tilt-x') || '0deg';
-          const curTiltY = tile.style.getPropertyValue('--tilt-y') || '0deg';
-          tile.style.setProperty('--release-tilt-x', curTiltX);
-          tile.style.setProperty('--release-tilt-y', curTiltY);
-          tile.classList.remove('card-pressed', 'card-rebound');
-          requestAnimationFrame(() => {
-            if (!tile.isConnected) return;
-            tile.classList.add('card-rebound');
-            setTimeout(() => {
-              tile.classList.remove('card-rebound');
-              tile.style.setProperty('--tilt-x', '0deg');
-              tile.style.setProperty('--tilt-y', '0deg');
-            }, 420);
-          });
-          pressedTileRef.current = null;
-        }
-      }
-    };
-
-    const handlePointerCancel = () => {
-      if (leftClickHoldTimerRef.current) {
-        clearTimeout(leftClickHoldTimerRef.current);
-        leftClickHoldTimerRef.current = null;
-      }
-      isLeftClickDownRef.current = false;
-      pressedCandidateRef.current = null;
-      wasHoldTriggeredRef.current = false;
-
-      if (pressedTileRef.current) {
-        const tile = pressedTileRef.current;
-        const curTiltX = tile.style.getPropertyValue('--tilt-x') || '0deg';
-        const curTiltY = tile.style.getPropertyValue('--tilt-y') || '0deg';
-        tile.style.setProperty('--release-tilt-x', curTiltX);
-        tile.style.setProperty('--release-tilt-y', curTiltY);
-        tile.classList.remove('card-pressed', 'card-rebound');
-        requestAnimationFrame(() => {
-          if (!tile.isConnected) return;
-          tile.classList.add('card-rebound');
-          setTimeout(() => {
-            tile.classList.remove('card-rebound');
-            tile.style.setProperty('--tilt-x', '0deg');
-            tile.style.setProperty('--tilt-y', '0deg');
-          }, 420);
-        });
-        pressedTileRef.current = null;
-      }
-      if (activeHoverTileRef.current) {
-        activeHoverTileRef.current.style.setProperty('--tilt-x', '0deg');
-        activeHoverTileRef.current.style.setProperty('--tilt-y', '0deg');
-      }
-      if (activeParentCardRef.current) {
-        activeParentCardRef.current.style.setProperty('--tilt-x', '0deg');
-        activeParentCardRef.current.style.setProperty('--tilt-y', '0deg');
-      }
-      for (let i = 0; i < activeGlowChain.length; i++) {
-        activeGlowChain[i].classList.remove('glow-hover-active');
-      }
-      activeGlowChain = [];
-    };
-
-    const handleContextMenu = (e: MouseEvent) => {
-      const targetEl = resolveTargetElement(e.target);
-      const isInput = targetEl?.closest?.('input, textarea');
-
-      // On Lander, prevent native menu without stopping propagation so PolygonCanvas handles theme-flip contextmenu fallback cleanly
-      if (activeTabRef.current === 'lander') {
-        if (!isInput) {
-          e.preventDefault();
-        }
-        return;
-      }
-
-      const isInteractiveBlock = Boolean(
-        targetEl?.closest?.(
-          '.onenote-table-block, [data-table-block], [data-drawing-block], [data-diagram-block]'
-        )
-      );
-      if (isInteractiveBlock) {
-        // Prevent browser native menu so custom context menus / right-click canvas panning work cleanly
-        e.preventDefault();
-        return;
-      }
-
-      // Allow right-click on Dashboard cards to reach React's onContextMenu (delete confirmation modal)
-      const isDashboardCard = Boolean(targetEl?.closest?.('[data-dashboard-card]'));
-      if (isDashboardCard && !hasDraggedRef.current && !isInput) {
-        e.preventDefault();
-        return;
-      }
-
-      // Prevent browser context menu except on interactive text inputs
-      if (hasDraggedRef.current || !isInput) {
-        e.preventDefault();
-        e.stopPropagation();
-        hasDraggedRef.current = false;
-      }
-    };
-
-    invalidateCachedRectsRef.current = invalidateCachedRects;
-
-    window.addEventListener('pointerdown', handlePointerDown, { capture: true });
-    window.addEventListener('pointerover', handlePointerMove, { capture: true, passive: true });
-    window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
-    window.addEventListener('click', handleClickInvalidateRect, { capture: true, passive: true });
-    window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
-    window.addEventListener('resize', invalidateCachedRects, { passive: true });
-    window.addEventListener('pointerup', handlePointerUp, { capture: true });
-    window.addEventListener('pointercancel', handlePointerCancel, { capture: true });
-    window.addEventListener('blur', handlePointerCancel);
-    document.addEventListener('mouseleave', handlePointerCancel);
-    window.addEventListener('contextmenu', handleContextMenu, { capture: true });
-
-    return () => {
-      invalidateCachedRectsRef.current = null;
-      window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
-      window.removeEventListener('pointerover', handlePointerMove, { capture: true });
-      window.removeEventListener('pointermove', handlePointerMove, { capture: true });
-      window.removeEventListener('click', handleClickInvalidateRect, { capture: true });
-      window.removeEventListener('scroll', handleScrollGlow, { capture: true });
-      window.removeEventListener('resize', invalidateCachedRects);
-      window.removeEventListener('pointerup', handlePointerUp, { capture: true });
-      window.removeEventListener('pointercancel', handlePointerCancel, { capture: true });
-      window.removeEventListener('blur', handlePointerCancel);
-      document.removeEventListener('mouseleave', handlePointerCancel);
-      window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
-      if (hideHudTimerRef.current) clearTimeout(hideHudTimerRef.current);
-      if (unmountHudTimerRef.current) clearTimeout(unmountHudTimerRef.current);
-      if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
-      if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
-      if (scrollGlowRafRef.current) cancelAnimationFrame(scrollGlowRafRef.current);
-      if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
-      if (clickGlowSettleTimer) window.clearTimeout(clickGlowSettleTimer);
-    };
-  }, []);
+  // (Window transitioning attribute is managed synchronously by setWindowBlurSnapshot;
+  //  pointer spotlight, ripples, 3D tilt, and HUD telemetry run inside usePointerSpotlightEngine)
 
   // Persist library items (sources, notebooks, and conversations live canonically inside aether_workspaces_v2)
   useEffect(() => {
@@ -10502,6 +9561,158 @@ export default function App() {
     setIsCreateModalOpen(true);
   }, []);
 
+  // Command Palette & Global Keyboard Shortcuts
+  const [commandPaletteState, setCommandPaletteState] = useState<{
+    open: boolean;
+    mode: 'search' | 'shortcuts';
+  }>({ open: false, mode: 'search' });
+
+  const handleOpenCommandPalette = useCallback((mode: 'search' | 'shortcuts' = 'search') => {
+    setIsWorkspaceSelectorOpen(false);
+    setCommandPaletteState({ open: true, mode });
+  }, []);
+
+  const handleCloseCommandPalette = useCallback(() => {
+    setCommandPaletteState((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
+  const handleToggleDarkModePalette = useCallback(() => {
+    handleToggleDarkMode(!darkMode);
+  }, [darkMode, handleToggleDarkMode]);
+
+  const handleJumpToWorkspaceTarget = useCallback(
+    (target: CommandPaletteActionTarget) => {
+      if (target.tab && !target.workspaceId) {
+        handleSelectHeaderTab(target.tab);
+        return;
+      }
+
+      const targetWsId = target.workspaceId || activeWorkspaceIdRef.current;
+      if (!targetWsId) return;
+
+      const outgoingId = activeWorkspaceIdRef.current;
+      const outgoingWs = outgoingId
+        ? workspacesRef.current.find((w) => w.id === outgoingId)
+        : undefined;
+      if (
+        outgoingId &&
+        outgoingId !== targetWsId &&
+        outgoingWs &&
+        !outgoingWs.isClosed &&
+        outgoingWs.mode !== 'onenote-only' &&
+        activeTabRef.current === 'notebooklm'
+      ) {
+        const outgoingSurface: 'notebooklm' | 'onenote' | 'gemini' = isOneNoteOpenRef.current
+          ? 'onenote'
+          : isGeminiOpenRef.current
+          ? 'gemini'
+          : 'notebooklm';
+        patchWorkspaceViewMemory(outgoingId, { activeSurface: outgoingSurface });
+      }
+
+      const targetWs = workspacesRef.current.find((w) => w.id === targetWsId);
+      const nextSurface: 'notebooklm' | 'onenote' | 'gemini' =
+        targetWs?.mode === 'onenote-only'
+          ? 'onenote'
+          : target.studioSurface || getWorkspaceViewMemory(targetWsId).activeSurface || 'notebooklm';
+
+      patchWorkspaceViewMemory(targetWsId, { activeSurface: nextSurface });
+      scheduleWorkspaceViewMemoryFlush();
+
+      pendingClosedActiveWsIdRef.current = null;
+      setSurfaceTransitionMode('frost');
+      setIsWorkspaceSelectorOpen(false);
+      setIsWorkspaceSwitchPending(true);
+
+      const wasInWorkspace = activeTabRef.current === 'notebooklm';
+      scheduleWindowBlurCommit(
+        () => {
+          setWorkspaces((prev) => {
+            const found = prev.find((w) => w.id === targetWsId);
+            if (!found || !found.isClosed) return prev;
+            return prev.map((w) =>
+              w.id === targetWsId
+                ? { ...w, isClosed: false, lastOpenedAt: 'Just now', updatedAt: 'Just now' }
+                : w
+            );
+          });
+          setActiveWorkspaceId(targetWsId);
+          setActiveTab('notebooklm');
+          setIsWorkspaceSelectorOpen(false);
+
+          if (targetWs?.mode === 'onenote-only') {
+            setIsOneNoteOpen(false);
+            setIsGeminiWorkspaceOpen(false);
+          } else {
+            setIsOneNoteOpen(nextSurface === 'onenote');
+            setIsGeminiWorkspaceOpen(nextSurface === 'gemini');
+          }
+        },
+        {
+          mode: 'full',
+          nextTab: 'notebooklm',
+          nextStudioSurface: nextSurface,
+          timingPreset: wasInWorkspace ? 'default' : 'workspace-open',
+        }
+      );
+    },
+    [handleSelectHeaderTab, scheduleWindowBlurCommit]
+  );
+
+  // Sequential idle chunk pre-warming after authentication so navigating views never stalls
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    const loaders = [
+      loadDashboard,
+      loadLibraryView,
+      loadNotebookLMView,
+      loadOneNoteWorkspace,
+      loadGeminiWorkspace,
+      loadFloatingGeminiChat,
+      loadCreateModal,
+      loadAnalyticsView,
+      loadSettingsView,
+    ];
+    let idx = 0;
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || idx >= loaders.length) return;
+      const runLoader = () => {
+        if (cancelled) return;
+        const loader = loaders[idx++];
+        loader()
+          .catch(() => {})
+          .finally(() => {
+            if (!cancelled && idx < loaders.length) {
+              timerId = window.setTimeout(scheduleNext, 140);
+            }
+          });
+      };
+
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(runLoader, { timeout: 1200 });
+      } else {
+        timerId = window.setTimeout(runLoader, 250);
+      }
+    };
+
+    timerId = window.setTimeout(scheduleNext, 600);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+    };
+  }, [isAuthenticated]);
+
   // Nightcore Mouse (Beta) global configuration & deep-link jump signal for SettingsView
   const [nightcoreMouseConfig, updateNightcoreMouseConfig] = useNightcoreMouseConfig();
   const [settingsTabSignal, setSettingsTabSignal] = useState<{
@@ -10852,12 +10063,14 @@ export default function App() {
           notifications={headerNotifications}
           scheduleFeed={notificationScheduleFeed}
           smoothScroll={smoothScroll}
+          onOpenCommandPalette={handleOpenCommandPalette}
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
         <WindowBlurMotionMain
           className={`flex-1 min-h-0 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
         >
+          <Suspense fallback={null}>
               {activeTab === 'lander' && (
                 <PolygonCanvas
                   isLoggedIn={Boolean(firebaseUser) || (isAuthenticated && Boolean(authProfile.isGuest))}
@@ -11088,6 +10301,7 @@ export default function App() {
                   onImportData={handleImportData}
                 />
               )}
+          </Suspense>
         </WindowBlurMotionMain>
       </div>
 
@@ -11114,161 +10328,188 @@ export default function App() {
         )}
 
       {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
-      {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
-        <OneNoteWorkspace
-          workspaceId={activeWorkspace?.id}
-          notebooks={oneNoteNotebooks}
-          isOpen={surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible}
-          transitionMode={surfaceTransitionMode}
-          isDormant={oneNotePresence.isDormant}
-          onCloseBack={handleCloseOneNoteModal}
-          onUpdateNotebooks={handleUpdateActiveNotebooks}
-          onWorkspaceLocalActivity={handleWorkspaceLocalActivity}
-          activePalette={activePalette}
-          darkMode={darkMode}
-          smoothScroll={smoothScroll}
-        />
-      )}
+      <Suspense fallback={null}>
+        {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
+          <OneNoteWorkspace
+            workspaceId={activeWorkspace?.id}
+            notebooks={oneNoteNotebooks}
+            isOpen={surfaceTransitionMode === 'frost' ? isOneNoteOpen : oneNotePresence.isVisible}
+            transitionMode={surfaceTransitionMode}
+            isDormant={oneNotePresence.isDormant}
+            onCloseBack={handleCloseOneNoteModal}
+            onUpdateNotebooks={handleUpdateActiveNotebooks}
+            onWorkspaceLocalActivity={handleWorkspaceLocalActivity}
+            activePalette={activePalette}
+            darkMode={darkMode}
+            smoothScroll={smoothScroll}
+          />
+        )}
 
-      {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
-      {geminiPresence.shouldRender && (
-        <GeminiWorkspace
-          workspaceId={activeWorkspace?.id}
-          isOpen={surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible}
-          transitionMode={surfaceTransitionMode}
-          isDormant={geminiPresence.isDormant}
-          onCloseBack={handleCloseGeminiModal}
-          activePalette={activePalette}
-          darkMode={darkMode}
-          conversations={geminiConversations}
-          onUpdateConversations={handleUpdateActiveConversations}
-          selectedModel={selectedModel}
-          onChangeModel={handleChangeModelGlobal}
-          smoothScroll={smoothScroll}
-          userName={activeUserName}
-          hasGeminiApiKey={hasGeminiApiKey}
-          onOpenSettings={handleOpenSettingsFromAi}
-          oneNoteNotebooks={oneNoteNotebooks}
-          getOneNoteNotebooks={getOneNoteNotebooks}
-          onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
-          onOpenOneNoteNotes={handleOpenOneNoteModal}
-          workspaceSources={activeWorkspace?.sources}
-        />
-      )}
+        {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
+        {geminiPresence.shouldRender && (
+          <GeminiWorkspace
+            workspaceId={activeWorkspace?.id}
+            isOpen={surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible}
+            transitionMode={surfaceTransitionMode}
+            isDormant={geminiPresence.isDormant}
+            onCloseBack={handleCloseGeminiModal}
+            activePalette={activePalette}
+            darkMode={darkMode}
+            conversations={geminiConversations}
+            onUpdateConversations={handleUpdateActiveConversations}
+            selectedModel={selectedModel}
+            onChangeModel={handleChangeModelGlobal}
+            smoothScroll={smoothScroll}
+            userName={activeUserName}
+            hasGeminiApiKey={hasGeminiApiKey}
+            onOpenSettings={handleOpenSettingsFromAi}
+            oneNoteNotebooks={oneNoteNotebooks}
+            getOneNoteNotebooks={getOneNoteNotebooks}
+            onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
+            onOpenOneNoteNotes={handleOpenOneNoteModal}
+            workspaceSources={activeWorkspace?.sources}
+          />
+        )}
 
-      {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (Floats over OneNote window) */}
-      {isAuthenticated && (
-        <FloatingGeminiChat
-          selectedModel={selectedModel}
-          onChangeModel={handleChangeModelGlobal}
-          enableThinking={enableThinking}
-          activePalette={activePalette}
-          darkMode={darkMode}
-          hidden={
-            isGeminiWorkspaceOpen ||
-            isWorkspaceSelectorOpen ||
-            isCreateModalOpen ||
-            activeTab === 'lander' ||
-            isMetaverseEdit ||
-            isWorkspaceSwitchPending
-          }
-          windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
-            isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
-          }`}
-          settingsHiddenOnMobile={activeTab === 'notebooklm' || isOneNoteOpen}
-          messages={activeFloatingChatMessages}
-          onUpdateMessages={handleUpdateActiveFloatingMessages}
-          userName={activeUserName}
-          workspaceId={eclipseScopeKey}
-          contextWorkspaceId={isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : undefined}
-          workspaceName={
-            isInsideWorkspaceView && activeWorkspace?.name
-              ? activeWorkspace.name
-              : 'General'
-          }
-          eclipseSyncMode={eclipseSyncMode}
-          onToggleEclipseSyncMode={handleToggleEclipseSyncMode}
-          workspaceChatMessages={
-            !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.chatMessages
-          }
-          workspaceConversations={
-            !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.conversations
-          }
-          workspaceSources={
-            !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.sources
-          }
-          getOneNoteNotebooks={getOneNoteNotebooks}
-          onUpdateOneNoteNotebooks={!isInsideWorkspaceView || !activeWorkspace ? undefined : handleUpdateActiveNotebooks}
-          onOpenOneNoteNotes={!isInsideWorkspaceView || !activeWorkspace ? undefined : handleOpenOneNoteModal}
-          isOneNoteVisible={
-            isOneNoteOpen ||
-            (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
-          }
-          hasGeminiApiKey={hasGeminiApiKey}
-          onOpenSettings={handleOpenSettingsFromAi}
-          eclipseControlContext={eclipseControlContext}
-          onExecuteEclipseAction={handleApplyEclipseAction}
-        />
-      )}
-
-      {/* Creation Modal Triggered by Dominant '+' Header Button or Folder Add Workspace */}
-      <CreateModal
-        isOpen={isCreateModalOpen}
-        onClose={() => {
-          setIsCreateModalOpen(false);
-          setCreateModalTargetFolder(null);
-        }}
-        onCreateItem={handleCreateNewItem}
-        targetFolder={createModalTargetFolder}
-        darkMode={darkMode}
-        activePalette={activePalette}
-      />
-
-      {/* Google Auth & Gemini Key Onboarding Modal triggered by "Launch Aether" */}
-      <AuthOnboardingModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onGoogleAuthenticated={(user) => hydrateAndSubscribeUser(user, { force: true, preserveLocal: true })}
-        onComplete={(authData) => {
-          const cleanKey = authData?.apiKey?.trim() || '';
-          if (cleanKey) {
-            setSyncedGeminiKey(cleanKey);
-            setActiveGeminiApiKey(cleanKey);
-            latestSlicesRef.current.preferences.geminiApiKey = cleanKey;
-            const targetUid = authData?.uid || firebaseUser?.uid || auth.currentUser?.uid;
-            if (targetUid && !authData?.isGuest) {
-              setRememberedGoogleApiKey(targetUid, cleanKey);
-              void upsertAppStateDoc(
-                targetUid,
-                'preferences',
-                {
-                  ...latestSlicesRef.current.preferences,
-                  geminiApiKey: cleanKey,
-                },
-                knownStateKeysRef.current,
-                writtenHashesRef.current
-              ).catch(() => {});
+        {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (Floats over OneNote window) */}
+        {isAuthenticated && (
+          <FloatingGeminiChat
+            selectedModel={selectedModel}
+            onChangeModel={handleChangeModelGlobal}
+            enableThinking={enableThinking}
+            activePalette={activePalette}
+            darkMode={darkMode}
+            hidden={
+              isGeminiWorkspaceOpen ||
+              isWorkspaceSelectorOpen ||
+              isCreateModalOpen ||
+              activeTab === 'lander' ||
+              isMetaverseEdit ||
+              isWorkspaceSwitchPending
             }
-          } else {
-            setSyncedGeminiKey('');
-            setActiveGeminiApiKey('');
-            latestSlicesRef.current.preferences.geminiApiKey = '';
-          }
-          if (authData) {
-            setAuthProfile({
-              email: authData.email,
-              name: authData.displayName,
-              isGuest: Boolean(authData.isGuest),
-            });
-          } else {
-            setAuthProfile(getSavedAuthProfile());
-          }
-          setIsAuthenticated(true);
-          setIsAuthModalOpen(false);
-          setActiveTab('dashboard');
-        }}
-        activePalette={activePalette}
+            windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
+              isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
+            }`}
+            settingsHiddenOnMobile={activeTab === 'notebooklm' || isOneNoteOpen}
+            messages={activeFloatingChatMessages}
+            onUpdateMessages={handleUpdateActiveFloatingMessages}
+            userName={activeUserName}
+            workspaceId={eclipseScopeKey}
+            contextWorkspaceId={isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : undefined}
+            workspaceName={
+              isInsideWorkspaceView && activeWorkspace?.name
+                ? activeWorkspace.name
+                : 'General'
+            }
+            eclipseSyncMode={eclipseSyncMode}
+            onToggleEclipseSyncMode={handleToggleEclipseSyncMode}
+            workspaceChatMessages={
+              !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.chatMessages
+            }
+            workspaceConversations={
+              !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.conversations
+            }
+            workspaceSources={
+              !isInsideWorkspaceView || !activeWorkspace ? undefined : activeWorkspace.sources
+            }
+            getOneNoteNotebooks={getOneNoteNotebooks}
+            onUpdateOneNoteNotebooks={!isInsideWorkspaceView || !activeWorkspace ? undefined : handleUpdateActiveNotebooks}
+            onOpenOneNoteNotes={!isInsideWorkspaceView || !activeWorkspace ? undefined : handleOpenOneNoteModal}
+            isOneNoteVisible={
+              isOneNoteOpen ||
+              (activeTab === 'notebooklm' && activeWorkspace?.mode === 'onenote-only')
+            }
+            hasGeminiApiKey={hasGeminiApiKey}
+            onOpenSettings={handleOpenSettingsFromAi}
+            eclipseControlContext={eclipseControlContext}
+            onExecuteEclipseAction={handleApplyEclipseAction}
+          />
+        )}
+
+        {/* Creation Modal Triggered by Dominant '+' Header Button or Folder Add Workspace */}
+        {isCreateModalOpen && (
+          <CreateModal
+            isOpen={isCreateModalOpen}
+            onClose={() => {
+              setIsCreateModalOpen(false);
+              setCreateModalTargetFolder(null);
+            }}
+            onCreateItem={handleCreateNewItem}
+            targetFolder={createModalTargetFolder}
+            darkMode={darkMode}
+            activePalette={activePalette}
+          />
+        )}
+
+        {/* Google Auth & Gemini Key Onboarding Modal triggered by "Launch Aether" */}
+        {isAuthModalOpen && (
+          <AuthOnboardingModal
+            isOpen={isAuthModalOpen}
+            onClose={() => setIsAuthModalOpen(false)}
+            onGoogleAuthenticated={(user) => hydrateAndSubscribeUser(user, { force: true, preserveLocal: true })}
+            onComplete={(authData) => {
+              const cleanKey = authData?.apiKey?.trim() || '';
+              if (cleanKey) {
+                setSyncedGeminiKey(cleanKey);
+                setActiveGeminiApiKey(cleanKey);
+                latestSlicesRef.current.preferences.geminiApiKey = cleanKey;
+                const targetUid = authData?.uid || firebaseUser?.uid || auth.currentUser?.uid;
+                if (targetUid && !authData?.isGuest) {
+                  setRememberedGoogleApiKey(targetUid, cleanKey);
+                  void upsertAppStateDoc(
+                    targetUid,
+                    'preferences',
+                    {
+                      ...latestSlicesRef.current.preferences,
+                      geminiApiKey: cleanKey,
+                    },
+                    knownStateKeysRef.current,
+                    writtenHashesRef.current
+                  ).catch(() => {});
+                }
+              } else {
+                setSyncedGeminiKey('');
+                setActiveGeminiApiKey('');
+                latestSlicesRef.current.preferences.geminiApiKey = '';
+              }
+              if (authData) {
+                setAuthProfile({
+                  email: authData.email,
+                  name: authData.displayName,
+                  isGuest: Boolean(authData.isGuest),
+                });
+              } else {
+                setAuthProfile(getSavedAuthProfile());
+              }
+              setIsAuthenticated(true);
+              setIsAuthModalOpen(false);
+              setActiveTab('dashboard');
+            }}
+            activePalette={activePalette}
+            darkMode={darkMode}
+          />
+        )}
+      </Suspense>
+
+      {/* Global Command Palette & Keyboard Shortcuts Overlay (Cmd/Ctrl+K, ?) */}
+      <CommandPalette
+        isOpen={commandPaletteState.open}
+        initialMode={commandPaletteState.mode}
+        onOpenPalette={handleOpenCommandPalette}
+        onClose={handleCloseCommandPalette}
+        isAuthenticated={isAuthenticated}
+        activeTab={activeTab}
+        activeWorkspaceId={activeWorkspaceId}
+        workspaces={workspaces}
         darkMode={darkMode}
+        activePalette={activePalette}
+        onSelectTab={handleSelectHeaderTab}
+        onSelectWorkspace={handleSelectWorkspace}
+        onSelectStudioSurface={handleSelectStudioSurface}
+        onToggleWorkspaceSelector={handleToggleWorkspaceSelector}
+        onOpenCreate={handleOpenCreateModal}
+        onToggleDarkMode={handleToggleDarkModePalette}
+        onJumpToWorkspaceTarget={handleJumpToWorkspaceTarget}
       />
 
       {/* Floating Dynamic Glow Opacity HUD & Slider */}

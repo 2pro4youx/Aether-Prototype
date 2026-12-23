@@ -124,8 +124,8 @@ body {
   --tilt-y-offset: 0px;
   transform-style: flat;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.28) 55%, rgba(255, 255, 255, 0.36) 100%);
-  -webkit-backdrop-filter: blur(18px) saturate(1.45);
-  backdrop-filter: blur(18px) saturate(1.45);
+  -webkit-backdrop-filter: blur(14px) saturate(1.42);
+  backdrop-filter: blur(14px) saturate(1.42);
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.72),
@@ -141,8 +141,8 @@ body {
 
 .dark .liquid-glass {
   background: linear-gradient(135deg, rgba(30, 41, 66, 0.38) 0%, rgba(15, 23, 42, 0.44) 50%, rgba(9, 14, 28, 0.56) 100%);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.45);
+  backdrop-filter: blur(14px) saturate(1.45);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.2),
@@ -1989,6 +1989,7 @@ html[data-window-transitioning="true"] .hyprland-slide .creation-frost-panel,
 html[data-window-transitioning="true"] .hyprland-slide [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+  transition: none !important;
 }
 
 /* Crisp glass edge hairline (ultra-low raster cost during horizontal slides) */

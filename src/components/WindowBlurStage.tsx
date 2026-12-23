@@ -88,14 +88,14 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
           phase === 'out'
             ? {
                 opacity: 0,
-                filter: isWorkspaceOpen ? 'blur(8px)' : 'blur(7px)',
+                filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
                 y: isWorkspaceOpen ? -6 : -4,
                 scale: isWorkspaceOpen ? 0.992 : 0.994,
               }
             : phase === 'hold'
             ? {
                 opacity: 0,
-                filter: isWorkspaceOpen ? 'blur(9px)' : 'blur(7px)',
+                filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
                 y: isWorkspaceOpen ? 14 : 6,
                 scale: isWorkspaceOpen ? 0.985 : 0.994,
               }
@@ -178,14 +178,14 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
               : phase === 'out'
               ? {
                   opacity: 0,
-                  filter: isWorkspaceOpen ? 'blur(8px)' : 'blur(7px)',
+                  filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
                   y: isWorkspaceOpen ? -7 : -6,
                   scale: isWorkspaceOpen ? 0.992 : 0.994,
                 }
               : phase === 'hold'
               ? {
                   opacity: 0,
-                  filter: isWorkspaceOpen ? 'blur(9px)' : 'blur(7px)',
+                  filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
                   y: isWorkspaceOpen ? 14 : 8,
                   scale: isWorkspaceOpen ? 0.985 : 0.994,
                 }

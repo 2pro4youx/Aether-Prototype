@@ -105,6 +105,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec23-beta-perf-command-palette-motion',
+    tag: 'Perf',
+    title: 'Command Palette (⌘K), Global Shortcuts & Beta Frame-Rate Polish',
+    summary:
+      'Added a system-wide liquid-glass Command Palette (⌘K / Ctrl+K) and shortcuts overlay (?) to jump instantly to any workspace, Aether-Note page, Gemini conversation, source, or action; code-split all major views and vendor bundles with background idle pre-warming for much faster startup; and eliminated frame drops across header morphs, spotlight radial falloffs, and Workspaces Studio transitions.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
     id: 'chg-dec23-fix-glow-light-mode-chat-naming',
     tag: 'Fix',
     title: 'Displaced Glow Fix, Light Mode Bubbles & Auto Chat Naming',
