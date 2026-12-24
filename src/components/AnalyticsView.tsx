@@ -30,6 +30,7 @@ interface AnalyticsViewProps {
   onOpenFolderInLibrary: (folderName: string) => void;
   activePalette: ColorPalette;
   darkMode: boolean;
+  isActive?: boolean;
 }
 
 interface BreakdownItem {
@@ -158,6 +159,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   onOpenFolderInLibrary,
   activePalette,
   darkMode,
+  isActive = true,
 }) => {
   // Default remains 'workspaces' per requirement, persisted locally and in backups
   const [breakdownMode, setBreakdownMode] = useState<'workspaces' | 'folders'>(() => {
@@ -183,8 +185,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   const [timeSpentGridHeight, setTimeSpentGridHeight] = useState<number | null>(null);
 
   // Measure the natural in-flow height of the active Time Spent grid so the card glides smoothly
-  // whenever page length or Workspaces/Folders grouping changes (e.g., 3 rows -> 1 row or vice versa).
+  // whenever page length or Workspaces/Folders grouping changes (only while visible/active).
   useLayoutEffect(() => {
+    if (!isActive) return;
     const node = timeSpentGridRef.current;
     if (!node) return;
     const syncHeight = () => {
@@ -198,7 +201,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
     const ro = new ResizeObserver(syncHeight);
     ro.observe(node);
     return () => ro.disconnect();
-  }, [breakdownMode, currentPage]);
+  }, [breakdownMode, currentPage, isActive]);
 
   useEffect(() => {
     try {

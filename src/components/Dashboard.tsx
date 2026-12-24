@@ -113,6 +113,7 @@ interface DashboardProps {
   scratchpadNotes?: ScratchpadNote[];
   onUpdateScratchpadNotes?: (notes: ScratchpadNote[]) => void;
   userName?: string;
+  isActive?: boolean;
 }
 
 const DEFAULT_CARD_TITLES: Record<DashboardCardType, string> = {
@@ -1232,6 +1233,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   scratchpadNotes: controlledScratchpadNotes,
   onUpdateScratchpadNotes,
   userName,
+  isActive = true,
 }) => {
   const currentYear = useMemo(() => new Date().getFullYear(), []);
   const [matrixYear, setMatrixYear] = useState<number>(currentYear);
@@ -1318,12 +1320,18 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   }, [isCardsLocked]);
 
   useEffect(() => {
+    if (!isActive) {
+      document.documentElement.removeAttribute('data-dashboard-active');
+      setIsMetaverseEdit(false);
+      onMetaverseEditChange?.(false);
+      return;
+    }
     document.documentElement.setAttribute('data-dashboard-active', 'true');
     return () => {
       document.documentElement.removeAttribute('data-dashboard-active');
       onMetaverseEditChange?.(false);
     };
-  }, [onMetaverseEditChange]);
+  }, [isActive, onMetaverseEditChange]);
 
   // Modular Dashboard Cards layout (default: Pinned Study Matrix, Tasks & Weekly Timetable)
   const [internalCards, setInternalCards] = useState<DashboardCardInstance[]>(() => {
@@ -1552,7 +1560,6 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     direction: ResizeDirection;
   } | null>(null);
   const [gridWidth, setGridWidth] = useState<number>(() => lastKnownDashboardGridWidth);
-  const [layoutTransitionReady, setLayoutTransitionReady] = useState<boolean>(false);
   const [isDesktopGrid, setIsDesktopGrid] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
@@ -1561,6 +1568,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   );
 
   useLayoutEffect(() => {
+    if (!isActive) return;
     const updateMeasure = () => {
       if (gridRef.current) {
         const w = gridRef.current.clientWidth;
@@ -1577,7 +1585,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     let settleRaf2 = 0;
     const settleRaf1 = window.requestAnimationFrame(() => {
       settleRaf2 = window.requestAnimationFrame(() => {
-        setLayoutTransitionReady(true);
+        if (gridRef.current) {
+          gridRef.current.dataset.layoutReady = 'true';
+        }
       });
     });
 
@@ -1603,7 +1613,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       ro?.disconnect();
       window.removeEventListener('resize', updateMeasure);
     };
-  }, []);
+  }, [isActive]);
 
   const packedLayout = useMemo(() => {
     if (!isDesktopGrid || gridWidth <= 0) return null;
@@ -1626,6 +1636,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   }, [isMetaverseEdit, isMobileViewport, cards, freeLayoutMap]);
 
   useEffect(() => {
+    if (!isActive) return;
     const raf = window.requestAnimationFrame(() => {
       resizeLenis();
     });
@@ -1636,7 +1647,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       window.cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [cards.length, packedLayout?.totalHeight, metaverseTotalHeight, isMetaverseEdit]);
+  }, [isActive, cards.length, packedLayout?.totalHeight, metaverseTotalHeight, isMetaverseEdit]);
 
   const bringCardToFront = (cardId: string) => {
     topZCounterRef.current += 1;
@@ -3239,13 +3250,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             ? { height: `${packedLayout.totalHeight}px` }
             : undefined
         }
-        className={`relative w-full ${
+        className={`relative w-full dashboard-grid-layout ${
           isMetaverseEdit
-            ? `z-[220]${layoutTransitionReady ? ' transition-[height] duration-300 ease-out' : ''}`
+            ? 'z-[220] transition-[height] duration-300 ease-out'
             : packedLayout
-            ? layoutTransitionReady
-              ? 'transition-[height] duration-300 ease-out'
-              : ''
+            ? 'transition-[height] duration-300 ease-out'
             : 'flex flex-col gap-3.5 md:gap-6'
         }`}
       >
@@ -3392,19 +3401,16 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 key={card.id}
                 data-dashboard-card="true"
                 data-card-id={card.id}
-                initial={{ opacity: 0, scale: 0.94, filter: 'blur(14px)' }}
+                initial={{ opacity: 0, scale: 0.96 }}
                 animate={{
                   opacity: 1,
                   scale: 1,
-                  filter: 'blur(0px)',
-                  transitionEnd: { filter: 'none' },
                 }}
                 exit={{
                   opacity: 0,
-                  scale: 0.9,
-                  filter: 'blur(16px)',
+                  scale: 0.94,
                 }}
-                transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
                 onContextMenu={(e) => {
                   if ((e.target as HTMLElement | null)?.closest?.('input, textarea')) {
                     return;
@@ -3435,8 +3441,6 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     : rect
                     ? isNormalDragging
                       ? 'cursor-grabbing touch-none'
-                      : !layoutTransitionReady
-                      ? ''
                       : isAnyResizing
                       ? 'transition-[left,top,width,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]'
                       : draggingCardId !== null

@@ -430,11 +430,16 @@ function savePreviouslySyncedWsIds(uid: string, ids: Iterable<string>): void {
 }
 
 /**
- * Keeps heavy fullscreen slide-over workspaces unmounted while outside Studio,
- * warm-cached with content-visibility:hidden while inside Studio for 0ms side-button
- * switching, and frame-locked on both enter and exit transitions.
+ * Mounts fullscreen slide-over/studio workspaces synchronously on open,
+ * warm-caches them while inside Studio for instant side-button switching,
+ * and defers background unmount until after reveal finishes.
  */
-function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false) {
+function useDelayedPresence(
+  isOpen: boolean,
+  exitDelayMs = 340,
+  keepWarm = false,
+  trackSlideVisibility = false
+) {
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isVisible, setIsVisible] = useState(isOpen);
   const [isDormant, setIsDormant] = useState(false);
@@ -443,23 +448,22 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false
     let raf1: number | null = null;
     let raf2: number | null = null;
     let exitTimer: ReturnType<typeof setTimeout> | null = null;
-    let dormantTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (isOpen) {
       setShouldRender(true);
       setIsDormant(false);
-      raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => {
-          setIsVisible(true);
+      if (trackSlideVisibility) {
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(() => {
+            setIsVisible(true);
+          });
         });
-      });
+      }
     } else {
-      setIsVisible(false);
-      // Park closed heavy surfaces into dormant (content-visibility: hidden) quickly so outgoing
-      // transitions never pay layout/paint costs before unmount
-      dormantTimer = setTimeout(() => {
-        setIsDormant(true);
-      }, 60);
+      if (trackSlideVisibility) {
+        setIsVisible(false);
+      }
+      // Defer dormant/unmount state until outgoing reveal/settle finishes so no <App> re-render fires mid-transition
       exitTimer = setTimeout(() => {
         if (keepWarm) {
           setIsDormant(true);
@@ -473,24 +477,16 @@ function useDelayedPresence(isOpen: boolean, exitDelayMs = 340, keepWarm = false
     return () => {
       if (raf1 !== null) cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
-      if (dormantTimer !== null) clearTimeout(dormantTimer);
       if (exitTimer !== null) clearTimeout(exitTimer);
     };
-  }, [isOpen, exitDelayMs, keepWarm]);
+  }, [isOpen, exitDelayMs, keepWarm, trackSlideVisibility]);
 
-  // If user leaves Studio while a closed surface was warm-cached, release it cleanly AFTER reveal settles
-  useEffect(() => {
-    if (!keepWarm && !isOpen && shouldRender) {
-      setIsDormant(true);
-      const timer = setTimeout(() => {
-        setIsDormant(false);
-        setShouldRender(false);
-      }, exitDelayMs);
-      return () => clearTimeout(timer);
-    }
-  }, [keepWarm, isOpen, shouldRender, exitDelayMs]);
-
-  return { shouldRender, isVisible, isDormant };
+  return {
+    // Synchronous mount on open prevents 1-frame empty blackout while hiding main stage
+    shouldRender: isOpen || shouldRender,
+    isVisible: isOpen && isVisible,
+    isDormant: !isOpen && isDormant,
+  };
 }
 
 export default function App() {
@@ -531,6 +527,15 @@ export default function App() {
     }
   });
   const activeTabRef = useRef(activeTab);
+  type WarmMainTab = 'dashboard' | 'library' | 'analytics' | 'settings';
+  const [visitedMainTabs, setVisitedMainTabs] = useState<WarmMainTab[]>(() =>
+    activeTab === 'dashboard' ||
+    activeTab === 'library' ||
+    activeTab === 'analytics' ||
+    activeTab === 'settings'
+      ? [activeTab]
+      : []
+  );
   const previousTabBeforeSettingsRef = useRef<ActiveTab>('dashboard');
   const previousTabBeforeWorkspaceRef = useRef<ActiveTab>('dashboard');
 
@@ -562,8 +567,7 @@ export default function App() {
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
   const [surfaceTransitionMode, setSurfaceTransitionMode] = useState<'slide' | 'frost'>('frost');
 
-  // Unified Aether-Note smooth blur-out -> hold -> blur-in state machine for every window & studio change
-  // Supports 'full' (blur-out -> hold -> blur-in) and 'reveal-only' (mid-part hold -> blur-in when opening a workspace)
+  // Unified smooth blur-out -> hold -> blur-in state machine for every window & studio change
   const [blurTransitionSpeed] = useBlurTransitionSpeed();
   const windowBlurTimings = useMemo(
     () => getBlurTransitionTimings(blurTransitionSpeed),
@@ -575,21 +579,32 @@ export default function App() {
   // Keep studio trees warm briefly during frost switches and defer teardown until after reveal finishes
   const keepStudiosWarm = activeTab === 'notebooklm';
   const delayedUnmountMs = Math.max(480, windowBlurTimings.inCleanupMs + 140);
-  const oneNotePresence = useDelayedPresence(isOneNoteOpen, delayedUnmountMs, keepStudiosWarm);
-  const geminiPresence = useDelayedPresence(isGeminiWorkspaceOpen, delayedUnmountMs, keepStudiosWarm);
+  const oneNotePresence = useDelayedPresence(
+    isOneNoteOpen,
+    delayedUnmountMs,
+    keepStudiosWarm,
+    surfaceTransitionMode === 'slide'
+  );
+  const geminiPresence = useDelayedPresence(
+    isGeminiWorkspaceOpen,
+    delayedUnmountMs,
+    keepStudiosWarm,
+    surfaceTransitionMode === 'slide'
+  );
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
   const invalidateCachedRectsRef = useRef<(() => void) | null>(null);
+  const flushStudyCountersRef = useRef<((persist?: boolean) => void) | null>(null);
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
   const [pendingStudioSurface, setPendingStudioSurface] = useState<'gemini' | 'notebooklm' | 'onenote' | null>(null);
   const [isWorkspaceSwitchPending, setIsWorkspaceSwitchPending] = useState(false);
   const windowBlurTimersRef = useRef<{
     outTimer: number | null;
+    holdTimer: number | null;
     inTimer: number | null;
-    switchClearTimer: number | null;
     raf1: number | null;
     raf2: number | null;
-  }>({ outTimer: null, inTimer: null, switchClearTimer: null, raf1: null, raf2: null });
+  }>({ outTimer: null, holdTimer: null, inTimer: null, raf1: null, raf2: null });
 
   const clearWindowBlurTimers = useCallback(() => {
     const timers = windowBlurTimersRef.current;
@@ -597,13 +612,13 @@ export default function App() {
       window.clearTimeout(timers.outTimer);
       timers.outTimer = null;
     }
+    if (timers.holdTimer !== null) {
+      window.clearTimeout(timers.holdTimer);
+      timers.holdTimer = null;
+    }
     if (timers.inTimer !== null) {
       window.clearTimeout(timers.inTimer);
       timers.inTimer = null;
-    }
-    if (timers.switchClearTimer !== null) {
-      window.clearTimeout(timers.switchClearTimer);
-      timers.switchClearTimer = null;
     }
     if (timers.raf1 !== null) {
       window.cancelAnimationFrame(timers.raf1);
@@ -644,45 +659,76 @@ export default function App() {
       }
 
       const baseTimings = windowBlurTimingsRef.current;
-      const speed = Math.max(0.4, baseTimings.speed || 1);
-      const isWorkspaceOpenPreset = preset === 'workspace-open';
-      const outSec = +(
-        Math.min(0.24, Math.max(0.08, (isWorkspaceOpenPreset ? 0.175 : 0.145) / speed))
-      ).toFixed(3);
-      const inSec = +(
-        Math.min(0.44, Math.max(0.14, (isWorkspaceOpenPreset ? 0.34 : 0.27) / speed))
-      ).toFixed(3);
-      const timings = {
-        ...baseTimings,
-        outSec,
-        outDelayMs: Math.max(65, Math.round(outSec * 920)),
-        alreadyHiddenDelayMs: Math.max(25, Math.round(55 / speed)),
-        inSec,
-        inCleanupMs: Math.round(inSec * 1000) + 30,
-      };
+      const timings =
+        preset === 'workspace-open'
+          ? {
+              ...baseTimings,
+              outSec: +(baseTimings.outSec * 1.28).toFixed(3),
+              outDelayMs: Math.round(baseTimings.outDelayMs * 1.28),
+              alreadyHiddenDelayMs: Math.round(baseTimings.alreadyHiddenDelayMs * 1.2),
+              inSec: +(baseTimings.inSec * 1.56).toFixed(3),
+              inCleanupMs: Math.round(baseTimings.inSec * 1.56 * 1000) + 60,
+            }
+          : baseTimings;
 
       const startRevealFromMid = () => {
         windowBlurPhaseRef.current = 'hold';
         setWindowBlurSnapshot('hold', timings, preset);
+        if (options?.nextTab === 'dashboard' || options?.nextTab === 'analytics') {
+          flushStudyCountersRef.current?.(false);
+        }
         commit();
+        if (
+          typeof window !== 'undefined' &&
+          options?.nextTab &&
+          options.nextTab !== 'lander' &&
+          options.nextTab !== 'library'
+        ) {
+          const lenis = getLenis();
+          if (lenis) {
+            lenis.scrollTo(0, { immediate: true, force: true });
+          }
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
         setPendingHeaderTab((prev) => (prev !== null ? null : prev));
         setPendingStudioSurface((prev) => (prev !== null ? null : prev));
-        windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
-          windowBlurTimersRef.current.raf1 = null;
+
+        let enteredIn = false;
+        const beginIn = () => {
+          if (enteredIn) return;
+          enteredIn = true;
+          const timers = windowBlurTimersRef.current;
+          if (timers.raf1 !== null) {
+            window.cancelAnimationFrame(timers.raf1);
+            timers.raf1 = null;
+          }
+          if (timers.raf2 !== null) {
+            window.cancelAnimationFrame(timers.raf2);
+            timers.raf2 = null;
+          }
+          if (timers.holdTimer !== null) {
+            window.clearTimeout(timers.holdTimer);
+            timers.holdTimer = null;
+          }
           windowBlurPhaseRef.current = 'in';
           setWindowBlurSnapshot('in', timings, preset);
-          const switchDelayMs = Math.min(200, Math.round(timings.inCleanupMs * 0.45));
-          windowBlurTimersRef.current.switchClearTimer = window.setTimeout(() => {
-            windowBlurTimersRef.current.switchClearTimer = null;
-            setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
-          }, switchDelayMs);
-          windowBlurTimersRef.current.inTimer = window.setTimeout(() => {
-            windowBlurTimersRef.current.inTimer = null;
+          timers.inTimer = window.setTimeout(() => {
+            timers.inTimer = null;
             windowBlurPhaseRef.current = 'idle';
             setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
             setWindowBlurSnapshot('idle', baseTimings, 'default');
             window.requestAnimationFrame(() => invalidateCachedRectsRef.current?.());
           }, timings.inCleanupMs);
+        };
+
+        // Safety fallback so 'hold' can never stick even if RAF is background-throttled
+        windowBlurTimersRef.current.holdTimer = window.setTimeout(beginIn, 64);
+        windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
+          windowBlurTimersRef.current.raf1 = null;
+          windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
+            windowBlurTimersRef.current.raf2 = null;
+            beginIn();
+          });
         });
       };
 
@@ -1692,22 +1738,31 @@ export default function App() {
   // Optional nonce for transitions that don't change tab/workspace props (slide mode only)
   const [transitionNonce] = useState(0);
 
-  // Sync ref & scroll to top when changing windows/tabs (except full-height canvases)
+  // Sync ref, warm-cached main tab registry & reset scroll position when entering non-library views
   useEffect(() => {
     activeTabRef.current = activeTab;
+    if (!isAuthenticated) {
+      setVisitedMainTabs((prev) => (prev.length === 0 ? prev : []));
+    } else if (
+      activeTab === 'dashboard' ||
+      activeTab === 'library' ||
+      activeTab === 'analytics' ||
+      activeTab === 'settings'
+    ) {
+      setVisitedMainTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+    }
     if (activeTab !== 'dashboard') {
       setIsMetaverseEdit(false);
     }
-    if (activeTab !== 'notebooklm' && activeTab !== 'lander') {
+    if (activeTab !== 'lander' && activeTab !== 'library') {
       const lenis = getLenis();
       if (lenis) {
         lenis.resize();
-        lenis.scrollTo(0, { immediate: true });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'instant' });
+        lenis.scrollTo(0, { immediate: true, force: true });
       }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
-  }, [activeTab]);
+  }, [activeTab, isAuthenticated]);
 
   // Core application data stores (zero dummy data; real-time study tracking)
   const [dailyStudySeconds, setDailyStudySeconds] = useState<Record<string, number>>(() => {
@@ -5650,13 +5705,7 @@ export default function App() {
     },
     [persistStudyCountersToStorage]
   );
-
-  // Flush exact live study counters immediately whenever opening Analytics or Dashboard
-  useEffect(() => {
-    if (activeTab === 'analytics' || activeTab === 'dashboard') {
-      flushStudyCountersToState(false);
-    }
-  }, [activeTab, flushStudyCountersToState]);
+  flushStudyCountersRef.current = flushStudyCountersToState;
 
   useEffect(() => {
     if (!isAuthenticated || activeTab === 'lander') return;
@@ -8995,6 +9044,7 @@ export default function App() {
   const handleOpenOneNoteModal = useCallback(() => {
     if (isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
+    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsGeminiWorkspaceOpen(false);
@@ -9007,6 +9057,7 @@ export default function App() {
   const handleCloseOneNoteModal = useCallback(() => {
     if (!isOneNoteOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
+    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -9018,6 +9069,7 @@ export default function App() {
   const handleOpenGeminiModal = useCallback(() => {
     if (isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
+    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsOneNoteOpen(false);
@@ -9030,6 +9082,7 @@ export default function App() {
   const handleCloseGeminiModal = useCallback(() => {
     if (!isGeminiOpenRef.current && windowBlurPhaseRef.current === 'idle') return;
     setSurfaceTransitionMode('frost');
+    setIsWorkspaceSwitchPending(true);
     scheduleWindowBlurCommit(
       () => {
         setIsGeminiWorkspaceOpen(false);
@@ -9059,6 +9112,7 @@ export default function App() {
       }
 
       setSurfaceTransitionMode('frost');
+      setIsWorkspaceSwitchPending(true);
 
       scheduleWindowBlurCommit(
         () => {
@@ -10067,6 +10121,7 @@ export default function App() {
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
         <WindowBlurMotionMain
+          isOccluded={surfaceTransitionMode === 'frost' && (isOneNoteOpen || isGeminiWorkspaceOpen)}
           className={`flex-1 min-h-0 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
         >
           <Suspense fallback={null}>
@@ -10094,42 +10149,45 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'dashboard' && (
-                <Dashboard
-                  studyDays={studyDays}
-                  dailyStudySeconds={dailyStudySeconds}
-                  tasks={tasks}
-                  planners={planners}
-                  onToggleTask={handleToggleTask}
-                  onAddTask={handleAddTask}
-                  onUpdateTask={handleUpdateTask}
-                  onDeleteTask={handleDeleteTask}
-                  onReorderTasks={handleReorderTasks}
-                  onAddPlanner={handleAddPlanner}
-                  onUpdatePlanner={handleUpdatePlanner}
-                  onUpdatePlannerProgress={handleUpdatePlannerProgress}
-                  onDeletePlanner={handleDeletePlanner}
-                  onReorderPlanners={handleReorderPlanners}
-                  onOpenNotebookLM={handleOpenNotebookLMTab}
-                  onOpenOneNote={handleDashboardOpenOneNote}
-                  onSearchSelect={handleDashboardSearchSelect}
-                  onMetaverseEditChange={setIsMetaverseEdit}
-                  activePalette={activePalette}
-                  darkMode={darkMode}
-                  cards={dashboardCards}
-                  onUpdateCards={handleUpdateDashboardCardsImmediate}
-                  syllabusCourses={syllabusCourses}
-                  onUpdateSyllabusCourses={setSyllabusCourses}
-                  examSchedules={examSchedules}
-                  onUpdateExamSchedules={setExamSchedules}
-                  timetableSlots={timetableSlots}
-                  onUpdateTimetableSlots={handleUpdateTimetableSlotsImmediate}
-                  localCalendarEvents={localCalendarEvents}
-                  onUpdateLocalCalendarEvents={handleUpdateLocalCalendarEventsImmediate}
-                  scratchpadNotes={scratchpadNotes}
-                  onUpdateScratchpadNotes={handleUpdateScratchpadNotesImmediate}
-                  userName={activeUserName}
-                />
+              {(activeTab === 'dashboard' || (isAuthenticated && visitedMainTabs.includes('dashboard'))) && (
+                <div style={activeTab === 'dashboard' ? undefined : { display: 'none' }}>
+                  <Dashboard
+                    isActive={activeTab === 'dashboard'}
+                    studyDays={studyDays}
+                    dailyStudySeconds={dailyStudySeconds}
+                    tasks={tasks}
+                    planners={planners}
+                    onToggleTask={handleToggleTask}
+                    onAddTask={handleAddTask}
+                    onUpdateTask={handleUpdateTask}
+                    onDeleteTask={handleDeleteTask}
+                    onReorderTasks={handleReorderTasks}
+                    onAddPlanner={handleAddPlanner}
+                    onUpdatePlanner={handleUpdatePlanner}
+                    onUpdatePlannerProgress={handleUpdatePlannerProgress}
+                    onDeletePlanner={handleDeletePlanner}
+                    onReorderPlanners={handleReorderPlanners}
+                    onOpenNotebookLM={handleOpenNotebookLMTab}
+                    onOpenOneNote={handleDashboardOpenOneNote}
+                    onSearchSelect={handleDashboardSearchSelect}
+                    onMetaverseEditChange={setIsMetaverseEdit}
+                    activePalette={activePalette}
+                    darkMode={darkMode}
+                    cards={dashboardCards}
+                    onUpdateCards={handleUpdateDashboardCardsImmediate}
+                    syllabusCourses={syllabusCourses}
+                    onUpdateSyllabusCourses={setSyllabusCourses}
+                    examSchedules={examSchedules}
+                    onUpdateExamSchedules={setExamSchedules}
+                    timetableSlots={timetableSlots}
+                    onUpdateTimetableSlots={handleUpdateTimetableSlotsImmediate}
+                    localCalendarEvents={localCalendarEvents}
+                    onUpdateLocalCalendarEvents={handleUpdateLocalCalendarEventsImmediate}
+                    scratchpadNotes={scratchpadNotes}
+                    onUpdateScratchpadNotes={handleUpdateScratchpadNotesImmediate}
+                    userName={activeUserName}
+                  />
+                </div>
               )}
 
               {activeTab === 'notebooklm' &&
@@ -10178,127 +10236,136 @@ export default function App() {
                   />
                 ))}
 
-              {activeTab === 'library' && (
-                <LibraryView
-                  items={libraryItems}
-                  folders={folders}
-                  workspaces={workspaces}
-                  onOpenItem={handleOpenLibraryItem}
-                  onAddFolder={handleAddFolder}
-                  onRenameFolder={handleRenameFolder}
-                  onDeleteFolder={handleDeleteFolder}
-                  onReorderFolders={handleReorderFoldersStable}
-                  onReorderItems={handleReorderLibraryCards}
-                  onToggleStar={handleToggleStar}
-                  onSelectWorkspace={handleSelectWorkspace}
-                  onAssignWorkspaceToFolder={handleAssignWorkspaceToFolder}
-                  onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
-                  onUpdateWorkspace={handleUpdateWorkspace}
-                  onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
-                  onCreateWorkspaceInFolder={handleCreateWorkspaceInFolderStable}
-                  onExportWorkspace={handleExportWorkspace}
-                  onExportFolder={handleExportFolder}
-                  onImportLibraryPackage={handleImportLibraryPackage}
-                  folderSignal={libraryFolderSignal}
-                  activePalette={activePalette}
-                  darkMode={darkMode}
-                />
+              {(activeTab === 'library' || (isAuthenticated && visitedMainTabs.includes('library'))) && (
+                <div style={activeTab === 'library' ? undefined : { display: 'none' }}>
+                  <LibraryView
+                    isActive={activeTab === 'library'}
+                    items={libraryItems}
+                    folders={folders}
+                    workspaces={workspaces}
+                    onOpenItem={handleOpenLibraryItem}
+                    onAddFolder={handleAddFolder}
+                    onRenameFolder={handleRenameFolder}
+                    onDeleteFolder={handleDeleteFolder}
+                    onReorderFolders={handleReorderFoldersStable}
+                    onReorderItems={handleReorderLibraryCards}
+                    onToggleStar={handleToggleStar}
+                    onSelectWorkspace={handleSelectWorkspace}
+                    onAssignWorkspaceToFolder={handleAssignWorkspaceToFolder}
+                    onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
+                    onUpdateWorkspace={handleUpdateWorkspace}
+                    onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
+                    onCreateWorkspaceInFolder={handleCreateWorkspaceInFolderStable}
+                    onExportWorkspace={handleExportWorkspace}
+                    onExportFolder={handleExportFolder}
+                    onImportLibraryPackage={handleImportLibraryPackage}
+                    folderSignal={libraryFolderSignal}
+                    activePalette={activePalette}
+                    darkMode={darkMode}
+                  />
+                </div>
               )}
 
-              {activeTab === 'analytics' && (
-                <AnalyticsView
-                  workspaces={workspaces}
-                  folders={folders}
-                  activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
-                  workspaceSeconds={workspaceSeconds}
-                  workspaceInteractions={workspaceInteractions}
-                  dailyStudySeconds={dailyStudySeconds}
-                  auditLogs={auditLogs}
-                  onJumpToAudit={handleJumpToAudit}
-                  onOpenFolderInLibrary={handleOpenFolderInLibrary}
-                  activePalette={activePalette}
-                  darkMode={darkMode}
-                />
+              {(activeTab === 'analytics' || (isAuthenticated && visitedMainTabs.includes('analytics'))) && (
+                <div style={activeTab === 'analytics' ? undefined : { display: 'none' }}>
+                  <AnalyticsView
+                    isActive={activeTab === 'analytics'}
+                    workspaces={workspaces}
+                    folders={folders}
+                    activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
+                    workspaceSeconds={workspaceSeconds}
+                    workspaceInteractions={workspaceInteractions}
+                    dailyStudySeconds={dailyStudySeconds}
+                    auditLogs={auditLogs}
+                    onJumpToAudit={handleJumpToAudit}
+                    onOpenFolderInLibrary={handleOpenFolderInLibrary}
+                    activePalette={activePalette}
+                    darkMode={darkMode}
+                  />
+                </div>
               )}
 
-              {activeTab === 'settings' && (
-                <SettingsView
-                  darkMode={darkMode}
-                  onToggleDarkMode={handleToggleDarkMode}
-                  activePaletteId={activePaletteId}
-                  activePalette={activePalette}
-                  onSelectPalette={handleSelectPalette}
-                  customPaletteConfig={customPaletteConfig}
-                  onUpdateCustomPalette={handleUpdateCustomPalette}
-                  savedCustomPalettes={savedCustomPalettes}
-                  onSaveCustomPalette={handleSaveCustomPalette}
-                  onDeleteSavedCustomPalette={handleDeleteSavedCustomPalette}
-                  customSolidPaletteConfig={customSolidPaletteConfig}
-                  onUpdateCustomSolidPalette={handleUpdateCustomSolidPalette}
-                  savedCustomSolidPalettes={savedCustomSolidPalettes}
-                  onSaveCustomSolidPalette={handleSaveCustomSolidPalette}
-                  onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
-                  iconPack={iconPack}
-                  onChangeIconPack={(pack) => {
-                    if (pack === iconPack) return;
-                    scheduleWindowBlurCommit(
-                      () => {
-                        setIconPack(pack);
-                        logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
-                      },
-                      { mode: 'full' }
-                    );
-                  }}
-                  backgroundTexture={backgroundTexture}
-                  onChangeBackgroundTexture={(tex) => {
-                    if (tex === backgroundTexture) return;
-                    scheduleWindowBlurCommit(
-                      () => {
-                        setBackgroundTexture(tex);
-                        logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
-                      },
-                      { mode: 'full' }
-                    );
-                  }}
-                  selectedModel={selectedModel}
-                  onChangeModel={handleChangeModelGlobal}
-                  enableThinking={enableThinking}
-                  onToggleThinking={handleToggleThinkingGlobal}
-                  onResetData={handleResetData}
-                  cursorStyle={cursorStyle}
-                  onChangeCursorStyle={(s) => {
-                    setCursorStyle(s);
-                    logAudit('Cursor Style Changed', `Set pointer cursor style to ${s}`, 'system');
-                  }}
-                  cursorColorAdapter={cursorColorAdapter}
-                  onChangeCursorColorAdapter={setCursorColorAdapter}
-                  smoothScroll={smoothScroll}
-                  onToggleSmoothScroll={(val) => {
-                    setSmoothScroll(val);
-                    logAudit('Smooth Scrolling', `Smooth momentum scrolling set to ${val ? 'ON' : 'OFF'}`, 'system');
-                  }}
-                  onSignOut={handleSignOut}
-                  authenticatedEmail={activeUserEmail}
-                  authenticatedName={effectiveFullName || accountBaseName}
-                  accountBaseName={accountBaseName}
-                  isGuestSession={isGuestSession}
-                  personalization={geminiPersonalization}
-                  onUpdatePersonalization={handleUpdatePersonalization}
-                  cloudSyncStatus={cloudSyncStatus}
-                  cloudSyncError={cloudSyncError}
-                  lastCloudSyncAt={lastCloudSyncAt}
-                  onForceCloudSync={handleForceCloudSync}
-                  onConnectGoogleAccount={handleConnectGoogleFromSettings}
-                  isSigningOut={isSigningOut}
-                  workspaceCount={workspaces.length}
-                  nightcoreMouseConfig={nightcoreMouseConfig}
-                  onUpdateNightcoreMouseConfig={updateNightcoreMouseConfig}
-                  settingsTabSignal={settingsTabSignal}
-                  folderCount={folders.length}
-                  taskCount={tasks.length}
-                  onExportData={handleExportData}
-                  onImportData={handleImportData}
-                />
+              {(activeTab === 'settings' || (isAuthenticated && visitedMainTabs.includes('settings'))) && (
+                <div style={activeTab === 'settings' ? undefined : { display: 'none' }}>
+                  <SettingsView
+                    isActive={activeTab === 'settings'}
+                    darkMode={darkMode}
+                    onToggleDarkMode={handleToggleDarkMode}
+                    activePaletteId={activePaletteId}
+                    activePalette={activePalette}
+                    onSelectPalette={handleSelectPalette}
+                    customPaletteConfig={customPaletteConfig}
+                    onUpdateCustomPalette={handleUpdateCustomPalette}
+                    savedCustomPalettes={savedCustomPalettes}
+                    onSaveCustomPalette={handleSaveCustomPalette}
+                    onDeleteSavedCustomPalette={handleDeleteSavedCustomPalette}
+                    customSolidPaletteConfig={customSolidPaletteConfig}
+                    onUpdateCustomSolidPalette={handleUpdateCustomSolidPalette}
+                    savedCustomSolidPalettes={savedCustomSolidPalettes}
+                    onSaveCustomSolidPalette={handleSaveCustomSolidPalette}
+                    onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
+                    iconPack={iconPack}
+                    onChangeIconPack={(pack) => {
+                      if (pack === iconPack) return;
+                      scheduleWindowBlurCommit(
+                        () => {
+                          setIconPack(pack);
+                          logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
+                        },
+                        { mode: 'full' }
+                      );
+                    }}
+                    backgroundTexture={backgroundTexture}
+                    onChangeBackgroundTexture={(tex) => {
+                      if (tex === backgroundTexture) return;
+                      scheduleWindowBlurCommit(
+                        () => {
+                          setBackgroundTexture(tex);
+                          logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
+                        },
+                        { mode: 'full' }
+                      );
+                    }}
+                    selectedModel={selectedModel}
+                    onChangeModel={handleChangeModelGlobal}
+                    enableThinking={enableThinking}
+                    onToggleThinking={handleToggleThinkingGlobal}
+                    onResetData={handleResetData}
+                    cursorStyle={cursorStyle}
+                    onChangeCursorStyle={(s) => {
+                      setCursorStyle(s);
+                      logAudit('Cursor Style Changed', `Set pointer cursor style to ${s}`, 'system');
+                    }}
+                    cursorColorAdapter={cursorColorAdapter}
+                    onChangeCursorColorAdapter={setCursorColorAdapter}
+                    smoothScroll={smoothScroll}
+                    onToggleSmoothScroll={(val) => {
+                      setSmoothScroll(val);
+                      logAudit('Smooth Scrolling', `Smooth momentum scrolling set to ${val ? 'ON' : 'OFF'}`, 'system');
+                    }}
+                    onSignOut={handleSignOut}
+                    authenticatedEmail={activeUserEmail}
+                    authenticatedName={effectiveFullName || accountBaseName}
+                    accountBaseName={accountBaseName}
+                    isGuestSession={isGuestSession}
+                    personalization={geminiPersonalization}
+                    onUpdatePersonalization={handleUpdatePersonalization}
+                    cloudSyncStatus={cloudSyncStatus}
+                    cloudSyncError={cloudSyncError}
+                    lastCloudSyncAt={lastCloudSyncAt}
+                    onForceCloudSync={handleForceCloudSync}
+                    onConnectGoogleAccount={handleConnectGoogleFromSettings}
+                    isSigningOut={isSigningOut}
+                    workspaceCount={workspaces.length}
+                    nightcoreMouseConfig={nightcoreMouseConfig}
+                    onUpdateNightcoreMouseConfig={updateNightcoreMouseConfig}
+                    settingsTabSignal={settingsTabSignal}
+                    folderCount={folders.length}
+                    taskCount={tasks.length}
+                    onExportData={handleExportData}
+                    onImportData={handleImportData}
+                  />
+                </div>
               )}
           </Suspense>
         </WindowBlurMotionMain>
@@ -10310,6 +10377,7 @@ export default function App() {
           <div
             onClick={() => {
               setSurfaceTransitionMode('frost');
+              setIsWorkspaceSwitchPending(true);
               scheduleWindowBlurCommit(
                 () => {
                   setIsOneNoteOpen(false);

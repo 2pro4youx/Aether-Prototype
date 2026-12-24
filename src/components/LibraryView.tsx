@@ -105,6 +105,7 @@ interface LibraryViewProps {
   folderSignal?: { folder: string; nonce: number } | null;
   activePalette: ColorPalette;
   darkMode: boolean;
+  isActive?: boolean;
 }
 
 type FolderSortMode = 'custom' | 'name-asc' | 'name-desc' | 'count-desc';
@@ -196,7 +197,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   folderSignal,
   activePalette,
   darkMode,
+  isActive = true,
 }) => {
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const [activeFolder, setActiveFolder] = useState<string>(() => librarySessionState.activeFolder);
   const [activeType, setActiveType] = useState<string>(() => librarySessionState.activeType);
   const [searchFilter, setSearchFilter] = useState(() => librarySessionState.searchFilter);
@@ -464,9 +468,18 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     librarySessionState.activeFolder = fallback;
   }, [activeFolder, normalizedCustomFolders]);
 
-  // Restore & track Library scroll position for this session (unless a fresh folderSignal is opening a specific folder)
+  // Restore & track Library scroll position while Library tab is active
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (!isActive) {
+      setIsSortMenuOpen(false);
+      setActiveDrag(null);
+      setDragOrder(null);
+      activeDragRef.current = null;
+      dragOrderRef.current = null;
+      pendingDragRef.current = null;
+      return;
+    }
 
     const hasFreshSignal =
       Boolean(folderSignal) && folderSignal!.nonce !== librarySessionState.lastHandledSignalNonce;
@@ -477,7 +490,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     };
 
     const applySavedScroll = () => {
-      if (userScrolled) return;
+      if (userScrolled || !isActiveRef.current) return;
       const lenis = getLenis();
       if (lenis) {
         lenis.resize();
@@ -500,7 +513,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           applySavedScroll();
         });
       });
-    } else if (hasFreshSignal) {
+    } else {
       librarySessionState.scrollY = 0;
       const lenis = getLenis();
       if (lenis) {
@@ -510,6 +523,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     }
 
     const recordScroll = () => {
+      if (!isActiveRef.current) return;
       const lenis = getLenis();
       const y =
         lenis && typeof lenis.actualScroll === 'number'
@@ -520,14 +534,13 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
     window.addEventListener('scroll', recordScroll, { passive: true });
     return () => {
-      recordScroll();
       if (raf1 !== null) window.cancelAnimationFrame(raf1);
       if (raf2 !== null) window.cancelAnimationFrame(raf2);
       window.removeEventListener('scroll', recordScroll);
       window.removeEventListener('wheel', markUserScrolled);
       window.removeEventListener('touchstart', markUserScrolled);
     };
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
     if (!folderSignal) return;

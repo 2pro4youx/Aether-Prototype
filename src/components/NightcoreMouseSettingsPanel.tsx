@@ -130,7 +130,7 @@ export const NightcoreMouseSettingsPanel: React.FC<NightcoreMouseSettingsPanelPr
     ];
 
     return (
-      <div className="space-y-4 md:space-y-6 settings-tab-reveal">
+      <div className="space-y-4 md:space-y-6 onenote-page-content-reveal">
         {/* Hero Enable Card */}
         <div
           className="liquid-glass rounded-2xl p-4 md:p-6 shadow-xl border relative overflow-hidden"

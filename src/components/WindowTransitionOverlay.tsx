@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useWindowBlurSnapshot } from './WindowBlurStage';
 
 interface WindowTransitionOverlayProps {
   activeTab: string;
@@ -16,18 +17,11 @@ interface ActiveEffect {
   variant: TransitionVariant;
 }
 
-function getStudioIndex(isGeminiOpen: boolean, isOneNoteOpen: boolean): number {
-  if (isGeminiOpen) return 0; // Left: Gemini Workspace
-  if (isOneNoteOpen) return 2; // Right: Aether-Note
-  return 1; // Center: Aether-Notebook
-}
-
 /**
  * Isolated GPU-composited window & studio surface transition veil.
- * - Top-header tab switches get a sleek top-radiating luminous mist veil.
- * - Studio switches (Gemini / Aether-Notebook / Aether-Note) get a directional
- *   soft flash + subtle single-pass frosted diffusion sweep.
- * Runs locally without re-rendering <App /> and unmounts cleanly on completion.
+ * - In frost mode: renders a single viewport-fixed frosted backdrop veil whose opacity alone
+ *   glides in sync with useWindowBlurSnapshot() (constant blur kernel, zero DOM blur passes).
+ * - In slide mode: renders directional slide sheen sweep and unmounts cleanly on completion.
  */
 export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = React.memo(
   ({
@@ -39,6 +33,8 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
     transitionMode = 'frost',
   }) => {
     const [effect, setEffect] = useState<ActiveEffect | null>(null);
+    const { phase, timings, preset } = useWindowBlurSnapshot();
+    const [frostEntered, setFrostEntered] = useState(false);
     const counterRef = useRef(0);
     const prevRef = useRef({
       mounted: false,
@@ -48,6 +44,25 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       activeWorkspaceId,
       transitionNonce,
     });
+
+    useEffect(() => {
+      if (transitionMode !== 'frost' || activeTab === 'lander' || phase === 'idle') {
+        setFrostEntered(false);
+        return;
+      }
+      if (phase === 'out') {
+        setFrostEntered(false);
+        const raf = window.requestAnimationFrame(() => {
+          setFrostEntered(true);
+        });
+        return () => window.cancelAnimationFrame(raf);
+      }
+      if (phase === 'hold') {
+        setFrostEntered(true);
+      } else if (phase === 'in') {
+        setFrostEntered(false);
+      }
+    }, [phase, transitionMode, activeTab]);
 
     useEffect(() => {
       const prev = prevRef.current;
@@ -75,9 +90,6 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       const anySurfaceChanged =
         tabChanged || studioSurfaceChanged || workspaceChanged || nonceChanged;
 
-      const prevStudioIdx = getStudioIndex(prev.isGeminiWorkspaceOpen, prev.isOneNoteOpen);
-      const nextStudioIdx = getStudioIndex(isGeminiWorkspaceOpen, isOneNoteOpen);
-
       prevRef.current = {
         mounted: true,
         activeTab,
@@ -89,8 +101,6 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
 
       if (!anySurfaceChanged) return;
 
-      // Skip overlay when returning to or leaving the full-canvas lander splash,
-      // and in frost mode let the unified Aether-Note blur-out -> blur-in state machine drive the reveal cleanly
       if (activeTab === 'lander' || transitionMode === 'frost') return;
 
       if (transitionMode === 'slide' && studioSurfaceChanged && !tabChanged) {
@@ -99,7 +109,6 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
         } else {
           setEffect({ key: ++counterRef.current, variant: 'gemini' });
         }
-        return;
       }
     }, [
       activeTab,
@@ -119,6 +128,48 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       }, 420);
       return () => window.clearTimeout(timer);
     }, [effect]);
+
+    if (transitionMode === 'frost' && phase !== 'idle' && activeTab !== 'lander') {
+      const zClass = isOneNoteOpen || isGeminiWorkspaceOpen ? 'z-[58]' : 'z-[35]';
+      const isWorkspaceOpen = preset === 'workspace-open';
+      const easeOut = isWorkspaceOpen
+        ? 'cubic-bezier(0.32, 0, 0.2, 1)'
+        : 'cubic-bezier(0.32, 0, 0.24, 1)';
+      const easeIn = isWorkspaceOpen
+        ? 'cubic-bezier(0.16, 1, 0.3, 1)'
+        : 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+      const opacity =
+        phase === 'out'
+          ? frostEntered
+            ? 0.78
+            : 0
+          : phase === 'hold'
+          ? 0.78
+          : 0;
+
+      const transition =
+        phase === 'out'
+          ? `opacity ${timings.outSec}s ${easeOut}`
+          : phase === 'hold'
+          ? 'none'
+          : `opacity ${timings.inSec}s ${easeIn}`;
+
+      return (
+        <div
+          aria-hidden="true"
+          className={`fixed inset-0 ${zClass} pointer-events-none`}
+          style={{
+            contain: 'strict',
+            opacity,
+            transition,
+            willChange: 'opacity',
+            backdropFilter: 'blur(6px) saturate(1.06)',
+            WebkitBackdropFilter: 'blur(6px) saturate(1.06)',
+          }}
+        />
+      );
+    }
 
     if (!effect) return null;
 

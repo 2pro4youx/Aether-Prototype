@@ -17171,7 +17171,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                     darkMode={darkMode}
                                     themeColor={currentSection?.color || activePalette.primary}
                                     userThemeColor={activePalette.primary}
-                                    isWorkspaceEntering={isWorkspaceEntering}
+                                    isWorkspaceEntering={
+                                      (block.id === newlyAddedBlockId || newlyAddedBlockIds.has(block.id)) &&
+                                      isWorkspaceEntering
+                                    }
                                     isNewlyAdded={
                                       block.id === newlyAddedBlockId || newlyAddedBlockIds.has(block.id)
                                     }

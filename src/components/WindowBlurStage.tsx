@@ -1,5 +1,4 @@
 import React, { useSyncExternalStore } from 'react';
-import { motion } from 'motion/react';
 import {
   BlurTransitionTimings,
   getBlurTransitionTimings,
@@ -72,54 +71,62 @@ export function useWindowBlurSnapshot(): WindowBlurSnapshot {
 
 interface WindowBlurMotionMainProps {
   className?: string;
+  isOccluded?: boolean;
   children: React.ReactNode;
 }
 
 export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.memo(
-  ({ className, children }) => {
+  ({ className, isOccluded = false, children }) => {
     const { phase, timings, preset } = useWindowBlurSnapshot();
     const isWorkspaceOpen = preset === 'workspace-open';
 
+    let stageStyle: React.CSSProperties;
+    if (isOccluded || phase === 'idle') {
+      stageStyle = {
+        opacity: 1,
+      };
+    } else if (phase === 'out') {
+      const ease = isWorkspaceOpen
+        ? 'cubic-bezier(0.32, 0, 0.2, 1)'
+        : 'cubic-bezier(0.32, 0, 0.24, 1)';
+      stageStyle = {
+        opacity: 0,
+        transform: isWorkspaceOpen
+          ? 'translate3d(0, -6px, 0) scale(0.992)'
+          : 'translate3d(0, -4px, 0) scale(0.994)',
+        transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
+        willChange: 'opacity, transform',
+      };
+    } else if (phase === 'hold') {
+      stageStyle = {
+        opacity: 0,
+        transform: isWorkspaceOpen
+          ? 'translate3d(0, 12px, 0) scale(0.986)'
+          : 'translate3d(0, 6px, 0) scale(0.994)',
+        transition: 'none',
+        willChange: 'opacity, transform',
+      };
+    } else {
+      // phase === 'in'
+      const ease = isWorkspaceOpen
+        ? 'cubic-bezier(0.16, 1, 0.3, 1)'
+        : 'cubic-bezier(0.22, 1, 0.36, 1)';
+      stageStyle = {
+        opacity: 1,
+        transform: 'translate3d(0, 0, 0) scale(1)',
+        transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
+        willChange: 'opacity, transform',
+      };
+    }
+
     return (
-      <motion.main
+      <main
         data-window-blur-stage="main"
-        initial={false}
-        animate={
-          phase === 'out'
-            ? {
-                opacity: 0,
-                y: isWorkspaceOpen ? -8 : -5,
-                scale: isWorkspaceOpen ? 0.99 : 0.994,
-              }
-            : phase === 'hold'
-            ? {
-                opacity: 0,
-                y: isWorkspaceOpen ? 10 : 7,
-                scale: isWorkspaceOpen ? 0.99 : 0.994,
-              }
-            : { opacity: 1, y: 0, scale: 1 }
-        }
-        transition={
-          phase === 'hold' || phase === 'idle'
-            ? { duration: 0 }
-            : phase === 'out'
-            ? {
-                duration: timings.outSec,
-                ease: [0.32, 0, 0.24, 1],
-              }
-            : {
-                duration: timings.inSec,
-                ease: [0.16, 1, 0.3, 1],
-              }
-        }
-        style={{
-          transformOrigin: '50% 24%',
-          willChange: phase === 'idle' ? 'auto' : 'opacity, transform',
-        }}
+        style={stageStyle}
         className={className}
       >
         {children}
-      </motion.main>
+      </main>
     );
   }
 );
@@ -152,62 +159,69 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
     const useWindowBlurMotion = !standalone && transitionMode === 'frost';
     const isWorkspaceOpen = preset === 'workspace-open';
 
-    const mergedStyle: React.CSSProperties | undefined = standalone
-      ? style
-      : {
-          transformOrigin: '50% 24%',
+    let mergedStyle: React.CSSProperties | undefined = style;
+
+    if (useWindowBlurMotion) {
+      if (!isOpen) {
+        mergedStyle = {
           ...style,
-          willChange:
-            useWindowBlurMotion && isOpen && phase !== 'idle'
-              ? 'opacity, transform'
-              : 'auto',
+          opacity: 0,
+          transition: 'none',
+          willChange: 'auto',
         };
+      } else if (phase === 'out') {
+        const ease = isWorkspaceOpen
+          ? 'cubic-bezier(0.32, 0, 0.2, 1)'
+          : 'cubic-bezier(0.32, 0, 0.24, 1)';
+        mergedStyle = {
+          ...style,
+          opacity: 0,
+          transform: isWorkspaceOpen
+            ? 'translate3d(0, -7px, 0) scale(0.992)'
+            : 'translate3d(0, -6px, 0) scale(0.994)',
+          transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
+          willChange: 'opacity, transform',
+        };
+      } else if (phase === 'hold') {
+        mergedStyle = {
+          ...style,
+          opacity: 0,
+          transform: isWorkspaceOpen
+            ? 'translate3d(0, 12px, 0) scale(0.986)'
+            : 'translate3d(0, 8px, 0) scale(0.994)',
+          transition: 'none',
+          willChange: 'opacity, transform',
+        };
+      } else if (phase === 'in') {
+        const ease = isWorkspaceOpen
+          ? 'cubic-bezier(0.16, 1, 0.3, 1)'
+          : 'cubic-bezier(0.22, 1, 0.36, 1)';
+        mergedStyle = {
+          ...style,
+          opacity: 1,
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
+          willChange: 'opacity, transform',
+        };
+      } else {
+        // phase === 'idle' — always guarantee opacity: 1 when open
+        mergedStyle = {
+          ...style,
+          opacity: 1,
+        };
+      }
+    }
 
     return (
-      <motion.div
+      <div
         {...(rootAttrName ? { [rootAttrName]: 'true' } : {})}
         data-window-blur-stage={useWindowBlurMotion ? stage : undefined}
         aria-hidden={!isOpen}
-        initial={false}
-        animate={
-          useWindowBlurMotion
-            ? !isOpen
-              ? { opacity: 0, y: 0, scale: 1 }
-              : phase === 'out'
-              ? {
-                  opacity: 0,
-                  y: isWorkspaceOpen ? -8 : -6,
-                  scale: isWorkspaceOpen ? 0.99 : 0.994,
-                }
-              : phase === 'hold'
-              ? {
-                  opacity: 0,
-                  y: isWorkspaceOpen ? 10 : 8,
-                  scale: isWorkspaceOpen ? 0.99 : 0.994,
-                }
-              : { opacity: 1, y: 0, scale: 1 }
-            : undefined
-        }
-        transition={
-          useWindowBlurMotion
-            ? !isOpen || phase === 'hold' || phase === 'idle'
-              ? { duration: 0 }
-              : phase === 'out'
-              ? {
-                  duration: timings.outSec,
-                  ease: [0.32, 0, 0.24, 1],
-                }
-              : {
-                  duration: timings.inSec,
-                  ease: [0.16, 1, 0.3, 1],
-                }
-            : undefined
-        }
         className={className}
         style={mergedStyle}
       >
         {children}
-      </motion.div>
+      </div>
     );
   }
 );

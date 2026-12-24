@@ -54,17 +54,9 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [draggedWorkspaceId, setDraggedWorkspaceId] = useState<string | null>(null);
-  const [isDrawerAnimating, setIsDrawerAnimating] = useState(false);
   const justDraggedRef = useRef(false);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setIsDrawerAnimating(true);
-    const t = window.setTimeout(() => {
-      setIsDrawerAnimating(false);
-    }, isOpen ? 380 : 280);
-    return () => window.clearTimeout(t);
-  }, [isOpen]);
 
   useSmoothHoverHorizontalScroll(carouselRef, {
     enabled: isOpen,
@@ -152,37 +144,36 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-[370] pointer-events-none overflow-hidden">
-          {/* Lightweight Compositor-Only Scrim Backdrop (zero full-viewport blur lag during slide) */}
+          {/* Frosted Scrim Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] } }}
-            exit={{ opacity: 0, transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] } }}
+            animate={{ opacity: 1, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] } }}
+            exit={{ opacity: 0, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }}
             onClick={onClose}
             style={{ willChange: 'opacity' }}
-            className={`fixed inset-0 pointer-events-auto ${
-              darkMode ? 'bg-slate-950/64' : 'bg-slate-900/32'
+            className={`fixed inset-0 pointer-events-auto backdrop-blur-sm ${
+              darkMode ? 'bg-slate-950/60' : 'bg-slate-900/28'
             }`}
           />
 
-          {/* Outer Slide Wrapper: pure GPU translate3d glide into frame and crisp exit */}
+          {/* Outer Slide Wrapper: silky downward Studio glide and clean exit */}
           <motion.div
-            initial={{ y: '-100%' }}
+            initial={{ y: '-100%', opacity: 0.88 }}
             animate={{
               y: '0%',
-              transition: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
+              opacity: 1,
+              transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
             }}
             exit={{
               y: '-100%',
-              transition: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
+              opacity: 0.88,
+              transition: { duration: 0.28, ease: [0.32, 0, 0.24, 1] },
             }}
-            onAnimationStart={() => setIsDrawerAnimating(true)}
-            onAnimationComplete={() => setIsDrawerAnimating(false)}
-            style={{ willChange: 'transform', transform: 'translate3d(0, 0, 0)' }}
+            style={{ willChange: 'transform, opacity', transform: 'translate3d(0, 0, 0)' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
           >
             {/* Workspace Selector Top Bar — Unified Single-Pass Frosted Liquid Glass Studio */}
             <div
-              data-studio-animating={isDrawerAnimating ? 'true' : 'false'}
               className={`relative w-full border-b rounded-b-2xl md:rounded-b-3xl shadow-2xl overflow-hidden liquid-glass no-lift workspace-studio-panel ${
                 darkMode
                   ? 'text-slate-100'
@@ -286,11 +277,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       <Reorder.Item
                         key={ws.id}
                         value={ws}
-                        layout={isDrawerAnimating ? undefined : 'position'}
+                        layout="position"
                         exit={{
                           opacity: 0,
-                          scale: 0.94,
-                          transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                          scale: 0.92,
+                          transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
                         }}
                         transition={{
                           layout: {
@@ -306,43 +297,57 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           power: 0.18,
                           timeConstant: 240,
                         }}
-                        whileHover={
-                          isDrawerAnimating
-                            ? undefined
-                            : {
-                                y: -4,
-                                scale: 1.015,
-                                transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
-                              }
-                        }
+                        whileHover={{
+                          y: -4,
+                          scale: 1.015,
+                          transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+                        }}
                         whileDrag={{
                           scale: 1.03,
                           y: -6,
                           zIndex: 60,
                           transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
                         }}
+                        onPointerDown={(e) => {
+                          pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+                          justDraggedRef.current = false;
+                        }}
                         onDragStart={() => {
-                          justDraggedRef.current = true;
                           setDraggedWorkspaceId(ws.id);
+                        }}
+                        onDrag={(_e, info) => {
+                          if (
+                            !justDraggedRef.current &&
+                            Math.hypot(info.offset.x, info.offset.y) >= 8
+                          ) {
+                            justDraggedRef.current = true;
+                          }
                         }}
                         onDragEnd={() => {
                           setDraggedWorkspaceId(null);
-                          setTimeout(() => {
-                            justDraggedRef.current = false;
-                          }, 80);
+                          if (justDraggedRef.current) {
+                            window.setTimeout(() => {
+                              justDraggedRef.current = false;
+                            }, 80);
+                          }
                         }}
                         style={{ willChange: 'transform' }}
                         className={`relative group shrink-0 select-none ${
                           isDragged ? 'cursor-grabbing z-50' : 'cursor-grab active:cursor-grabbing'
                         }`}
                         onClick={(e) => {
-                          if (justDraggedRef.current || !isOpen) return;
+                          const downPos = pointerDownPosRef.current;
+                          pointerDownPosRef.current = null;
+                          const movedFar =
+                            downPos !== null &&
+                            Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) >= 8;
+                          if (justDraggedRef.current || movedFar || !isOpen) return;
                           const target = e.target as HTMLElement | null;
                           if (target?.closest('[data-ws-card-action="true"], button')) return;
                           onSelectWorkspace(ws.id);
                         }}
                         onMouseEnter={() => {
-                          if (isOpen && !isDrawerAnimating && !draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
+                          if (isOpen && !draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
                         }}
                         onMouseLeave={() => setHoveredWorkspaceId(null)}
                       >
@@ -530,17 +535,17 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
                     transition={{
-                      height: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
-                      opacity: { duration: 0.12, ease: 'easeOut' },
+                      height: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                      opacity: { duration: 0.16, ease: 'easeOut' },
                     }}
                     style={{ willChange: 'height, opacity' }}
                     className="overflow-hidden hidden md:block"
                   >
                     <motion.div
-                      initial={{ y: -16, opacity: 0 }}
+                      initial={{ y: -12, opacity: 0 }}
                       animate={{ y: 0, opacity: 1 }}
-                      exit={{ y: -16, opacity: 0 }}
-                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      exit={{ y: -12, opacity: 0 }}
+                      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
                       style={{ willChange: 'transform, opacity' }}
                     >
                       <div

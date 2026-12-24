@@ -157,6 +157,7 @@ interface SettingsViewProps {
       | ((prev: NightcoreMouseConfig) => NightcoreMouseConfig)
   ) => void;
   settingsTabSignal?: { tab: SettingsTabId; nonce: number } | null;
+  isActive?: boolean;
 }
 
 interface PrecisionCursorSectionProps {
@@ -941,6 +942,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   nightcoreMouseConfig,
   onUpdateNightcoreMouseConfig,
   settingsTabSignal = null,
+  isActive = true,
 }) => {
   const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>(
     settingsTabSignal?.tab ?? 'general'
@@ -1161,45 +1163,55 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     }
   }, [activePersonalization.eclipseCustomInstructions]);
 
-  // Flush any pending personalization edits on unmount so changes take effect immediately even without clicking Save
+  const flushPendingPersonalization = useCallback(() => {
+    const patch: Partial<GeminiPersonalizationConfig> = {};
+    let hasPending = false;
+    if (memoryCommitTimerRef.current !== null) {
+      window.clearTimeout(memoryCommitTimerRef.current);
+      memoryCommitTimerRef.current = null;
+      if (pendingMemoryPatchRef.current) {
+        Object.assign(patch, pendingMemoryPatchRef.current);
+        pendingMemoryPatchRef.current = null;
+        hasPending = true;
+      }
+    }
+    if (nameCommitTimerRef.current !== null) {
+      window.clearTimeout(nameCommitTimerRef.current);
+      nameCommitTimerRef.current = null;
+      patch.customName = latestDraftsRef.current.customName.trim().slice(0, 80);
+      hasPending = true;
+    }
+    if (agentNamesCommitTimerRef.current !== null) {
+      window.clearTimeout(agentNamesCommitTimerRef.current);
+      agentNamesCommitTimerRef.current = null;
+      patch.geminiName = latestDraftsRef.current.geminiName.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
+      patch.eclipseName = latestDraftsRef.current.eclipseName.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
+      hasPending = true;
+    }
+    if (instructionsCommitTimerRef.current !== null) {
+      window.clearTimeout(instructionsCommitTimerRef.current);
+      instructionsCommitTimerRef.current = null;
+      patch.customInstructions = latestDraftsRef.current.customInstructions.slice(0, 4000);
+      patch.eclipseCustomInstructions = latestDraftsRef.current.eclipseCustomInstructions.slice(0, 4000);
+      hasPending = true;
+    }
+    if (hasPending) {
+      updatePersonalizationRef.current(patch);
+    }
+  }, []);
+
+  // Flush any pending personalization edits when leaving Settings or unmounting
+  useEffect(() => {
+    if (!isActive) {
+      flushPendingPersonalization();
+    }
+  }, [isActive, flushPendingPersonalization]);
+
   useEffect(() => {
     return () => {
-      const patch: Partial<GeminiPersonalizationConfig> = {};
-      let hasPending = false;
-      if (memoryCommitTimerRef.current !== null) {
-        window.clearTimeout(memoryCommitTimerRef.current);
-        memoryCommitTimerRef.current = null;
-        if (pendingMemoryPatchRef.current) {
-          Object.assign(patch, pendingMemoryPatchRef.current);
-          pendingMemoryPatchRef.current = null;
-          hasPending = true;
-        }
-      }
-      if (nameCommitTimerRef.current !== null) {
-        window.clearTimeout(nameCommitTimerRef.current);
-        nameCommitTimerRef.current = null;
-        patch.customName = latestDraftsRef.current.customName.trim().slice(0, 80);
-        hasPending = true;
-      }
-      if (agentNamesCommitTimerRef.current !== null) {
-        window.clearTimeout(agentNamesCommitTimerRef.current);
-        agentNamesCommitTimerRef.current = null;
-        patch.geminiName = latestDraftsRef.current.geminiName.trim().slice(0, 40) || DEFAULT_GEMINI_AGENT_NAME;
-        patch.eclipseName = latestDraftsRef.current.eclipseName.trim().slice(0, 40) || DEFAULT_ECLIPSE_AGENT_NAME;
-        hasPending = true;
-      }
-      if (instructionsCommitTimerRef.current !== null) {
-        window.clearTimeout(instructionsCommitTimerRef.current);
-        instructionsCommitTimerRef.current = null;
-        patch.customInstructions = latestDraftsRef.current.customInstructions.slice(0, 4000);
-        patch.eclipseCustomInstructions = latestDraftsRef.current.eclipseCustomInstructions.slice(0, 4000);
-        hasPending = true;
-      }
-      if (hasPending) {
-        updatePersonalizationRef.current(patch);
-      }
+      flushPendingPersonalization();
     };
-  }, []);
+  }, [flushPendingPersonalization]);
 
   const isSolidActive = isSolidPaletteId(activePaletteId);
   const [paletteFinishTab, setPaletteFinishTab] = useState<'gradient' | 'solid'>(() =>
@@ -1426,7 +1438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {activeSettingsTab === 'general' && (
-      <div className="space-y-3.5 md:space-y-8 settings-tab-reveal">
+      <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
 
       {/* Theme: Dark or Light Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
@@ -3351,7 +3363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
 
       {activeSettingsTab === 'gemini-model' && (
-      <div className="space-y-3.5 md:space-y-8 settings-tab-reveal">
+      <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
       {/* Gemini AI Model Changer & Thinking Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-3">
@@ -3785,7 +3797,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         };
 
         return (
-          <div className="space-y-3.5 md:space-y-6 settings-tab-reveal">
+          <div className="space-y-3.5 md:space-y-6 onenote-page-content-reveal">
             {/* 1. Customize Your Name Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">

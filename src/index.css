@@ -212,15 +212,6 @@ body {
   --tile-border-glow-opacity: calc(var(--base-glow-border, 0.69) * var(--glow-opacity-multiplier, 0.95) * 1.22) !important;
 }
 
-/* During drawer slide-in/out, keep glow & subcard shadows static so transform glide stays locked at 120fps */
-.workspace-studio-panel[data-studio-animating="true"]::before,
-.workspace-studio-panel[data-studio-animating="true"]::after,
-.workspace-studio-panel[data-studio-animating="true"] .liquid-glass-tile::before,
-.workspace-studio-panel[data-studio-animating="true"] .liquid-glass-tile::after {
-  opacity: 0 !important;
-  transition: none !important;
-}
-
 /* Pre-rasterized GPU spotlight disc for Workspace Studio background (0 gradient repaints on cursor move) */
 .workspace-studio-panel::before {
   inset: auto;
@@ -1957,13 +1948,12 @@ html[data-dashboard-active="true"] body::-webkit-scrollbar {
   transform: translate3d(18px, 0, 0) scale(0.992);
 }
 
-/* Warm-cached closed studio surfaces skip paint/layout entirely until reopened */
+/* Warm-cached closed studio surfaces skip paint/compositing while preserving layout metrics for instant switching */
 .hyprland-dormant {
-  content-visibility: hidden !important;
   contain: strict !important;
 }
 
-/* Suspend nested backdrop-filter passes only on offscreen hidden surfaces */
+/* Suspend backdrop-filter on offscreen hidden slide surfaces only (do not strip & rebuild active card textures every switch) */
 .hyprland-slide[aria-hidden="true"] .liquid-glass,
 .hyprland-slide[aria-hidden="true"] .liquid-glass-tile,
 .hyprland-slide[aria-hidden="true"] .liquidglass,
@@ -1972,6 +1962,12 @@ html[data-dashboard-active="true"] body::-webkit-scrollbar {
 .hyprland-slide[aria-hidden="true"] [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+  transition: none !important;
+}
+
+/* Disable initial Dashboard card geometry transition until first frame measures without extra React state render */
+.dashboard-grid-layout:not([data-layout-ready="true"]),
+.dashboard-grid-layout:not([data-layout-ready="true"]) [data-dashboard-card="true"] {
   transition: none !important;
 }
 
@@ -2665,21 +2661,6 @@ html:not(.lenis) {
 .onenote-page-content-reveal {
   animation: onenotePageContentReveal 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform, filter;
-}
-
-@keyframes settingsTabReveal {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-.settings-tab-reveal {
-  animation: settingsTabReveal 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes onenoteSectionContentReveal {

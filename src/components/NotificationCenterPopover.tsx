@@ -107,9 +107,9 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-dec23-ui-palette-animations-window-perf',
     tag: 'UI',
-    title: 'Animated Command Palette, Glow Polish & Sleek Window Transitions',
+    title: 'Command Palette Animations, Workspaces Studio & Switch Smoothness',
     summary:
-      'Added spring animations, smooth height morphing, and a sliding selection highlight to the Command Palette search and shortcuts menu; placed the search trigger beside the Notification bell across every top header; smoothed radial spotlight glow falloffs and localized border beams; trimmed redundant descriptions and agent subtitles in Settings; and eliminated full-screen blur frame drops for sleek, 120 FPS window transitions.',
+      'Added spring animations, smooth height morphing, and a sliding selection highlight to the Command Palette search and shortcuts menu; placed the search trigger beside the Notification bell across every top header; smoothed radial spotlight glow falloffs; trimmed redundant Settings banners, descriptions, and agent subtitles with a minimal v2.30 footer; restored the classic frosted Workspaces Studio drawer and card glide animations; and eliminated double fullscreen blur passes and layout relayouts when switching windows inside Workspaces.',
     dateLabel: 'Dec 23, 2026',
   },
   {
