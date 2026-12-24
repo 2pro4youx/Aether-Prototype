@@ -4963,6 +4963,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
       </>
       )}
+
+      {/* Minimal App Version */}
+      <div
+        className={`pt-1 text-center text-[11px] font-mono tracking-wide select-none ${
+          darkMode ? 'text-slate-500/80' : 'text-slate-400'
+        }`}
+      >
+        Aether v2.30
+      </div>
     </div>
   );
 });
