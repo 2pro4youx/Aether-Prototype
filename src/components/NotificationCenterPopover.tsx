@@ -105,6 +105,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec23-ui-palette-animations-window-perf',
+    tag: 'UI',
+    title: 'Animated Command Palette, Glow Polish & Sleek Window Transitions',
+    summary:
+      'Added spring animations, smooth height morphing, and a sliding selection highlight to the Command Palette search and shortcuts menu; placed the search trigger beside the Notification bell across every top header; smoothed radial spotlight glow falloffs and localized border beams; trimmed redundant descriptions and agent subtitles in Settings; and eliminated full-screen blur frame drops for sleek, 120 FPS window transitions.',
+    dateLabel: 'Dec 23, 2026',
+  },
+  {
     id: 'chg-dec23-beta-perf-command-palette-motion',
     tag: 'Perf',
     title: 'Command Palette (⌘K), Global Shortcuts & Beta Frame-Rate Polish',

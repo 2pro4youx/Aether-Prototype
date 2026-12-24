@@ -88,20 +88,16 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
           phase === 'out'
             ? {
                 opacity: 0,
-                filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
-                y: isWorkspaceOpen ? -6 : -4,
-                scale: isWorkspaceOpen ? 0.992 : 0.994,
+                y: isWorkspaceOpen ? -8 : -5,
+                scale: isWorkspaceOpen ? 0.99 : 0.994,
               }
             : phase === 'hold'
             ? {
                 opacity: 0,
-                filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
-                y: isWorkspaceOpen ? 14 : 6,
-                scale: isWorkspaceOpen ? 0.985 : 0.994,
+                y: isWorkspaceOpen ? 10 : 7,
+                scale: isWorkspaceOpen ? 0.99 : 0.994,
               }
-            : phase === 'in'
-            ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-            : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+            : { opacity: 1, y: 0, scale: 1 }
         }
         transition={
           phase === 'hold' || phase === 'idle'
@@ -109,15 +105,16 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
             : phase === 'out'
             ? {
                 duration: timings.outSec,
-                ease: isWorkspaceOpen ? [0.32, 0, 0.2, 1] : [0.32, 0, 0.24, 1],
+                ease: [0.32, 0, 0.24, 1],
               }
             : {
                 duration: timings.inSec,
-                ease: isWorkspaceOpen ? [0.16, 1, 0.3, 1] : [0.22, 1, 0.36, 1],
+                ease: [0.16, 1, 0.3, 1],
               }
         }
         style={{
-          willChange: phase === 'idle' ? 'auto' : 'opacity, filter, transform',
+          transformOrigin: '50% 24%',
+          willChange: phase === 'idle' ? 'auto' : 'opacity, transform',
         }}
         className={className}
       >
@@ -158,10 +155,11 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
     const mergedStyle: React.CSSProperties | undefined = standalone
       ? style
       : {
+          transformOrigin: '50% 24%',
           ...style,
           willChange:
             useWindowBlurMotion && isOpen && phase !== 'idle'
-              ? 'opacity, filter, transform'
+              ? 'opacity, transform'
               : 'auto',
         };
 
@@ -174,24 +172,20 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         animate={
           useWindowBlurMotion
             ? !isOpen
-              ? { opacity: 0, filter: 'none', y: 0, scale: 1 }
+              ? { opacity: 0, y: 0, scale: 1 }
               : phase === 'out'
               ? {
                   opacity: 0,
-                  filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
-                  y: isWorkspaceOpen ? -7 : -6,
-                  scale: isWorkspaceOpen ? 0.992 : 0.994,
+                  y: isWorkspaceOpen ? -8 : -6,
+                  scale: isWorkspaceOpen ? 0.99 : 0.994,
                 }
               : phase === 'hold'
               ? {
                   opacity: 0,
-                  filter: isWorkspaceOpen ? 'blur(6px)' : 'blur(5px)',
-                  y: isWorkspaceOpen ? 14 : 8,
-                  scale: isWorkspaceOpen ? 0.985 : 0.994,
+                  y: isWorkspaceOpen ? 10 : 8,
+                  scale: isWorkspaceOpen ? 0.99 : 0.994,
                 }
-              : phase === 'in'
-              ? { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-              : { opacity: 1, filter: 'none', y: 0, scale: 1 }
+              : { opacity: 1, y: 0, scale: 1 }
             : undefined
         }
         transition={
@@ -201,11 +195,11 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
               : phase === 'out'
               ? {
                   duration: timings.outSec,
-                  ease: isWorkspaceOpen ? [0.32, 0, 0.2, 1] : [0.32, 0, 0.24, 1],
+                  ease: [0.32, 0, 0.24, 1],
                 }
               : {
                   duration: timings.inSec,
-                  ease: isWorkspaceOpen ? [0.16, 1, 0.3, 1] : [0.22, 1, 0.36, 1],
+                  ease: [0.16, 1, 0.3, 1],
                 }
             : undefined
         }

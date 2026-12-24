@@ -1426,49 +1426,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {activeSettingsTab === 'general' && (
-      <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
-
-      {/* Live Active Theme & Palette Status Banner */}
-      <div
-        className="p-3 md:p-4 rounded-xl md:rounded-2xl border transition-all duration-300 flex flex-row items-center justify-between gap-2.5 md:gap-3 shadow-lg"
-        style={{
-          background: activePalette.isSolid
-            ? `${activePalette.primary}18`
-            : darkMode
-            ? `linear-gradient(135deg, ${activePalette.primary}18, ${activePalette.accent}12)`
-            : `linear-gradient(135deg, ${activePalette.primary}20, ${activePalette.accent}10)`,
-          borderColor: `${activePalette.primary}50`,
-        }}
-      >
-        <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
-          <div
-            className="w-8 h-8 md:w-10 md:h-10 rounded-lg md:rounded-xl flex items-center justify-center text-slate-950 font-bold shadow shrink-0"
-            style={{
-              background: activePalette.isSolid
-                ? activePalette.primary
-                : `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-            }}
-          >
-            <Sparkles className="w-4 h-4 md:w-5 md:h-5 fill-slate-950" />
-          </div>
-          <div className="min-w-0">
-            <h4
-              className={`text-xs md:text-sm font-bold truncate ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              Active: {activePalette.name}
-            </h4>
-            <p
-              className={`text-[11px] md:text-xs truncate ${
-                darkMode ? 'text-slate-400' : 'text-slate-600'
-              }`}
-            >
-              <strong className="uppercase font-mono">{darkMode ? 'Dark' : 'Light'}</strong> · <strong className="font-mono">{selectedModel}</strong>
-            </p>
-          </div>
-        </div>
-      </div>
+      <div className="space-y-3.5 md:space-y-8 settings-tab-reveal">
 
       {/* Theme: Dark or Light Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
@@ -3393,7 +3351,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
 
       {activeSettingsTab === 'gemini-model' && (
-      <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
+      <div className="space-y-3.5 md:space-y-8 settings-tab-reveal">
       {/* Gemini AI Model Changer & Thinking Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-3">
@@ -3827,7 +3785,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         };
 
         return (
-          <div className="space-y-3.5 md:space-y-6 onenote-page-content-reveal">
+          <div className="space-y-3.5 md:space-y-6 settings-tab-reveal">
             {/* 1. Customize Your Name Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
@@ -4000,9 +3958,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                           : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
                       }`}
                     />
-                    <p className="text-[11px] text-slate-400">
-                      Calm, research-grade deep thinker.
-                    </p>
                   </div>
 
                   {/* Eclipse Agent Identity */}
@@ -4044,9 +3999,6 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                           : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
                       }`}
                     />
-                    <p className="text-[11px] text-slate-400">
-                      Quick-witted, high-energy workspace partner.
-                    </p>
                   </div>
                 </div>
 

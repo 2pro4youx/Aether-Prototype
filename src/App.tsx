@@ -644,17 +644,22 @@ export default function App() {
       }
 
       const baseTimings = windowBlurTimingsRef.current;
-      const timings =
-        preset === 'workspace-open'
-          ? {
-              ...baseTimings,
-              outSec: +(baseTimings.outSec * 1.28).toFixed(3),
-              outDelayMs: Math.round(baseTimings.outDelayMs * 1.28),
-              alreadyHiddenDelayMs: Math.round(baseTimings.alreadyHiddenDelayMs * 1.2),
-              inSec: +(baseTimings.inSec * 1.56).toFixed(3),
-              inCleanupMs: Math.round(baseTimings.inSec * 1.56 * 1000) + 60,
-            }
-          : baseTimings;
+      const speed = Math.max(0.4, baseTimings.speed || 1);
+      const isWorkspaceOpenPreset = preset === 'workspace-open';
+      const outSec = +(
+        Math.min(0.24, Math.max(0.08, (isWorkspaceOpenPreset ? 0.175 : 0.145) / speed))
+      ).toFixed(3);
+      const inSec = +(
+        Math.min(0.44, Math.max(0.14, (isWorkspaceOpenPreset ? 0.34 : 0.27) / speed))
+      ).toFixed(3);
+      const timings = {
+        ...baseTimings,
+        outSec,
+        outDelayMs: Math.max(65, Math.round(outSec * 920)),
+        alreadyHiddenDelayMs: Math.max(25, Math.round(55 / speed)),
+        inSec,
+        inCleanupMs: Math.round(inSec * 1000) + 30,
+      };
 
       const startRevealFromMid = () => {
         windowBlurPhaseRef.current = 'hold';
@@ -664,27 +669,20 @@ export default function App() {
         setPendingStudioSurface((prev) => (prev !== null ? null : prev));
         windowBlurTimersRef.current.raf1 = window.requestAnimationFrame(() => {
           windowBlurTimersRef.current.raf1 = null;
-          windowBlurTimersRef.current.raf2 = window.requestAnimationFrame(() => {
-            windowBlurTimersRef.current.raf2 = null;
-            windowBlurPhaseRef.current = 'in';
-            setWindowBlurSnapshot('in', timings, preset);
-            // Defer FloatingGeminiChat backdrop-filter mount past reveal peak so reveal glides at 120 FPS
-            const switchDelayMs =
-              preset === 'workspace-open'
-                ? Math.min(420, Math.round(timings.inCleanupMs * 0.5))
-                : Math.min(260, Math.round(timings.inCleanupMs * 0.45));
-            windowBlurTimersRef.current.switchClearTimer = window.setTimeout(() => {
-              windowBlurTimersRef.current.switchClearTimer = null;
-              setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
-            }, switchDelayMs);
-            windowBlurTimersRef.current.inTimer = window.setTimeout(() => {
-              windowBlurTimersRef.current.inTimer = null;
-              windowBlurPhaseRef.current = 'idle';
-              setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
-              setWindowBlurSnapshot('idle', baseTimings, 'default');
-              window.requestAnimationFrame(() => invalidateCachedRectsRef.current?.());
-            }, timings.inCleanupMs);
-          });
+          windowBlurPhaseRef.current = 'in';
+          setWindowBlurSnapshot('in', timings, preset);
+          const switchDelayMs = Math.min(200, Math.round(timings.inCleanupMs * 0.45));
+          windowBlurTimersRef.current.switchClearTimer = window.setTimeout(() => {
+            windowBlurTimersRef.current.switchClearTimer = null;
+            setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
+          }, switchDelayMs);
+          windowBlurTimersRef.current.inTimer = window.setTimeout(() => {
+            windowBlurTimersRef.current.inTimer = null;
+            windowBlurPhaseRef.current = 'idle';
+            setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
+            setWindowBlurSnapshot('idle', baseTimings, 'default');
+            window.requestAnimationFrame(() => invalidateCachedRectsRef.current?.());
+          }, timings.inCleanupMs);
         });
       };
 
