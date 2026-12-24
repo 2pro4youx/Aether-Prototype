@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, Zap, Gauge } from 'lucide-react';
 import { ColorPalette, ColorPaletteId } from '../types';
 import { PALETTES } from '../data/mockData';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 interface PolygonCanvasProps {
   onEnterApp?: () => void;
@@ -189,6 +190,7 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
   }, [activePalette]);
 
   // Quality Tier selection (persisted)
+  const [lowEndMode] = useLowEndMode();
   const [quality, setQuality] = useState<QualityTier>(() => {
     try {
       const saved = localStorage.getItem('aether_canvas_quality') as QualityTier;
@@ -198,6 +200,7 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
     }
     return 'balanced';
   });
+  const effectiveQuality: QualityTier = lowEndMode ? 'performance' : quality;
 
   const handleQualityChange = (newQuality: QualityTier) => {
     setQuality(newQuality);
@@ -248,11 +251,11 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
     // Prefer GPU-accelerated WebGL for 100+ FPS across dense meshes & unlimited stacked waves
     const glOpts: WebGLContextAttributes = {
       alpha: false,
-      antialias: true,
+      antialias: !lowEndMode,
       depth: false,
       stencil: false,
       preserveDrawingBuffer: false,
-      powerPreference: 'high-performance',
+      powerPreference: lowEndMode ? 'low-power' : 'high-performance',
     };
     const gl =
       (canvas.getContext('webgl2', glOpts) as WebGLRenderingContext | null) ||
@@ -308,7 +311,7 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
     }
 
     let animationFrameId = 0;
-    const config = QUALITY_PRESETS[quality];
+    const config = QUALITY_PRESETS[effectiveQuality];
     const renderScale = config.scale;
     const step = config.step;
     const INV_255 = 1 / 255;
@@ -1269,7 +1272,7 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
         if (glProgram) gl.deleteProgram(glProgram);
       }
     };
-  }, [quality]);
+  }, [effectiveQuality, lowEndMode]);
 
   return (
     <div
@@ -1281,7 +1284,7 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
         ref={canvasRef}
         className="absolute inset-0 w-full h-full cursor-crosshair"
         style={{
-          imageRendering: quality === 'performance' ? 'pixelated' : 'auto',
+          imageRendering: effectiveQuality === 'performance' ? 'pixelated' : 'auto',
         }}
       />
 

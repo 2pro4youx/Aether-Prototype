@@ -35,6 +35,7 @@ import {
   Pencil,
   Layers,
   Compass,
+  Gauge,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -89,6 +90,7 @@ import {
 } from '../utils/dataBackup';
 import { NightcoreMouseConfig } from '../utils/nightcoreMouse';
 import { NightcoreMouseSettingsPanel } from './NightcoreMouseSettingsPanel';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 export type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization' | 'nightcore-mouse';
 
@@ -944,11 +946,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   settingsTabSignal = null,
   isActive = true,
 }) => {
+  const [lowEndMode, setLowEndMode] = useLowEndMode();
   const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>(
     settingsTabSignal?.tab ?? 'general'
   );
+  const hasSwitchedInnerTabRef = useRef(false);
   useEffect(() => {
     if (settingsTabSignal?.tab) {
+      if (settingsTabSignal.tab !== activeSettingsTab) {
+        hasSwitchedInnerTabRef.current = true;
+      }
       setActiveSettingsTab(settingsTabSignal.tab);
     }
   }, [settingsTabSignal?.tab, settingsTabSignal?.nonce]);
@@ -1368,7 +1375,12 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 aria-selected={isActive}
                 aria-label={tab.label}
                 title={tab.label}
-                onClick={() => setActiveSettingsTab(tab.id)}
+                onClick={() => {
+                  if (tab.id !== activeSettingsTab) {
+                    hasSwitchedInnerTabRef.current = true;
+                  }
+                  setActiveSettingsTab(tab.id);
+                }}
                 style={
                   isActive
                     ? {
@@ -1438,63 +1450,156 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
 
       {activeSettingsTab === 'general' && (
-      <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
+      <div className={`space-y-3.5 md:space-y-8 ${hasSwitchedInnerTabRef.current ? 'settings-tab-reveal' : ''}`}>
 
-      {/* Theme: Dark or Light Mode */}
-      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-2.5 md:gap-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-4">
-          <h3
-            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
-              darkMode ? 'text-slate-100' : 'text-slate-900'
-            }`}
-          >
-            {darkMode ? (
-              <Moon className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-            ) : (
-              <Sun className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-            )}
-            <span>Theme Appearance</span>
-          </h3>
-
-          <div
-            className={`grid grid-cols-2 sm:flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto ${
-              darkMode ? 'bg-slate-900 border-white/10' : 'bg-slate-100 border-slate-300'
-            }`}
-          >
-            <button
-              onClick={() => onToggleDarkMode(false)}
-              style={
-                !darkMode
-                  ? {
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                      color: '#0f172a',
-                    }
-                  : {}
-              }
-              className={`px-3 py-1.5 md:px-3.5 md:py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                !darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
+      {/* Top Inline Row: Theme Appearance & Low-End Mode (Beta) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
+        {/* Theme: Dark or Light Mode */}
+        <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-5 shadow-xl flex flex-col justify-center">
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 md:gap-3">
+            <h3
+              className={`text-sm md:text-base font-bold flex items-center gap-2 whitespace-nowrap ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              <Sun className="w-3.5 h-3.5 md:w-4 md:h-4" />
-              <span>Light Mode</span>
-            </button>
-            <button
-              onClick={() => onToggleDarkMode(true)}
-              style={
-                darkMode
-                  ? {
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                      color: '#0f172a',
-                    }
-                  : {}
-              }
-              className={`px-3 py-1.5 md:px-3.5 md:py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
+              {darkMode ? (
+                <Moon className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+              ) : (
+                <Sun className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+              )}
+              <span>Theme Appearance</span>
+            </h3>
+
+            <div
+              className={`grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto shrink-0 ${
+                darkMode ? 'bg-slate-900 border-white/10' : 'bg-slate-100 border-slate-300'
               }`}
             >
-              <Moon className="w-3.5 h-3.5 md:w-4 md:h-4" />
-              <span>Dark Mode</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onToggleDarkMode(false)}
+                style={
+                  !darkMode
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }
+                    : {}
+                }
+                className={`px-2.5 py-1.5 md:px-3 md:py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  !darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+                <span>Light Mode</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleDarkMode(true)}
+                style={
+                  darkMode
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }
+                    : {}
+                }
+                className={`px-2.5 py-1.5 md:px-3 md:py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5 shrink-0" />
+                <span>Dark Mode</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Low-End Mode (Beta) */}
+        <div
+          className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-5 shadow-xl flex flex-col justify-center border"
+          style={{
+            borderColor: lowEndMode
+              ? `${activePalette.primary}60`
+              : darkMode
+              ? 'rgba(255,255,255,0.12)'
+              : 'rgba(148,163,184,0.34)',
+          }}
+        >
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 md:gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Gauge className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+              <h3
+                className={`text-sm md:text-base font-bold whitespace-nowrap ${
+                  darkMode ? 'text-slate-100' : 'text-slate-900'
+                }`}
+              >
+                Low-End Mode
+              </h3>
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-extrabold uppercase tracking-wider border shrink-0"
+                style={{
+                  backgroundColor: `${activePalette.primary}20`,
+                  borderColor: `${activePalette.primary}50`,
+                  color: darkMode ? '#ffffff' : activePalette.primary,
+                }}
+              >
+                Beta
+              </span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Low-End Mode"
+              className={`grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto shrink-0 ${
+                darkMode ? 'bg-slate-900 border-white/10' : 'bg-slate-100 border-slate-300'
+              }`}
+            >
+              <button
+                type="button"
+                aria-pressed={!lowEndMode}
+                onClick={() => setLowEndMode(false)}
+                style={
+                  !lowEndMode
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }
+                    : {}
+                }
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  !lowEndMode
+                    ? 'shadow-md'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <span>Off</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={lowEndMode}
+                onClick={() => setLowEndMode(true)}
+                style={
+                  lowEndMode
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }
+                    : {}
+                }
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                  lowEndMode
+                    ? 'shadow-md'
+                    : darkMode
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <span>On</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -3363,7 +3468,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       )}
 
       {activeSettingsTab === 'gemini-model' && (
-      <div className="space-y-3.5 md:space-y-8 onenote-page-content-reveal">
+      <div className={`space-y-3.5 md:space-y-8 ${hasSwitchedInnerTabRef.current ? 'settings-tab-reveal' : ''}`}>
       {/* Gemini AI Model Changer & Thinking Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-3">
@@ -3797,7 +3902,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         };
 
         return (
-          <div className="space-y-3.5 md:space-y-6 onenote-page-content-reveal">
+          <div className={`space-y-3.5 md:space-y-6 ${hasSwitchedInnerTabRef.current ? 'settings-tab-reveal' : ''}`}>
             {/* 1. Customize Your Name Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">

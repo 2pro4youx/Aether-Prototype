@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ActiveTab } from '../types';
+import { LOW_END_MODE_ATTR, LOW_END_MODE_CHANGE_EVENT } from '../utils/lowEndMode';
 
 interface UsePointerSpotlightEngineOptions {
   activeTabRef: React.MutableRefObject<ActiveTab>;
@@ -113,7 +114,10 @@ export function usePointerSpotlightEngine({
 
   const triggerAllSurfacesGlowRipple = useCallback(
     (clientX: number, clientY: number, clickedTarget: HTMLElement | null = null) => {
-      if (activeTabRef.current === 'lander') {
+      if (
+        activeTabRef.current === 'lander' ||
+        document.documentElement.hasAttribute(LOW_END_MODE_ATTR)
+      ) {
         return;
       }
 
@@ -264,12 +268,14 @@ export function usePointerSpotlightEngine({
   );
 
   useEffect(() => {
+    const isLowEndActive = () => document.documentElement.hasAttribute(LOW_END_MODE_ATTR);
+
     const handlePointerDown = (e: MouseEvent | PointerEvent) => {
       if (e.button === 2) {
         dismissHud(0);
       }
 
-      if (activeTabRef.current === 'lander') {
+      if (activeTabRef.current === 'lander' || isLowEndActive()) {
         return;
       }
 
@@ -378,6 +384,9 @@ export function usePointerSpotlightEngine({
 
     const handlePointerMove = (e: MouseEvent | PointerEvent) => {
       if ('pointerType' in e && e.pointerType === 'touch') {
+        return;
+      }
+      if (isLowEndActive()) {
         return;
       }
 
@@ -722,7 +731,7 @@ export function usePointerSpotlightEngine({
     };
 
     const invalidateCachedRects = () => {
-      if (activeTabRef.current === 'lander') return;
+      if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (
         document.documentElement.hasAttribute('data-cards-dragging') ||
         windowBlurPhaseRef.current !== 'idle'
@@ -741,7 +750,7 @@ export function usePointerSpotlightEngine({
     let clickGlowRaf1: number | null = null;
     let clickGlowSettleTimer: number | null = null;
     const handleClickInvalidateRect = (e: MouseEvent) => {
-      if (activeTabRef.current === 'lander') return;
+      if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (document.documentElement.hasAttribute('data-cards-dragging')) return;
       const targetEl = resolveTargetElement(e.target);
       if (targetEl?.closest?.('[data-onenote-canvas="true"]')) return;
@@ -777,7 +786,7 @@ export function usePointerSpotlightEngine({
 
     const syncGlowAfterScrollSettle = () => {
       scrollGlowRafRef.current = null;
-      if (activeTabRef.current === 'lander') return;
+      if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (
         document.documentElement.hasAttribute('data-cards-dragging') ||
         windowBlurPhaseRef.current !== 'idle'
@@ -805,7 +814,7 @@ export function usePointerSpotlightEngine({
       ) {
         return;
       }
-      if (activeTabRef.current === 'lander') return;
+      if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (!lastPointerPosRef.current) return;
       if (scrollGlowRafRef.current === null) {
         scrollGlowRafRef.current = requestAnimationFrame(syncGlowAfterScrollSettle);
@@ -940,6 +949,22 @@ export function usePointerSpotlightEngine({
 
     invalidateCachedRectsRef.current = invalidateCachedRects;
 
+    const handleLowEndModeChange = (e: Event) => {
+      const enabled = (e as CustomEvent<boolean>).detail;
+      if (enabled) {
+        handlePointerCancel();
+        if (pointerRafRef.current) {
+          cancelAnimationFrame(pointerRafRef.current);
+          pointerRafRef.current = null;
+        }
+        if (scrollGlowRafRef.current) {
+          cancelAnimationFrame(scrollGlowRafRef.current);
+          scrollGlowRafRef.current = null;
+        }
+      }
+    };
+
+    window.addEventListener(LOW_END_MODE_CHANGE_EVENT, handleLowEndModeChange);
     window.addEventListener('pointerdown', handlePointerDown, { capture: true });
     window.addEventListener('pointerover', handlePointerMove, { capture: true, passive: true });
     window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
@@ -954,6 +979,7 @@ export function usePointerSpotlightEngine({
 
     return () => {
       invalidateCachedRectsRef.current = null;
+      window.removeEventListener(LOW_END_MODE_CHANGE_EVENT, handleLowEndModeChange);
       window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('pointerover', handlePointerMove, { capture: true });
       window.removeEventListener('pointermove', handlePointerMove, { capture: true });

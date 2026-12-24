@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ColorPalette, CursorStyleId } from '../types';
 import { normalizeCursorStyle } from '../utils/cursorUtils';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 interface SmoothCursorProps {
   cursorStyle: CursorStyleId;
@@ -29,7 +30,8 @@ export const SmoothCursor: React.FC<SmoothCursorProps> = React.memo(({
     }
   }, []);
 
-  const isEnabled = !isTouchDevice && norm === 'chevron';
+  const [lowEndMode] = useLowEndMode();
+  const isEnabled = !lowEndMode && !isTouchDevice && norm === 'chevron';
 
   // Direct zero-lag GPU transform updates via pointermove — zero spring solver latency or React re-renders
   useEffect(() => {

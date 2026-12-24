@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useWindowBlurSnapshot } from './WindowBlurStage';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 interface WindowTransitionOverlayProps {
   activeTab: string;
@@ -34,6 +35,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
   }) => {
     const [effect, setEffect] = useState<ActiveEffect | null>(null);
     const { phase, timings, preset } = useWindowBlurSnapshot();
+    const [lowEndMode] = useLowEndMode();
     const [frostEntered, setFrostEntered] = useState(false);
     const counterRef = useRef(0);
     const prevRef = useRef({
@@ -128,6 +130,8 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       }, 420);
       return () => window.clearTimeout(timer);
     }, [effect]);
+
+    if (lowEndMode) return null;
 
     if (transitionMode === 'frost' && phase !== 'idle' && activeTab !== 'lander') {
       const zClass = isOneNoteOpen || isGeminiWorkspaceOpen ? 'z-[58]' : 'z-[35]';

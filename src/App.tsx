@@ -162,6 +162,7 @@ import {
 import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
+import { getLowEndMode, useLowEndMode } from './utils/lowEndMode';
 import {
   DEFAULT_GEMINI_PERSONALIZATION,
   GeminiPersonalizationConfig,
@@ -659,17 +660,26 @@ export default function App() {
       }
 
       const baseTimings = windowBlurTimingsRef.current;
-      const timings =
-        preset === 'workspace-open'
-          ? {
-              ...baseTimings,
-              outSec: +(baseTimings.outSec * 1.28).toFixed(3),
-              outDelayMs: Math.round(baseTimings.outDelayMs * 1.28),
-              alreadyHiddenDelayMs: Math.round(baseTimings.alreadyHiddenDelayMs * 1.2),
-              inSec: +(baseTimings.inSec * 1.56).toFixed(3),
-              inCleanupMs: Math.round(baseTimings.inSec * 1.56 * 1000) + 60,
-            }
-          : baseTimings;
+      const isLowEnd = getLowEndMode();
+      const timings = isLowEnd
+        ? {
+            ...baseTimings,
+            outSec: 0.09,
+            outDelayMs: 90,
+            alreadyHiddenDelayMs: 30,
+            inSec: 0.12,
+            inCleanupMs: 145,
+          }
+        : preset === 'workspace-open'
+        ? {
+            ...baseTimings,
+            outSec: +(baseTimings.outSec * 1.28).toFixed(3),
+            outDelayMs: Math.round(baseTimings.outDelayMs * 1.28),
+            alreadyHiddenDelayMs: Math.round(baseTimings.alreadyHiddenDelayMs * 1.2),
+            inSec: +(baseTimings.inSec * 1.56).toFixed(3),
+            inCleanupMs: Math.round(baseTimings.inSec * 1.56 * 1000) + 60,
+          }
+        : baseTimings;
 
       const startRevealFromMid = () => {
         windowBlurPhaseRef.current = 'hold';
@@ -3013,7 +3023,8 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [cursorColorAdapter]);
 
-  // Smooth Scrolling Support (Default: ON, persisted in localStorage, toggleable in Settings)
+  // Smooth Scrolling Support (Default: ON, persisted in localStorage, bypassed in Low-End Mode)
+  const [lowEndMode] = useLowEndMode();
   const [smoothScroll, setSmoothScroll] = useState<boolean>(() => {
     const saved = localStorage.getItem('aether_smooth_scroll');
     return saved !== null ? JSON.parse(saved) : true;
@@ -3023,9 +3034,11 @@ export default function App() {
     localStorage.setItem('aether_smooth_scroll', JSON.stringify(smoothScroll));
   }, [smoothScroll]);
 
+  const effectiveSmoothScroll = smoothScroll && !lowEndMode;
+
   // Activate Smooth Momentum Scrolling only on window-scrolling pages (skip fixed full-viewport canvases)
   const shouldEnableWindowSmoothScroll =
-    smoothScroll &&
+    effectiveSmoothScroll &&
     activeTab !== 'lander' &&
     activeTab !== 'notebooklm' &&
     !isOneNoteOpen &&
@@ -3039,10 +3052,10 @@ export default function App() {
     document.documentElement.style.setProperty('--cursor-color-2', color2);
   }, [activePalette, cursorColorAdapter]);
 
-  // Generate hardware-accelerated cursor CSS with dynamic gradient adaptation
+  // Generate hardware-accelerated cursor CSS with dynamic gradient adaptation (falls back to OS arrow in Low-End Mode)
   const cursorCss = useMemo(() => {
-    return getCursorCss(cursorStyle, activePalette, cursorColorAdapter);
-  }, [cursorStyle, activePalette, cursorColorAdapter]);
+    return getCursorCss(lowEndMode ? 'arrow' : cursorStyle, activePalette, cursorColorAdapter);
+  }, [lowEndMode, cursorStyle, activePalette, cursorColorAdapter]);
 
   // Inject cursor stylesheet directly in document.head only when cursorCss actually changes
   useEffect(() => {
@@ -9711,20 +9724,22 @@ export default function App() {
     [handleSelectHeaderTab, scheduleWindowBlurCommit]
   );
 
-  // Sequential idle chunk pre-warming after authentication so navigating views never stalls
+  // Sequential idle chunk pre-warming + offscreen pre-rendering of unvisited main tabs
+  // so first-ever opens of Settings / Library / Analytics / Dashboard have zero mount spike.
+  const isInActiveWorkspaceApp = isAuthenticated && activeTab !== 'lander';
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isInActiveWorkspaceApp) return;
     let cancelled = false;
-    const loaders = [
-      loadDashboard,
-      loadLibraryView,
-      loadNotebookLMView,
-      loadOneNoteWorkspace,
-      loadGeminiWorkspace,
-      loadFloatingGeminiChat,
-      loadCreateModal,
-      loadAnalyticsView,
-      loadSettingsView,
+    const warmStages: Array<{ loader: () => Promise<unknown>; mountTab?: WarmMainTab }> = [
+      { loader: loadDashboard, mountTab: 'dashboard' },
+      { loader: loadSettingsView, mountTab: 'settings' },
+      { loader: loadLibraryView, mountTab: 'library' },
+      { loader: loadAnalyticsView, mountTab: 'analytics' },
+      { loader: loadNotebookLMView },
+      { loader: loadOneNoteWorkspace },
+      { loader: loadGeminiWorkspace },
+      { loader: loadFloatingGeminiChat },
+      { loader: loadCreateModal },
     ];
     let idx = 0;
     let timerId: number | null = null;
@@ -9734,28 +9749,62 @@ export default function App() {
       cancelIdleCallback?: (id: number) => void;
     };
 
-    const scheduleNext = () => {
-      if (cancelled || idx >= loaders.length) return;
-      const runLoader = () => {
+    const enqueueIdle = (cb: () => void, delayMs: number, idleTimeoutMs: number) => {
+      if (cancelled) return;
+      timerId = window.setTimeout(() => {
+        timerId = null;
         if (cancelled) return;
-        const loader = loaders[idx++];
-        loader()
-          .catch(() => {})
-          .finally(() => {
-            if (!cancelled && idx < loaders.length) {
-              timerId = window.setTimeout(scheduleNext, 140);
-            }
-          });
-      };
-
-      if (typeof win.requestIdleCallback === 'function') {
-        idleId = win.requestIdleCallback(runLoader, { timeout: 1200 });
-      } else {
-        timerId = window.setTimeout(runLoader, 250);
-      }
+        if (typeof win.requestIdleCallback === 'function') {
+          idleId = win.requestIdleCallback(
+            () => {
+              idleId = null;
+              if (!cancelled) cb();
+            },
+            { timeout: idleTimeoutMs }
+          );
+        } else {
+          cb();
+        }
+      }, delayMs);
     };
 
-    timerId = window.setTimeout(scheduleNext, 600);
+    const runNextStage = () => {
+      if (cancelled || idx >= warmStages.length) return;
+      // Never pre-mount while a window transition animation is running
+      if (windowBlurPhaseRef.current !== 'idle') {
+        enqueueIdle(runNextStage, 240, 800);
+        return;
+      }
+
+      const stage = warmStages[idx++];
+      stage
+        .loader()
+        .then(() => {
+          if (cancelled) return;
+          const targetTab = stage.mountTab;
+          if (!targetTab) return;
+          const mountNow = () => {
+            if (cancelled) return;
+            if (windowBlurPhaseRef.current !== 'idle') {
+              enqueueIdle(mountNow, 220, 700);
+              return;
+            }
+            setVisitedMainTabs((prev) =>
+              prev.includes(targetTab) ? prev : [...prev, targetTab]
+            );
+          };
+          enqueueIdle(mountNow, 60, 900);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled && idx < warmStages.length) {
+            const gapMs = stage.mountTab ? (getLowEndMode() ? 420 : 280) : 90;
+            enqueueIdle(runNextStage, gapMs, 1100);
+          }
+        });
+    };
+
+    enqueueIdle(runNextStage, 350, 1000);
     return () => {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
@@ -9763,7 +9812,7 @@ export default function App() {
         win.cancelIdleCallback(idleId);
       }
     };
-  }, [isAuthenticated]);
+  }, [isInActiveWorkspaceApp]);
 
   // Nightcore Mouse (Beta) global configuration & deep-link jump signal for SettingsView
   const [nightcoreMouseConfig, updateNightcoreMouseConfig] = useNightcoreMouseConfig();
@@ -10114,7 +10163,7 @@ export default function App() {
           onSelectStudioSurface={handleSelectStudioSurface}
           notifications={headerNotifications}
           scheduleFeed={notificationScheduleFeed}
-          smoothScroll={smoothScroll}
+          smoothScroll={effectiveSmoothScroll}
           onOpenCommandPalette={handleOpenCommandPalette}
           isCommandPaletteOpen={commandPaletteState.open}
         />
@@ -10202,7 +10251,7 @@ export default function App() {
                     onWorkspaceLocalActivity={handleWorkspaceLocalActivity}
                     activePalette={activePalette}
                     darkMode={darkMode}
-                    smoothScroll={smoothScroll}
+                    smoothScroll={effectiveSmoothScroll}
                   />
                 ) : (
                   <NotebookLMView
@@ -10229,7 +10278,7 @@ export default function App() {
                     enableThinking={enableThinking}
                     activePalette={activePalette}
                     darkMode={darkMode}
-                    smoothScroll={smoothScroll}
+                    smoothScroll={effectiveSmoothScroll}
                     userName={activeUserName}
                     hasGeminiApiKey={hasGeminiApiKey}
                     onOpenSettings={handleOpenSettingsFromAi}
@@ -10408,7 +10457,7 @@ export default function App() {
             onWorkspaceLocalActivity={handleWorkspaceLocalActivity}
             activePalette={activePalette}
             darkMode={darkMode}
-            smoothScroll={smoothScroll}
+            smoothScroll={effectiveSmoothScroll}
           />
         )}
 
@@ -10426,7 +10475,7 @@ export default function App() {
             onUpdateConversations={handleUpdateActiveConversations}
             selectedModel={selectedModel}
             onChangeModel={handleChangeModelGlobal}
-            smoothScroll={smoothScroll}
+            smoothScroll={effectiveSmoothScroll}
             userName={activeUserName}
             hasGeminiApiKey={hasGeminiApiKey}
             onOpenSettings={handleOpenSettingsFromAi}

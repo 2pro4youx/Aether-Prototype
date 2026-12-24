@@ -3,6 +3,7 @@ import {
   BlurTransitionTimings,
   getBlurTransitionTimings,
 } from '../utils/blurTransitionSpeed';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 export type WindowBlurPhase = 'idle' | 'out' | 'hold' | 'in';
 export type WindowBlurPreset = 'default' | 'workspace-open';
@@ -78,6 +79,7 @@ interface WindowBlurMotionMainProps {
 export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.memo(
   ({ className, isOccluded = false, children }) => {
     const { phase, timings, preset } = useWindowBlurSnapshot();
+    const [lowEndMode] = useLowEndMode();
     const isWorkspaceOpen = preset === 'workspace-open';
 
     let stageStyle: React.CSSProperties;
@@ -85,6 +87,23 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
       stageStyle = {
         opacity: 1,
       };
+    } else if (lowEndMode) {
+      if (phase === 'out') {
+        stageStyle = {
+          opacity: 0,
+          transition: 'opacity 0.09s ease-out',
+        };
+      } else if (phase === 'hold') {
+        stageStyle = {
+          opacity: 0,
+          transition: 'none',
+        };
+      } else {
+        stageStyle = {
+          opacity: 1,
+          transition: 'opacity 0.12s ease-out',
+        };
+      }
     } else if (phase === 'out') {
       const ease = isWorkspaceOpen
         ? 'cubic-bezier(0.32, 0, 0.2, 1)'
@@ -156,6 +175,7 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
     children,
   }) => {
     const { phase, timings, preset } = useWindowBlurSnapshot();
+    const [lowEndMode] = useLowEndMode();
     const useWindowBlurMotion = !standalone && transitionMode === 'frost';
     const isWorkspaceOpen = preset === 'workspace-open';
 
@@ -169,6 +189,26 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
           transition: 'none',
           willChange: 'auto',
         };
+      } else if (lowEndMode) {
+        if (phase === 'out') {
+          mergedStyle = {
+            ...style,
+            opacity: 0,
+            transition: 'opacity 0.09s ease-out',
+          };
+        } else if (phase === 'hold') {
+          mergedStyle = {
+            ...style,
+            opacity: 0,
+            transition: 'none',
+          };
+        } else {
+          mergedStyle = {
+            ...style,
+            opacity: 1,
+            transition: phase === 'in' ? 'opacity 0.12s ease-out' : undefined,
+          };
+        }
       } else if (phase === 'out') {
         const ease = isWorkspaceOpen
           ? 'cubic-bezier(0.32, 0, 0.2, 1)'

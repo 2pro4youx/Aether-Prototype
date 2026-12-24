@@ -105,6 +105,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec24-low-end-mode-beta-prerender-settings',
+    tag: 'Beta',
+    title: 'Low-End Mode (Beta), Background Tab Pre-Rendering & Settings Smoothness',
+    summary:
+      'Introduced Low-End Mode (Beta) inline beside Theme Appearance at the top of Settings—stripping GPU backdrop blurs, spotlight shaders, ambient orbs, click ripples, smooth-scroll loops, and heavy WebGL resolution so Aether runs smoothly on study laptops and integrated graphics without needing a dedicated GPU; eliminated the mid-animation blur hitch when opening Settings tabs; and added idle background pre-rendering for Dashboard, Library, Analytics, and Settings so first-time tab switches are instant.',
+    dateLabel: 'Dec 24, 2026',
+  },
+  {
     id: 'chg-dec23-ui-palette-animations-window-perf',
     tag: 'UI',
     title: 'Command Palette Animations, Workspaces Studio & Switch Smoothness',

@@ -2663,6 +2663,22 @@ html:not(.lenis) {
   will-change: opacity, transform, filter;
 }
 
+@keyframes settingsTabReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.settings-tab-reveal {
+  animation: settingsTabReveal 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
 @keyframes onenoteSectionContentReveal {
   0% {
     opacity: 0;
@@ -4266,3 +4282,96 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
     min-width: max(330px, calc(var(--table-cols, 3) * 110px));
   }
 }
+
+/* =========================================================================
+   Low-End Mode (Beta) — CPU / iGPU Friendly Zero-Blur Surface Mode
+   Strips backdrop-filter, radial spotlight shaders, ripple layers, orbs,
+   and multi-hundred-ms blur keyframes so study sessions stay smooth on any PC.
+   ========================================================================= */
+html[data-low-end-mode="true"] .liquid-glass,
+html[data-low-end-mode="true"] .liquid-glass-tile,
+html[data-low-end-mode="true"] .liquidglass,
+html[data-low-end-mode="true"] nav.liquid-glass,
+html[data-low-end-mode="true"] .floating-gemini-tile,
+html[data-low-end-mode="true"] .workspace-studio-panel,
+html[data-low-end-mode="true"] .onenote-sidebar-blur-veil,
+html[data-low-end-mode="true"] [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  will-change: auto !important;
+}
+
+html[data-low-end-mode="true"] .liquid-glass {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(148, 163, 184, 0.34);
+  box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.08);
+  transition-duration: 120ms !important;
+}
+
+html[data-low-end-mode="true"].dark .liquid-glass {
+  background: rgba(15, 23, 42, 0.94);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.48);
+}
+
+html[data-low-end-mode="true"] .liquid-glass-tile {
+  background: rgba(248, 250, 252, 0.94);
+  border-color: rgba(148, 163, 184, 0.32);
+  box-shadow: 0 1px 6px -1px rgba(15, 23, 42, 0.06);
+  transition-duration: 100ms !important;
+}
+
+html[data-low-end-mode="true"].dark .liquid-glass-tile {
+  background: rgba(22, 31, 52, 0.92);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.38);
+}
+
+html[data-low-end-mode="true"] .workspace-studio-panel {
+  background: rgba(248, 250, 252, 0.97) !important;
+}
+
+html[data-low-end-mode="true"].dark .workspace-studio-panel {
+  background: rgba(11, 17, 32, 0.97) !important;
+}
+
+html[data-low-end-mode="true"] .liquid-glass::before,
+html[data-low-end-mode="true"] .liquid-glass::after,
+html[data-low-end-mode="true"] .liquid-glass-tile::before,
+html[data-low-end-mode="true"] .liquid-glass-tile::after,
+html[data-low-end-mode="true"] .liquid-glass.rounded-full::before,
+html[data-low-end-mode="true"] .liquid-glass.rounded-full::after,
+html[data-low-end-mode="true"] .workspace-studio-panel::before,
+html[data-low-end-mode="true"] .glow-button::before,
+html[data-low-end-mode="true"] .glow-button::after,
+html[data-low-end-mode="true"] .card-glow-ripple-clip,
+html[data-low-end-mode="true"] .card-glow-ripple,
+html[data-low-end-mode="true"] .gemini-stage-glow::before,
+html[data-low-end-mode="true"] .gemini-stage-glow-orb,
+html[data-low-end-mode="true"] .notebook-deck-orb,
+html[data-low-end-mode="true"] .palette-morph-blur-core,
+html[data-low-end-mode="true"] .theme-celestial-overlay {
+  display: none !important;
+}
+
+html[data-low-end-mode="true"] .liquid-glass:hover:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+html[data-low-end-mode="true"] .liquid-glass-tile:hover:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+html[data-low-end-mode="true"] .liquid-glass.card-pressed:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+html[data-low-end-mode="true"] .liquid-glass-tile.card-pressed:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+html[data-low-end-mode="true"] .liquid-glass.card-rebound:not(.floating-gemini-tile):not(.eclipse-motion-surface),
+html[data-low-end-mode="true"] .liquid-glass-tile.card-rebound:not(.floating-gemini-tile):not(.eclipse-motion-surface) {
+  transform: none !important;
+}
+
+html[data-low-end-mode="true"] .onenote-canvas-crossfade-out,
+html[data-low-end-mode="true"] .onenote-page-content-reveal,
+html[data-low-end-mode="true"] .onenote-section-content-reveal,
+html[data-low-end-mode="true"] .onenote-notebook-content-reveal,
+html[data-low-end-mode="true"] .onenote-sidebar-blur-load,
+html[data-low-end-mode="true"] .onenote-enter-frost-sweep,
+html[data-low-end-mode="true"] .settings-tab-reveal {
+  filter: none !important;
+  animation-name: settingsTabReveal !important;
+  animation-duration: 95ms !important;
+}
+
