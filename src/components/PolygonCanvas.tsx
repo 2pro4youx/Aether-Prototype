@@ -312,8 +312,8 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
 
     let animationFrameId = 0;
     const config = QUALITY_PRESETS[effectiveQuality];
-    const renderScale = config.scale;
-    const step = config.step;
+    const renderScale = lowEndMode ? 0.42 : config.scale;
+    const step = lowEndMode ? 76 : config.step;
     const INV_255 = 1 / 255;
     const HALF_PI = Math.PI * 0.5;
     const PI = Math.PI;
@@ -770,7 +770,16 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
       }
 
       // Frame-rate independent delta step (normalized so 1.0 = 60 FPS frame)
+      // In Low-End Mode, cap resting canvas cadence to ~24 FPS to preserve CPU/GPU headroom
       const dtMs = now - lastFrameTime;
+      if (
+        lowEndMode &&
+        activeWaves.length === 0 &&
+        activeBursts.length === 0 &&
+        dtMs < 41
+      ) {
+        return;
+      }
       lastFrameTime = now;
       const stepFactor = Math.min(2.5, Math.max(0.1, dtMs / 16.6667));
 
@@ -968,20 +977,22 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
             const cx = gridX[idxC], cy = gridY[idxC], cz = gridZ[idxC];
             const dx = gridX[idxD], dy = gridY[idxD], dz = gridZ[idxD];
 
-            // Wireframe cell edges (A-B, B-C, C-A)
-            wireData[wireOffset] = ax;
-            wireData[wireOffset + 1] = ay;
-            wireData[wireOffset + 2] = bx;
-            wireData[wireOffset + 3] = by;
-            wireData[wireOffset + 4] = bx;
-            wireData[wireOffset + 5] = by;
-            wireData[wireOffset + 6] = cx;
-            wireData[wireOffset + 7] = cy;
-            wireData[wireOffset + 8] = cx;
-            wireData[wireOffset + 9] = cy;
-            wireData[wireOffset + 10] = ax;
-            wireData[wireOffset + 11] = ay;
-            wireOffset += 12;
+            // Wireframe cell edges (A-B, B-C, C-A) — skipped in Low-End Mode
+            if (!lowEndMode) {
+              wireData[wireOffset] = ax;
+              wireData[wireOffset + 1] = ay;
+              wireData[wireOffset + 2] = bx;
+              wireData[wireOffset + 3] = by;
+              wireData[wireOffset + 4] = bx;
+              wireData[wireOffset + 5] = by;
+              wireData[wireOffset + 6] = cx;
+              wireData[wireOffset + 7] = cy;
+              wireData[wireOffset + 8] = cx;
+              wireData[wireOffset + 9] = cy;
+              wireData[wireOffset + 10] = ax;
+              wireData[wireOffset + 11] = ay;
+              wireOffset += 12;
+            }
 
             // Emit both triangular facets (A,B,C) and (B,D,C)
             for (let tri = 0; tri < 2; tri++) {
@@ -1182,18 +1193,20 @@ export const PolygonCanvas: React.FC<PolygonCanvasProps> = ({
         }
 
         // Draw Pass 2: Ambient wireframe lattice in a single GPU draw call
-        gl.bindBuffer(gl.ARRAY_BUFFER, glWireBuf);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, wireData);
-        gl.vertexAttribPointer(glPosLoc, 2, gl.FLOAT, false, 8, 0);
-        gl.disableVertexAttribArray(glColorLoc);
-        gl.vertexAttrib4f(
-          glColorLoc,
-          wirePri.r * INV_255,
-          wirePri.g * INV_255,
-          wirePri.b * INV_255,
-          0.1
-        );
-        gl.drawArrays(gl.LINES, 0, wireVertCount);
+        if (!lowEndMode) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, glWireBuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, wireData);
+          gl.vertexAttribPointer(glPosLoc, 2, gl.FLOAT, false, 8, 0);
+          gl.disableVertexAttribArray(glColorLoc);
+          gl.vertexAttrib4f(
+            glColorLoc,
+            wirePri.r * INV_255,
+            wirePri.g * INV_255,
+            wirePri.b * INV_255,
+            0.1
+          );
+          gl.drawArrays(gl.LINES, 0, wireVertCount);
+        }
       } else if (ctx2d) {
         // Canvas2D fallback (zero per-frame closures, quantized color strings, flat grid)
         const nextBg = `rgb(${bgR | 0},${bgG | 0},${bgB | 0})`;

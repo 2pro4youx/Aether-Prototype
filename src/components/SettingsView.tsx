@@ -41,6 +41,7 @@ import {
   Lock,
   Eye,
   EyeOff,
+  Activity,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -96,7 +97,13 @@ import {
 } from '../utils/dataBackup';
 import { NightcoreMouseConfig } from '../utils/nightcoreMouse';
 import { NightcoreMouseSettingsPanel } from './NightcoreMouseSettingsPanel';
-import { getLowEndHardwareReport, useLowEndMode } from '../utils/lowEndMode';
+import {
+  getLowEndHardwareReport,
+  getStoredGpuTierChoice,
+  openGpuHardwarePrompt,
+  useLowEndMode,
+} from '../utils/lowEndMode';
+import { useFpsOverlayEnabled } from '../utils/fpsOverlay';
 import { useSourceArchivingDisabled } from '../utils/sourceRetention';
 import {
   clampGlowMultiplier,
@@ -963,6 +970,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   isActive = true,
 }) => {
   const [lowEndMode, setLowEndMode] = useLowEndMode();
+  const [fpsOverlayEnabled, setFpsOverlayEnabled] = useFpsOverlayEnabled();
+  const gpuTierChoice = getStoredGpuTierChoice();
   const hardwareReport = useMemo(() => getLowEndHardwareReport(), []);
   const [blurSpeed] = useBlurTransitionSpeed();
   const [archivingDisabled, setArchivingDisabled] = useSourceArchivingDisabled();
@@ -1802,6 +1811,68 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 }`}
               >
                 <span>On</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Secondary Utility Row: NASA PC / GPU Check & Live FPS Overlay Toggle */}
+          <div
+            className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${
+              darkMode ? 'border-white/10' : 'border-slate-200/80'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={openGpuHardwarePrompt}
+              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                darkMode
+                  ? 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.09]'
+                  : 'bg-slate-50 border-slate-300/80 text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Run the NASA PC (Dedicated GPU) hardware check prompt"
+            >
+              <Cpu className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+              <span>
+                {gpuTierChoice === 'nasa-gpu'
+                  ? 'Hardware: NASA PC'
+                  : gpuTierChoice === 'integrated-laptop'
+                  ? 'Hardware: Standard'
+                  : 'NASA PC Check'}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-[11px] font-semibold flex items-center gap-1.5 ${
+                  darkMode ? 'text-slate-300' : 'text-slate-700'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <span>FPS Overlay</span>
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={fpsOverlayEnabled}
+                aria-label="Toggle live FPS overlay HUD"
+                onClick={() => setFpsOverlayEnabled(!fpsOverlayEnabled)}
+                style={
+                  fpsOverlayEnabled
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        color: '#0f172a',
+                      }
+                    : undefined
+                }
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  fpsOverlayEnabled
+                    ? 'border-transparent shadow-sm'
+                    : darkMode
+                    ? 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'
+                    : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {fpsOverlayEnabled ? 'Visible' : 'Hidden'}
               </button>
             </div>
           </div>

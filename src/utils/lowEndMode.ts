@@ -2,8 +2,13 @@ import { useState, useEffect, useCallback } from 'react';
 
 const STORAGE_KEY = 'aether_low_end_mode_v1';
 const AUTO_APPLIED_KEY = 'aether_low_end_auto_applied_v1';
+const GPU_PROMPT_ANSWERED_KEY = 'aether_gpu_prompt_answered_v1';
+const GPU_TIER_CHOICE_KEY = 'aether_gpu_tier_choice_v1';
 export const LOW_END_MODE_CHANGE_EVENT = 'aether-low-end-mode-change';
+export const GPU_PROMPT_OPEN_EVENT = 'aether-open-gpu-prompt';
 export const LOW_END_MODE_ATTR = 'data-low-end-mode';
+
+export type GpuTierChoice = 'nasa-gpu' | 'integrated-laptop';
 
 export interface LowEndHardwareReport {
   isLowEnd: boolean;
@@ -197,6 +202,52 @@ export function setLowEndMode(enabled: boolean): boolean {
 
 export function getLowEndHardwareReport(): LowEndHardwareReport {
   return detectLowEndHardware();
+}
+
+export function hasAnsweredGpuPrompt(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(GPU_PROMPT_ANSWERED_KEY) === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function getStoredGpuTierChoice(): GpuTierChoice | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(GPU_TIER_CHOICE_KEY);
+    return val === 'nasa-gpu' || val === 'integrated-laptop' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function applyGpuPromptChoice(choice: GpuTierChoice): boolean {
+  const enableLowEnd = choice === 'integrated-laptop';
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(GPU_PROMPT_ANSWERED_KEY, 'true');
+      window.localStorage.setItem(GPU_TIER_CHOICE_KEY, choice);
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return setLowEndMode(enableLowEnd);
+}
+
+export function markGpuPromptAnswered(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GPU_PROMPT_ANSWERED_KEY, 'true');
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function openGpuHardwarePrompt(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(GPU_PROMPT_OPEN_EVENT));
 }
 
 /**

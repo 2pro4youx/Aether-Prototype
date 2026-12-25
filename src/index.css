@@ -40,7 +40,6 @@
   /* Apple VisionOS & Liquid Glass Frosted Chromatic Tokens */
   --glass-frost: 0.08;
   --glass-saturation: 1.25;
-  --filter-id: url(#glass-filter-_r_b_);
 }
 
 .dark {
@@ -66,7 +65,6 @@
 
   --glass-frost: 0.12;
   --glass-saturation: 1.35;
-  --filter-id: url(#glass-filter-_r_b_);
 }
 
 html {
@@ -4284,9 +4282,10 @@ html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
 }
 
 /* =========================================================================
-   Low-End Mode (Beta) — CPU / iGPU Friendly Simple Translucent Mode
-   Strips backdrop-filter, glow hover highlights, specular layers,
-   spotlight shaders, ripple waves, ambient orbs, and heavy animations.
+   Low-End Mode (Beta) — CPU / iGPU Ultra-Fast Translucent Mode
+   Strips backdrop-filter, software filter: blur(), heavy multi-layer shadows,
+   glow hover highlights, specular layers, spotlight shaders, full-screen gradient
+   paints, decorative keyframe loops, and hover lift transitions.
    ========================================================================= */
 html[data-low-end-mode="true"] .liquid-glass,
 html[data-low-end-mode="true"] .liquid-glass-tile,
@@ -4295,58 +4294,78 @@ html[data-low-end-mode="true"] nav.liquid-glass,
 html[data-low-end-mode="true"] .floating-gemini-tile,
 html[data-low-end-mode="true"] .workspace-studio-panel,
 html[data-low-end-mode="true"] .onenote-sidebar-blur-veil,
-html[data-low-end-mode="true"] [class*="backdrop-blur"] {
+html[data-low-end-mode="true"] [class*="backdrop-blur"],
+html[data-low-end-mode="true"] [style*="backdrop-filter"] {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   will-change: auto !important;
 }
 
+/* Strip costly multi-stop viewport background paints on low-end GPUs while preserving optional subtle dots/topo */
+html[data-low-end-mode="true"] .bg-topo,
+html[data-low-end-mode="true"].dark .bg-topo {
+  background-image: none !important;
+  transform: none !important;
+}
+
 html[data-low-end-mode="true"] .liquid-glass {
-  background: rgba(255, 255, 255, 0.72);
-  border-color: rgba(148, 163, 184, 0.28);
-  box-shadow: 0 2px 10px -3px rgba(15, 23, 42, 0.08);
-  transition-duration: 120ms !important;
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(148, 163, 184, 0.34);
+  box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.08);
+  transition-duration: 90ms !important;
 }
 
 html[data-low-end-mode="true"].dark .liquid-glass {
-  background: rgba(15, 23, 42, 0.66);
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.36);
+  background: rgba(15, 23, 42, 0.84);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.28);
 }
 
 html[data-low-end-mode="true"] .liquid-glass-tile {
-  background: rgba(255, 255, 255, 0.62);
-  border-color: rgba(148, 163, 184, 0.26);
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(148, 163, 184, 0.3);
   box-shadow: none;
-  transition-duration: 100ms !important;
+  transition-duration: 80ms !important;
 }
 
 html[data-low-end-mode="true"].dark .liquid-glass-tile {
-  background: rgba(15, 23, 42, 0.56);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(255, 255, 255, 0.11);
   box-shadow: none;
 }
 
 html[data-low-end-mode="true"] nav.liquid-glass {
-  background: rgba(255, 255, 255, 0.82);
-  border-color: rgba(148, 163, 184, 0.3);
-  box-shadow: 0 6px 20px -6px rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(148, 163, 184, 0.34);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.1);
 }
 
 html[data-low-end-mode="true"].dark nav.liquid-glass {
-  background: rgba(15, 23, 42, 0.78);
+  background: rgba(15, 23, 42, 0.9);
   border-color: rgba(255, 255, 255, 0.14);
-  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.36);
 }
 
 html[data-low-end-mode="true"] .workspace-studio-panel,
 html[data-low-end-mode="true"] .floating-gemini-tile {
-  background: rgba(255, 255, 255, 0.84) !important;
+  background: rgba(255, 255, 255, 0.92) !important;
 }
 
 html[data-low-end-mode="true"].dark .workspace-studio-panel,
 html[data-low-end-mode="true"].dark .floating-gemini-tile {
-  background: rgba(15, 23, 42, 0.82) !important;
+  background: rgba(15, 23, 42, 0.9) !important;
+}
+
+/* Remove heavy large Gaussian Tailwind shadows inside Low-End Mode */
+html[data-low-end-mode="true"] .shadow-2xl,
+html[data-low-end-mode="true"] .shadow-xl {
+  --tw-shadow: 0 2px 8px -2px rgb(0 0 0 / 0.14) !important;
+  box-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.12) !important;
+}
+
+html[data-low-end-mode="true"].dark .shadow-2xl,
+html[data-low-end-mode="true"].dark .shadow-xl {
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.35) !important;
 }
 
 /* Remove glow hover highlights, specular rim overlays, spotlight gradients & ambient orbs */
@@ -4372,11 +4391,30 @@ html[data-low-end-mode="true"] .theme-celestial-overlay {
   display: none !important;
 }
 
+/* Eliminate CPU software filter: blur(...) on UI containers, dialogs & animated icon shadows */
+html[data-low-end-mode="true"] [data-window-blur-stage],
+html[data-low-end-mode="true"] .liquid-glass,
+html[data-low-end-mode="true"] .liquid-glass-tile,
+html[data-low-end-mode="true"] .floating-gemini-tile,
+html[data-low-end-mode="true"] .workspace-studio-panel,
+html[data-low-end-mode="true"] [role="dialog"],
+html[data-low-end-mode="true"] svg.lucide,
+html[data-low-end-mode="true"] svg[data-ui-icon="true"] {
+  filter: none !important;
+}
+
+/* Disable continuous decorative keyframe loops (animate-pulse, ping, bounce, rotateShine) while leaving functional spinners intact */
+html[data-low-end-mode="true"] .animate-pulse,
+html[data-low-end-mode="true"] .animate-bounce,
+html[data-low-end-mode="true"] .animate-ping {
+  animation: none !important;
+}
+
 html[data-low-end-mode="true"] .liquid-glass:hover,
 html[data-low-end-mode="true"] .liquid-glass.glow-hover-active,
 html[data-low-end-mode="true"] .liquid-glass.card-glow-surge {
   border-color: rgba(148, 163, 184, 0.36);
-  box-shadow: 0 2px 10px -3px rgba(15, 23, 42, 0.08) !important;
+  box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.08) !important;
   transform: none !important;
 }
 
@@ -4384,7 +4422,7 @@ html[data-low-end-mode="true"].dark .liquid-glass:hover,
 html[data-low-end-mode="true"].dark .liquid-glass.glow-hover-active,
 html[data-low-end-mode="true"].dark .liquid-glass.card-glow-surge {
   border-color: rgba(255, 255, 255, 0.16);
-  box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.36) !important;
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.28) !important;
 }
 
 html[data-low-end-mode="true"] .liquid-glass-tile:hover,
@@ -4423,6 +4461,7 @@ html[data-low-end-mode="true"] .onenote-enter-frost-sweep,
 html[data-low-end-mode="true"] .settings-tab-reveal {
   filter: none !important;
   animation-name: settingsTabReveal !important;
-  animation-duration: 95ms !important;
+  animation-duration: 75ms !important;
 }
+
 

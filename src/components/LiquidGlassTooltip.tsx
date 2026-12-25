@@ -1,6 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { hexToRgba } from '../utils/onenoteRichText';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 export interface LiquidGlassTooltipProps {
   title: string;
@@ -34,6 +35,7 @@ export const LiquidGlassTooltip: React.FC<LiquidGlassTooltipProps> = ({
 }) => {
   const triggerRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; x: number } | null>(null);
+  const [lowEndMode] = useLowEndMode();
 
   const show = useCallback(() => {
     if (disabled) return;
@@ -100,8 +102,12 @@ export const LiquidGlassTooltip: React.FC<LiquidGlassTooltipProps> = ({
               ...(side === 'right'
                 ? { left: `${pos.x}px` }
                 : { right: `${Math.max(12, window.innerWidth - pos.x)}px` }),
-              backdropFilter: 'blur(20px) saturate(165%)',
-              WebkitBackdropFilter: 'blur(20px) saturate(165%)',
+              ...(lowEndMode
+                ? {}
+                : {
+                    backdropFilter: 'blur(20px) saturate(165%)',
+                    WebkitBackdropFilter: 'blur(20px) saturate(165%)',
+                  }),
               borderColor: accentBorder,
               boxShadow: isActive
                 ? darkMode

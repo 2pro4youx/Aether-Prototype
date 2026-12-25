@@ -5214,13 +5214,21 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         onPointerUp={clearMobileHoldTimer}
         onPointerCancel={clearMobileHoldTimer}
         initial={
-          isNewlyAdded && !isWorkspaceEntering
+          isNewlyAdded &&
+          !isWorkspaceEntering &&
+          !document.documentElement.hasAttribute('data-low-end-mode')
             ? { opacity: 0, y: 8, scale: 0.98, filter: 'blur(2.5px)' }
+            : isNewlyAdded && !isWorkspaceEntering
+            ? { opacity: 0 }
             : false
         }
         animate={
-          isNewlyAdded && !isWorkspaceEntering
+          isNewlyAdded &&
+          !isWorkspaceEntering &&
+          !document.documentElement.hasAttribute('data-low-end-mode')
             ? { opacity: 1, y: 0, scale: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none', transform: 'none' } }
+            : isNewlyAdded && !isWorkspaceEntering
+            ? { opacity: 1 }
             : undefined
         }
         transition={{
@@ -5244,8 +5252,12 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                 background: darkMode
                   ? `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 18%, rgba(12, 16, 28, 0.72)), rgba(15, 23, 42, 0.68))`
                   : `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 14%, rgba(255, 255, 255, 0.78)), rgba(248, 250, 252, 0.74))`,
-                backdropFilter: 'blur(20px) saturate(160%)',
-                WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+                ...(document.documentElement.hasAttribute('data-low-end-mode')
+                  ? {}
+                  : {
+                      backdropFilter: 'blur(20px) saturate(160%)',
+                      WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+                    }),
                 boxShadow: `inset 0 0 0 1.5px ${effectiveThemeColor}88, inset 0 1px 0 ${
                   darkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.85)'
                 }, ${

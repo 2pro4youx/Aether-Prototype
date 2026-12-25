@@ -63,6 +63,7 @@ import { generateCalendarYearStudyData } from '../data/mockData';
 import { resizeLenis, getLenis } from '../hooks/useSmoothScroll';
 import { extractFirstName } from '../utils/personalization';
 import { setStoredTimetablePauseState } from '../utils/scheduleStatus';
+import { useLowEndMode } from '../utils/lowEndMode';
 import {
   DEFAULT_STUDY_MATRIX_CARD,
   DEFAULT_DASHBOARD_CARDS,
@@ -1235,6 +1236,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   userName,
   isActive = true,
 }) => {
+  const [lowEndMode] = useLowEndMode();
   const currentYear = useMemo(() => new Date().getFullYear(), []);
   const [matrixYear, setMatrixYear] = useState<number>(currentYear);
   const [matrixYearMenuOpen, setMatrixYearMenuOpen] = useState(false);
@@ -3015,9 +3017,13 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             aria-hidden="true"
             className="fixed inset-0 z-[210] pointer-events-auto overflow-hidden"
             style={{
-              background: `radial-gradient(ellipse 75% 58% at 50% 42%, ${activePalette.primary}12 0%, rgba(3, 6, 14, 0.90) 48%, rgba(1, 2, 6, 0.97) 100%)`,
-              backdropFilter: 'blur(12px) saturate(0.7) brightness(0.42)',
-              WebkitBackdropFilter: 'blur(12px) saturate(0.7) brightness(0.42)',
+              background: `radial-gradient(ellipse 75% 58% at 50% 42%, ${activePalette.primary}12 0%, rgba(3, 6, 14, ${lowEndMode ? '0.94' : '0.90'}) 48%, rgba(1, 2, 6, 0.97) 100%)`,
+              ...(lowEndMode
+                ? {}
+                : {
+                    backdropFilter: 'blur(12px) saturate(0.7) brightness(0.42)',
+                    WebkitBackdropFilter: 'blur(12px) saturate(0.7) brightness(0.42)',
+                  }),
             }}
           >
             {/* Deep perspective floor grid for Z-axis spatial depth */}

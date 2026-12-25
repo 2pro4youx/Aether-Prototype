@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Moon, Sun } from 'lucide-react';
 import { ColorPalette } from '../types';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 export interface ThemeTransitionRequest {
   id: number;
@@ -28,6 +29,7 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
   ({ transition, activePalette }) => {
     const [stage, setStage] = useState<TransitionStage>('enter');
     const [isBlurActive, setIsBlurActive] = useState(false);
+    const [lowEndMode] = useLowEndMode();
 
     useEffect(() => {
       if (!transition) {
@@ -89,7 +91,7 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
     const moonCore = '#e0e7ff';
 
     const activeBackdrop =
-      prefersReducedMotion || !isBlurActive
+      lowEndMode || prefersReducedMotion || !isBlurActive
         ? 'blur(0px) saturate(1)'
         : 'blur(32px) saturate(1.45)';
     const blurDurationMs = isRevealing ? 380 : 270;
@@ -107,16 +109,20 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
               animate={{ opacity: isRevealing ? 0 : 1 }}
               exit={{ opacity: 0 }}
               transition={{
-                duration: isRevealing ? 0.38 : 0.27,
+                duration: lowEndMode ? 0.14 : isRevealing ? 0.38 : 0.27,
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{
-                backdropFilter: activeBackdrop,
-                WebkitBackdropFilter: activeBackdrop,
+                ...(lowEndMode
+                  ? {}
+                  : {
+                      backdropFilter: activeBackdrop,
+                      WebkitBackdropFilter: activeBackdrop,
+                      transition: `backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), background 320ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                    }),
                 background: visualDark
-                  ? `radial-gradient(circle at 50% 48%, ${activePalette.primary}20 0%, rgba(6, 10, 22, 0.40) 56%, rgba(4, 7, 16, 0.56) 100%)`
-                  : `radial-gradient(circle at 50% 48%, ${activePalette.primary}1a 0%, rgba(248, 250, 252, 0.42) 56%, rgba(241, 245, 249, 0.56) 100%)`,
-                transition: `backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), background 320ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                  ? `radial-gradient(circle at 50% 48%, ${activePalette.primary}20 0%, rgba(6, 10, 22, ${lowEndMode ? '0.68' : '0.40'}) 56%, rgba(4, 7, 16, ${lowEndMode ? '0.82' : '0.56'}) 100%)`
+                  : `radial-gradient(circle at 50% 48%, ${activePalette.primary}1a 0%, rgba(248, 250, 252, ${lowEndMode ? '0.72' : '0.42'}) 56%, rgba(241, 245, 249, ${lowEndMode ? '0.84' : '0.56'}) 100%)`,
               }}
             />
           )}

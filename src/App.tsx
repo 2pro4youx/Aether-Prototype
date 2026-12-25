@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from 'react';
+import { MotionConfig } from 'motion/react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
 import { getBlurTransitionTimings, setBlurTransitionSpeed, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
 import { GoogleAuthProvider, onAuthStateChanged, signOut, signInWithPopup, User } from 'firebase/auth';
@@ -160,6 +161,8 @@ import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
 import { WorkspaceHoldEscExitHud } from './components/WorkspaceHoldEscExitHud';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
+import { GpuHardwarePromptModal } from './components/GpuHardwarePromptModal';
+import { FpsOverlayHud } from './components/FpsOverlayHud';
 import {
   WindowBlurMotionMain,
   WindowBlurPreset,
@@ -169,8 +172,13 @@ import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/The
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
 import {
+  GPU_PROMPT_OPEN_EVENT,
+  GpuTierChoice,
+  applyGpuPromptChoice,
   getLowEndMode,
+  hasAnsweredGpuPrompt,
   initializeLowEndModeFromHardware,
+  markGpuPromptAnswered,
   useLowEndMode,
 } from './utils/lowEndMode';
 import {
@@ -594,6 +602,7 @@ export default function App() {
     label: string;
   } | null>(null);
 
+  const [lowEndMode, setLowEndMode] = useLowEndMode();
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
   const [surfaceTransitionMode, setSurfaceTransitionMode] = useState<'slide' | 'frost'>('frost');
@@ -607,9 +616,9 @@ export default function App() {
   const windowBlurTimingsRef = useRef(windowBlurTimings);
   windowBlurTimingsRef.current = windowBlurTimings;
 
-  // Keep studio trees warm briefly during frost switches and idle-warm them on workspace entry
-  const keepStudiosWarm = activeTab === 'notebooklm';
-  const delayedUnmountMs = Math.max(480, windowBlurTimings.inCleanupMs + 140);
+  // Keep studio trees warm briefly in Normal Mode; release immediately in Low-End Mode
+  const keepStudiosWarm = activeTab === 'notebooklm' && !lowEndMode;
+  const delayedUnmountMs = lowEndMode ? 120 : Math.max(480, windowBlurTimings.inCleanupMs + 140);
   const oneNotePresence = useDelayedPresence(
     isOneNoteOpen,
     delayedUnmountMs,
@@ -836,6 +845,7 @@ export default function App() {
   const isAuthModalOpenRef = useRef(isAuthModalOpen);
   isAuthModalOpenRef.current = isAuthModalOpen;
   const [isReleaseChangelogOpen, setIsReleaseChangelogOpen] = useState(false);
+  const [isGpuPromptOpen, setIsGpuPromptOpen] = useState(false);
 
   type SyncSliceKey = 'workspaces' | AppStateKey;
   const TAB_DIRTY_SLICES_KEY = 'aether_tab_dirty_slices_v1';
@@ -3091,7 +3101,6 @@ export default function App() {
   }, [cursorColorAdapter]);
 
   // Smooth Scrolling Support (Default: ON, persisted in localStorage, bypassed in Low-End Mode)
-  const [lowEndMode, setLowEndMode] = useLowEndMode();
   const [disableSourceArchiving] = useSourceArchivingDisabled();
   const [smoothScroll, setSmoothScroll] = useState<boolean>(() => {
     const saved = localStorage.getItem('aether_smooth_scroll');
@@ -3185,9 +3194,33 @@ export default function App() {
     [glowMultiplierRef, setGlowMultiplier, updateGlowMultiplier]
   );
 
+  // Hardware GPU Check ("NASA PC or Nah"): prompts once after initial setup, or anytime from Settings
+  useEffect(() => {
+    const onOpenGpuPrompt = () => setIsGpuPromptOpen(true);
+    window.addEventListener(GPU_PROMPT_OPEN_EVENT, onOpenGpuPrompt);
+    return () => window.removeEventListener(GPU_PROMPT_OPEN_EVENT, onOpenGpuPrompt);
+  }, []);
+
+  useEffect(() => {
+    if (
+      hasAnsweredGpuPrompt() ||
+      isAuthModalOpen ||
+      isCreateModalOpen ||
+      isReleaseChangelogOpen
+    ) {
+      return;
+    }
+    const timerId = window.setTimeout(() => {
+      if (!hasAnsweredGpuPrompt()) {
+        setIsGpuPromptOpen(true);
+      }
+    }, 360);
+    return () => window.clearTimeout(timerId);
+  }, [isAuthModalOpen, isCreateModalOpen, isReleaseChangelogOpen, activeTab, isAuthenticated]);
+
   // First-launch-only What's New Changelog modal + Notification Center trigger listener
   useEffect(() => {
-    if (!isAuthenticated || activeTab === 'lander') return;
+    if (!isAuthenticated || activeTab === 'lander' || isGpuPromptOpen || !hasAnsweredGpuPrompt()) return;
     let timerId: number | null = null;
     try {
       const seen = localStorage.getItem(RELEASE_CHANGELOG_SEEN_KEY);
@@ -3207,7 +3240,7 @@ export default function App() {
     return () => {
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [isAuthenticated, activeTab]);
+  }, [isAuthenticated, activeTab, isGpuPromptOpen]);
 
   useEffect(() => {
     const handleOpenChangelog = () => {
@@ -9362,7 +9395,7 @@ export default function App() {
         .then(() => {
           if (cancelled) return;
           const targetTab = stage.mountTab;
-          if (!targetTab) return;
+          if (!targetTab || getLowEndMode()) return;
           const mountNow = () => {
             if (cancelled) return;
             if (windowBlurPhaseRef.current !== 'idle') {
@@ -9427,6 +9460,108 @@ export default function App() {
   const handleToggleNotifications = useCallback(() => {
     window.dispatchEvent(new CustomEvent('aether-toggle-notifications'));
   }, []);
+
+  const handleSelectGpuPromptChoice = useCallback(
+    (choice: GpuTierChoice) => {
+      applyGpuPromptChoice(choice);
+      setIsGpuPromptOpen(false);
+      logAudit(
+        'Hardware Profile Selected',
+        choice === 'nasa-gpu'
+          ? 'Selected NASA PC (Dedicated GPU) — full visuals enabled'
+          : 'Selected Integrated / Study Laptop — Low-End Mode enabled',
+        'system'
+      );
+    },
+    [logAudit]
+  );
+
+  const handleDismissGpuPrompt = useCallback(() => {
+    markGpuPromptAnswered();
+    setIsGpuPromptOpen(false);
+  }, []);
+
+  const handleJumpToDashboard = useCallback(
+    () => handleSelectHeaderTab('dashboard'),
+    [handleSelectHeaderTab]
+  );
+
+  const handleJumpToAnalytics = useCallback(
+    () => handleSelectHeaderTab('analytics'),
+    [handleSelectHeaderTab]
+  );
+
+  const handleChangeIconPack = useCallback(
+    (pack: IconPackId) => {
+      setIconPack((prev) => {
+        if (pack === prev) return prev;
+        scheduleWindowBlurCommit(
+          () => {
+            setIconPack(pack);
+            logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
+          },
+          { mode: 'full' }
+        );
+        return prev;
+      });
+    },
+    [logAudit, scheduleWindowBlurCommit]
+  );
+
+  const handleChangeBackgroundTexture = useCallback(
+    (tex: BackgroundTextureId) => {
+      setBackgroundTexture((prev) => {
+        if (tex === prev) return prev;
+        scheduleWindowBlurCommit(
+          () => {
+            setBackgroundTexture(tex);
+            logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
+          },
+          { mode: 'full' }
+        );
+        return prev;
+      });
+    },
+    [logAudit, scheduleWindowBlurCommit]
+  );
+
+  const handleChangeCursorStyle = useCallback(
+    (s: CursorStyleId) => {
+      setCursorStyle(s);
+      logAudit('Cursor Style Changed', `Set pointer cursor style to ${s}`, 'system');
+    },
+    [logAudit]
+  );
+
+  const handleToggleSmoothScrollSetting = useCallback(
+    (val: boolean) => {
+      setSmoothScroll(val);
+      logAudit('Smooth Scrolling', `Smooth momentum scrolling set to ${val ? 'ON' : 'OFF'}`, 'system');
+    },
+    [logAudit]
+  );
+
+  const handleCloseCreateModal = useCallback(() => {
+    setIsCreateModalOpen(false);
+    setCreateModalTargetFolder(null);
+  }, []);
+
+  const handleEnterLanderApp = useCallback(() => {
+    if (
+      Boolean(firebaseUserRef.current) ||
+      (authProfileRef.current && authProfileRef.current.isGuest)
+    ) {
+      setIsAuthenticated(true);
+      scheduleWindowBlurCommit(
+        () => {
+          setActiveTab('dashboard');
+        },
+        { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
+      );
+    } else {
+      setIsAuthModalOpen(true);
+    }
+  }, [scheduleWindowBlurCommit]);
 
   const handleHoldEscExitWorkspace = useCallback(() => {
     if (activeWorkspaceRef.current?.mode === 'onenote-only') {
@@ -10770,8 +10905,8 @@ export default function App() {
       examSchedules: mergedExams,
       tasks: mergedTasks,
       onToggleTask: handleToggleAnyTask,
-      onJumpToDashboard: () => handleSelectHeaderTab('dashboard'),
-      onJumpToAnalytics: () => handleSelectHeaderTab('analytics'),
+      onJumpToDashboard: handleJumpToDashboard,
+      onJumpToAnalytics: handleJumpToAnalytics,
     };
   }, [
     dailyStudySeconds,
@@ -10781,10 +10916,12 @@ export default function App() {
     tasks,
     dashboardCards,
     handleToggleAnyTask,
-    handleSelectHeaderTab,
+    handleJumpToDashboard,
+    handleJumpToAnalytics,
   ]);
 
   return (
+    <MotionConfig reducedMotion={lowEndMode ? 'always' : 'user'}>
     <div
       className={`relative ${
         activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-[100dvh] md:h-screen overflow-hidden' : 'min-h-[100dvh] md:min-h-screen overflow-x-clip'
@@ -10944,6 +11081,7 @@ export default function App() {
           autoHideOnTopEdge={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
           isStudioMode={activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen}
           workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}
+          activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
           activeStudioSurface={
             pendingStudioSurface ??
             (activeWorkspace?.mode === 'onenote-only'
@@ -10970,28 +11108,13 @@ export default function App() {
               {activeTab === 'lander' && (
                 <PolygonCanvas
                   isLoggedIn={Boolean(firebaseUser) || (isAuthenticated && Boolean(authProfile.isGuest))}
-                  onEnterApp={() => {
-                    if (
-                      Boolean(firebaseUser) ||
-                      (isAuthenticated && Boolean(authProfile.isGuest))
-                    ) {
-                      setIsAuthenticated(true);
-                      scheduleWindowBlurCommit(
-                        () => {
-                          setActiveTab('dashboard');
-                        },
-                        { mode: 'full', nextTab: 'dashboard', nextStudioSurface: null }
-                      );
-                    } else {
-                      setIsAuthModalOpen(true);
-                    }
-                  }}
+                  onEnterApp={handleEnterLanderApp}
                   activePalette={activePalette}
                   onPaletteChange={handleLanderPaletteChange}
                 />
               )}
 
-              {(activeTab === 'dashboard' || (isAuthenticated && visitedMainTabs.includes('dashboard'))) && (
+              {(activeTab === 'dashboard' || (!lowEndMode && isAuthenticated && visitedMainTabs.includes('dashboard'))) && (
                 <div
                   style={
                     activeTab === 'dashboard'
@@ -11102,7 +11225,7 @@ export default function App() {
                   </Suspense>
                 ))}
 
-              {(activeTab === 'library' || (isAuthenticated && visitedMainTabs.includes('library'))) && (
+              {(activeTab === 'library' || (!lowEndMode && isAuthenticated && visitedMainTabs.includes('library'))) && (
                 <div
                   style={
                     activeTab === 'library'
@@ -11154,7 +11277,7 @@ export default function App() {
                 </div>
               )}
 
-              {(activeTab === 'analytics' || (isAuthenticated && visitedMainTabs.includes('analytics'))) && (
+              {(activeTab === 'analytics' || (!lowEndMode && isAuthenticated && visitedMainTabs.includes('analytics'))) && (
                 <div
                   style={
                     activeTab === 'analytics'
@@ -11195,7 +11318,7 @@ export default function App() {
                 </div>
               )}
 
-              {(activeTab === 'settings' || (isAuthenticated && visitedMainTabs.includes('settings'))) && (
+              {(activeTab === 'settings' || (!lowEndMode && isAuthenticated && visitedMainTabs.includes('settings'))) && (
                 <div
                   style={
                     activeTab === 'settings'
@@ -11236,44 +11359,20 @@ export default function App() {
                       onSaveCustomSolidPalette={handleSaveCustomSolidPalette}
                       onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
                       iconPack={iconPack}
-                      onChangeIconPack={(pack) => {
-                        if (pack === iconPack) return;
-                        scheduleWindowBlurCommit(
-                          () => {
-                            setIconPack(pack);
-                            logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
-                          },
-                          { mode: 'full' }
-                        );
-                      }}
+                      onChangeIconPack={handleChangeIconPack}
                       backgroundTexture={backgroundTexture}
-                      onChangeBackgroundTexture={(tex) => {
-                        if (tex === backgroundTexture) return;
-                        scheduleWindowBlurCommit(
-                          () => {
-                            setBackgroundTexture(tex);
-                            logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
-                          },
-                          { mode: 'full' }
-                        );
-                      }}
+                      onChangeBackgroundTexture={handleChangeBackgroundTexture}
                       selectedModel={selectedModel}
                       onChangeModel={handleChangeModelGlobal}
                       enableThinking={enableThinking}
                       onToggleThinking={handleToggleThinkingGlobal}
                       onResetData={handleResetData}
                       cursorStyle={cursorStyle}
-                      onChangeCursorStyle={(s) => {
-                        setCursorStyle(s);
-                        logAudit('Cursor Style Changed', `Set pointer cursor style to ${s}`, 'system');
-                      }}
+                      onChangeCursorStyle={handleChangeCursorStyle}
                       cursorColorAdapter={cursorColorAdapter}
                       onChangeCursorColorAdapter={setCursorColorAdapter}
                       smoothScroll={smoothScroll}
-                      onToggleSmoothScroll={(val) => {
-                        setSmoothScroll(val);
-                        logAudit('Smooth Scrolling', `Smooth momentum scrolling set to ${val ? 'ON' : 'OFF'}`, 'system');
-                      }}
+                      onToggleSmoothScroll={handleToggleSmoothScrollSetting}
                       onSignOut={handleSignOut}
                       authenticatedEmail={activeUserEmail}
                       authenticatedName={effectiveFullName || accountBaseName}
@@ -11436,10 +11535,7 @@ export default function App() {
         <Suspense fallback={null}>
           <CreateModal
             isOpen={isCreateModalOpen}
-            onClose={() => {
-              setIsCreateModalOpen(false);
-              setCreateModalTargetFolder(null);
-            }}
+            onClose={handleCloseCreateModal}
             onCreateItem={handleCreateNewItem}
             targetFolder={createModalTargetFolder}
             darkMode={darkMode}
@@ -11675,6 +11771,19 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Hardware GPU Tier Prompt ("NASA PC (Dedicated GPU) or nah") */}
+      <GpuHardwarePromptModal
+        isOpen={isGpuPromptOpen}
+        onSelectChoice={handleSelectGpuPromptChoice}
+        onDismissKeepCurrent={handleDismissGpuPrompt}
+        activePalette={activePalette}
+        darkMode={darkMode}
+      />
+
+      {/* Toggleable Live FPS & Frame-Time Overlay */}
+      <FpsOverlayHud darkMode={darkMode} accentColor={activePalette.primary} />
     </div>
+    </MotionConfig>
   );
 }

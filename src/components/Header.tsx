@@ -54,6 +54,7 @@ interface HeaderProps {
   onToggleMobileSettings?: () => void;
   isStudioMode?: boolean;
   workspaceMode?: 'full' | 'onenote-only';
+  activeWorkspaceId?: string;
   activeStudioSurface?: StudioSurface;
   onSelectStudioSurface?: (surface: StudioSurface) => void;
   notifications?: AppNotificationItem[];
@@ -96,6 +97,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onToggleMobileSettings,
   isStudioMode = false,
   workspaceMode = 'full',
+  activeWorkspaceId,
   activeStudioSurface = 'notebooklm',
   onSelectStudioSurface,
   notifications = [],
@@ -147,6 +149,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const dragContainerRef = useRef<HTMLDivElement | null>(null);
   const prevHiddenRef = useRef(false);
   const prevStudioModeRef = useRef(false);
+  const lastPeekedSurfaceKeyRef = useRef<string | null>(null);
   const popOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoExitTimerRef = useRef<number | null>(null);
   const autoExitGraceRef = useRef(false);
@@ -280,35 +283,20 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     setSpinCount((prev) => prev + 1);
   }, [activePalette.id]);
 
-  // Auto-hide header above viewport after a 1s showcase delay so the user sees it exit upward,
-  // then slide down whenever cursor approaches the top edge
+  // Attach pointer edge-reveal listeners when top-edge auto-hide is active
   useEffect(() => {
-    if (autoExitTimerRef.current !== null) {
-      window.clearTimeout(autoExitTimerRef.current);
-      autoExitTimerRef.current = null;
-    }
-
     if (!autoHideOnTopEdge) {
+      if (autoExitTimerRef.current !== null) {
+        window.clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
       autoExitGraceRef.current = false;
+      lastPeekedSurfaceKeyRef.current = null;
       setIsEdgeRevealed(false);
       setIsNavHovered(false);
       navHoveredRef.current = false;
       return;
     }
-
-    // Show header momentarily upon entering workspace, then glide upward off-screen after 1s
-    autoExitGraceRef.current = true;
-    setIsEdgeRevealed(true);
-    autoExitTimerRef.current = window.setTimeout(() => {
-      autoExitTimerRef.current = null;
-      autoExitGraceRef.current = false;
-      const pointerAtTopEdge = Boolean(
-        lastNavPointerRef.current && lastNavPointerRef.current.y <= 26
-      );
-      if (!navHoveredRef.current && !draggingExitRef.current && !pointerAtTopEdge) {
-        setIsEdgeRevealed(false);
-      }
-    }, 1000);
 
     const handlePointerMove = (e: PointerEvent) => {
       if (draggingExitRef.current) return;
@@ -344,7 +332,10 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     };
   }, [autoHideOnTopEdge]);
 
+  // Show header showcase peek when entering a workspace, switching workspaces,
+  // or switching workspace windows (Aether Studio <-> Aether Notes <-> Gemini Workspace)
   useEffect(() => {
+    if (!autoHideOnTopEdge) return;
     if (isWorkspaceSelectorOpen || isCreateStudioOpen) {
       if (autoExitTimerRef.current !== null) {
         window.clearTimeout(autoExitTimerRef.current);
@@ -354,8 +345,42 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       setIsEdgeRevealed(false);
       setIsNavHovered(false);
       navHoveredRef.current = false;
+      return;
     }
-  }, [isWorkspaceSelectorOpen, isCreateStudioOpen]);
+
+    const surfaceKey = `${activeWorkspaceId || ''}:${activeStudioSurface}`;
+    if (lastPeekedSurfaceKeyRef.current === surfaceKey) return;
+    lastPeekedSurfaceKeyRef.current = surfaceKey;
+
+    if (isStudioMode) {
+      setShowLegacyBar(false);
+    }
+
+    if (autoExitTimerRef.current !== null) {
+      window.clearTimeout(autoExitTimerRef.current);
+      autoExitTimerRef.current = null;
+    }
+
+    autoExitGraceRef.current = true;
+    setIsEdgeRevealed(true);
+    autoExitTimerRef.current = window.setTimeout(() => {
+      autoExitTimerRef.current = null;
+      autoExitGraceRef.current = false;
+      const pointerAtTopEdge = Boolean(
+        lastNavPointerRef.current && lastNavPointerRef.current.y <= 26
+      );
+      if (!navHoveredRef.current && !draggingExitRef.current && !pointerAtTopEdge) {
+        setIsEdgeRevealed(false);
+      }
+    }, 1000);
+  }, [
+    autoHideOnTopEdge,
+    activeWorkspaceId,
+    activeStudioSurface,
+    isStudioMode,
+    isWorkspaceSelectorOpen,
+    isCreateStudioOpen,
+  ]);
 
   const getTabStyle = (tab: ActiveTab) => {
     if (activeTab === tab) {

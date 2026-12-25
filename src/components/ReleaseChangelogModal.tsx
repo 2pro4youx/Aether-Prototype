@@ -62,6 +62,21 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     ],
   },
   {
+    id: 'rel-perf-gpu-fps-eclipse',
+    category: 'performance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.41',
+    tag: 'Performance · UX',
+    title: 'NASA PC GPU Prompt, Deep Low-End Optimization, FPS Overlay & Minimal Eclipse Icon',
+    summary:
+      'Prompt-guided GPU tuning paired with a deep Low-End Mode engine overhaul, toggleable FPS overlay HUD, minimal Eclipse icon, and automatic top header showcase reveals on workspace/window switches.',
+    bullets: [
+      'First-launch "NASA PC (Dedicated GPU) or nah?" hardware check dialog (re-openable anytime from Settings -> General) to set Low-End Mode cleanly.',
+      'Rebuilt Low-End Mode from the ground up: detaches pointer spotlight listeners, throttles PolygonCanvas WebGL meshes, unmounts offscreen tabs/studios, disables continuous Framer Motion loops via MotionConfig, and removes SVG/software blur passes.',
+      'Added a toggleable FPS & frame-time HUD overlay in Settings -> General, minimal matte Eclipse moon emblem, and top header reveal animation whenever switching workspaces or windows (Aether Studio, Aether-Note, Gemini Workspace).',
+    ],
+  },
+  {
     id: 'rel-hw-auto-low-end',
     category: 'performance',
     releaseGroup: 'dec25-late',

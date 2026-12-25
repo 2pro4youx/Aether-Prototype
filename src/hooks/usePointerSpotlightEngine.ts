@@ -995,6 +995,37 @@ export function usePointerSpotlightEngine({
 
     invalidateCachedRectsRef.current = invalidateCachedRects;
 
+    let spotlightListenersAttached = false;
+    const attachSpotlightListeners = () => {
+      if (spotlightListenersAttached) return;
+      spotlightListenersAttached = true;
+      window.addEventListener('pointerdown', handlePointerDown, { capture: true });
+      window.addEventListener('pointerover', handlePointerMove, { capture: true, passive: true });
+      window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
+      window.addEventListener('click', handleClickInvalidateRect, { capture: true, passive: true });
+      window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
+      window.addEventListener('resize', invalidateCachedRects, { passive: true });
+      window.addEventListener('pointerup', handlePointerUp, { capture: true });
+      window.addEventListener('pointercancel', handlePointerCancel, { capture: true });
+      window.addEventListener('blur', handlePointerCancel);
+      document.addEventListener('mouseleave', handlePointerCancel);
+    };
+
+    const detachSpotlightListeners = () => {
+      if (!spotlightListenersAttached) return;
+      spotlightListenersAttached = false;
+      window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+      window.removeEventListener('pointerover', handlePointerMove, { capture: true });
+      window.removeEventListener('pointermove', handlePointerMove, { capture: true });
+      window.removeEventListener('click', handleClickInvalidateRect, { capture: true });
+      window.removeEventListener('scroll', handleScrollGlow, { capture: true });
+      window.removeEventListener('resize', invalidateCachedRects);
+      window.removeEventListener('pointerup', handlePointerUp, { capture: true });
+      window.removeEventListener('pointercancel', handlePointerCancel, { capture: true });
+      window.removeEventListener('blur', handlePointerCancel);
+      document.removeEventListener('mouseleave', handlePointerCancel);
+    };
+
     const handleLowEndModeChange = (e: Event) => {
       const enabled = (e as CustomEvent<boolean>).detail;
       if (enabled) {
@@ -1007,35 +1038,23 @@ export function usePointerSpotlightEngine({
           cancelAnimationFrame(scrollGlowRafRef.current);
           scrollGlowRafRef.current = null;
         }
+        detachSpotlightListeners();
+      } else {
+        attachSpotlightListeners();
       }
     };
 
+    if (!isLowEndActive()) {
+      attachSpotlightListeners();
+    }
+
     window.addEventListener(LOW_END_MODE_CHANGE_EVENT, handleLowEndModeChange);
-    window.addEventListener('pointerdown', handlePointerDown, { capture: true });
-    window.addEventListener('pointerover', handlePointerMove, { capture: true, passive: true });
-    window.addEventListener('pointermove', handlePointerMove, { capture: true, passive: true });
-    window.addEventListener('click', handleClickInvalidateRect, { capture: true, passive: true });
-    window.addEventListener('scroll', handleScrollGlow, { capture: true, passive: true });
-    window.addEventListener('resize', invalidateCachedRects, { passive: true });
-    window.addEventListener('pointerup', handlePointerUp, { capture: true });
-    window.addEventListener('pointercancel', handlePointerCancel, { capture: true });
-    window.addEventListener('blur', handlePointerCancel);
-    document.addEventListener('mouseleave', handlePointerCancel);
     window.addEventListener('contextmenu', handleContextMenu, { capture: true });
 
     return () => {
       invalidateCachedRectsRef.current = null;
       window.removeEventListener(LOW_END_MODE_CHANGE_EVENT, handleLowEndModeChange);
-      window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
-      window.removeEventListener('pointerover', handlePointerMove, { capture: true });
-      window.removeEventListener('pointermove', handlePointerMove, { capture: true });
-      window.removeEventListener('click', handleClickInvalidateRect, { capture: true });
-      window.removeEventListener('scroll', handleScrollGlow, { capture: true });
-      window.removeEventListener('resize', invalidateCachedRects);
-      window.removeEventListener('pointerup', handlePointerUp, { capture: true });
-      window.removeEventListener('pointercancel', handlePointerCancel, { capture: true });
-      window.removeEventListener('blur', handlePointerCancel);
-      document.removeEventListener('mouseleave', handlePointerCancel);
+      detachSpotlightListeners();
       window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
       if (hideHudTimerRef.current) clearTimeout(hideHudTimerRef.current);
       if (unmountHudTimerRef.current) clearTimeout(unmountHudTimerRef.current);
