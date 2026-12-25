@@ -1,37 +1,125 @@
 import {
+  ActiveTab,
+  AuditLog,
+  BackgroundTextureId,
+  ColorPaletteId,
+  CursorStyleId,
   DashboardCardInstance,
   EclipseProposedAction,
+  IconPackId,
   TaskItem,
   TimetableSlot,
   Workspace,
 } from '../types';
 
 export interface EclipseAppControlContext {
+  activeTab?: ActiveTab;
+  activeWorkspaceId?: string;
+  activeStudioSurface?: 'notebooklm' | 'onenote' | 'gemini' | null;
   tasks: TaskItem[];
   timetableSlots: TimetableSlot[];
   dashboardCards: DashboardCardInstance[];
   workspaces: Workspace[];
   folders: string[];
+  settings?: {
+    darkMode: boolean;
+    activePaletteId: ColorPaletteId;
+    activePaletteName: string;
+    palettes: Array<{ id: string; name: string; isSolid?: boolean }>;
+    iconPack: IconPackId;
+    backgroundTexture: BackgroundTextureId;
+    lowEndMode: boolean;
+    smoothScroll: boolean;
+    cursorStyle: CursorStyleId;
+    cursorColorAdapter: number;
+    blurTransitionSpeed: number;
+    selectedModel: string;
+    availableModels: Array<{ id: string; label: string }>;
+    enableThinking: boolean;
+    nightcoreMouse: { enabled: boolean; dwellMs: number };
+    personalization: {
+      customName: string;
+      geminiName: string;
+      eclipseName: string;
+      sharePersonalizationSettings: boolean;
+      memoryLevel: number;
+      eclipseMemoryLevel: number;
+      customInstructions: string;
+      eclipseCustomInstructions: string;
+      memories: Array<{ id: string; text: string; category: string }>;
+    };
+  };
+  analytics?: {
+    dailyStudySeconds: Record<string, number>;
+    workspaceSeconds: Record<string, number>;
+    auditLogs: AuditLog[];
+  };
 }
 
 const ACTION_TAG_RE = /\[\[ECLIPSE_ACTION\]\]([\s\S]*?)\[\[\/ECLIPSE_ACTION\]\]/gi;
 const STRAY_ACTION_TAG_RE = /\[\[\/?ECLIPSE_ACTION\]\]/gi;
+
+function formatSecondsCompact(totalSecs: number): string {
+  const s = Math.max(0, Math.round(totalSecs));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m`;
+  return `${s}s`;
+}
+
+function getLocalDateKey(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean {
   const q = userQuery.trim();
   if (!q) return false;
 
   const hasVerb =
-    /\b(add|create|make|new|schedule|book|plan|set\s*up|put|insert|edit|update|change|modify|rename|move|assign|star|unstar|reschedule|resize|pin|unpin|mark|complete|finish|toggle|delete|remove|drop|clear|sync)\b/i.test(
+    /\b(add|create|make|new|schedule|book|plan|set\s*up|set|put|insert|edit|update|change|modify|rename|move|assign|star|unstar|reschedule|resize|pin|unpin|mark|complete|finish|toggle|enable|disable|turn\s+on|turn\s+off|switch|apply|adjust|tune|remember|forget|delete|remove|drop|clear|sync|open|close|exit|leave|launch|enter|go\s+to|navigate|take\s+me|bring\s+me|show|visit|check)\b/i.test(
       q
     );
   const hasTarget =
-    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory)\b/i.test(
+    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|dark\s*mode|light\s*mode|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|model|thinking|nightcore|dwell)\b/i.test(
       q
     );
 
-  return hasVerb && hasTarget;
+  // Also catch standalone direct commands like "dark mode on", "light mode", "open settings", "close workspace"
+  const hasDirectPhrase =
+    /\b(dark\s*mode|light\s*mode|low[\s-]*end\s*mode|nightcore\s*mouse|high\s*thinking)\b/i.test(
+      q
+    ) && /\b(on|off|enable|disable|toggle|turn|use|switch|set|try)\b/i.test(q);
+
+  return (hasVerb && hasTarget) || hasDirectPhrase;
 }
+
+export const ECLIPSE_APP_NAVIGATION_GUIDE = `[AETHER APP NAVIGATION, FEATURES & SHORTCUTS GUIDE]:
+- Main Views:
+  1. Dashboard (\`dashboard\`): Topographic study heatmap, Work Timeline Graph, Tasks (with repeating weekly sync), Weekly Timetable, Syllabus, Exam Schedule, Planner, Scratchpad, Calendar, plus Metaverse drag/resize edit mode and Layout Lock.
+  2. Library (\`library\`): Hierarchical Folders & Workspaces manager, starring, moving, importing/exporting JSON workspace bundles.
+  3. Analytics (\`analytics\`): Daily/weekly/all-time study hours, breakdown by workspace, and system activity audit log.
+  4. Settings (\`settings\`) with 4 sub-tabs:
+     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Backup JSON.
+     - \`gemini-model\`: Gemini API Key, Active Model selector, High Thinking toggle.
+     - \`gemini-personalization\`: Preferred user first name, Gemini & Eclipse custom names, Shared vs Independent mode, Memory depth slider (0-100%) + Learned traits, Custom Instructions.
+     - \`nightcore-mouse\`: Nightcore Mouse (Beta) dwell auto-clicker (0.10s-2.00s dwell, presets & safety shields).
+  5. Inside a Workspace (\`notebooklm\`): Switch freely between 3 surfaces: Aether Studio (multi-source grounding + study guides/audio scripts/briefings), Aether Note (rich block notebooks, diagrams, tables, drawing canvas, Ctrl+V image paste & crop), and Gemini Workspace (full-screen deep strategist). To exit an open workspace back outside, Hold \`Esc\` until the circular progress ring completes or drag/click the top header Back control.
+- Keyboard Shortcuts:
+  - \`Cmd/Ctrl + K\`: Command Palette (search everything)
+  - \`Cmd/Ctrl + /\` or \`Alt + /\`: Keyboard Shortcuts menu
+  - \`Alt + K\`: Notification Center & Changelog
+  - \`Alt + N\`: Create New modal (Workspace, Folder, Task, Note, Timetable slot)
+  - \`Alt + W\`: Workspaces Studio switcher drawer
+  - \`Alt + T\`: Toggle Dark / Light Mode
+  - \`Alt + 1..5\`: Dashboard / Library / Open Active Workspace / Analytics / Settings
+  - Inside a focused Workspace: \`Alt + 1\` = Gemini Workspace, \`Alt + 2\` = Aether Studio, \`Alt + 3\` = Aether Note, \`Hold Esc\` = Exit Workspace.
+- What you (Eclipse) can do for the user: Guide them clearly on any screen/feature, check live Analytics/Settings/Schedule/Notes directly from the snapshot, AND propose instant action confirmation cards for navigation, opening/closing/switching workspaces, Settings/Theme/Palette/Personalization/Nightcore tweaks, Tasks, Timetable, Dashboard cards, Library folders, and Aether-Note pages.`;
 
 export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext): string {
   const tasksLines =
@@ -70,21 +158,105 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
 
   const wsLines =
     ctx.workspaces.length > 0
-      ? ctx.workspaces.slice(0, 40).map(
-          (w) =>
-            `  - id: "${w.id}" | name: "${w.name}" | folder: "${w.folder || 'Assorted Workspaces'}" | mode: "${
-              w.mode || 'full'
-            }" | starred: ${Boolean(w.starred)} | closed: ${Boolean(w.isClosed)} | desc: "${(
-              w.description || ''
-            ).slice(0, 80)}"`
-        )
+      ? ctx.workspaces.slice(0, 40).map((w) => {
+          const isActive = ctx.activeWorkspaceId && w.id === ctx.activeWorkspaceId;
+          return `  - id: "${w.id}" | name: "${w.name}"${isActive ? ' [CURRENTLY_ACTIVE]' : ''} | status: ${
+            w.isClosed ? 'CLOSED' : 'OPEN'
+          } | folder: "${w.folder || 'Assorted Workspaces'}" | mode: "${
+            w.mode || 'full'
+          }" | starred: ${Boolean(w.starred)} | desc: "${(w.description || '').slice(0, 70)}"`;
+        })
       : ['  (no workspaces)'];
 
   const folderLines =
     ctx.folders.length > 0 ? ctx.folders.map((f) => `"${f}"`).join(', ') : '(none)';
 
-  return [
-    '[LIVE AETHER APP SNAPSHOT — Use EXACT IDs below when updating or deleting existing items]:',
+  const locationSummary =
+    ctx.activeTab === 'notebooklm'
+      ? `Inside Workspace (${ctx.activeWorkspaceId || 'unknown'}) · Surface: ${ctx.activeStudioSurface || 'notebooklm'}`
+      : `Main Tab: ${ctx.activeTab || 'dashboard'}`;
+
+  const sections: string[] = [
+    ECLIPSE_APP_NAVIGATION_GUIDE,
+    `[LIVE AETHER APP SNAPSHOT — Use EXACT IDs below when updating, opening, or deleting items]:`,
+    `Current Screen: ${locationSummary}`,
+  ];
+
+  if (ctx.settings) {
+    const s = ctx.settings;
+    const p = s.personalization;
+    const paletteList = s.palettes
+      .map((pal) => `${pal.name} (${pal.id}${pal.isSolid ? ', solid' : ''})`)
+      .join(', ');
+    const modelList = s.availableModels.map((m) => `${m.label} (${m.id})`).join(', ');
+    const memoriesSummary =
+      p.memories.length > 0
+        ? p.memories
+            .slice(0, 15)
+            .map((m) => `[${m.id}] (${m.category}) "${m.text}"`)
+            .join('; ')
+        : '(none saved)';
+
+    sections.push(
+      `Live Settings & Personalization Snapshot:`,
+      `  - Appearance: darkMode=${s.darkMode} (${s.darkMode ? 'Dark' : 'Light'}), palette="${s.activePaletteName}" (id: "${s.activePaletteId}"), iconPack="${s.iconPack}" (gradient|white|black), backgroundTexture="${s.backgroundTexture}" (none|dots|topographic)`,
+      `  - Performance & Motion: lowEndMode=${s.lowEndMode}, smoothScroll=${s.smoothScroll}, blurTransitionSpeed=${s.blurTransitionSpeed} (range 0.4..2.5)`,
+      `  - Cursor: cursorStyle="${s.cursorStyle}" (arrow|chevron|circle|crosshair|cross|pen), cursorColorAdapter=${s.cursorColorAdapter}% (0..100)`,
+      `  - Nightcore Mouse (Beta): enabled=${s.nightcoreMouse.enabled}, dwellMs=${s.nightcoreMouse.dwellMs}ms (${(s.nightcoreMouse.dwellMs / 1000).toFixed(2)}s, range 100..2000ms)`,
+      `  - AI Engine: selectedModel="${s.selectedModel}", enableThinking=${s.enableThinking}`,
+      `  - Personalization: userPreferredName="${p.customName || '(account default)'}", geminiName="${p.geminiName}", eclipseName="${p.eclipseName}", sharePersonalizationSettings=${p.sharePersonalizationSettings}, geminiMemoryLevel=${p.memoryLevel}%, eclipseMemoryLevel=${p.eclipseMemoryLevel}%`,
+      `  - Gemini Custom Instructions: ${p.customInstructions ? `"${p.customInstructions.slice(0, 260)}"` : '(empty)'}`,
+      `  - Eclipse Custom Instructions: ${p.eclipseCustomInstructions ? `"${p.eclipseCustomInstructions.slice(0, 260)}"` : '(empty)'}`,
+      `  - Saved Characteristic Memories (${p.memories.length}): ${memoriesSummary}`,
+      `  - Available Theme Palettes: ${paletteList}`,
+      `  - Available AI Models: ${modelList}`
+    );
+  }
+
+  if (ctx.analytics) {
+    const { dailyStudySeconds, workspaceSeconds, auditLogs } = ctx.analytics;
+    const todayKey = getLocalDateKey(0);
+    const yesterdayKey = getLocalDateKey(-1);
+    const todaySecs = Number(dailyStudySeconds[todayKey] || 0);
+    const yesterdaySecs = Number(dailyStudySeconds[yesterdayKey] || 0);
+
+    let last7Secs = 0;
+    for (let i = 0; i < 7; i++) {
+      last7Secs += Number(dailyStudySeconds[getLocalDateKey(-i)] || 0);
+    }
+    const allDailyValues = Object.values(dailyStudySeconds).map((v) => Number(v) || 0);
+    const totalAllTimeSecs = allDailyValues.reduce((acc, n) => acc + n, 0);
+    const activeStudyDays = allDailyValues.filter((n) => n >= 60).length;
+
+    const wsNameMap = new Map(ctx.workspaces.map((w) => [w.id, w.name]));
+    const topWorkspaces = Object.entries(workspaceSeconds)
+      .map(([wsId, secs]) => ({
+        name: wsNameMap.get(wsId) || wsId,
+        secs: Number(secs) || 0,
+      }))
+      .filter((x) => x.secs > 0)
+      .sort((a, b) => b.secs - a.secs)
+      .slice(0, 8)
+      .map((x) => `${x.name}: ${formatSecondsCompact(x.secs)}`)
+      .join(', ');
+
+    const recentAudit =
+      auditLogs.length > 0
+        ? auditLogs
+            .slice(0, 8)
+            .map((l) => `${l.timestamp} · ${l.action}: ${l.detail}`)
+            .join(' | ')
+        : '(no recent audit logs)';
+
+    sections.push(
+      `Live Study Analytics Snapshot:`,
+      `  - Today (${todayKey}): ${formatSecondsCompact(todaySecs)} | Yesterday (${yesterdayKey}): ${formatSecondsCompact(yesterdaySecs)} | Last 7 Days: ${formatSecondsCompact(last7Secs)} | All-Time Total: ${formatSecondsCompact(totalAllTimeSecs)} (${activeStudyDays} active days >= 1m)`,
+      `  - Top Workspaces by Time: ${topWorkspaces || '(none tracked yet)'}`,
+      `  - Recent Activity Logs: ${recentAudit}`
+    );
+  }
+
+  sections.push(
     `Tasks (${ctx.tasks.length}):`,
     ...tasksLines,
     `Weekly Timetable Slots (${ctx.timetableSlots.length}):`,
@@ -93,23 +265,25 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
     ...cardLines,
     `Workspaces (${ctx.workspaces.length}):`,
     ...wsLines,
-    `Library Folders (${ctx.folders.length}): ${folderLines}`,
-  ].join('\n');
+    `Library Folders (${ctx.folders.length}): ${folderLines}`
+  );
+
+  return sections.join('\n');
 }
 
-export const ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL = `[ECLIPSE LIVE WORKSPACE, DASHBOARD & SCHEDULE ACTION PROTOCOL]:
-You can inspect the user's live Tasks, Weekly Timetable Slots, Dashboard Blocks, Workspaces, and Library Folders from the snapshot above, AND propose real changes for them.
+export const ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL = `[ECLIPSE FULL-APP CONTROL & CONFIRMATION ACTION PROTOCOL]:
+You can inspect and answer questions about EVERYTHING in Aether (Dashboard, Tasks, Timetable, Workspaces, Folders, Analytics, Settings, Theme Palettes, Personalization, Nightcore Mouse) AND propose real live changes across the entire app.
 
 CRITICAL SAFETY & CONFIRMATION RULE:
-- NEVER claim changes have already been saved to the app. Every change below renders an interactive Confirmation Card that the user must approve before it is saved!
-- In your conversational text, briefly explain the proposed changes and invite the user to click **Confirm & Save** on the confirmation card(s) below.
+- NEVER claim changes have already been saved or navigation has already occurred. Every action emits an interactive Confirmation Card that the user clicks **Confirm & Apply** (or **Confirm All**) to execute!
+- In your conversational text, clearly explain what you are proposing and invite the user to click **Confirm & Apply** below.
 - Emit ONE \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` block containing valid JSON per distinct action you propose.
-- When updating or deleting an existing item, ALWAYS include its exact \`id\` from the Live Snapshot above (for folders, use exact \`folderPath\` or \`oldName\`).
+- Always use exact IDs from the Live Snapshot above when targeting existing items.
 
 Supported \`type\` values and exact JSON schemas:
 1. \`create_task\`:
    { "type": "create_task", "title": "Add Task: ...", "summary": "...", "details": ["..."], "payload": { "title": string, "category": string, "priority": "low"|"medium"|"high", "dueAt": string|null, "highlighted": boolean, "repeatDays": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], "repeatTimes": { "Mon": "09:00" } } }
-   Note: If \`repeatDays\` is provided, approving this task automatically syncs corresponding Weekly Timetable slots!
+   Note: If \`repeatDays\` is provided, approving this task automatically syncs Weekly Timetable slots!
 2. \`update_task\`:
    { "type": "update_task", "title": "Update Task: ...", "summary": "...", "details": ["..."], "payload": { "taskId": string, "updates": { "title"?: string, "category"?: string, "priority"?: "low"|"medium"|"high", "completed"?: boolean, "dueAt"?: string|null, "highlighted"?: boolean, "repeatDays"?: string[], "repeatTimes"?: Record<string,string> } } }
 3. \`delete_task\`:
@@ -130,12 +304,30 @@ Supported \`type\` values and exact JSON schemas:
    { "type": "create_workspace", "title": "Create Workspace: ...", "summary": "...", "details": ["..."], "payload": { "name": string, "description"?: string, "folder"?: string, "mode"?: "full"|"onenote-only", "starred"?: boolean, "openNow"?: boolean } }
 11. \`update_workspace\`:
    { "type": "update_workspace", "title": "Update Workspace: ...", "summary": "...", "details": ["..."], "payload": { "workspaceId": string, "updates": { "name"?: string, "description"?: string, "folder"?: string, "starred"?: boolean, "color"?: string, "isClosed"?: boolean } } }
-12. \`create_folder\`:
+12. \`open_workspace\`:
+   { "type": "open_workspace", "title": "Open Workspace: ...", "summary": "...", "details": ["..."], "payload": { "workspaceId"?: string, "name"?: string, "surface"?: "notebooklm"|"onenote"|"gemini" } }
+13. \`close_workspace\`:
+   { "type": "close_workspace", "title": "Close / Exit Workspace", "summary": "...", "details": ["..."], "payload": { "workspaceId"?: string, "name"?: string, "mode"?: "exit_to_dashboard"|"close_tab" } }
+   Note: Use \`"mode": "exit_to_dashboard"\` when user says "exit workspace" / "leave workspace"; use \`"mode": "close_tab"\` when user says "close the workspace tab".
+14. \`switch_studio_surface\`:
+   { "type": "switch_studio_surface", "title": "Switch Studio Surface: ...", "summary": "...", "details": ["..."], "payload": { "surface": "notebooklm"|"onenote"|"gemini", "workspaceId"?: string } }
+   Note: "notebooklm" = Aether Studio, "onenote" = Aether Note, "gemini" = Gemini Workspace.
+15. \`create_folder\`:
    { "type": "create_folder", "title": "Create Folder: ...", "summary": "...", "details": ["..."], "payload": { "name": string, "parentFolder"?: string } }
-13. \`update_folder\`:
+16. \`update_folder\`:
    { "type": "update_folder", "title": "Update Folder: ...", "summary": "...", "details": ["..."], "payload": { "oldFolderPath": string, "newLeafName": string, "newParentPath"?: string } }
+17. \`navigate_app\`:
+   { "type": "navigate_app", "title": "Open ...", "summary": "...", "details": ["..."], "payload": { "target"?: "lander"|"dashboard"|"library"|"analytics"|"settings", "settingsTab"?: "general"|"gemini-model"|"gemini-personalization"|"nightcore-mouse", "openModal"?: "create"|"command-palette"|"shortcuts"|"notifications"|"workspace-selector"|null } }
+18. \`update_appearance_settings\`:
+   { "type": "update_appearance_settings", "title": "Update Appearance & Theme", "summary": "...", "details": ["..."], "payload": { "darkMode"?: boolean, "paletteIdOrName"?: string, "backgroundTexture"?: "none"|"dots"|"topographic", "iconPack"?: "gradient"|"white"|"black", "lowEndMode"?: boolean, "smoothScroll"?: boolean, "cursorStyle"?: "arrow"|"chevron"|"circle"|"crosshair"|"cross"|"pen", "cursorColorAdapter"?: number (0-100), "blurTransitionSpeed"?: number (0.4-2.5) } }
+19. \`update_ai_settings\`:
+   { "type": "update_ai_settings", "title": "Update AI Engine Settings", "summary": "...", "details": ["..."], "payload": { "selectedModel"?: string (exact ID from Available AI Models), "enableThinking"?: boolean } }
+20. \`update_personalization\`:
+   { "type": "update_personalization", "title": "Update Gemini & Eclipse Personalization", "summary": "...", "details": ["..."], "payload": { "customName"?: string, "geminiName"?: string, "eclipseName"?: string, "sharePersonalizationSettings"?: boolean, "targetAgent"?: "gemini"|"eclipse"|"both", "memoryLevel"?: number (0-100), "customInstructions"?: string, "appendInstructions"?: string, "addMemory"?: { "text": string, "category"?: "trait"|"style"|"preference"|"background"|"study"|"goal"|"context" }, "removeMemoryId"?: string, "clearMemories"?: boolean } }
+21. \`update_nightcore_mouse\`:
+   { "type": "update_nightcore_mouse", "title": "Update Nightcore Mouse (Beta)", "summary": "...", "details": ["..."], "payload": { "enabled"?: boolean, "dwellMs"?: number (100-2000) } }
 
-Never emit fake or placeholder IDs for existing updates/deletes; only propose actions you intend the user to confirm. Keep JSON strictly valid inside each \`[[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]]\` block.
+Never emit fake or placeholder IDs for updates/deletes; only propose actions you intend the user to confirm. Keep JSON strictly valid inside each \`[[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]]\` block.
 `;
 
 export function extractEclipseActionDirectives(rawReply: string): {

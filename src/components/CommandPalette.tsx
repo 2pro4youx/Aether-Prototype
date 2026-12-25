@@ -19,6 +19,7 @@ import {
   CornerDownLeft,
   X,
   Folder,
+  Bell,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ActiveTab, ColorPalette, Workspace } from '../types';
@@ -56,6 +57,7 @@ interface CommandPaletteProps {
   onToggleWorkspaceSelector: () => void;
   onOpenCreate: () => void;
   onToggleDarkMode: () => void;
+  onToggleNotifications?: () => void;
   onJumpToWorkspaceTarget: (target: CommandPaletteActionTarget) => void;
 }
 
@@ -81,6 +83,8 @@ interface ShortcutDef {
 export const KEYBOARD_SHORTCUTS: ShortcutDef[] = [
   { id: 'cmd-k', group: 'Command Palette', label: 'Open / Close Command Palette', keys: ['⌘ / Ctrl', 'K'] },
   { id: 'cmd-slash', group: 'Command Palette', label: 'View Keyboard Shortcuts', keys: ['⌘ / Ctrl', '/'] },
+  { id: 'alt-slash', group: 'Command Palette', label: 'View Keyboard Shortcuts (Alt)', keys: ['Alt', '/'] },
+  { id: 'alt-k', group: 'Command Palette', label: 'Open / Close Notifications', keys: ['Alt', 'K'] },
   { id: 'alt-1', group: 'Navigation', label: 'Go to Dashboard (Outside Workspace)', keys: ['Alt', '1'] },
   { id: 'alt-2', group: 'Navigation', label: 'Go to My Library (Outside Workspace)', keys: ['Alt', '2'] },
   { id: 'alt-3', group: 'Navigation', label: 'Open Active Workspace (Outside Workspace)', keys: ['Alt', '3'] },
@@ -89,6 +93,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDef[] = [
   { id: 'alt-1-ws', group: 'Studios & Actions', label: 'Gemini Workspace (Focused Workspace)', keys: ['Alt', '1'] },
   { id: 'alt-2-ws', group: 'Studios & Actions', label: 'Aether Studio (Focused Workspace)', keys: ['Alt', '2'] },
   { id: 'alt-3-ws', group: 'Studios & Actions', label: 'Aether Note (Focused Workspace)', keys: ['Alt', '3'] },
+  { id: 'hold-esc', group: 'Studios & Actions', label: 'Exit Active Workspace (Hold)', keys: ['Hold Esc'] },
   { id: 'alt-n', group: 'Studios & Actions', label: 'Open Create New', keys: ['Alt', 'N'] },
   { id: 'alt-w', group: 'Studios & Actions', label: 'Toggle Workspaces Studio', keys: ['Alt', 'W'] },
   { id: 'alt-t', group: 'Studios & Actions', label: 'Toggle Dark / Light Mode', keys: ['Alt', 'T'] },
@@ -124,6 +129,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
     onToggleWorkspaceSelector,
     onOpenCreate,
     onToggleDarkMode,
+    onToggleNotifications,
     onJumpToWorkspaceTarget,
   }) => {
     const [query, setQuery] = useState('');
@@ -184,8 +190,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           return;
         }
 
-        // Cmd/Ctrl + / toggles Shortcuts Reference inside Command Palette
-        if (mod && !e.altKey && e.code === 'Slash') {
+        // Cmd/Ctrl + / or Alt + / toggles Shortcuts Reference inside Command Palette
+        if (((mod && !e.altKey) || (e.altKey && !mod)) && e.code === 'Slash') {
           e.preventDefault();
           e.stopPropagation();
           if (isOpen && mode === 'shortcuts') {
@@ -193,6 +199,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           } else {
             onOpenPalette('shortcuts');
           }
+          return;
+        }
+
+        // Alt + K toggles Notification Center
+        if (e.altKey && !mod && e.code === 'KeyK') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (isOpen) {
+            onClose();
+          }
+          onToggleNotifications?.();
           return;
         }
 
@@ -301,6 +318,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       onSelectTab,
       onSelectWorkspace,
       onToggleDarkMode,
+      onToggleNotifications,
       onToggleWorkspaceSelector,
     ]);
 
@@ -409,12 +427,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           onSelect: () => onSelectStudioSurface('onenote'),
         },
         {
+          id: 'act-notifications',
+          group: 'Actions',
+          title: 'Notifications & Changelog',
+          subtitle: 'Open notifications, timetable alerts, tasks & release log',
+          keywords: 'notifications alerts changelog timetable exams tasks bell',
+          shortcut: 'Alt + K',
+          icon: <Bell className="w-4 h-4" />,
+          onSelect: () => {
+            onClose();
+            onToggleNotifications?.();
+          },
+        },
+        {
           id: 'act-shortcuts',
           group: 'Actions',
           title: 'Keyboard Shortcuts Reference',
           subtitle: 'View all keyboard shortcuts across Aether',
           keywords: 'shortcuts hotkeys keys help',
-          shortcut: '⌘ / Ctrl + /',
+          shortcut: '⌘/ · Alt+/',
           icon: <Keyboard className="w-4 h-4" />,
           onSelect: () => setMode('shortcuts'),
         },
@@ -507,6 +538,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       onSelectTab,
       onSelectWorkspace,
       onToggleDarkMode,
+      onToggleNotifications,
       onToggleWorkspaceSelector,
       workspaces,
     ]);

@@ -435,10 +435,30 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     : 'main';
 
   useEffect(() => {
-    if (!showNotificationBell || isHeaderHidden) {
+    if (!isAuthenticated || isWorkspaceSelectorOpen || isCreateStudioOpen) {
       setIsNotificationOpen(false);
     }
-  }, [showNotificationBell, isHeaderHidden]);
+  }, [isAuthenticated, isWorkspaceSelectorOpen, isCreateStudioOpen]);
+
+  useEffect(() => {
+    const onToggleNotif = () => {
+      setIsNotificationOpen((prev) => !prev);
+    };
+    const onOpenNotif = () => {
+      setIsNotificationOpen(true);
+    };
+    const onCloseNotif = () => {
+      setIsNotificationOpen(false);
+    };
+    window.addEventListener('aether-toggle-notifications', onToggleNotif);
+    window.addEventListener('aether-open-notifications', onOpenNotif);
+    window.addEventListener('aether-close-notifications', onCloseNotif);
+    return () => {
+      window.removeEventListener('aether-toggle-notifications', onToggleNotif);
+      window.removeEventListener('aether-open-notifications', onOpenNotif);
+      window.removeEventListener('aether-close-notifications', onCloseNotif);
+    };
+  }, []);
 
   const [notifBadgeNow, setNotifBadgeNow] = useState<Date>(() => new Date());
   const [pauseRevision, setPauseRevision] = useState(0);
@@ -1861,7 +1881,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
               </div>
             </motion.header>
 
-            {showNotificationBell && (
+            {isAuthenticated && (
               <NotificationCenterPopover
                 isOpen={isNotificationOpen}
                 onClose={handleCloseNotifications}

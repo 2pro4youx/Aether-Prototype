@@ -512,18 +512,23 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (viewingAttachment) {
+          e.preventDefault();
+          e.stopPropagation();
           setViewingAttachment(null);
           return;
         }
         if (deleteConfirmation.isOpen) {
+          e.preventDefault();
+          e.stopPropagation();
           setDeleteConfirmation({ isOpen: false, convId: '', convTitle: '' });
           return;
         }
         if (isModelDropdownOpen) {
+          e.preventDefault();
+          e.stopPropagation();
           setIsModelDropdownOpen(false);
           return;
         }
-        onCloseBack();
       }
     };
     window.addEventListener('keydown', handleKeyDown);

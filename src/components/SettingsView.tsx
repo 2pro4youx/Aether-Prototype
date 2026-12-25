@@ -59,6 +59,7 @@ import { getLenis } from '../hooks/useSmoothScroll';
 import { getActiveGeminiApiKey, setActiveGeminiApiKey, verifyGeminiApiKey, AVAILABLE_GEMINI_MODELS } from '../utils/geminiClient';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ModeToggleButton } from './ModeToggleButton';
+import { EclipseMoonIcon } from './EclipseMoonIcon';
 import {
   DEFAULT_ECLIPSE_AGENT_NAME,
   DEFAULT_GEMINI_AGENT_NAME,
@@ -4084,8 +4085,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <label className={`text-xs font-bold ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                        Floating Copilot Name
+                      <label className={`text-xs font-bold flex items-center gap-2 ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                        <span className="w-5 h-5 rounded-md bg-[#0a0c12] border border-white/15 flex items-center justify-center shrink-0">
+                          <EclipseMoonIcon size={14} />
+                        </span>
+                        <span>Floating Copilot Name</span>
                       </label>
                       <span className="text-[10px] font-mono text-slate-400">Default: Eclipse</span>
                     </div>
@@ -4198,7 +4202,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                         key={agentKey}
                         type="button"
                         onClick={() => setEditingAgentTab(agentKey)}
-                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
                           active
                             ? 'text-slate-950 shadow-sm'
                             : darkMode
@@ -4214,7 +4218,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                             : undefined
                         }
                       >
-                        {label}
+                        {agentKey === 'eclipse' ? (
+                          <span className="w-4 h-4 rounded-md bg-[#0a0c12] flex items-center justify-center shrink-0">
+                            <EclipseMoonIcon size={12} />
+                          </span>
+                        ) : (
+                          <Bot className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{label}</span>
                       </button>
                     );
                   })}

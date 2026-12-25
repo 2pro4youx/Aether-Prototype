@@ -1,11 +1,9 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Sparkles,
   Square,
   X,
   Loader2,
-  Bot,
   ChevronLeft,
   ChevronRight,
   ArrowDown,
@@ -32,8 +30,14 @@ import {
   Calendar,
   LayoutGrid,
   FolderOpen,
+  Compass,
+  Sliders,
+  Cpu,
+  MousePointerClick,
+  UserCheck,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { EclipseMoonIcon } from './EclipseMoonIcon';
 
 import {
   ColorPalette,
@@ -549,6 +553,11 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               const isSlot = proposal.type.includes('timetable_slot');
               const isDashboard = proposal.type.includes('dashboard_card');
               const isFolder = proposal.type.includes('_folder');
+              const isNavigate = proposal.type === 'navigate_app';
+              const isAppearance = proposal.type === 'update_appearance_settings';
+              const isAiSettings = proposal.type === 'update_ai_settings';
+              const isPersonalization = proposal.type === 'update_personalization';
+              const isNightcore = proposal.type === 'update_nightcore_mouse';
               const categoryLabel = isTask
                 ? 'Task'
                 : isSlot
@@ -557,6 +566,16 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                 ? 'Dashboard'
                 : isFolder
                 ? 'Folder'
+                : isNavigate
+                ? 'Navigation'
+                : isAppearance
+                ? 'Appearance'
+                : isAiSettings
+                ? 'AI Settings'
+                : isPersonalization
+                ? 'Personalization'
+                : isNightcore
+                ? 'Nightcore'
                 : 'Workspace';
               const ActionIcon = isTask
                 ? CheckCircle2
@@ -566,6 +585,16 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                 ? LayoutGrid
                 : isFolder
                 ? FolderOpen
+                : isNavigate
+                ? Compass
+                : isAppearance
+                ? Sliders
+                : isAiSettings
+                ? Cpu
+                : isPersonalization
+                ? UserCheck
+                : isNightcore
+                ? MousePointerClick
                 : Layers;
               const isPending = proposal.status === 'pending';
               const isApplied = proposal.status === 'applied';
@@ -651,7 +680,13 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                         className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer inline-flex items-center gap-1"
                       >
                         <Check className="w-3 h-3" />
-                        <span>Confirm &amp; Save</span>
+                        <span>
+                          {proposal.type === 'navigate_app' ||
+                          proposal.type === 'open_workspace' ||
+                          proposal.type === 'switch_studio_surface'
+                            ? 'Open Now'
+                            : 'Confirm & Apply'}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -2517,7 +2552,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const liveAppControlSection =
         hasLiveWorkspaceControl && eclipseControlContextRef.current
           ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${
-              wantsWorkspaceAction ? ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL : ''
+              wantsWorkspaceAction
+                ? ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL
+                : '[Eclipse App Guide & Analytics Mode]: You have full visibility into the Aether App Guide, live Settings, Personalization, and Study Analytics above. Answer any navigation, shortcut, settings, or analytics question accurately and concisely.'
             }\n\n`
           : '';
 
@@ -2844,12 +2881,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               aria-label={`Open ${eclipseName} Assistant`}
             >
               <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-950 font-bold shadow-md relative shrink-0"
+                className="w-8 h-8 rounded-xl flex items-center justify-center shadow-md relative shrink-0 border"
                 style={{
-                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  background: 'linear-gradient(145deg, #090b10, #151822)',
+                  borderColor: `${activePalette.primary}55`,
                 }}
               >
-                <Sparkles className="w-4 h-4 fill-slate-950" />
+                <EclipseMoonIcon size={20} />
                 <span
                   className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-slate-950 ${
                     hasGeminiApiKey
@@ -3024,12 +3062,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <div
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-950 shadow-sm font-bold relative shrink-0"
+                    className="w-7 h-7 rounded-lg flex items-center justify-center shadow-sm relative shrink-0 border"
                     style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      background: 'linear-gradient(145deg, #090b10, #151822)',
+                      borderColor: `${activePalette.primary}55`,
                     }}
                   >
-                    <Bot className="w-4 h-4" />
+                    <EclipseMoonIcon size={18} />
                     <span
                       className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-slate-950 ${
                         hasGeminiApiKey

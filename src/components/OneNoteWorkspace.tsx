@@ -14182,6 +14182,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (e.key === 'Escape') {
         if (sectionToDelete || pageToDelete || notebookToDelete) {
           e.preventDefault();
+          e.stopPropagation();
           setSectionToDelete(null);
           setPageToDelete(null);
           setNotebookToDelete(null);
@@ -14189,24 +14190,25 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         }
         if (isSearchOpen) {
           e.preventDefault();
+          e.stopPropagation();
           setIsSearchOpen(false);
           setHighlightedSearchBlockId(null);
           return;
         }
         if (highlighterMode !== 'off') {
+          e.stopPropagation();
           setHighlighterMode('off');
           return;
         }
         if (activeSelectionRef.current) {
+          e.stopPropagation();
           setActiveSelection(null);
           return;
         }
         if (isNotebookDropdownOpen) {
+          e.stopPropagation();
           setIsNotebookDropdownOpen(false);
           return;
-        }
-        if (!standalone) {
-          onCloseBack();
         }
       }
     };

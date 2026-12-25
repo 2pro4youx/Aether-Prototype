@@ -1457,10 +1457,23 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (viewingAttachment) setViewingAttachment(null);
-      else if (previewSource) setPreviewSource(null);
-      else if (studioOutput) setStudioOutput(null);
-      else if (showAddSourceModal) setShowAddSourceModal(false);
+      if (viewingAttachment) {
+        e.preventDefault();
+        e.stopPropagation();
+        setViewingAttachment(null);
+      } else if (previewSource) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPreviewSource(null);
+      } else if (studioOutput) {
+        e.preventDefault();
+        e.stopPropagation();
+        setStudioOutput(null);
+      } else if (showAddSourceModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowAddSourceModal(false);
+      }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
@@ -2497,15 +2510,6 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 {unhingedMode ? 'Unhinged' : 'Grounded'}
               </span>
             </div>
-            <p className={`text-xs mt-0.5 truncate ${darkMode ? 'text-slate-400' : 'text-slate-600 font-medium'}`}>
-              {sources.length} sources indexed ({selectedSources.length} checked)
-              {oneNoteBundle.totalPages > 0
-                ? ` · ${oneNoteBundle.totalPages} Aether-Note ${oneNoteBundle.totalPages === 1 ? 'page' : 'pages'} ${
-                    includeOneNoteNotes ? 'linked' : 'unlinked'
-                  }`
-                : ''}
-              {unhingedMode ? ' · Unrestricted open knowledge active' : ' · 16:9 Studio Canvas'}
-            </p>
           </div>
         </div>
 

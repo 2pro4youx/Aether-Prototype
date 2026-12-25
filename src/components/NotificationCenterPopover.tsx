@@ -107,6 +107,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec25-hold-esc-eclipse-moon-navigation',
+    tag: 'Latest',
+    title: 'Hold-Esc Exit Timer, Moon Eclipse Icon, Full-App Copilot & Alt+/ / Alt+K',
+    summary:
+      'Added a circular progress timer HUD when holding Esc inside an active workspace to exit cleanly; designed a custom solar-lunar Eclipse icon across Eclipse and Settings; removed the noisy source-count subtitle line from Aether Studio; added Alt+/ for Keyboard Shortcuts and Alt+K for Notifications; and upgraded Eclipse to guide users across Aether, inspect live Study Analytics, and apply Settings, Theme Appearance, Personalization, Nightcore Mouse, and Workspace actions directly.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
     id: 'chg-dec25-aether-studio-note-images-blocks',
     tag: 'Release',
     title: 'Aether Studio Rebrand, Note Image Paste & Smart Block Deletion',
@@ -119,7 +127,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     tag: 'UX',
     title: 'Updated Keyboard Commands & Focused Workspace Switching',
     summary:
-      'Bound Alt+N to open Create New, removed the standalone ? shortcuts trigger in favor of Cmd/Ctrl+/, and made Alt+1, Alt+2, and Alt+3 switch directly between Gemini Workspace, Aether Studio, and Aether Note whenever a workspace is opened and focused.',
+      'Bound Alt+N to open Create New, replaced standalone ? with Cmd/Ctrl+/ and Alt+/, added Alt+K for Notification Center, and made Alt+1, Alt+2, and Alt+3 switch directly between Gemini Workspace, Aether Studio, and Aether Note whenever a workspace is opened and focused.',
     dateLabel: 'Dec 25, 2026',
   },
   {
@@ -969,13 +977,23 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
           return;
         }
         const anchor = anchorRef.current;
-        if (!anchor) return;
-        const rect = anchor.getBoundingClientRect();
+        const rect = anchor ? anchor.getBoundingClientRect() : null;
+        const hasVisibleAnchor = Boolean(
+          rect &&
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.bottom > 0 &&
+            rect.top < window.innerHeight
+        );
         const width = Math.min(448, window.innerWidth - 20);
         const margin = 10;
-        let left = rect.right - width + 14;
+        let left =
+          hasVisibleAnchor && rect
+            ? rect.right - width + 14
+            : Math.round((window.innerWidth - width) / 2);
         left = Math.max(margin, Math.min(window.innerWidth - width - margin, left));
-        const top = Math.max(margin, rect.bottom + 14);
+        const top =
+          hasVisibleAnchor && rect ? Math.max(margin, rect.bottom + 14) : 84;
         const viewportHeight = window.innerHeight;
         setPos((prev) =>
           prev &&

@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo, Suspense, lazy } from 'react';
 import { Sliders, Sparkles, MoveVertical } from 'lucide-react';
-import { getBlurTransitionTimings, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
+import { getBlurTransitionTimings, setBlurTransitionSpeed, useBlurTransitionSpeed } from './utils/blurTransitionSpeed';
 import { GoogleAuthProvider, onAuthStateChanged, signOut, signInWithPopup, User } from 'firebase/auth';
 import { auth, ensureAuthPersistence, googleProvider } from './firebase';
 import {
@@ -153,6 +153,7 @@ const AuthOnboardingModal = lazy(loadAuthOnboardingModal);
 
 import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
+import { WorkspaceHoldEscExitHud } from './components/WorkspaceHoldEscExitHud';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
 import {
   WindowBlurMotionMain,
@@ -166,6 +167,7 @@ import { getLowEndMode, useLowEndMode } from './utils/lowEndMode';
 import {
   DEFAULT_GEMINI_PERSONALIZATION,
   GeminiPersonalizationConfig,
+  MemoryCategory,
   getGeminiPersonalization,
   PERSONALIZATION_EVENT,
   PERSONALIZATION_STORAGE_KEY,
@@ -7039,592 +7041,6 @@ export default function App() {
     logAudit('Folder Created', `Added folder "${fullPath}" to Library`, 'system');
   }, []);
 
-  const eclipseControlContext = useMemo<EclipseAppControlContext>(
-    () => ({
-      tasks,
-      timetableSlots,
-      dashboardCards,
-      workspaces,
-      folders,
-    }),
-    [tasks, timetableSlots, dashboardCards, workspaces, folders]
-  );
-
-  const handleApplyEclipseAction = useCallback(
-    async (proposal: EclipseProposedAction): Promise<{ ok: boolean; summary: string }> => {
-      const p = proposal.payload || {};
-
-      const normalizeDay = (val: unknown): WeekdayShort | null => {
-        if (typeof val !== 'string') return null;
-        const clean = val.trim().slice(0, 3).toLowerCase();
-        const found = WEEKDAY_ORDER.find((d) => d.toLowerCase() === clean);
-        return found || null;
-      };
-
-      const normalizeSlotKind = (val: unknown): TimetableSlot['kind'] => {
-        const valid: TimetableSlot['kind'][] = [
-          'Lecture',
-          'Lab',
-          'Tutorial',
-          'Study',
-          'Task',
-          'Workshop',
-          'Break',
-        ];
-        if (typeof val === 'string') {
-          const matched = valid.find((k) => k.toLowerCase() === val.trim().toLowerCase());
-          if (matched) return matched;
-          if (/class|course/i.test(val)) return 'Lecture';
-        }
-        return 'Lecture';
-      };
-
-      const CARD_DEFAULT_DIMENSIONS: Record<
-        DashboardCardType,
-        { colSpan: number; widthPct: number; height: number }
-      > = {
-        study_matrix: { colSpan: 12, widthPct: 100, height: 290 },
-        tasks: { colSpan: 6, widthPct: 50, height: 460 },
-        planner: { colSpan: 5, widthPct: 41.66, height: 460 },
-        syllabus: { colSpan: 6, widthPct: 50, height: 440 },
-        exam_schedule: { colSpan: 6, widthPct: 50, height: 440 },
-        timetable: { colSpan: 6, widthPct: 50, height: 440 },
-        study_graph: { colSpan: 6, widthPct: 50, height: 320 },
-        scratchpad: { colSpan: 6, widthPct: 50, height: 380 },
-        calendar: { colSpan: 6, widthPct: 50, height: 500 },
-      };
-
-      try {
-        switch (proposal.type) {
-          case 'create_task': {
-            const title = String(p.title || proposal.title || 'New Task').trim();
-            const category = String(p.category || 'General').trim() || 'General';
-            const priority: TaskItem['priority'] =
-              p.priority === 'high' || p.priority === 'low' ? p.priority : 'medium';
-            const dueAt = typeof p.dueAt === 'string' && p.dueAt.trim() ? p.dueAt.trim() : null;
-            const highlighted = Boolean(p.highlighted);
-            const repeatDays = Array.isArray(p.repeatDays)
-              ? p.repeatDays
-                  .map(normalizeDay)
-                  .filter((d): d is WeekdayShort => Boolean(d))
-              : undefined;
-            const repeatTimes =
-              p.repeatTimes && typeof p.repeatTimes === 'object'
-                ? Object.entries(p.repeatTimes as Record<string, unknown>).reduce<
-                    Partial<Record<WeekdayShort, string>>
-                  >((acc, [k, v]) => {
-                    const dayKey = normalizeDay(k);
-                    if (dayKey && typeof v === 'string' && v.trim()) {
-                      acc[dayKey] = v.trim();
-                    }
-                    return acc;
-                  }, {})
-                : undefined;
-
-            handleAddTask(
-              title,
-              category,
-              priority,
-              dueAt,
-              highlighted,
-              repeatDays && repeatDays.length > 0 ? repeatDays : undefined,
-              repeatTimes && Object.keys(repeatTimes).length > 0 ? repeatTimes : undefined
-            );
-            return {
-              ok: true,
-              summary:
-                repeatDays && repeatDays.length > 0
-                  ? `Created repeating task "${title}" (${repeatDays.join(', ')}) and synced to Timetable.`
-                  : `Created task "${title}".`,
-            };
-          }
-
-          case 'update_task': {
-            const rawId = typeof p.taskId === 'string' ? p.taskId.trim() : '';
-            const updatesObj =
-              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
-            const match =
-              tasksRef.current.find((t) => t.id === rawId) ||
-              (typeof p.title === 'string'
-                ? tasksRef.current.find(
-                    (t) => t.title.toLowerCase() === String(p.title).trim().toLowerCase()
-                  )
-                : undefined);
-            if (!match) {
-              return { ok: false, summary: 'Could not find that task anymore.' };
-            }
-            const nextUpdates: Partial<Omit<TaskItem, 'id'>> = {};
-            if (typeof updatesObj.title === 'string' && updatesObj.title.trim()) {
-              nextUpdates.title = updatesObj.title.trim();
-            }
-            if (typeof updatesObj.category === 'string' && updatesObj.category.trim()) {
-              nextUpdates.category = updatesObj.category.trim();
-            }
-            if (
-              updatesObj.priority === 'low' ||
-              updatesObj.priority === 'medium' ||
-              updatesObj.priority === 'high'
-            ) {
-              nextUpdates.priority = updatesObj.priority;
-            }
-            if (typeof updatesObj.completed === 'boolean') {
-              nextUpdates.completed = updatesObj.completed;
-            }
-            if (typeof updatesObj.highlighted === 'boolean') {
-              nextUpdates.highlighted = updatesObj.highlighted;
-            }
-            if ('dueAt' in updatesObj) {
-              nextUpdates.dueAt =
-                typeof updatesObj.dueAt === 'string' && updatesObj.dueAt.trim()
-                  ? updatesObj.dueAt.trim()
-                  : null;
-              nextUpdates.dueDate = nextUpdates.dueAt ? 'Timed' : 'No time until completion';
-            }
-            if (Array.isArray(updatesObj.repeatDays)) {
-              nextUpdates.repeatDays = updatesObj.repeatDays
-                .map(normalizeDay)
-                .filter((d): d is WeekdayShort => Boolean(d));
-            }
-            if (updatesObj.repeatTimes && typeof updatesObj.repeatTimes === 'object') {
-              nextUpdates.repeatTimes = Object.entries(
-                updatesObj.repeatTimes as Record<string, unknown>
-              ).reduce<Partial<Record<WeekdayShort, string>>>((acc, [k, v]) => {
-                const dayKey = normalizeDay(k);
-                if (dayKey && typeof v === 'string' && v.trim()) {
-                  acc[dayKey] = v.trim();
-                }
-                return acc;
-              }, {});
-            }
-            handleUpdateTask(match.id, nextUpdates);
-            logAudit('Task Updated', `Eclipse updated "${nextUpdates.title || match.title}"`, 'task');
-            return {
-              ok: true,
-              summary: `Updated task "${nextUpdates.title || match.title}".`,
-            };
-          }
-
-          case 'delete_task': {
-            const rawId = typeof p.taskId === 'string' ? p.taskId.trim() : '';
-            const match =
-              tasksRef.current.find((t) => t.id === rawId) ||
-              (typeof p.title === 'string'
-                ? tasksRef.current.find(
-                    (t) => t.title.toLowerCase() === String(p.title).trim().toLowerCase()
-                  )
-                : undefined);
-            if (!match) {
-              return { ok: false, summary: 'Task was already removed or not found.' };
-            }
-            handleDeleteTask(match.id);
-            logAudit('Task Deleted', `Eclipse deleted "${match.title}"`, 'task');
-            return { ok: true, summary: `Deleted task "${match.title}".` };
-          }
-
-          case 'create_timetable_slot': {
-            const day = normalizeDay(p.day) || 'Mon';
-            const startTime =
-              typeof p.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(p.startTime.trim())
-                ? p.startTime.trim().padStart(5, '0')
-                : '09:00';
-            const endTime =
-              typeof p.endTime === 'string' && /^\d{1,2}:\d{2}$/.test(p.endTime.trim())
-                ? p.endTime.trim().padStart(5, '0')
-                : computeDefaultEndTime(startTime, 60);
-            const subject = String(p.subject || proposal.title || 'Study Session').trim();
-            const newSlot: TimetableSlot = {
-              id: `tt-eclipse-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              day,
-              startTime,
-              endTime,
-              subject,
-              kind: normalizeSlotKind(p.kind),
-              ...(typeof p.room === 'string' && p.room.trim() ? { room: p.room.trim() } : {}),
-              ...(typeof p.linkedTaskId === 'string' && p.linkedTaskId.trim()
-                ? { linkedTaskId: p.linkedTaskId.trim() }
-                : {}),
-            };
-            const nextSlots = sortTimetableSlots([...timetableSlotsRef.current, newSlot]);
-            handleUpdateTimetableSlotsImmediate(nextSlots);
-            logAudit('Timetable Added', `Eclipse added ${day} ${startTime} "${subject}"`, 'task');
-            return { ok: true, summary: `Added "${subject}" (${day} ${startTime}–${endTime}).` };
-          }
-
-          case 'update_timetable_slot': {
-            const slotId = typeof p.slotId === 'string' ? p.slotId.trim() : '';
-            const updatesObj =
-              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
-            const match = timetableSlotsRef.current.find((s) => s.id === slotId);
-            if (!match) {
-              return { ok: false, summary: 'Timetable slot not found.' };
-            }
-            const nextSlots = sortTimetableSlots(
-              timetableSlotsRef.current.map((s) => {
-                if (s.id !== match.id) return s;
-                const nextDay = normalizeDay(updatesObj.day) || s.day;
-                const nextStart =
-                  typeof updatesObj.startTime === 'string' && updatesObj.startTime.trim()
-                    ? updatesObj.startTime.trim().padStart(5, '0')
-                    : s.startTime;
-                const nextEnd =
-                  typeof updatesObj.endTime === 'string' && updatesObj.endTime.trim()
-                    ? updatesObj.endTime.trim().padStart(5, '0')
-                    : s.endTime;
-                return {
-                  ...s,
-                  day: nextDay,
-                  startTime: nextStart,
-                  endTime: nextEnd,
-                  subject:
-                    typeof updatesObj.subject === 'string' && updatesObj.subject.trim()
-                      ? updatesObj.subject.trim()
-                      : s.subject,
-                  room:
-                    'room' in updatesObj
-                      ? typeof updatesObj.room === 'string' && updatesObj.room.trim()
-                        ? updatesObj.room.trim()
-                        : undefined
-                      : s.room,
-                  kind: updatesObj.kind ? normalizeSlotKind(updatesObj.kind) : s.kind,
-                };
-              })
-            );
-            handleUpdateTimetableSlotsImmediate(nextSlots);
-            logAudit('Timetable Updated', `Eclipse updated slot "${match.subject}"`, 'task');
-            return { ok: true, summary: `Updated timetable block "${match.subject}".` };
-          }
-
-          case 'delete_timetable_slot': {
-            const slotId = typeof p.slotId === 'string' ? p.slotId.trim() : '';
-            const match = timetableSlotsRef.current.find((s) => s.id === slotId);
-            if (!match) {
-              return { ok: false, summary: 'Timetable slot already removed or not found.' };
-            }
-            handleUpdateTimetableSlotsImmediate(
-              timetableSlotsRef.current.filter((s) => s.id !== match.id)
-            );
-            logAudit('Timetable Deleted', `Eclipse removed "${match.subject}"`, 'task');
-            return { ok: true, summary: `Removed timetable block "${match.subject}".` };
-          }
-
-          case 'create_dashboard_card': {
-            const rawType = String(p.cardType || p.type || 'tasks').trim() as DashboardCardType;
-            const validType: DashboardCardType =
-              rawType in CARD_DEFAULT_DIMENSIONS ? rawType : 'tasks';
-            const dims = CARD_DEFAULT_DIMENSIONS[validType];
-            const colSpan =
-              typeof p.colSpan === 'number'
-                ? Math.max(3, Math.min(12, Math.round(p.colSpan)))
-                : dims.colSpan;
-            const height =
-              typeof p.height === 'number'
-                ? Math.max(200, Math.min(820, Math.round(p.height)))
-                : dims.height;
-            if (validType === 'study_matrix') {
-              try {
-                localStorage.removeItem('aether_study_matrix_deleted_v1');
-              } catch {
-                // ignore
-              }
-            }
-            const nextCard: DashboardCardInstance = {
-              id: `card-${validType}-${Date.now()}`,
-              type: validType,
-              ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title.trim() } : {}),
-              colSpan,
-              widthPct: Math.round((colSpan / 12) * 10000) / 100,
-              height,
-              ...(typeof p.pinned === 'boolean'
-                ? { pinned: p.pinned }
-                : validType === 'study_matrix'
-                ? { pinned: true }
-                : {}),
-              isolated: Boolean(p.isolated),
-            };
-            handleUpdateDashboardCardsImmediate([...dashboardCardsRef.current, nextCard]);
-            logAudit(
-              'Dashboard Block Added',
-              `Eclipse added ${nextCard.title || validType} block`,
-              'system'
-            );
-            return {
-              ok: true,
-              summary: `Added Dashboard block "${nextCard.title || validType}".`,
-            };
-          }
-
-          case 'update_dashboard_card': {
-            const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
-            const updatesObj =
-              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
-            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
-            if (!match) {
-              return { ok: false, summary: 'Dashboard block not found.' };
-            }
-            const nextCards = dashboardCardsRef.current.map((c) => {
-              if (c.id !== match.id) return c;
-              const nextColSpan =
-                typeof updatesObj.colSpan === 'number'
-                  ? Math.max(3, Math.min(12, Math.round(updatesObj.colSpan)))
-                  : c.colSpan;
-              const nextHeight =
-                typeof updatesObj.height === 'number'
-                  ? Math.max(200, Math.min(820, Math.round(updatesObj.height)))
-                  : c.height;
-              return {
-                ...c,
-                ...(typeof updatesObj.title === 'string'
-                  ? { title: updatesObj.title.trim() || undefined }
-                  : {}),
-                colSpan: nextColSpan,
-                widthPct:
-                  typeof updatesObj.widthPct === 'number'
-                    ? updatesObj.widthPct
-                    : Math.round((nextColSpan / 12) * 10000) / 100,
-                height: nextHeight,
-                ...(typeof updatesObj.pinned === 'boolean' ? { pinned: updatesObj.pinned } : {}),
-              };
-            });
-            handleUpdateDashboardCardsImmediate(nextCards);
-            logAudit(
-              'Dashboard Block Updated',
-              `Eclipse updated "${match.title || match.type}"`,
-              'system'
-            );
-            return {
-              ok: true,
-              summary: `Updated Dashboard block "${updatesObj.title || match.title || match.type}".`,
-            };
-          }
-
-          case 'delete_dashboard_card': {
-            const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
-            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
-            if (!match) {
-              return { ok: false, summary: 'Dashboard block not found.' };
-            }
-            if (match.type === 'study_matrix') {
-              try {
-                localStorage.setItem('aether_study_matrix_deleted_v1', '1');
-              } catch {
-                // ignore
-              }
-            }
-            handleUpdateDashboardCardsImmediate(
-              dashboardCardsRef.current.filter((c) => c.id !== match.id)
-            );
-            logAudit(
-              'Dashboard Block Removed',
-              `Eclipse removed "${match.title || match.type}"`,
-              'system'
-            );
-            return {
-              ok: true,
-              summary: `Removed Dashboard block "${match.title || match.type}".`,
-            };
-          }
-
-          case 'create_workspace': {
-            const wsName = String(p.name || proposal.title || 'New Workspace').trim();
-            const targetFolder =
-              typeof p.folder === 'string' && p.folder.trim()
-                ? p.folder.trim()
-                : 'Assorted Workspaces';
-            const wsDesc =
-              typeof p.description === 'string' && p.description.trim()
-                ? p.description.trim()
-                : undefined;
-            const mode: 'full' | 'onenote-only' =
-              p.mode === 'onenote-only' ? 'onenote-only' : 'full';
-            if (
-              targetFolder !== 'Assorted Workspaces' &&
-              targetFolder !== 'Starred' &&
-              !foldersRef.current.some((f) => f.toLowerCase() === targetFolder.toLowerCase())
-            ) {
-              handleAddFolder(targetFolder);
-            }
-            if (p.openNow === true) {
-              handleCreateNewWorkspace(targetFolder, wsName, wsDesc, mode);
-            } else {
-              const newId = `ws-${Date.now()}`;
-              const newWs: Workspace = {
-                id: newId,
-                name: wsName,
-                description:
-                  wsDesc ||
-                  (mode === 'onenote-only'
-                    ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
-                    : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
-                folder: targetFolder === 'Starred' ? 'Assorted Workspaces' : targetFolder,
-                mode,
-                starred: Boolean(p.starred) || targetFolder === 'Starred',
-                createdAt: 'Just now',
-                updatedAt: 'Just now',
-                lastOpenedAt: 'Just now',
-                isClosed: false,
-                color: activePalette.primary,
-                sources: [],
-                notebooks: [
-                  {
-                    id: `nb-${Date.now()}`,
-                    title: 'Notebook 1',
-                    description: 'Dedicated notebook for this workspace',
-                    sections: [
-                      {
-                        id: `sec-${Date.now()}`,
-                        title: '01. Notes',
-                        color: activePalette.primary,
-                        pages: [
-                          {
-                            id: `p-${Date.now()}`,
-                            title: 'Untitled Page',
-                            updatedAt: 'Just now',
-                            blocks: [{ id: `b-${Date.now()}`, type: 'paragraph', content: '' }],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                ],
-                conversations: [],
-              };
-              setWorkspaces((prev) => [newWs, ...prev]);
-              logAudit('Workspace Created', `Eclipse created "${wsName}"`, 'system');
-            }
-            return { ok: true, summary: `Created workspace "${wsName}".` };
-          }
-
-          case 'update_workspace': {
-            const wsId = typeof p.workspaceId === 'string' ? p.workspaceId.trim() : '';
-            const updatesObj =
-              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
-            const match =
-              workspacesRef.current.find((w) => w.id === wsId) ||
-              (typeof p.name === 'string'
-                ? workspacesRef.current.find(
-                    (w) => w.name.toLowerCase() === String(p.name).trim().toLowerCase()
-                  )
-                : activeWorkspaceRef.current);
-            if (!match) {
-              return { ok: false, summary: 'Workspace not found.' };
-            }
-            const nextUpdates: Partial<Workspace> = {};
-            if (typeof updatesObj.name === 'string' && updatesObj.name.trim()) {
-              nextUpdates.name = updatesObj.name.trim();
-            }
-            if (typeof updatesObj.description === 'string') {
-              nextUpdates.description = updatesObj.description.trim();
-            }
-            if (typeof updatesObj.folder === 'string' && updatesObj.folder.trim()) {
-              const targetFolder = updatesObj.folder.trim();
-              if (
-                targetFolder !== 'Assorted Workspaces' &&
-                targetFolder !== 'Starred' &&
-                !foldersRef.current.some((f) => f.toLowerCase() === targetFolder.toLowerCase())
-              ) {
-                handleAddFolder(targetFolder);
-              }
-              nextUpdates.folder =
-                targetFolder === 'Starred' ? match.folder : targetFolder;
-              if (targetFolder === 'Starred') {
-                nextUpdates.starred = true;
-              }
-            }
-            if (typeof updatesObj.starred === 'boolean') {
-              nextUpdates.starred = updatesObj.starred;
-            }
-            if (typeof updatesObj.color === 'string' && updatesObj.color.trim()) {
-              nextUpdates.color = updatesObj.color.trim();
-            }
-            if (typeof updatesObj.isClosed === 'boolean') {
-              nextUpdates.isClosed = updatesObj.isClosed;
-            }
-
-            handleUpdateWorkspace(match.id, nextUpdates);
-            setLibraryItems((prev) =>
-              prev.map((it) =>
-                it.workspaceId === match.id
-                  ? {
-                      ...it,
-                      ...(nextUpdates.name ? { title: nextUpdates.name } : {}),
-                      ...(nextUpdates.description !== undefined
-                        ? { description: nextUpdates.description }
-                        : {}),
-                      ...(nextUpdates.folder ? { folder: nextUpdates.folder } : {}),
-                      ...(typeof nextUpdates.starred === 'boolean'
-                        ? { star: nextUpdates.starred }
-                        : {}),
-                      updatedAt: 'Just now',
-                    }
-                  : it
-              )
-            );
-            return {
-              ok: true,
-              summary: `Updated workspace "${nextUpdates.name || match.name}".`,
-            };
-          }
-
-          case 'create_folder': {
-            const folderName = String(p.name || p.folder || '').trim();
-            if (!folderName) {
-              return { ok: false, summary: 'Folder name was empty.' };
-            }
-            const parentFolder =
-              typeof p.parentFolder === 'string' && p.parentFolder.trim()
-                ? p.parentFolder.trim()
-                : undefined;
-            handleAddFolder(folderName, parentFolder);
-            return {
-              ok: true,
-              summary: `Created folder "${parentFolder ? `${parentFolder} / ${folderName}` : folderName}".`,
-            };
-          }
-
-          case 'update_folder': {
-            const oldFolderPath = String(p.oldFolderPath || p.oldName || '').trim();
-            const newLeafName = String(p.newLeafName || p.newName || p.name || '').trim();
-            const newParentPath =
-              typeof p.newParentPath === 'string' ? p.newParentPath : undefined;
-            if (!oldFolderPath || !newLeafName) {
-              return { ok: false, summary: 'Missing source or destination folder name.' };
-            }
-            const renamed = handleRenameFolder(oldFolderPath, newLeafName, newParentPath);
-            if (!renamed) {
-              return {
-                ok: false,
-                summary: `Could not update folder "${oldFolderPath}" (it may not exist or already exists).`,
-              };
-            }
-            return {
-              ok: true,
-              summary: `Updated folder "${oldFolderPath}" → "${renamed}".`,
-            };
-          }
-
-          default:
-            return { ok: false, summary: `Unsupported action type "${proposal.type}".` };
-        }
-      } catch (err) {
-        console.error('Failed to apply Eclipse action:', err);
-        return { ok: false, summary: 'Failed to apply change.' };
-      }
-    },
-    [
-      activePalette.primary,
-      handleAddFolder,
-      handleAddTask,
-      handleCreateNewWorkspace,
-      handleDeleteTask,
-      handleRenameFolder,
-      handleUpdateDashboardCardsImmediate,
-      handleUpdateTask,
-      handleUpdateTimetableSlotsImmediate,
-      handleUpdateWorkspace,
-      logAudit,
-    ]
-  );
-
   const handleToggleStar = useCallback((id: string) => {
     const matchedLibraryItem = libraryItemsRef.current.find((i) => i.id === id);
     const derivedWsId =
@@ -9851,6 +9267,1150 @@ export default function App() {
     handleSelectHeaderTab('settings');
   }, [setLowEndMode, logAudit, handleSelectHeaderTab]);
 
+  const handleToggleNotifications = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('aether-toggle-notifications'));
+  }, []);
+
+  const handleHoldEscExitWorkspace = useCallback(() => {
+    if (activeWorkspaceRef.current?.mode === 'onenote-only') {
+      handleBackToLibraryFromOneNote();
+    } else {
+      handleSlideExitWorkspace();
+    }
+  }, [handleBackToLibraryFromOneNote, handleSlideExitWorkspace]);
+
+  const allAvailablePaletteMeta = useMemo(
+    () => [
+      ...PALETTES.map((p) => ({ id: p.id, name: p.name, isSolid: Boolean(p.isSolid) })),
+      ...SOLID_PALETTES.map((p) => ({ id: p.id, name: p.name, isSolid: true })),
+      ...savedCustomPalettes.map((p) => ({
+        id: `custom:${p.id}`,
+        name: p.name,
+        isSolid: false,
+      })),
+      ...savedCustomSolidPalettes.map((p) => ({
+        id: `custom-solid:${p.id}`,
+        name: p.name,
+        isSolid: true,
+      })),
+    ],
+    [savedCustomPalettes, savedCustomSolidPalettes]
+  );
+
+  const activeStudioSurfaceForEclipse: 'notebooklm' | 'onenote' | 'gemini' | null =
+    activeTab !== 'notebooklm'
+      ? null
+      : activeWorkspace?.mode === 'onenote-only'
+      ? 'onenote'
+      : isGeminiWorkspaceOpen
+      ? 'gemini'
+      : isOneNoteOpen
+      ? 'onenote'
+      : 'notebooklm';
+
+  const eclipseControlContext = useMemo<EclipseAppControlContext>(
+    () => ({
+      activeTab,
+      activeWorkspaceId,
+      activeStudioSurface: activeStudioSurfaceForEclipse,
+      tasks,
+      timetableSlots,
+      dashboardCards,
+      workspaces,
+      folders,
+      settings: {
+        darkMode,
+        activePaletteId,
+        activePaletteName: activePalette.name,
+        palettes: allAvailablePaletteMeta,
+        iconPack,
+        backgroundTexture,
+        lowEndMode,
+        smoothScroll,
+        cursorStyle,
+        cursorColorAdapter,
+        blurTransitionSpeed,
+        selectedModel,
+        availableModels: AVAILABLE_GEMINI_MODELS.map((m) => ({ id: m.id, label: m.name })),
+        enableThinking,
+        nightcoreMouse: {
+          enabled: nightcoreMouseConfig.enabled,
+          dwellMs: nightcoreMouseConfig.dwellMs,
+        },
+        personalization: {
+          customName: geminiPersonalization.customName,
+          geminiName: geminiPersonalization.geminiName,
+          eclipseName: geminiPersonalization.eclipseName,
+          sharePersonalizationSettings: geminiPersonalization.sharePersonalizationSettings,
+          memoryLevel: geminiPersonalization.memoryLevel,
+          eclipseMemoryLevel: geminiPersonalization.eclipseMemoryLevel,
+          customInstructions: geminiPersonalization.customInstructions,
+          eclipseCustomInstructions: geminiPersonalization.eclipseCustomInstructions,
+          memories: geminiPersonalization.memories.map((m) => ({
+            id: m.id,
+            text: m.text,
+            category: m.category,
+          })),
+        },
+      },
+      analytics: {
+        dailyStudySeconds,
+        workspaceSeconds,
+        auditLogs,
+      },
+    }),
+    [
+      activeTab,
+      activeWorkspaceId,
+      activeStudioSurfaceForEclipse,
+      tasks,
+      timetableSlots,
+      dashboardCards,
+      workspaces,
+      folders,
+      darkMode,
+      activePaletteId,
+      activePalette.name,
+      allAvailablePaletteMeta,
+      iconPack,
+      backgroundTexture,
+      lowEndMode,
+      smoothScroll,
+      cursorStyle,
+      cursorColorAdapter,
+      blurTransitionSpeed,
+      selectedModel,
+      enableThinking,
+      nightcoreMouseConfig.enabled,
+      nightcoreMouseConfig.dwellMs,
+      geminiPersonalization,
+      dailyStudySeconds,
+      workspaceSeconds,
+      auditLogs,
+    ]
+  );
+
+  const handleApplyEclipseAction = useCallback(
+    async (proposal: EclipseProposedAction): Promise<{ ok: boolean; summary: string }> => {
+      const p = proposal.payload || {};
+
+      const normalizeDay = (val: unknown): WeekdayShort | null => {
+        if (typeof val !== 'string') return null;
+        const clean = val.trim().slice(0, 3).toLowerCase();
+        const found = WEEKDAY_ORDER.find((d) => d.toLowerCase() === clean);
+        return found || null;
+      };
+
+      const normalizeSlotKind = (val: unknown): TimetableSlot['kind'] => {
+        const valid: TimetableSlot['kind'][] = [
+          'Lecture',
+          'Lab',
+          'Tutorial',
+          'Study',
+          'Task',
+          'Workshop',
+          'Break',
+        ];
+        if (typeof val === 'string') {
+          const matched = valid.find((k) => k.toLowerCase() === val.trim().toLowerCase());
+          if (matched) return matched;
+          if (/class|course/i.test(val)) return 'Lecture';
+        }
+        return 'Lecture';
+      };
+
+      const findWorkspaceMatch = (rawId?: unknown, rawName?: unknown): Workspace | undefined => {
+        const wsId = typeof rawId === 'string' ? rawId.trim() : '';
+        const wsName = typeof rawName === 'string' ? rawName.trim().toLowerCase() : '';
+        if (wsId) {
+          const byId = workspacesRef.current.find((w) => w.id === wsId);
+          if (byId) return byId;
+        }
+        if (wsName) {
+          const exact = workspacesRef.current.find((w) => w.name.toLowerCase() === wsName);
+          if (exact) return exact;
+          const partial = workspacesRef.current.find((w) => w.name.toLowerCase().includes(wsName));
+          if (partial) return partial;
+        }
+        return undefined;
+      };
+
+      const CARD_DEFAULT_DIMENSIONS: Record<
+        DashboardCardType,
+        { colSpan: number; widthPct: number; height: number }
+      > = {
+        study_matrix: { colSpan: 12, widthPct: 100, height: 290 },
+        tasks: { colSpan: 6, widthPct: 50, height: 460 },
+        planner: { colSpan: 5, widthPct: 41.66, height: 460 },
+        syllabus: { colSpan: 6, widthPct: 50, height: 440 },
+        exam_schedule: { colSpan: 6, widthPct: 50, height: 440 },
+        timetable: { colSpan: 6, widthPct: 50, height: 440 },
+        study_graph: { colSpan: 6, widthPct: 50, height: 320 },
+        scratchpad: { colSpan: 6, widthPct: 50, height: 380 },
+        calendar: { colSpan: 6, widthPct: 50, height: 500 },
+      };
+
+      try {
+        switch (proposal.type) {
+          case 'create_task': {
+            const title = String(p.title || proposal.title || 'New Task').trim();
+            const category = String(p.category || 'General').trim() || 'General';
+            const priority: TaskItem['priority'] =
+              p.priority === 'high' || p.priority === 'low' ? p.priority : 'medium';
+            const dueAt = typeof p.dueAt === 'string' && p.dueAt.trim() ? p.dueAt.trim() : null;
+            const highlighted = Boolean(p.highlighted);
+            const repeatDays = Array.isArray(p.repeatDays)
+              ? p.repeatDays
+                  .map(normalizeDay)
+                  .filter((d): d is WeekdayShort => Boolean(d))
+              : undefined;
+            const repeatTimes =
+              p.repeatTimes && typeof p.repeatTimes === 'object'
+                ? Object.entries(p.repeatTimes as Record<string, unknown>).reduce<
+                    Partial<Record<WeekdayShort, string>>
+                  >((acc, [k, v]) => {
+                    const dayKey = normalizeDay(k);
+                    if (dayKey && typeof v === 'string' && v.trim()) {
+                      acc[dayKey] = v.trim();
+                    }
+                    return acc;
+                  }, {})
+                : undefined;
+
+            handleAddTask(
+              title,
+              category,
+              priority,
+              dueAt,
+              highlighted,
+              repeatDays && repeatDays.length > 0 ? repeatDays : undefined,
+              repeatTimes && Object.keys(repeatTimes).length > 0 ? repeatTimes : undefined
+            );
+            return {
+              ok: true,
+              summary:
+                repeatDays && repeatDays.length > 0
+                  ? `Created repeating task "${title}" (${repeatDays.join(', ')}) and synced to Timetable.`
+                  : `Created task "${title}".`,
+            };
+          }
+
+          case 'update_task': {
+            const rawId = typeof p.taskId === 'string' ? p.taskId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match =
+              tasksRef.current.find((t) => t.id === rawId) ||
+              (typeof p.title === 'string'
+                ? tasksRef.current.find(
+                    (t) => t.title.toLowerCase() === String(p.title).trim().toLowerCase()
+                  )
+                : undefined);
+            if (!match) {
+              return { ok: false, summary: 'Could not find that task anymore.' };
+            }
+            const nextUpdates: Partial<Omit<TaskItem, 'id'>> = {};
+            if (typeof updatesObj.title === 'string' && updatesObj.title.trim()) {
+              nextUpdates.title = updatesObj.title.trim();
+            }
+            if (typeof updatesObj.category === 'string' && updatesObj.category.trim()) {
+              nextUpdates.category = updatesObj.category.trim();
+            }
+            if (
+              updatesObj.priority === 'low' ||
+              updatesObj.priority === 'medium' ||
+              updatesObj.priority === 'high'
+            ) {
+              nextUpdates.priority = updatesObj.priority;
+            }
+            if (typeof updatesObj.completed === 'boolean') {
+              nextUpdates.completed = updatesObj.completed;
+            }
+            if (typeof updatesObj.highlighted === 'boolean') {
+              nextUpdates.highlighted = updatesObj.highlighted;
+            }
+            if ('dueAt' in updatesObj) {
+              nextUpdates.dueAt =
+                typeof updatesObj.dueAt === 'string' && updatesObj.dueAt.trim()
+                  ? updatesObj.dueAt.trim()
+                  : null;
+              nextUpdates.dueDate = nextUpdates.dueAt ? 'Timed' : 'No time until completion';
+            }
+            if (Array.isArray(updatesObj.repeatDays)) {
+              nextUpdates.repeatDays = updatesObj.repeatDays
+                .map(normalizeDay)
+                .filter((d): d is WeekdayShort => Boolean(d));
+            }
+            if (updatesObj.repeatTimes && typeof updatesObj.repeatTimes === 'object') {
+              nextUpdates.repeatTimes = Object.entries(
+                updatesObj.repeatTimes as Record<string, unknown>
+              ).reduce<Partial<Record<WeekdayShort, string>>>((acc, [k, v]) => {
+                const dayKey = normalizeDay(k);
+                if (dayKey && typeof v === 'string' && v.trim()) {
+                  acc[dayKey] = v.trim();
+                }
+                return acc;
+              }, {});
+            }
+            handleUpdateTask(match.id, nextUpdates);
+            logAudit('Task Updated', `Eclipse updated "${nextUpdates.title || match.title}"`, 'task');
+            return {
+              ok: true,
+              summary: `Updated task "${nextUpdates.title || match.title}".`,
+            };
+          }
+
+          case 'delete_task': {
+            const rawId = typeof p.taskId === 'string' ? p.taskId.trim() : '';
+            const match =
+              tasksRef.current.find((t) => t.id === rawId) ||
+              (typeof p.title === 'string'
+                ? tasksRef.current.find(
+                    (t) => t.title.toLowerCase() === String(p.title).trim().toLowerCase()
+                  )
+                : undefined);
+            if (!match) {
+              return { ok: false, summary: 'Task was already removed or not found.' };
+            }
+            handleDeleteTask(match.id);
+            logAudit('Task Deleted', `Eclipse deleted "${match.title}"`, 'task');
+            return { ok: true, summary: `Deleted task "${match.title}".` };
+          }
+
+          case 'create_timetable_slot': {
+            const day = normalizeDay(p.day) || 'Mon';
+            const startTime =
+              typeof p.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(p.startTime.trim())
+                ? p.startTime.trim().padStart(5, '0')
+                : '09:00';
+            const endTime =
+              typeof p.endTime === 'string' && /^\d{1,2}:\d{2}$/.test(p.endTime.trim())
+                ? p.endTime.trim().padStart(5, '0')
+                : computeDefaultEndTime(startTime, 60);
+            const subject = String(p.subject || proposal.title || 'Study Session').trim();
+            const newSlot: TimetableSlot = {
+              id: `tt-eclipse-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              day,
+              startTime,
+              endTime,
+              subject,
+              kind: normalizeSlotKind(p.kind),
+              ...(typeof p.room === 'string' && p.room.trim() ? { room: p.room.trim() } : {}),
+              ...(typeof p.linkedTaskId === 'string' && p.linkedTaskId.trim()
+                ? { linkedTaskId: p.linkedTaskId.trim() }
+                : {}),
+            };
+            const nextSlots = sortTimetableSlots([...timetableSlotsRef.current, newSlot]);
+            handleUpdateTimetableSlotsImmediate(nextSlots);
+            logAudit('Timetable Added', `Eclipse added ${day} ${startTime} "${subject}"`, 'task');
+            return { ok: true, summary: `Added "${subject}" (${day} ${startTime}–${endTime}).` };
+          }
+
+          case 'update_timetable_slot': {
+            const slotId = typeof p.slotId === 'string' ? p.slotId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match = timetableSlotsRef.current.find((s) => s.id === slotId);
+            if (!match) {
+              return { ok: false, summary: 'Timetable slot not found.' };
+            }
+            const nextSlots = sortTimetableSlots(
+              timetableSlotsRef.current.map((s) => {
+                if (s.id !== match.id) return s;
+                const nextDay = normalizeDay(updatesObj.day) || s.day;
+                const nextStart =
+                  typeof updatesObj.startTime === 'string' && updatesObj.startTime.trim()
+                    ? updatesObj.startTime.trim().padStart(5, '0')
+                    : s.startTime;
+                const nextEnd =
+                  typeof updatesObj.endTime === 'string' && updatesObj.endTime.trim()
+                    ? updatesObj.endTime.trim().padStart(5, '0')
+                    : s.endTime;
+                return {
+                  ...s,
+                  day: nextDay,
+                  startTime: nextStart,
+                  endTime: nextEnd,
+                  subject:
+                    typeof updatesObj.subject === 'string' && updatesObj.subject.trim()
+                      ? updatesObj.subject.trim()
+                      : s.subject,
+                  room:
+                    'room' in updatesObj
+                      ? typeof updatesObj.room === 'string' && updatesObj.room.trim()
+                        ? updatesObj.room.trim()
+                        : undefined
+                      : s.room,
+                  kind: updatesObj.kind ? normalizeSlotKind(updatesObj.kind) : s.kind,
+                };
+              })
+            );
+            handleUpdateTimetableSlotsImmediate(nextSlots);
+            logAudit('Timetable Updated', `Eclipse updated slot "${match.subject}"`, 'task');
+            return { ok: true, summary: `Updated timetable block "${match.subject}".` };
+          }
+
+          case 'delete_timetable_slot': {
+            const slotId = typeof p.slotId === 'string' ? p.slotId.trim() : '';
+            const match = timetableSlotsRef.current.find((s) => s.id === slotId);
+            if (!match) {
+              return { ok: false, summary: 'Timetable slot already removed or not found.' };
+            }
+            handleUpdateTimetableSlotsImmediate(
+              timetableSlotsRef.current.filter((s) => s.id !== match.id)
+            );
+            logAudit('Timetable Deleted', `Eclipse removed "${match.subject}"`, 'task');
+            return { ok: true, summary: `Removed timetable block "${match.subject}".` };
+          }
+
+          case 'create_dashboard_card': {
+            const rawType = String(p.cardType || p.type || 'tasks').trim() as DashboardCardType;
+            const validType: DashboardCardType =
+              rawType in CARD_DEFAULT_DIMENSIONS ? rawType : 'tasks';
+            const dims = CARD_DEFAULT_DIMENSIONS[validType];
+            const colSpan =
+              typeof p.colSpan === 'number'
+                ? Math.max(3, Math.min(12, Math.round(p.colSpan)))
+                : dims.colSpan;
+            const height =
+              typeof p.height === 'number'
+                ? Math.max(200, Math.min(820, Math.round(p.height)))
+                : dims.height;
+            if (validType === 'study_matrix') {
+              try {
+                localStorage.removeItem('aether_study_matrix_deleted_v1');
+              } catch {
+                // ignore
+              }
+            }
+            const nextCard: DashboardCardInstance = {
+              id: `card-${validType}-${Date.now()}`,
+              type: validType,
+              ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title.trim() } : {}),
+              colSpan,
+              widthPct: Math.round((colSpan / 12) * 10000) / 100,
+              height,
+              ...(typeof p.pinned === 'boolean'
+                ? { pinned: p.pinned }
+                : validType === 'study_matrix'
+                ? { pinned: true }
+                : {}),
+              isolated: Boolean(p.isolated),
+            };
+            handleUpdateDashboardCardsImmediate([...dashboardCardsRef.current, nextCard]);
+            logAudit(
+              'Dashboard Block Added',
+              `Eclipse added ${nextCard.title || validType} block`,
+              'system'
+            );
+            return {
+              ok: true,
+              summary: `Added Dashboard block "${nextCard.title || validType}".`,
+            };
+          }
+
+          case 'update_dashboard_card': {
+            const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
+            if (!match) {
+              return { ok: false, summary: 'Dashboard block not found.' };
+            }
+            const nextCards = dashboardCardsRef.current.map((c) => {
+              if (c.id !== match.id) return c;
+              const nextColSpan =
+                typeof updatesObj.colSpan === 'number'
+                  ? Math.max(3, Math.min(12, Math.round(updatesObj.colSpan)))
+                  : c.colSpan;
+              const nextHeight =
+                typeof updatesObj.height === 'number'
+                  ? Math.max(200, Math.min(820, Math.round(updatesObj.height)))
+                  : c.height;
+              return {
+                ...c,
+                ...(typeof updatesObj.title === 'string'
+                  ? { title: updatesObj.title.trim() || undefined }
+                  : {}),
+                colSpan: nextColSpan,
+                widthPct:
+                  typeof updatesObj.widthPct === 'number'
+                    ? updatesObj.widthPct
+                    : Math.round((nextColSpan / 12) * 10000) / 100,
+                height: nextHeight,
+                ...(typeof updatesObj.pinned === 'boolean' ? { pinned: updatesObj.pinned } : {}),
+              };
+            });
+            handleUpdateDashboardCardsImmediate(nextCards);
+            logAudit(
+              'Dashboard Block Updated',
+              `Eclipse updated "${match.title || match.type}"`,
+              'system'
+            );
+            return {
+              ok: true,
+              summary: `Updated Dashboard block "${updatesObj.title || match.title || match.type}".`,
+            };
+          }
+
+          case 'delete_dashboard_card': {
+            const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
+            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
+            if (!match) {
+              return { ok: false, summary: 'Dashboard block not found.' };
+            }
+            if (match.type === 'study_matrix') {
+              try {
+                localStorage.setItem('aether_study_matrix_deleted_v1', '1');
+              } catch {
+                // ignore
+              }
+            }
+            handleUpdateDashboardCardsImmediate(
+              dashboardCardsRef.current.filter((c) => c.id !== match.id)
+            );
+            logAudit(
+              'Dashboard Block Removed',
+              `Eclipse removed "${match.title || match.type}"`,
+              'system'
+            );
+            return {
+              ok: true,
+              summary: `Removed Dashboard block "${match.title || match.type}".`,
+            };
+          }
+
+          case 'create_workspace': {
+            const wsName = String(p.name || proposal.title || 'New Workspace').trim();
+            const targetFolder =
+              typeof p.folder === 'string' && p.folder.trim()
+                ? p.folder.trim()
+                : 'Assorted Workspaces';
+            const wsDesc =
+              typeof p.description === 'string' && p.description.trim()
+                ? p.description.trim()
+                : undefined;
+            const mode: 'full' | 'onenote-only' =
+              p.mode === 'onenote-only' ? 'onenote-only' : 'full';
+            if (
+              targetFolder !== 'Assorted Workspaces' &&
+              targetFolder !== 'Starred' &&
+              !foldersRef.current.some((f) => f.toLowerCase() === targetFolder.toLowerCase())
+            ) {
+              handleAddFolder(targetFolder);
+            }
+            if (p.openNow === true) {
+              handleCreateNewWorkspace(targetFolder, wsName, wsDesc, mode);
+            } else {
+              const newId = `ws-${Date.now()}`;
+              const newWs: Workspace = {
+                id: newId,
+                name: wsName,
+                description:
+                  wsDesc ||
+                  (mode === 'onenote-only'
+                    ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
+                    : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
+                folder: targetFolder === 'Starred' ? 'Assorted Workspaces' : targetFolder,
+                mode,
+                starred: Boolean(p.starred) || targetFolder === 'Starred',
+                createdAt: 'Just now',
+                updatedAt: 'Just now',
+                lastOpenedAt: 'Just now',
+                isClosed: false,
+                color: activePalette.primary,
+                sources: [],
+                notebooks: [
+                  {
+                    id: `nb-${Date.now()}`,
+                    title: 'Notebook 1',
+                    description: 'Dedicated notebook for this workspace',
+                    sections: [
+                      {
+                        id: `sec-${Date.now()}`,
+                        title: '01. Notes',
+                        color: activePalette.primary,
+                        pages: [
+                          {
+                            id: `p-${Date.now()}`,
+                            title: 'Untitled Page',
+                            updatedAt: 'Just now',
+                            blocks: [{ id: `b-${Date.now()}`, type: 'paragraph', content: '' }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+                conversations: [],
+              };
+              setWorkspaces((prev) => [newWs, ...prev]);
+              logAudit('Workspace Created', `Eclipse created "${wsName}"`, 'system');
+            }
+            return { ok: true, summary: `Created workspace "${wsName}".` };
+          }
+
+          case 'update_workspace': {
+            const match =
+              findWorkspaceMatch(p.workspaceId, p.name) || activeWorkspaceRef.current;
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            if (!match) {
+              return { ok: false, summary: 'Workspace not found.' };
+            }
+            const nextUpdates: Partial<Workspace> = {};
+            if (typeof updatesObj.name === 'string' && updatesObj.name.trim()) {
+              nextUpdates.name = updatesObj.name.trim();
+            }
+            if (typeof updatesObj.description === 'string') {
+              nextUpdates.description = updatesObj.description.trim();
+            }
+            if (typeof updatesObj.folder === 'string' && updatesObj.folder.trim()) {
+              const targetFolder = updatesObj.folder.trim();
+              if (
+                targetFolder !== 'Assorted Workspaces' &&
+                targetFolder !== 'Starred' &&
+                !foldersRef.current.some((f) => f.toLowerCase() === targetFolder.toLowerCase())
+              ) {
+                handleAddFolder(targetFolder);
+              }
+              nextUpdates.folder =
+                targetFolder === 'Starred' ? match.folder : targetFolder;
+              if (targetFolder === 'Starred') {
+                nextUpdates.starred = true;
+              }
+            }
+            if (typeof updatesObj.starred === 'boolean') {
+              nextUpdates.starred = updatesObj.starred;
+            }
+            if (typeof updatesObj.color === 'string' && updatesObj.color.trim()) {
+              nextUpdates.color = updatesObj.color.trim();
+            }
+            if (typeof updatesObj.isClosed === 'boolean') {
+              nextUpdates.isClosed = updatesObj.isClosed;
+            }
+
+            handleUpdateWorkspace(match.id, nextUpdates);
+            setLibraryItems((prev) =>
+              prev.map((it) =>
+                it.workspaceId === match.id
+                  ? {
+                      ...it,
+                      ...(nextUpdates.name ? { title: nextUpdates.name } : {}),
+                      ...(nextUpdates.description !== undefined
+                        ? { description: nextUpdates.description }
+                        : {}),
+                      ...(nextUpdates.folder ? { folder: nextUpdates.folder } : {}),
+                      ...(typeof nextUpdates.starred === 'boolean'
+                        ? { star: nextUpdates.starred }
+                        : {}),
+                      updatedAt: 'Just now',
+                    }
+                  : it
+              )
+            );
+            return {
+              ok: true,
+              summary: `Updated workspace "${nextUpdates.name || match.name}".`,
+            };
+          }
+
+          case 'open_workspace': {
+            const match =
+              findWorkspaceMatch(p.workspaceId, p.name) ||
+              activeWorkspaceRef.current ||
+              workspacesRef.current.find((w) => !w.isClosed) ||
+              workspacesRef.current[0];
+            if (!match) {
+              return { ok: false, summary: 'No workspace found to open.' };
+            }
+            const rawSurface =
+              p.surface === 'gemini' || p.surface === 'onenote' || p.surface === 'notebooklm'
+                ? (p.surface as 'notebooklm' | 'onenote' | 'gemini')
+                : undefined;
+            handleJumpToWorkspaceTarget({
+              workspaceId: match.id,
+              studioSurface: rawSurface,
+            });
+            return {
+              ok: true,
+              summary: `Opened workspace "${match.name}".`,
+            };
+          }
+
+          case 'close_workspace': {
+            if (p.mode === 'close_tab') {
+              const target =
+                findWorkspaceMatch(p.workspaceId, p.name) || activeWorkspaceRef.current;
+              if (!target) {
+                return { ok: false, summary: 'Workspace tab not found.' };
+              }
+              handleCloseWorkspace(target.id);
+              return {
+                ok: true,
+                summary: `Closed workspace tab "${target.name}" (saved in Library).`,
+              };
+            }
+            if (activeTabRef.current === 'notebooklm') {
+              handleHoldEscExitWorkspace();
+              return { ok: true, summary: 'Exited workspace.' };
+            }
+            const target = findWorkspaceMatch(p.workspaceId, p.name);
+            if (target) {
+              handleCloseWorkspace(target.id);
+              return {
+                ok: true,
+                summary: `Closed workspace tab "${target.name}" (saved in Library).`,
+              };
+            }
+            return { ok: false, summary: 'No active workspace to exit or close.' };
+          }
+
+          case 'switch_studio_surface': {
+            const rawSurface =
+              p.surface === 'gemini' || p.surface === 'onenote' || p.surface === 'notebooklm'
+                ? (p.surface as 'notebooklm' | 'onenote' | 'gemini')
+                : 'notebooklm';
+            const surfaceLabel =
+              rawSurface === 'gemini'
+                ? 'Gemini Workspace'
+                : rawSurface === 'onenote'
+                ? 'Aether Note'
+                : 'Aether Studio';
+            const targetWs =
+              findWorkspaceMatch(p.workspaceId, p.name) ||
+              activeWorkspaceRef.current ||
+              workspacesRef.current.find((w) => !w.isClosed) ||
+              workspacesRef.current[0];
+            if (!targetWs) {
+              return { ok: false, summary: 'No workspace available to switch surfaces.' };
+            }
+            if (
+              activeTabRef.current !== 'notebooklm' ||
+              activeWorkspaceIdRef.current !== targetWs.id
+            ) {
+              handleJumpToWorkspaceTarget({
+                workspaceId: targetWs.id,
+                studioSurface: rawSurface,
+              });
+            } else {
+              handleSelectStudioSurface(rawSurface);
+            }
+            return {
+              ok: true,
+              summary: `Switched "${targetWs.name}" to ${surfaceLabel}.`,
+            };
+          }
+
+          case 'create_folder': {
+            const folderName = String(p.name || p.folder || '').trim();
+            if (!folderName) {
+              return { ok: false, summary: 'Folder name was empty.' };
+            }
+            const parentFolder =
+              typeof p.parentFolder === 'string' && p.parentFolder.trim()
+                ? p.parentFolder.trim()
+                : undefined;
+            handleAddFolder(folderName, parentFolder);
+            return {
+              ok: true,
+              summary: `Created folder "${parentFolder ? `${parentFolder} / ${folderName}` : folderName}".`,
+            };
+          }
+
+          case 'update_folder': {
+            const oldFolderPath = String(p.oldFolderPath || p.oldName || '').trim();
+            const newLeafName = String(p.newLeafName || p.newName || p.name || '').trim();
+            const newParentPath =
+              typeof p.newParentPath === 'string' ? p.newParentPath : undefined;
+            if (!oldFolderPath || !newLeafName) {
+              return { ok: false, summary: 'Missing source or destination folder name.' };
+            }
+            const renamed = handleRenameFolder(oldFolderPath, newLeafName, newParentPath);
+            if (!renamed) {
+              return {
+                ok: false,
+                summary: `Could not update folder "${oldFolderPath}" (it may not exist or already exists).`,
+              };
+            }
+            return {
+              ok: true,
+              summary: `Updated folder "${oldFolderPath}" → "${renamed}".`,
+            };
+          }
+
+          case 'navigate_app': {
+            const modal = typeof p.openModal === 'string' ? p.openModal.trim() : '';
+            if (modal === 'create') {
+              handleOpenCreateModal();
+              return { ok: true, summary: 'Opened Create New dialog.' };
+            }
+            if (modal === 'command-palette') {
+              handleOpenCommandPalette('search');
+              return { ok: true, summary: 'Opened Command Palette.' };
+            }
+            if (modal === 'shortcuts') {
+              handleOpenCommandPalette('shortcuts');
+              return { ok: true, summary: 'Opened Keyboard Shortcuts.' };
+            }
+            if (modal === 'notifications') {
+              window.dispatchEvent(new CustomEvent('aether-open-notifications'));
+              return { ok: true, summary: 'Opened Notification Center.' };
+            }
+            if (modal === 'workspace-selector') {
+              if (!isWorkspaceSelectorOpenRef.current) {
+                handleToggleWorkspaceSelector();
+              }
+              return { ok: true, summary: 'Opened Workspaces Studio.' };
+            }
+
+            const validSettingsTabs: SettingsTabId[] = [
+              'general',
+              'gemini-model',
+              'gemini-personalization',
+              'nightcore-mouse',
+            ];
+            const requestedSettingsTab = validSettingsTabs.includes(p.settingsTab as SettingsTabId)
+              ? (p.settingsTab as SettingsTabId)
+              : null;
+            if (requestedSettingsTab) {
+              setSettingsTabSignal({ tab: requestedSettingsTab, nonce: Date.now() });
+            }
+
+            const validTabs: Array<'lander' | 'dashboard' | 'library' | 'analytics' | 'settings'> = [
+              'lander',
+              'dashboard',
+              'library',
+              'analytics',
+              'settings',
+            ];
+            const targetTab = validTabs.includes(p.target)
+              ? (p.target as 'lander' | 'dashboard' | 'library' | 'analytics' | 'settings')
+              : requestedSettingsTab
+              ? 'settings'
+              : null;
+
+            if (!targetTab) {
+              return { ok: false, summary: 'Unknown navigation target.' };
+            }
+            handleSelectHeaderTab(targetTab);
+            const labelMap: Record<typeof targetTab, string> = {
+              lander: 'Home',
+              dashboard: 'Dashboard',
+              library: 'Library',
+              analytics: 'Analytics',
+              settings: requestedSettingsTab
+                ? `Settings (${requestedSettingsTab})`
+                : 'Settings',
+            };
+            return { ok: true, summary: `Navigated to ${labelMap[targetTab]}.` };
+          }
+
+          case 'update_appearance_settings': {
+            const changes: string[] = [];
+            if (typeof p.darkMode === 'boolean') {
+              handleToggleDarkMode(p.darkMode);
+              changes.push(p.darkMode ? 'Dark Mode' : 'Light Mode');
+            }
+            const rawPal =
+              typeof p.paletteIdOrName === 'string'
+                ? p.paletteIdOrName.trim()
+                : typeof p.palette === 'string'
+                ? p.palette.trim()
+                : '';
+            if (rawPal) {
+              const lower = rawPal.toLowerCase();
+              const matched =
+                allAvailablePaletteMeta.find((pal) => pal.id.toLowerCase() === lower) ||
+                allAvailablePaletteMeta.find((pal) => pal.name.toLowerCase() === lower) ||
+                allAvailablePaletteMeta.find(
+                  (pal) =>
+                    pal.name.toLowerCase().includes(lower) ||
+                    pal.id.toLowerCase().includes(lower)
+                );
+              if (matched) {
+                handleSelectPalette(matched.id as ColorPaletteId);
+                changes.push(`Palette: ${matched.name}`);
+              } else if (lower === 'custom' || lower === 'custom-solid') {
+                handleSelectPalette(lower as ColorPaletteId);
+                changes.push(`Palette: ${lower}`);
+              }
+            }
+            if (
+              p.backgroundTexture === 'none' ||
+              p.backgroundTexture === 'dots' ||
+              p.backgroundTexture === 'topographic'
+            ) {
+              const nextTex = p.backgroundTexture as BackgroundTextureId;
+              scheduleWindowBlurCommit(
+                () => {
+                  setBackgroundTexture(nextTex);
+                  logAudit('Background Texture Changed', `Eclipse set background texture to ${nextTex}`, 'system');
+                },
+                { mode: 'full' }
+              );
+              changes.push(`Texture: ${nextTex}`);
+            }
+            if (p.iconPack === 'gradient' || p.iconPack === 'white' || p.iconPack === 'black') {
+              const nextPack = p.iconPack as IconPackId;
+              scheduleWindowBlurCommit(
+                () => {
+                  setIconPack(nextPack);
+                  logAudit('Icon Pack Changed', `Eclipse set icon pack to ${nextPack}`, 'system');
+                },
+                { mode: 'full' }
+              );
+              changes.push(`Icons: ${nextPack}`);
+            }
+            if (typeof p.lowEndMode === 'boolean') {
+              setLowEndMode(p.lowEndMode);
+              logAudit('Low-End Mode (Beta)', `Eclipse set Low-End Mode to ${p.lowEndMode ? 'ON' : 'OFF'}`, 'system');
+              changes.push(`Low-End Mode: ${p.lowEndMode ? 'ON' : 'OFF'}`);
+            }
+            if (typeof p.smoothScroll === 'boolean') {
+              setSmoothScroll(p.smoothScroll);
+              logAudit('Smooth Scrolling', `Eclipse set smooth scrolling to ${p.smoothScroll ? 'ON' : 'OFF'}`, 'system');
+              changes.push(`Smooth Scroll: ${p.smoothScroll ? 'ON' : 'OFF'}`);
+            }
+            if (
+              p.cursorStyle === 'arrow' ||
+              p.cursorStyle === 'chevron' ||
+              p.cursorStyle === 'circle' ||
+              p.cursorStyle === 'crosshair' ||
+              p.cursorStyle === 'cross' ||
+              p.cursorStyle === 'pen'
+            ) {
+              setCursorStyle(p.cursorStyle as CursorStyleId);
+              logAudit('Cursor Style Changed', `Eclipse set cursor style to ${p.cursorStyle}`, 'system');
+              changes.push(`Cursor: ${p.cursorStyle}`);
+            }
+            if (typeof p.cursorColorAdapter === 'number' && !Number.isNaN(p.cursorColorAdapter)) {
+              const pct = Math.max(0, Math.min(100, Math.round(p.cursorColorAdapter)));
+              setCursorColorAdapter(pct);
+              changes.push(`Cursor Blend: ${pct}%`);
+            }
+            if (typeof p.blurTransitionSpeed === 'number' && !Number.isNaN(p.blurTransitionSpeed)) {
+              const applied = setBlurTransitionSpeed(p.blurTransitionSpeed);
+              changes.push(`Blur Speed: ${applied}x`);
+            }
+            if (changes.length === 0) {
+              return { ok: false, summary: 'No recognized appearance settings were provided.' };
+            }
+            return {
+              ok: true,
+              summary: `Updated settings (${changes.join(' · ')}).`,
+            };
+          }
+
+          case 'update_ai_settings': {
+            const changes: string[] = [];
+            if (typeof p.selectedModel === 'string' && p.selectedModel.trim()) {
+              const rawModel = p.selectedModel.trim().toLowerCase();
+              const matched =
+                AVAILABLE_GEMINI_MODELS.find((m) => m.id.toLowerCase() === rawModel) ||
+                AVAILABLE_GEMINI_MODELS.find((m) => m.name.toLowerCase() === rawModel) ||
+                AVAILABLE_GEMINI_MODELS.find(
+                  (m) =>
+                    m.id.toLowerCase().includes(rawModel) ||
+                    m.name.toLowerCase().includes(rawModel)
+                );
+              const nextModelId = matched ? matched.id : mapClientRestModel(p.selectedModel.trim());
+              handleChangeModelGlobal(nextModelId);
+              changes.push(`Model: ${matched?.name || nextModelId}`);
+            }
+            if (typeof p.enableThinking === 'boolean') {
+              handleToggleThinkingGlobal(p.enableThinking);
+              changes.push(`High Thinking: ${p.enableThinking ? 'ON' : 'OFF'}`);
+            }
+            if (changes.length === 0) {
+              return { ok: false, summary: 'No recognized AI settings provided.' };
+            }
+            return { ok: true, summary: `Updated AI engine (${changes.join(' · ')}).` };
+          }
+
+          case 'update_personalization': {
+            const cur = geminiPersonalizationRef.current;
+            const patch: Partial<GeminiPersonalizationConfig> = {};
+            const notes: string[] = [];
+            const targetAgent: 'gemini' | 'eclipse' | 'both' =
+              p.targetAgent === 'eclipse' || p.targetAgent === 'gemini' ? p.targetAgent : 'both';
+
+            if (typeof p.customName === 'string') {
+              patch.customName = p.customName.trim().slice(0, 80);
+              notes.push(`Preferred Name: ${patch.customName || 'Cleared'}`);
+            }
+            if (typeof p.geminiName === 'string' && p.geminiName.trim()) {
+              patch.geminiName = p.geminiName.trim().slice(0, 40);
+              notes.push(`Gemini Name: ${patch.geminiName}`);
+            }
+            if (typeof p.eclipseName === 'string' && p.eclipseName.trim()) {
+              patch.eclipseName = p.eclipseName.trim().slice(0, 40);
+              notes.push(`Eclipse Name: ${patch.eclipseName}`);
+            }
+            if (typeof p.sharePersonalizationSettings === 'boolean') {
+              patch.sharePersonalizationSettings = p.sharePersonalizationSettings;
+              notes.push(
+                p.sharePersonalizationSettings ? 'Shared agent profiles' : 'Independent agent profiles'
+              );
+            }
+            if (typeof p.memoryLevel === 'number' && !Number.isNaN(p.memoryLevel)) {
+              const clamped = Math.max(0, Math.min(100, Math.round(p.memoryLevel)));
+              if (targetAgent === 'eclipse') {
+                patch.eclipseMemoryLevel = clamped;
+              } else if (targetAgent === 'gemini') {
+                patch.memoryLevel = clamped;
+              } else {
+                patch.memoryLevel = clamped;
+                patch.eclipseMemoryLevel = clamped;
+              }
+              notes.push(`Memory Level: ${clamped}%`);
+            }
+            if (typeof p.customInstructions === 'string') {
+              const text = p.customInstructions.slice(0, 4000);
+              if (targetAgent === 'eclipse') {
+                patch.eclipseCustomInstructions = text;
+              } else if (targetAgent === 'gemini') {
+                patch.customInstructions = text;
+              } else {
+                patch.customInstructions = text;
+                patch.eclipseCustomInstructions = text;
+              }
+              notes.push(text.trim() ? 'Updated Custom Instructions' : 'Cleared Custom Instructions');
+            } else if (typeof p.appendInstructions === 'string' && p.appendInstructions.trim()) {
+              const extra = p.appendInstructions.trim();
+              if (targetAgent === 'eclipse' || targetAgent === 'both') {
+                patch.eclipseCustomInstructions = (
+                  cur.eclipseCustomInstructions.trim()
+                    ? `${cur.eclipseCustomInstructions.trim()}\n${extra}`
+                    : extra
+                ).slice(0, 4000);
+              }
+              if (targetAgent === 'gemini' || targetAgent === 'both') {
+                patch.customInstructions = (
+                  cur.customInstructions.trim()
+                    ? `${cur.customInstructions.trim()}\n${extra}`
+                    : extra
+                ).slice(0, 4000);
+              }
+              notes.push('Appended Custom Instructions');
+            }
+
+            let nextMemories = [...cur.memories];
+            let memModified = false;
+            if (p.clearMemories === true) {
+              nextMemories = [];
+              memModified = true;
+              notes.push('Cleared saved memories');
+            } else {
+              if (typeof p.removeMemoryId === 'string' && p.removeMemoryId.trim()) {
+                const beforeLen = nextMemories.length;
+                nextMemories = nextMemories.filter((m) => m.id !== p.removeMemoryId.trim());
+                if (nextMemories.length !== beforeLen) {
+                  memModified = true;
+                  notes.push('Removed memory');
+                }
+              }
+              if (p.addMemory && typeof p.addMemory === 'object' && typeof p.addMemory.text === 'string') {
+                const memText = p.addMemory.text.trim().slice(0, 220);
+                if (memText.length >= 3) {
+                  const validCats: MemoryCategory[] = [
+                    'trait',
+                    'style',
+                    'preference',
+                    'background',
+                    'study',
+                    'goal',
+                    'context',
+                  ];
+                  const cat: MemoryCategory = validCats.includes(p.addMemory.category)
+                    ? p.addMemory.category
+                    : 'preference';
+                  nextMemories = [
+                    {
+                      id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      text: memText,
+                      category: cat,
+                      createdAt: new Date().toISOString(),
+                      source: 'manual' as const,
+                    },
+                    ...nextMemories,
+                  ].slice(0, 40);
+                  memModified = true;
+                  notes.push(`Remembered "${memText}"`);
+                }
+              }
+            }
+            if (memModified) {
+              patch.memories = nextMemories;
+            }
+
+            if (Object.keys(patch).length === 0) {
+              return { ok: false, summary: 'No personalization updates were specified.' };
+            }
+            handleUpdatePersonalization(patch);
+            logAudit('Personalization Updated', `Eclipse: ${notes.join(', ')}`, 'ai');
+            return { ok: true, summary: `Saved personalization (${notes.join(' · ')}).` };
+          }
+
+          case 'update_nightcore_mouse': {
+            const nextPatch: { enabled?: boolean; dwellMs?: number } = {};
+            const parts: string[] = [];
+            if (typeof p.enabled === 'boolean') {
+              nextPatch.enabled = p.enabled;
+              parts.push(p.enabled ? 'Enabled' : 'Disabled');
+            }
+            if (typeof p.dwellMs === 'number' && !Number.isNaN(p.dwellMs)) {
+              nextPatch.dwellMs = Math.max(100, Math.min(2000, Math.round(p.dwellMs)));
+              parts.push(`Dwell ${formatNightcoreSeconds(nextPatch.dwellMs)}`);
+            }
+            if (Object.keys(nextPatch).length === 0) {
+              return { ok: false, summary: 'No Nightcore Mouse updates were provided.' };
+            }
+            updateNightcoreMouseConfig(nextPatch);
+            logAudit('Nightcore Mouse Updated', `Eclipse updated Nightcore Mouse (${parts.join(', ')})`, 'system');
+            return { ok: true, summary: `Updated Nightcore Mouse (${parts.join(' · ')}).` };
+          }
+
+          default:
+            return { ok: false, summary: `Unsupported action type "${proposal.type}".` };
+        }
+      } catch (err) {
+        console.error('Failed to apply Eclipse action:', err);
+        return { ok: false, summary: 'Failed to apply change.' };
+      }
+    },
+    [
+      activePalette.primary,
+      allAvailablePaletteMeta,
+      handleAddFolder,
+      handleAddTask,
+      handleChangeModelGlobal,
+      handleCloseWorkspace,
+      handleCreateNewWorkspace,
+      handleDeleteTask,
+      handleHoldEscExitWorkspace,
+      handleJumpToWorkspaceTarget,
+      handleOpenCommandPalette,
+      handleOpenCreateModal,
+      handleRenameFolder,
+      handleSelectHeaderTab,
+      handleSelectPalette,
+      handleSelectStudioSurface,
+      handleToggleDarkMode,
+      handleToggleThinkingGlobal,
+      handleToggleWorkspaceSelector,
+      handleUpdateDashboardCardsImmediate,
+      handleUpdatePersonalization,
+      handleUpdateTask,
+      handleUpdateTimetableSlotsImmediate,
+      handleUpdateWorkspace,
+      logAudit,
+      scheduleWindowBlurCommit,
+      setLowEndMode,
+      updateNightcoreMouseConfig,
+    ]
+  );
+
   // General alerts (Low-End Mode beta + Nightcore Mouse beta + archived notebook source notices)
   const headerNotifications = useMemo<AppNotificationItem[]>(() => {
     const items: AppNotificationItem[] = [];
@@ -10728,7 +11288,7 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* Global Command Palette & Keyboard Shortcuts Overlay (Cmd/Ctrl+K, Cmd/Ctrl+/) */}
+      {/* Global Command Palette & Keyboard Shortcuts Overlay (Cmd/Ctrl+K, Cmd/Ctrl+/ or Alt+/, Alt+K) */}
       <CommandPalette
         isOpen={commandPaletteState.open}
         initialMode={commandPaletteState.mode}
@@ -10754,7 +11314,26 @@ export default function App() {
         onToggleWorkspaceSelector={handleToggleWorkspaceSelector}
         onOpenCreate={handleOpenCreateModal}
         onToggleDarkMode={handleToggleDarkModePalette}
+        onToggleNotifications={handleToggleNotifications}
         onJumpToWorkspaceTarget={handleJumpToWorkspaceTarget}
+      />
+
+      {/* Hold Escape in active workspace to fill timer ring & exit workspace cleanly */}
+      <WorkspaceHoldEscExitHud
+        enabled={
+          isAuthenticated &&
+          activeTab === 'notebooklm' &&
+          Boolean(activeWorkspace && !activeWorkspace.isClosed) &&
+          !isWorkspaceSelectorOpen &&
+          !isCreateModalOpen &&
+          !isAuthModalOpen &&
+          !isMetaverseEdit &&
+          !commandPaletteState.open
+        }
+        darkMode={darkMode}
+        activePalette={activePalette}
+        workspaceName={activeWorkspace?.name}
+        onExitWorkspace={handleHoldEscExitWorkspace}
       />
 
       {/* Floating Dynamic Glow Opacity HUD & Slider */}

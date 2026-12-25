@@ -50,8 +50,16 @@ export type EclipseActionType =
   | 'delete_dashboard_card'
   | 'create_workspace'
   | 'update_workspace'
+  | 'open_workspace'
+  | 'close_workspace'
+  | 'switch_studio_surface'
   | 'create_folder'
-  | 'update_folder';
+  | 'update_folder'
+  | 'navigate_app'
+  | 'update_appearance_settings'
+  | 'update_ai_settings'
+  | 'update_personalization'
+  | 'update_nightcore_mouse';
 
 export interface EclipseProposedAction {
   id: string;
