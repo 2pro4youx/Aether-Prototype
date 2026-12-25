@@ -28,6 +28,9 @@ import {
   MessageSquare,
   Lock,
   GripVertical,
+  ShieldCheck,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
@@ -36,7 +39,8 @@ import {
   AetherBackupFileV1,
   BackupSummary,
   WorkspaceExportOptions,
-  parseAndValidateBackupFile,
+  downloadLibraryAssetAet,
+  parseAndValidateImportBytes,
 } from '../utils/dataBackup';
 import { getLenis } from '../hooks/useSmoothScroll';
 import { getReadableAccentTextColor } from '../utils/contrastUtils';
@@ -87,13 +91,14 @@ interface LibraryViewProps {
   onCreateWorkspaceInFolder?: (folder: string) => void;
   onExportWorkspace?: (
     workspaceId: string,
-    options?: WorkspaceExportOptions
+    options?: WorkspaceExportOptions & { passphrase?: string }
   ) =>
     | { filename: string; sizeBytes: number }
     | null
     | Promise<{ filename: string; sizeBytes: number } | null>;
   onExportFolder?: (
-    folderName: string
+    folderName: string,
+    options?: { passphrase?: string }
   ) =>
     | { filename: string; sizeBytes: number }
     | null
@@ -393,6 +398,13 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const [isImportDragOver, setIsImportDragOver] = useState(false);
   const [importIntoCurrentFolder, setImportIntoCurrentFolder] = useState(false);
   const [importConflictMode, setImportConflictMode] = useState<'merge' | 'duplicate'>('merge');
+  const [lockedImportBytes, setLockedImportBytes] = useState<{
+    filename: string;
+    bytes: Uint8Array;
+  } | null>(null);
+  const [importPassphrase, setImportPassphrase] = useState('');
+  const [showImportPassphrase, setShowImportPassphrase] = useState(false);
+  const [isDecryptingImport, setIsDecryptingImport] = useState(false);
   const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Visual export feedback badge (stores exported key for 1.6s)
@@ -403,6 +415,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     workspace: Workspace;
     itemId: string;
   } | null>(null);
+  const [workspaceExportPassphrase, setWorkspaceExportPassphrase] = useState('');
+  const [showWorkspaceExportPassphrase, setShowWorkspaceExportPassphrase] = useState(false);
   const [exportOptions, setExportOptions] = useState<WorkspaceExportOptions>({
     includeGeminiChats: true,
     includeNotebookChats: true,
@@ -625,6 +639,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       const targetWs = workspaces.find((w) => w.id === item.workspaceId);
       if (targetWs) {
         setExportCompleteInfo(null);
+        setWorkspaceExportPassphrase('');
+        setShowWorkspaceExportPassphrase(false);
         setExportOptions({
           includeGeminiChats: true,
           includeNotebookChats: true,
@@ -638,18 +654,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       if (res) triggerExportFeedback(`item:${item.id}`);
       return;
     }
-    // Fallback for standalone non-workspace library items
-    const json = JSON.stringify({ exportedAt: new Date().toISOString(), item }, null, 2);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const slug = item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'asset';
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `aether-asset-${slug}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    // Fallback for standalone non-workspace library items — encrypted as .aet
+    await downloadLibraryAssetAet(item);
     triggerExportFeedback(`item:${item.id}`);
   };
 
@@ -662,13 +668,18 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       exportOptions.includeAetherNotes;
     if (!anySelected) return;
 
-    const res = await onExportWorkspace(workspaceExportTarget.workspace.id, exportOptions);
+    const trimmedPass = workspaceExportPassphrase.trim();
+    const res = await onExportWorkspace(workspaceExportTarget.workspace.id, {
+      ...exportOptions,
+      ...(trimmedPass ? { passphrase: trimmedPass } : {}),
+    });
     if (res) {
       triggerExportFeedback(`item:${workspaceExportTarget.itemId}`);
       setExportCompleteInfo(res.filename);
       window.setTimeout(() => {
         setWorkspaceExportTarget(null);
         setExportCompleteInfo(null);
+        setWorkspaceExportPassphrase('');
       }, 650);
     }
   };
@@ -682,6 +693,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     setIsImportDragOver(false);
     setImportIntoCurrentFolder(false);
     setImportConflictMode('merge');
+    setLockedImportBytes(null);
+    setImportPassphrase('');
+    setShowImportPassphrase(false);
+    setIsDecryptingImport(false);
   };
 
   const openImportModal = () => {
@@ -744,25 +759,76 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     setImportError(null);
     setImportSuccessMsg(null);
     setParsedImport(null);
+    setLockedImportBytes(null);
+    setImportPassphrase('');
+    setShowImportPassphrase(false);
     setImportFileName(file.name);
-    if (!file.name.toLowerCase().endsWith('.json') && file.type && !file.type.includes('json')) {
-      setImportError('Please select a valid Aether .json export file.');
+    const lowerName = file.name.toLowerCase();
+    if (
+      !lowerName.endsWith('.aet') &&
+      !lowerName.endsWith('.json') &&
+      file.type &&
+      !file.type.includes('json') &&
+      !file.type.includes('aether')
+    ) {
+      setImportError('Please select a valid Aether .aet (or legacy .json) export file.');
       return;
     }
     try {
-      const rawText = await file.text();
-      const validated = parseAndValidateBackupFile(rawText);
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const validated = await parseAndValidateImportBytes(bytes);
       if (!validated.ok) {
+        if (validated.needsPassphrase) {
+          setLockedImportBytes({ filename: file.name, bytes });
+          return;
+        }
         setImportError(validated.error || 'This file is not a valid Aether folder or workspace export.');
         return;
       }
-      if (validated.backup.data.workspaces.length === 0 && validated.backup.data.folders.length === 0) {
-        setImportError('This export file does not contain any folders or workspaces to import.');
+      if (
+        validated.backup.data.workspaces.length === 0 &&
+        validated.backup.data.folders.length === 0 &&
+        validated.backup.data.libraryItems.length === 0
+      ) {
+        setImportError('This export file does not contain any folders, workspaces, or assets to import.');
         return;
       }
       setParsedImport({ backup: validated.backup, summary: validated.summary });
     } catch {
       setImportError('Failed to read the selected file. Please try again.');
+    }
+  };
+
+  const handleUnlockLibraryImport = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!lockedImportBytes || isDecryptingImport) return;
+    const trimmed = importPassphrase.trim();
+    if (!trimmed) {
+      setImportError('Enter the archive passphrase to decrypt.');
+      return;
+    }
+    setIsDecryptingImport(true);
+    setImportError(null);
+    try {
+      const validated = await parseAndValidateImportBytes(lockedImportBytes.bytes, trimmed);
+      if (!validated.ok) {
+        setImportError(validated.error);
+        return;
+      }
+      if (
+        validated.backup.data.workspaces.length === 0 &&
+        validated.backup.data.folders.length === 0 &&
+        validated.backup.data.libraryItems.length === 0
+      ) {
+        setImportError('This export file does not contain any folders, workspaces, or assets to import.');
+        return;
+      }
+      setParsedImport({ backup: validated.backup, summary: validated.summary });
+      setLockedImportBytes(null);
+      setImportPassphrase('');
+    } finally {
+      setIsDecryptingImport(false);
     }
   };
 
@@ -1555,7 +1621,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   ? 'bg-slate-900/60 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
                   : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white hover:text-slate-950'
               }`}
-              title="Import exported folder or workspace (.json)"
+              title="Import exported folder or workspace (.aet)"
               aria-label="Import library package"
             >
               <Upload className="w-4 h-4 shrink-0" />
@@ -2978,7 +3044,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <div>
                   <h3 className="text-base font-bold">Import Folder or Workspace</h3>
                   <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Restore exported projects, nested branches, notes &amp; sources (.json)
+                    Restore encrypted projects, nested branches, notes &amp; sources (.aet)
                   </p>
                 </div>
               </div>
@@ -3001,7 +3067,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             <input
               ref={importFileInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".aet,.json,application/json,application/octet-stream"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -3045,12 +3111,67 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 style={{ color: activePalette.primary }}
               />
               <p className="text-xs font-semibold">
-                {importFileName ? `Selected: ${importFileName}` : 'Click to choose or drop an exported .json file'}
+                {importFileName ? `Selected: ${importFileName}` : 'Click to choose or drop an exported .aet file'}
               </p>
               <p className={`text-[11px] mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                Supports exported workspaces, folders, branch folders, and Aether backups
+                Supports encrypted .aet workspaces, folders, assets &amp; legacy .json backups
               </p>
             </div>
+
+            {lockedImportBytes && (
+              <form
+                onSubmit={(e) => void handleUnlockLibraryImport(e)}
+                className={`rounded-2xl border p-3.5 space-y-2.5 text-xs ${
+                  darkMode
+                    ? 'bg-slate-950/70 border-amber-500/35 text-slate-200'
+                    : 'bg-amber-50/70 border-amber-300 text-slate-800'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 shrink-0 text-amber-400" />
+                  <span className="font-semibold truncate">
+                    Passphrase required to unlock {lockedImportBytes.filename}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 flex items-center">
+                    <input
+                      type={showImportPassphrase ? 'text' : 'password'}
+                      value={importPassphrase}
+                      onChange={(e) => setImportPassphrase(e.target.value)}
+                      placeholder="Enter .aet passphrase..."
+                      autoFocus
+                      className={`w-full pr-8 pl-3 py-1.5 rounded-xl text-xs border outline-none transition ${
+                        darkMode
+                          ? 'bg-slate-900 border-white/15 text-slate-100 placeholder-slate-500'
+                          : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowImportPassphrase((p) => !p)}
+                      className={`absolute right-2 p-0.5 rounded cursor-pointer ${
+                        darkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                      aria-label={showImportPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                    >
+                      {showImportPassphrase ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isDecryptingImport}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      color: '#0f172a',
+                    }}
+                  >
+                    {isDecryptingImport ? 'Decrypting...' : 'Decrypt'}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Validation Preview */}
             {parsedImport && (
@@ -3543,6 +3664,43 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   })}
                 </div>
 
+                {/* Optional Encryption Passphrase for .aet Workspace Export */}
+                <div
+                  className={`rounded-2xl border px-3.5 py-2.5 space-y-2 ${
+                    darkMode
+                      ? 'bg-slate-950/55 border-white/10 text-slate-300'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-[11px] font-semibold">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                    <span>Optional .aet Passphrase Lock (leave blank for automatic AES-256 encryption)</span>
+                  </div>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showWorkspaceExportPassphrase ? 'text' : 'password'}
+                      value={workspaceExportPassphrase}
+                      onChange={(e) => setWorkspaceExportPassphrase(e.target.value)}
+                      placeholder="Optional passphrase to lock this .aet file..."
+                      className={`w-full pr-8 pl-3 py-1.5 rounded-xl text-xs border outline-none transition ${
+                        darkMode
+                          ? 'bg-slate-900 border-white/15 text-slate-100 placeholder-slate-500'
+                          : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowWorkspaceExportPassphrase((p) => !p)}
+                      className={`absolute right-2 p-0.5 rounded cursor-pointer ${
+                        darkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                      aria-label={showWorkspaceExportPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                    >
+                      {showWorkspaceExportPassphrase ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
                 {/* Privacy & Standalone Scope Note */}
                 <div
                   className={`rounded-2xl border px-3.5 py-2.5 flex items-start gap-2.5 text-[11px] leading-relaxed ${
@@ -3553,7 +3711,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 >
                   <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400" />
                   <span>
-                    Eclipse chats stay private and are never shared. Exports as a standalone workspace without your folder structure.
+                    Exports as an encrypted <span className="font-mono font-semibold">.aet</span> archive. Eclipse chats stay private and are never shared.
                   </span>
                 </div>
 
@@ -3607,7 +3765,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     ) : (
                       <>
                         <Download className="w-3.5 h-3.5" />
-                        <span>Export Workspace</span>
+                        <span>Export Workspace (.aet)</span>
                       </>
                     )}
                   </button>

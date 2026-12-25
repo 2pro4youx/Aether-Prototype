@@ -38,6 +38,9 @@ import {
   Gauge,
   AlertTriangle,
   Archive,
+  Lock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -89,7 +92,7 @@ import {
   AetherBackupFileV1,
   BackupSummary,
   formatBackupSize,
-  parseAndValidateBackupFile,
+  parseAndValidateImportBytes,
 } from '../utils/dataBackup';
 import { NightcoreMouseConfig } from '../utils/nightcoreMouse';
 import { NightcoreMouseSettingsPanel } from './NightcoreMouseSettingsPanel';
@@ -154,7 +157,7 @@ interface SettingsViewProps {
   workspaceCount?: number;
   folderCount?: number;
   taskCount?: number;
-  onExportData?: () =>
+  onExportData?: (options?: { passphrase?: string }) =>
     | { filename: string; sizeBytes: number; summary: BackupSummary }
     | Promise<{ filename: string; sizeBytes: number; summary: BackupSummary }>;
   onImportData?: (
@@ -1112,6 +1115,16 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   } | null>(null);
   const [isImportingData, setIsImportingData] = useState(false);
   const [isExportingData, setIsExportingData] = useState(false);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [showExportPassphrase, setShowExportPassphrase] = useState(false);
+  const [lockedImportBytes, setLockedImportBytes] = useState<{
+    filename: string;
+    sizeBytes: number;
+    bytes: Uint8Array;
+  } | null>(null);
+  const [importPassphrase, setImportPassphrase] = useState('');
+  const [showImportPassphrase, setShowImportPassphrase] = useState(false);
+  const [isDecryptingImport, setIsDecryptingImport] = useState(false);
   const [backupFeedback, setBackupFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -1122,11 +1135,14 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     setBackupFeedback(null);
     setIsExportingData(true);
     try {
-      const res = await onExportData();
+      const trimmedPass = exportPassphrase.trim();
+      const res = await onExportData(trimmedPass ? { passphrase: trimmedPass } : undefined);
       const filesCount = res.summary.embeddedFileCount ?? 0;
       setBackupFeedback({
         type: 'success',
-        message: `Exported ${res.filename} (${formatBackupSize(res.sizeBytes)}) · ${res.summary.workspaceCount} workspace${
+        message: `Exported encrypted ${res.filename} (${formatBackupSize(res.sizeBytes)})${
+          trimmedPass ? ' [Passphrase-Locked]' : ''
+        } · ${res.summary.workspaceCount} workspace${
           res.summary.workspaceCount === 1 ? '' : 's'
         }, ${res.summary.sourceCount} source${
           res.summary.sourceCount === 1 ? '' : 's'
@@ -1139,25 +1155,36 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     } catch (err) {
       setBackupFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to export backup file.',
+        message: err instanceof Error ? err.message : 'Unable to export encrypted .aet archive.',
       });
     } finally {
       setIsExportingData(false);
     }
   };
 
-  const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setBackupFeedback(null);
     setPendingImport(null);
+    setLockedImportBytes(null);
+    setImportPassphrase('');
+    setShowImportPassphrase(false);
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      const parsed = parseAndValidateBackupFile(text);
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const parsed = await parseAndValidateImportBytes(bytes);
       if (!parsed.ok) {
+        if (parsed.needsPassphrase) {
+          setLockedImportBytes({
+            filename: file.name,
+            sizeBytes: file.size,
+            bytes,
+          });
+          return;
+        }
         setBackupFeedback({ type: 'error', message: parsed.error });
         return;
       }
@@ -1167,14 +1194,41 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         backup: parsed.backup,
         summary: parsed.summary,
       });
-    };
-    reader.onerror = () => {
+    } catch {
       setBackupFeedback({
         type: 'error',
-        message: 'Failed to read the selected backup file.',
+        message: 'Failed to read the selected archive file.',
       });
-    };
-    reader.readAsText(file);
+    }
+  };
+
+  const handleUnlockLockedImport = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!lockedImportBytes || isDecryptingImport) return;
+    const trimmed = importPassphrase.trim();
+    if (!trimmed) {
+      setBackupFeedback({ type: 'error', message: 'Enter the archive passphrase to decrypt.' });
+      return;
+    }
+    setIsDecryptingImport(true);
+    setBackupFeedback(null);
+    try {
+      const parsed = await parseAndValidateImportBytes(lockedImportBytes.bytes, trimmed);
+      if (!parsed.ok) {
+        setBackupFeedback({ type: 'error', message: parsed.error });
+        return;
+      }
+      setPendingImport({
+        filename: lockedImportBytes.filename,
+        sizeBytes: lockedImportBytes.sizeBytes,
+        backup: parsed.backup,
+        summary: parsed.summary,
+      });
+      setLockedImportBytes(null);
+      setImportPassphrase('');
+    } finally {
+      setIsDecryptingImport(false);
+    }
   };
 
   const handleConfirmImport = async (mode: 'merge' | 'replace') => {
@@ -5232,11 +5286,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     <ShieldCheck className="w-3 h-3" />
-                    API keys excluded
+                    AES-256 Encrypted (.aet) · API keys excluded
                   </span>
                 </div>
                 <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Export or import a JSON snapshot of your workspaces ({workspaceCount}), folders ({folderCount}), tasks ({taskCount}), and settings.
+                  Export or import an encrypted <span className="font-mono font-semibold">.aet</span> archive of your workspaces ({workspaceCount}), folders ({folderCount}), tasks ({taskCount}), and settings. Legacy <span className="font-mono">.json</span> backups remain supported.
                 </p>
               </div>
             </div>
@@ -5245,9 +5299,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <input
                 ref={importFileInputRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".aet,.json,application/json,application/octet-stream"
                 className="hidden"
-                onChange={handleImportFileChange}
+                onChange={(e) => void handleImportFileChange(e)}
               />
               {onExportData && (
                 <button
@@ -5260,7 +5314,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   }}
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{isExportingData ? 'Bundling Docs...' : 'Export Data (.json)'}</span>
+                  <span>{isExportingData ? 'Encrypting .aet...' : 'Export Data (.aet)'}</span>
                 </button>
               )}
               {onImportData && (
@@ -5275,11 +5329,121 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   }`}
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Import Backup</span>
+                  <span>Import (.aet / .json)</span>
                 </button>
               )}
             </div>
           </div>
+
+          {onExportData && (
+            <div
+              className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center gap-2.5 ${
+                darkMode
+                  ? 'bg-slate-950/45 border-white/10 text-slate-300'
+                  : 'bg-slate-50/80 border-slate-200/90 text-slate-700'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <span className="text-[11px] font-medium truncate">
+                  Optional Export Passphrase (leave empty for automatic Aether AES-256 encryption)
+                </span>
+              </div>
+              <div className="relative flex items-center sm:w-64 shrink-0">
+                <input
+                  type={showExportPassphrase ? 'text' : 'password'}
+                  value={exportPassphrase}
+                  onChange={(e) => setExportPassphrase(e.target.value)}
+                  placeholder="Optional .aet passphrase..."
+                  className={`w-full pr-8 pl-3 py-1.5 rounded-lg text-xs border outline-none transition ${
+                    darkMode
+                      ? 'bg-slate-900/80 border-white/15 text-slate-100 placeholder-slate-500 focus:border-white/35'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-400'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowExportPassphrase((p) => !p)}
+                  className={`absolute right-2 p-0.5 rounded cursor-pointer ${
+                    darkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                  aria-label={showExportPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                >
+                  {showExportPassphrase ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {lockedImportBytes && (
+            <form
+              onSubmit={(e) => void handleUnlockLockedImport(e)}
+              className={`p-3.5 rounded-xl border space-y-2.5 ${
+                darkMode
+                  ? 'bg-slate-900/75 border-amber-500/35 text-slate-200'
+                  : 'bg-amber-50/70 border-amber-300 text-slate-800'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Lock className="w-4 h-4 shrink-0 text-amber-400" />
+                  <p className="text-xs font-semibold truncate">
+                    Passphrase required to decrypt {lockedImportBytes.filename} ({formatBackupSize(lockedImportBytes.sizeBytes)})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLockedImportBytes(null);
+                    setImportPassphrase('');
+                    setBackupFeedback(null);
+                  }}
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded-md cursor-pointer ${
+                    darkMode ? 'hover:bg-white/10 text-slate-400' : 'hover:bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative flex-1 flex items-center">
+                  <input
+                    type={showImportPassphrase ? 'text' : 'password'}
+                    value={importPassphrase}
+                    onChange={(e) => setImportPassphrase(e.target.value)}
+                    placeholder="Enter .aet archive passphrase..."
+                    autoFocus
+                    className={`w-full pr-8 pl-3 py-1.5 rounded-lg text-xs border outline-none transition ${
+                      darkMode
+                        ? 'bg-slate-950/80 border-white/15 text-slate-100 placeholder-slate-500 focus:border-amber-400/60'
+                        : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-amber-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowImportPassphrase((p) => !p)}
+                    className={`absolute right-2 p-0.5 rounded cursor-pointer ${
+                      darkMode ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                    aria-label={showImportPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                  >
+                    {showImportPassphrase ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={isDecryptingImport}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 hover:brightness-110 shrink-0"
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                >
+                  {isDecryptingImport ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+                  <span>Decrypt Archive</span>
+                </button>
+              </div>
+            </form>
+          )}
 
           {pendingImport && (
             <div

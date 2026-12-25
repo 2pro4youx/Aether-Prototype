@@ -54,8 +54,8 @@ import {
   BackupSummary,
   WorkspaceExportOptions,
   buildBackupFile,
-  downloadBackupJson,
-  downloadScopedBackupJson,
+  downloadBackupAet,
+  downloadScopedBackupAet,
   mergeById,
   mergeNumberRecordMax,
 } from './utils/dataBackup';
@@ -7203,14 +7203,14 @@ export default function App() {
     );
   }, []);
 
-  // Export a single Workspace (project) as a standalone, selective Aether JSON package
+  // Export a single Workspace (project) as a standalone, selective encrypted Aether (.aet) archive
   // - Never leaks the sender's folder hierarchy (imports cleanly as a standalone workspace)
   // - Filters strictly to the 4 user-chosen categories (Gemini chats, Aether Studio chats, sources, Aether-Notes)
   // - Eclipse chats stay strictly private and unsharable
   const handleExportWorkspace = useCallback(
     async (
       workspaceId: string,
-      options?: WorkspaceExportOptions
+      options?: WorkspaceExportOptions & { passphrase?: string }
     ): Promise<{ filename: string; sizeBytes: number } | null> => {
       const ws = workspacesRef.current.find((w) => w.id === workspaceId);
       if (!ws) return null;
@@ -7282,10 +7282,12 @@ export default function App() {
       if (opts.includeNotebookSources) includedParts.push('Aether Studio Sources');
       if (opts.includeAetherNotes) includedParts.push('Aether-Notes');
 
-      const res = downloadScopedBackupJson(backup, `workspace-${ws.name}`);
+      const res = await downloadScopedBackupAet(backup, `workspace-${ws.name}`, {
+        passphrase: options?.passphrase,
+      });
       logAudit(
         'Workspace Exported',
-        `Exported standalone workspace "${ws.name}" (${includedParts.join(', ') || 'Metadata only'}${summary.embeddedFileCount ? `, ${summary.embeddedFileCount} embedded file(s)` : ''}) to ${res.filename}`,
+        `Exported encrypted .aet workspace "${ws.name}" (${includedParts.join(', ') || 'Metadata only'}${summary.embeddedFileCount ? `, ${summary.embeddedFileCount} embedded file(s)` : ''}${res.passphraseProtected ? ', passphrase-locked' : ''}) to ${res.filename}`,
         'system'
       );
       return res;
@@ -7293,9 +7295,12 @@ export default function App() {
     []
   );
 
-  // Export an entire Folder (including all nested branch subfolders, workspaces, docs & assets) as an importable Aether JSON package
+  // Export an entire Folder (including all nested branch subfolders, workspaces, docs & assets) as an encrypted Aether (.aet) package
   const handleExportFolder = useCallback(
-    async (folderName: string): Promise<{ filename: string; sizeBytes: number } | null> => {
+    async (
+      folderName: string,
+      options?: { passphrase?: string }
+    ): Promise<{ filename: string; sizeBytes: number } | null> => {
       const isStarred = folderName === 'Starred';
       const prefix = `${folderName} / `;
       const matchesFolder = (f?: string) =>
@@ -7366,10 +7371,12 @@ export default function App() {
         'folder'
       );
 
-      const res = downloadScopedBackupJson(backup, `folder-${folderName}`);
+      const res = await downloadScopedBackupAet(backup, `folder-${folderName}`, {
+        passphrase: options?.passphrase,
+      });
       logAudit(
         'Folder Exported',
-        `Exported folder "${folderName}" (${folderWorkspaces.length} workspace(s)${summary.embeddedFileCount ? `, ${summary.embeddedFileCount} embedded file(s)` : ''}) to ${res.filename}`,
+        `Exported encrypted .aet folder "${folderName}" (${folderWorkspaces.length} workspace(s)${summary.embeddedFileCount ? `, ${summary.embeddedFileCount} embedded file(s)` : ''}) to ${res.filename}`,
         'system'
       );
       return res;
@@ -7632,8 +7639,10 @@ export default function App() {
     [createModalTargetFolder, handleCreateNewWorkspace]
   );
 
-  // Export complete local + synced user snapshot (including all IndexedDB PDFs, docs & sources) as a JSON backup (API keys excluded)
-  const handleExportData = useCallback(async (): Promise<{
+  // Export complete local + synced user snapshot (including all IndexedDB PDFs, docs & sources) as an encrypted .aet archive (API keys excluded)
+  const handleExportData = useCallback(async (options?: {
+    passphrase?: string;
+  }): Promise<{
     filename: string;
     sizeBytes: number;
     summary: BackupSummary;
@@ -7886,10 +7895,12 @@ export default function App() {
       },
       'full'
     );
-    const { filename, sizeBytes } = downloadBackupJson(backup);
+    const { filename, sizeBytes, passphraseProtected } = await downloadBackupAet(backup, {
+      passphrase: options?.passphrase,
+    });
     logAudit(
       'Data Backup Exported',
-      `Exported full backup (${summary.workspaceCount} workspace(s), ${summary.sourceCount} source(s), ${summary.embeddedFileCount || 0} embedded doc(s)/file(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.learnedMemoryCount} learned trait(s), profile & personalisations, settings & analytics) to ${filename}`,
+      `Exported encrypted .aet backup (${summary.workspaceCount} workspace(s), ${summary.sourceCount} source(s), ${summary.embeddedFileCount || 0} embedded doc(s)/file(s), ${summary.cardLayoutCount} dashboard card(s), ${summary.taskCount} task(s), ${summary.learnedMemoryCount} learned trait(s), profile & personalisations, settings & analytics${passphraseProtected ? ', passphrase-locked' : ''}) to ${filename}`,
       'system'
     );
     return { filename, sizeBytes, summary };

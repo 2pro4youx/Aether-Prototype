@@ -109,9 +109,9 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-dec25-v240-hw-flicker-shortcuts-glow-archive',
     tag: 'Latest',
-    title: 'Hardware Auto Low-End Mode, Zero-Flicker Engine, Studio Key Nav, Glow Slider & Storage Control',
+    title: 'Encrypted .aet Format, Hardware Auto Low-End Mode, Zero-Flicker Engine & Studio Nav',
     summary:
-      'Added automatic hardware detection on first launch to enable Low-End Mode (Beta) for lower-spec CPUs/GPUs without overriding manual settings; eliminated initial page load and workspace-entry flicker via pre-paint styling, eager Dashboard bundling, and isolated Suspense preloading; added Alt+1..i and Alt+Arrow keyboard navigation with dynamic border glow in Workspaces Studio; rebound outside-workspace Alt+3 to Analytics and Alt+4 to Settings; added smooth blur transitions between Settings subpages plus a Pointer Glow Opacity slider; added a Disable Source Archiving toggle (with local storage usage warning); and introduced a first-launch What’s New changelog modal re-openable anytime from Notification Center.',
+      'Every export (full backup, folder, workspace, and asset) now uses Aether’s native binary .aet format encrypted with AES-256-GCM + gzip compression and optional passphrase lock (while keeping legacy .json import support); added automatic hardware detection on first launch for Low-End Mode (Beta); eliminated load and workspace-entry flickers; added Alt+1..i and Alt+Arrow Workspaces Studio navigation with dynamic border glow; rebound Alt+3 to Analytics and Alt+4 to Settings; added Settings blur transitions, a Pointer Glow Opacity slider, Disable Source Archiving with storage warning, and a first-launch changelog modal.',
     dateLabel: 'Dec 25, 2026',
   },
   {

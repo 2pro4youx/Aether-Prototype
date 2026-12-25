@@ -33,6 +33,7 @@ import {
   type TimelineGraphViewState,
 } from '../components/analytics/StudyTimelineGraph';
 import { sanitizeTimetablePauseState } from './scheduleStatus';
+import { decodeAetPackage, encodeAetPackage, isAetBinaryBuffer } from './aetFormat';
 
 export const BACKUP_FORMAT_ID = 'aether-studio-backup' as const;
 export const BACKUP_FORMAT_VERSION = 1 as const;
@@ -319,18 +320,9 @@ export function buildBackupFile(
   };
 }
 
-export function downloadBackupJson(backup: AetherBackupFileV1): {
-  filename: string;
-  sizeBytes: number;
-} {
-  const json = JSON.stringify(backup, null, 2);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const filename = `aether-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
-    now.getDate()
-  )}-${pad(now.getHours())}${pad(now.getMinutes())}.json`;
-
+function triggerBinaryDownload(bytes: Uint8Array, filename: string): number {
+  const safeCopy = new Uint8Array(bytes);
+  const blob = new Blob([safeCopy], { type: 'application/x-aether-archive' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -339,19 +331,57 @@ export function downloadBackupJson(backup: AetherBackupFileV1): {
   link.click();
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-  return { filename, sizeBytes: blob.size };
+  return blob.size;
 }
 
-export function downloadScopedBackupJson(
+export async function downloadBackupAet(
   backup: AetherBackupFileV1,
-  labelSlug: string
-): {
+  options?: { passphrase?: string }
+): Promise<{
   filename: string;
   sizeBytes: number;
-} {
-  const json = JSON.stringify(backup, null, 2);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  encrypted: true;
+  passphraseProtected: boolean;
+}> {
+  const passphrase = options?.passphrase?.trim() || '';
+  const bytes = await encodeAetPackage(backup, {
+    passphrase: passphrase || undefined,
+    scope: backup.exportScope || 'full',
+    kind: 'backup',
+    exportedAt: backup.exportedAt,
+  });
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const filename = `aether-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
+    now.getDate()
+  )}-${pad(now.getHours())}${pad(now.getMinutes())}.aet`;
+
+  const sizeBytes = triggerBinaryDownload(bytes, filename);
+  return {
+    filename,
+    sizeBytes,
+    encrypted: true,
+    passphraseProtected: Boolean(passphrase),
+  };
+}
+
+export async function downloadScopedBackupAet(
+  backup: AetherBackupFileV1,
+  labelSlug: string,
+  options?: { passphrase?: string }
+): Promise<{
+  filename: string;
+  sizeBytes: number;
+  encrypted: true;
+  passphraseProtected: boolean;
+}> {
+  const passphrase = options?.passphrase?.trim() || '';
+  const bytes = await encodeAetPackage(backup, {
+    passphrase: passphrase || undefined,
+    scope: backup.exportScope || 'workspace',
+    kind: 'backup',
+    exportedAt: backup.exportedAt,
+  });
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const safeSlug =
@@ -362,24 +392,180 @@ export function downloadScopedBackupJson(
       .slice(0, 48) || 'export';
   const filename = `aether-${safeSlug}-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
     now.getDate()
-  )}.json`;
+  )}.aet`;
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const sizeBytes = triggerBinaryDownload(bytes, filename);
+  return {
+    filename,
+    sizeBytes,
+    encrypted: true,
+    passphraseProtected: Boolean(passphrase),
+  };
+}
 
-  return { filename, sizeBytes: blob.size };
+export async function downloadLibraryAssetAet(
+  item: LibraryItem,
+  options?: { passphrase?: string }
+): Promise<{
+  filename: string;
+  sizeBytes: number;
+  encrypted: true;
+  passphraseProtected: boolean;
+}> {
+  const passphrase = options?.passphrase?.trim() || '';
+  const exportedAt = new Date().toISOString();
+  const payload = {
+    format: 'aether-library-asset',
+    version: 1,
+    exportedAt,
+    item: stripUnsafeKeys(item),
+  };
+  const bytes = await encodeAetPackage(payload, {
+    passphrase: passphrase || undefined,
+    scope: 'asset',
+    kind: 'asset',
+    exportedAt,
+  });
+  const slug =
+    item.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'asset';
+  const filename = `aether-asset-${slug}.aet`;
+  const sizeBytes = triggerBinaryDownload(bytes, filename);
+  return {
+    filename,
+    sizeBytes,
+    encrypted: true,
+    passphraseProtected: Boolean(passphrase),
+  };
 }
 
 export function formatBackupSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export type ParseImportBytesResult =
+  | {
+      ok: true;
+      backup: AetherBackupFileV1;
+      summary: BackupSummary;
+      encrypted: boolean;
+      passphraseProtected: boolean;
+    }
+  | {
+      ok: false;
+      error: string;
+      needsPassphrase?: boolean;
+      wrongPassphrase?: boolean;
+      isAet?: boolean;
+    };
+
+export async function parseAndValidateImportBytes(
+  bytes: Uint8Array,
+  passphrase?: string
+): Promise<ParseImportBytesResult> {
+  if (!bytes || bytes.byteLength === 0) {
+    return { ok: false, error: 'Selected file is empty.' };
+  }
+
+  if (isAetBinaryBuffer(bytes)) {
+    const decoded = await decodeAetPackage(bytes, passphrase);
+    if (!decoded.ok) {
+      return {
+        ok: false,
+        error: decoded.error,
+        needsPassphrase: decoded.needsPassphrase,
+        wrongPassphrase: decoded.wrongPassphrase,
+        isAet: true,
+      };
+    }
+
+    if (decoded.kind === 'asset') {
+      try {
+        const parsedAsset = stripUnsafeKeys(JSON.parse(decoded.jsonText) as Record<string, unknown>);
+        const assetItem = parsedAsset?.item as LibraryItem | undefined;
+        if (assetItem && typeof assetItem === 'object' && typeof assetItem.title === 'string') {
+          const syntheticBackup: AetherBackupFileV1 = {
+            format: BACKUP_FORMAT_ID,
+            version: BACKUP_FORMAT_VERSION,
+            appName: 'Aether Study OS',
+            exportedAt:
+              typeof parsedAsset.exportedAt === 'string'
+                ? parsedAsset.exportedAt
+                : new Date().toISOString(),
+            exportScope: 'folder',
+            data: {
+              workspaces: [],
+              activeWorkspaceId: '',
+              folders: [
+                'Assorted Workspaces',
+                ...(assetItem.folder && assetItem.folder !== 'Assorted Workspaces'
+                  ? [assetItem.folder]
+                  : []),
+              ],
+              libraryItems: [assetItem],
+              dashboard: {
+                cards: [],
+                tasks: [],
+                planners: [],
+                syllabusCourses: [],
+                examSchedules: [],
+                timetableSlots: [],
+                localCalendarEvents: [],
+              },
+              analytics: {
+                dailyStudySeconds: {},
+                workspaceSeconds: {},
+                workspaceInteractions: {},
+                auditLogs: [],
+              },
+              floatingChat: { messages: [] },
+              preferences: {},
+            },
+          };
+          return {
+            ok: true,
+            backup: syntheticBackup,
+            summary: summarizeBackupData(syntheticBackup.data, syntheticBackup.exportedAt),
+            encrypted: true,
+            passphraseProtected: decoded.requiresPassphrase,
+          };
+        }
+      } catch {
+        return { ok: false, error: 'Corrupted .aet library asset payload.', isAet: true };
+      }
+    }
+
+    const validated = parseAndValidateBackupFile(decoded.jsonText);
+    if (!validated.ok) {
+      return { ok: false, error: validated.error, isAet: true };
+    }
+    return {
+      ok: true,
+      backup: validated.backup,
+      summary: validated.summary,
+      encrypted: true,
+      passphraseProtected: decoded.requiresPassphrase,
+    };
+  }
+
+  // Legacy plaintext JSON backup fallback
+  const text = new TextDecoder().decode(bytes);
+  const validated = parseAndValidateBackupFile(text);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error, isAet: false };
+  }
+  return {
+    ok: true,
+    backup: validated.backup,
+    summary: validated.summary,
+    encrypted: false,
+    passphraseProtected: false,
+  };
 }
 
 export function parseAndValidateBackupFile(rawText: string):
@@ -393,7 +579,7 @@ export function parseAndValidateBackupFile(rawText: string):
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    return { ok: false, error: 'Invalid JSON file. Please choose a valid Aether backup (.json).' };
+    return { ok: false, error: 'Unrecognized file format. Please choose a valid Aether archive (.aet) or legacy backup (.json).' };
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

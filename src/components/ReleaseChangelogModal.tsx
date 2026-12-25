@@ -107,6 +107,21 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     ],
   },
   {
+    id: 'rel-aet-encrypted-format',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'Encrypted .aet',
+    title: 'Native Encrypted .aet File Format for All Exports',
+    summary:
+      'Every backup, folder, workspace, and library asset export now compiles into a native binary .aet container encrypted with AES-256-GCM and gzip compression instead of plaintext JSON.',
+    bullets: [
+      'Uses Web Crypto AES-256-GCM with AAD-authenticated binary headers, PBKDF2-HMAC-SHA256 key derivation, and gzip payload compression.',
+      'Optional custom passphrase lock when exporting full backups or individual workspaces, with instant passphrase unlock during import.',
+      'Legacy .json backup files remain automatically supported during import for seamless backwards compatibility.',
+    ],
+  },
+  {
     id: 'rel-archiving-toggle',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -116,7 +131,7 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     summary:
       'Keep uploaded documents and extracted payloads stored locally indefinitely by disabling the 14-day automatic inactivity archiver inside Settings -> General.',
     bullets: [
-      'Added Disable Source Archiving toggle synchronized with cloud preferences and full JSON backups.',
+      'Added Disable Source Archiving toggle synchronized with cloud preferences and encrypted .aet backups.',
       'Includes an explicit warning that disabling archiving causes local storage usage to grow per uploaded document and workspace.',
       'Displays Always Kept status inside Aether Studio source cards when enabled.',
     ],

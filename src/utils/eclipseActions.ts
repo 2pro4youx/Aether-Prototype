@@ -104,10 +104,10 @@ export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean 
 export const ECLIPSE_APP_NAVIGATION_GUIDE = `[AETHER APP NAVIGATION, FEATURES & SHORTCUTS GUIDE]:
 - Main Views:
   1. Dashboard (\`dashboard\`): Topographic study heatmap, Work Timeline Graph, Tasks (with repeating weekly sync), Weekly Timetable, Syllabus, Exam Schedule, Planner, Scratchpad, Calendar, plus Metaverse drag/resize edit mode and Layout Lock.
-  2. Library (\`library\`): Hierarchical Folders & Workspaces manager, starring, moving, importing/exporting JSON workspace bundles.
+  2. Library (\`library\`): Hierarchical Folders & Workspaces manager, starring, moving, importing/exporting encrypted .aet workspace/folder bundles (plus legacy .json import).
   3. Analytics (\`analytics\`): Daily/weekly/all-time study hours, breakdown by workspace, and system activity audit log.
   4. Settings (\`settings\`) with 4 sub-tabs (animated with smooth blur transitions):
-     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Hardware Auto-Detected Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack, Pointer Glow Opacity slider 15%-250%), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Storage & Source Archiving (Disable 14-day Source Archiving toggle with local storage growth warning), Backup JSON.
+     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Hardware Auto-Detected Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack, Pointer Glow Opacity slider 15%-250%), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Storage & Source Archiving (Disable 14-day Source Archiving toggle with local storage growth warning), Encrypted Backup (.aet with AES-256-GCM & optional passphrase, plus legacy .json import).
      - \`gemini-model\`: Gemini API Key, Active Model selector, High Thinking toggle.
      - \`gemini-personalization\`: Preferred user first name, Gemini & Eclipse custom names, Shared vs Independent mode, Memory depth slider (0-100%) + Learned traits, Custom Instructions.
      - \`nightcore-mouse\`: Nightcore Mouse (Beta) dwell auto-clicker (0.10s-2.00s dwell, presets & safety shields).
