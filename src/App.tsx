@@ -10728,7 +10728,7 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* Global Command Palette & Keyboard Shortcuts Overlay (Cmd/Ctrl+K, ?) */}
+      {/* Global Command Palette & Keyboard Shortcuts Overlay (Cmd/Ctrl+K, Cmd/Ctrl+/) */}
       <CommandPalette
         isOpen={commandPaletteState.open}
         initialMode={commandPaletteState.mode}
@@ -10737,6 +10737,14 @@ export default function App() {
         isAuthenticated={isAuthenticated}
         activeTab={activeTab}
         activeWorkspaceId={activeWorkspaceId}
+        isWorkspaceFocused={
+          activeTab === 'notebooklm' &&
+          Boolean(activeWorkspace && !activeWorkspace.isClosed) &&
+          !isWorkspaceSelectorOpen &&
+          !isCreateModalOpen &&
+          !isAuthModalOpen &&
+          !isMetaverseEdit
+        }
         workspaces={workspaces}
         darkMode={darkMode}
         activePalette={activePalette}

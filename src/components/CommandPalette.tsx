@@ -46,6 +46,7 @@ interface CommandPaletteProps {
   isAuthenticated: boolean;
   activeTab: ActiveTab;
   activeWorkspaceId: string;
+  isWorkspaceFocused?: boolean;
   workspaces: Workspace[];
   darkMode: boolean;
   activePalette: ColorPalette;
@@ -80,14 +81,16 @@ interface ShortcutDef {
 export const KEYBOARD_SHORTCUTS: ShortcutDef[] = [
   { id: 'cmd-k', group: 'Command Palette', label: 'Open / Close Command Palette', keys: ['⌘ / Ctrl', 'K'] },
   { id: 'cmd-slash', group: 'Command Palette', label: 'View Keyboard Shortcuts', keys: ['⌘ / Ctrl', '/'] },
-  { id: 'shift-q', group: 'Command Palette', label: 'Quick Shortcuts Overlay', keys: ['?'] },
-  { id: 'alt-1', group: 'Navigation', label: 'Go to Dashboard', keys: ['Alt', '1'] },
-  { id: 'alt-2', group: 'Navigation', label: 'Go to My Library', keys: ['Alt', '2'] },
-  { id: 'alt-3', group: 'Navigation', label: 'Open Active Workspace', keys: ['Alt', '3'] },
+  { id: 'alt-1', group: 'Navigation', label: 'Go to Dashboard (Outside Workspace)', keys: ['Alt', '1'] },
+  { id: 'alt-2', group: 'Navigation', label: 'Go to My Library (Outside Workspace)', keys: ['Alt', '2'] },
+  { id: 'alt-3', group: 'Navigation', label: 'Open Active Workspace (Outside Workspace)', keys: ['Alt', '3'] },
   { id: 'alt-4', group: 'Navigation', label: 'Go to Analytics', keys: ['Alt', '4'] },
   { id: 'alt-5', group: 'Navigation', label: 'Go to Settings', keys: ['Alt', '5'] },
+  { id: 'alt-1-ws', group: 'Studios & Actions', label: 'Gemini Workspace (Focused Workspace)', keys: ['Alt', '1'] },
+  { id: 'alt-2-ws', group: 'Studios & Actions', label: 'Aether Notebook (Focused Workspace)', keys: ['Alt', '2'] },
+  { id: 'alt-3-ws', group: 'Studios & Actions', label: 'Aether Note (Focused Workspace)', keys: ['Alt', '3'] },
+  { id: 'alt-n', group: 'Studios & Actions', label: 'Open Create New', keys: ['Alt', 'N'] },
   { id: 'alt-w', group: 'Studios & Actions', label: 'Toggle Workspaces Studio', keys: ['Alt', 'W'] },
-  { id: 'alt-c', group: 'Studios & Actions', label: 'Open Quick Create Studio', keys: ['Alt', 'C'] },
   { id: 'alt-t', group: 'Studios & Actions', label: 'Toggle Dark / Light Mode', keys: ['Alt', 'T'] },
   { id: 'alt-g', group: 'Studios & Actions', label: 'Switch to Gemini Workspace', keys: ['Alt', 'G'] },
   { id: 'alt-b', group: 'Studios & Actions', label: 'Switch to Aether-Notebook', keys: ['Alt', 'B'] },
@@ -111,6 +114,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
     isAuthenticated,
     activeTab,
     activeWorkspaceId,
+    isWorkspaceFocused = false,
     workspaces,
     darkMode,
     activePalette,
@@ -203,27 +207,35 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
         // Ignore all remaining shortcuts while typing inside an input/editor
         if (isEditableTarget(e.target)) return;
 
-        // '?' triggers Shortcuts Cheat Sheet
-        if (!mod && !e.altKey && e.key === '?') {
-          e.preventDefault();
-          onOpenPalette('shortcuts');
-          return;
-        }
-
         // Alt + navigation / studio shortcuts (using e.code so macOS Option symbols never break matching)
         if (e.altKey && !mod) {
+          const hasBlockingModal =
+            typeof document !== 'undefined' &&
+            Boolean(document.querySelector('[aria-modal="true"]'));
+          const workspaceFocusedNow = isWorkspaceFocused && !hasBlockingModal;
+
           switch (e.code) {
             case 'Digit1':
               e.preventDefault();
-              onSelectTab('dashboard');
+              if (workspaceFocusedNow) {
+                onSelectStudioSurface('gemini');
+              } else {
+                onSelectTab('dashboard');
+              }
               break;
             case 'Digit2':
               e.preventDefault();
-              onSelectTab('library');
+              if (workspaceFocusedNow) {
+                onSelectStudioSurface('notebooklm');
+              } else {
+                onSelectTab('library');
+              }
               break;
             case 'Digit3':
               e.preventDefault();
-              if (activeWorkspaceId) {
+              if (workspaceFocusedNow) {
+                onSelectStudioSurface('onenote');
+              } else if (activeWorkspaceId) {
                 onSelectWorkspace(activeWorkspaceId);
               } else {
                 onToggleWorkspaceSelector();
@@ -241,7 +253,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
               e.preventDefault();
               onToggleWorkspaceSelector();
               break;
-            case 'KeyC':
+            case 'KeyN':
               e.preventDefault();
               onOpenCreate();
               break;
@@ -280,6 +292,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       activeWorkspaceId,
       isAuthenticated,
       isOpen,
+      isWorkspaceFocused,
       mode,
       onClose,
       onOpenCreate,
@@ -301,7 +314,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Dashboard',
           subtitle: 'Study matrix, tasks, timetable, planners & calendar',
           keywords: 'home overview dashboard tasks timetable',
-          shortcut: 'Alt + 1',
+          shortcut: isWorkspaceFocused ? undefined : 'Alt + 1',
           icon: <LayoutDashboard className="w-4 h-4" />,
           onSelect: () => onSelectTab('dashboard'),
         },
@@ -311,7 +324,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'My Library',
           subtitle: 'Saved workspaces, folders, documents & exports',
           keywords: 'library folders saved archives',
-          shortcut: 'Alt + 2',
+          shortcut: isWorkspaceFocused ? undefined : 'Alt + 2',
           icon: <Library className="w-4 h-4" />,
           onSelect: () => onSelectTab('library'),
         },
@@ -351,7 +364,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Create New Item',
           subtitle: 'New workspace, note page, folder, planner, or task',
           keywords: 'new create add modal studio',
-          shortcut: 'Alt + C',
+          shortcut: 'Alt + N',
           icon: <Plus className="w-4 h-4" />,
           onSelect: () => onOpenCreate(),
         },
@@ -371,7 +384,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Open Gemini Workspace',
           subtitle: 'Standalone AI chat & prompt workspace for active project',
           keywords: 'gemini ai chat prompt assistant workspace',
-          shortcut: 'Alt + G',
+          shortcut: isWorkspaceFocused ? 'Alt + 1 / G' : 'Alt + G',
           icon: <Bot className="w-4 h-4" />,
           onSelect: () => onSelectStudioSurface('gemini'),
         },
@@ -381,7 +394,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Open Aether-Notebook',
           subtitle: 'Source-grounded study studio & synthesis workbench',
           keywords: 'notebooklm sources pdf grounding synthesis',
-          shortcut: 'Alt + B',
+          shortcut: isWorkspaceFocused ? 'Alt + 2 / B' : 'Alt + B',
           icon: <BookOpen className="w-4 h-4" />,
           onSelect: () => onSelectStudioSurface('notebooklm'),
         },
@@ -391,7 +404,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Open Aether-Note',
           subtitle: 'Rich block notes, diagrams, drawings & interactive tables',
           keywords: 'onenote notes editor blocks diagram drawing',
-          shortcut: 'Alt + E',
+          shortcut: isWorkspaceFocused ? 'Alt + 3 / E' : 'Alt + E',
           icon: <FileText className="w-4 h-4" />,
           onSelect: () => onSelectStudioSurface('onenote'),
         },
@@ -400,8 +413,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           group: 'Actions',
           title: 'Keyboard Shortcuts Reference',
           subtitle: 'View all keyboard shortcuts across Aether',
-          keywords: 'shortcuts hotkeys keys help ?',
-          shortcut: '?',
+          keywords: 'shortcuts hotkeys keys help',
+          shortcut: '⌘ / Ctrl + /',
           icon: <Keyboard className="w-4 h-4" />,
           onSelect: () => setMode('shortcuts'),
         },
@@ -486,6 +499,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       activeWorkspaceId,
       darkMode,
       isOpen,
+      isWorkspaceFocused,
       mode,
       onJumpToWorkspaceTarget,
       onOpenCreate,
@@ -571,9 +585,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       } else if (e.key === 'Enter') {
         e.preventDefault();
         executeEntry(filteredEntries[selectedIndex]);
-      } else if (e.key === '?' && query === '') {
-        e.preventDefault();
-        setMode('shortcuts');
       }
     };
 
@@ -1161,7 +1172,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
                       <>
                         <span>{filteredEntries.length} Results</span>
                         <span>⌘K / Ctrl+K Palette</span>
-                        <span>? Shortcuts</span>
+                        <span>⌘/ / Ctrl+/ Shortcuts</span>
                       </>
                     )}
                   </motion.div>

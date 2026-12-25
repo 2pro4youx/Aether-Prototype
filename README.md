@@ -21,6 +21,9 @@
 
 > 🎯 **Road to Beta:** This **Major Pre-Beta Update** brings Aether to the doorstep of its official **Beta** release—delivering synchronized Eclipse + Aether-Note motion physics, Drawing & Diagram studio upgrades, lag-free right-click canvas navigation, and expanded rich-text & table formatting palettes.
 
+### 📅 December 25 Update Highlights
+* **Context-Aware Workspace & Create Keyboard Commands:** Bound `Alt+N` to open **Create New**, removed the standalone `?` trigger (retaining `⌘/` / `Ctrl+/` for Shortcuts), and made `Alt+1`, `Alt+2`, and `Alt+3` switch directly to **Gemini Workspace**, **Aether Notebook**, and **Aether Note** whenever a workspace is opened and focused.
+
 ### 📅 December 24 Update Highlights
 * **Low-End Mode (`Beta`) — GPU-Free Translucent Study Mode:** Added an inline **Low-End Mode (Beta)** toggle beside **Theme Appearance** in **Settings** and advertised it in the **Notification Center** bar so students on ultrabooks, Chromebooks, or integrated graphics can study smoothly without a dedicated GPU—replacing heavy `backdrop-filter` glass blurs, card hover glow highlights, spotlight shaders, ambient orbs, click ripples, smooth-scroll RAF loops, and custom cursor overlays with simple translucent cards and zero-glow hover surfaces.
 * **Laid-Out Pre-Rendering, Zero Double-Blur & Slower Workspaces Studio Glide:** Replaced `display: none` pre-warming with laid-out offscreen pre-rendering across main views and dormant studios, eliminated double-composite `backdropFilter` and subpixel `scale()` passes during window transitions to fix first-open frame spikes, and slowed down the **Workspaces Studio** opening drawer glide for a calmer reveal.

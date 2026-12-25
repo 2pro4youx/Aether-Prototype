@@ -107,6 +107,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec25-keyboard-command-updates',
+    tag: 'UX',
+    title: 'Updated Keyboard Commands & Focused Workspace Switching',
+    summary:
+      'Bound Alt+N to open Create New, removed the standalone ? shortcuts trigger in favor of Cmd/Ctrl+/, and made Alt+1, Alt+2, and Alt+3 switch directly between Gemini Workspace, Aether Notebook, and Aether Note whenever a workspace is opened and focused.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
     id: 'chg-dec24-low-end-mode-beta-prerender-settings',
     tag: 'Beta',
     title: 'Low-End Mode (Beta), Background Tab Pre-Rendering & Settings Smoothness',
