@@ -21,6 +21,7 @@ import {
   ChevronDown,
   Maximize2,
   Minimize2,
+  Gauge,
 } from 'lucide-react';
 import {
   CalendarEventEntry,
@@ -54,6 +55,7 @@ export interface AppNotificationItem {
   id: string;
   tab?: NotificationTab;
   kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable';
+  iconKind?: 'low-end';
   title: string;
   subtitle: string;
   timeLabel?: string;
@@ -109,7 +111,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     tag: 'Beta',
     title: 'Low-End Mode (Beta), Background Tab Pre-Rendering & Settings Smoothness',
     summary:
-      'Introduced Low-End Mode (Beta) inline beside Theme Appearance at the top of Settings—stripping GPU backdrop blurs, spotlight shaders, ambient orbs, click ripples, smooth-scroll loops, and heavy WebGL resolution so Aether runs smoothly on study laptops and integrated graphics without needing a dedicated GPU; eliminated the mid-animation blur hitch when opening Settings tabs; and added idle background pre-rendering for Dashboard, Library, Analytics, and Settings so first-time tab switches are instant.',
+      'Introduced Low-End Mode (Beta) inline beside Theme Appearance at the top of Settings and featured it in the Notification Center—switching cards to simple translucent surfaces without backdrop blur or hover glows, disabling shaders and smooth-scroll loops so study sessions run smoothly without a dedicated GPU; smoothed window switches cleanly by removing fullscreen backdrop blur double-passes and fractional scaling; slowed the Workspaces Studio opening glide; and upgraded offscreen tab pre-rendering to resolve styles and layout before first open.',
     dateLabel: 'Dec 24, 2026',
   },
   {
@@ -1217,6 +1219,9 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         case 'task':
           return <CheckCircle2 className="w-3.5 h-3.5" />;
         case 'feature':
+          if (item.iconKind === 'low-end') {
+            return <Gauge className="w-3.5 h-3.5" />;
+          }
           return <MousePointerClick className="w-3.5 h-3.5" />;
         default:
           return <Layers className="w-3.5 h-3.5" />;

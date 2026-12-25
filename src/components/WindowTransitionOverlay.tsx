@@ -146,10 +146,10 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       const opacity =
         phase === 'out'
           ? frostEntered
-            ? 0.78
+            ? 0.16
             : 0
           : phase === 'hold'
-          ? 0.78
+          ? 0.16
           : 0;
 
       const transition =
@@ -162,14 +162,12 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       return (
         <div
           aria-hidden="true"
-          className={`fixed inset-0 ${zClass} pointer-events-none`}
+          className={`fixed inset-0 ${zClass} pointer-events-none bg-slate-950/35`}
           style={{
             contain: 'strict',
             opacity,
             transition,
             willChange: 'opacity',
-            backdropFilter: 'blur(6px) saturate(1.06)',
-            WebkitBackdropFilter: 'blur(6px) saturate(1.06)',
           }}
         />
       );

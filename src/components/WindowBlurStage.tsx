@@ -111,8 +111,8 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
       stageStyle = {
         opacity: 0,
         transform: isWorkspaceOpen
-          ? 'translate3d(0, -6px, 0) scale(0.992)'
-          : 'translate3d(0, -4px, 0) scale(0.994)',
+          ? 'translate3d(0, -6px, 0)'
+          : 'translate3d(0, -4px, 0)',
         transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
         willChange: 'opacity, transform',
       };
@@ -120,8 +120,8 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
       stageStyle = {
         opacity: 0,
         transform: isWorkspaceOpen
-          ? 'translate3d(0, 12px, 0) scale(0.986)'
-          : 'translate3d(0, 6px, 0) scale(0.994)',
+          ? 'translate3d(0, 10px, 0)'
+          : 'translate3d(0, 6px, 0)',
         transition: 'none',
         willChange: 'opacity, transform',
       };
@@ -132,7 +132,7 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
         : 'cubic-bezier(0.22, 1, 0.36, 1)';
       stageStyle = {
         opacity: 1,
-        transform: 'translate3d(0, 0, 0) scale(1)',
+        transform: 'translate3d(0, 0, 0)',
         transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
         willChange: 'opacity, transform',
       };
@@ -217,8 +217,8 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
           ...style,
           opacity: 0,
           transform: isWorkspaceOpen
-            ? 'translate3d(0, -7px, 0) scale(0.992)'
-            : 'translate3d(0, -6px, 0) scale(0.994)',
+            ? 'translate3d(0, -7px, 0)'
+            : 'translate3d(0, -5px, 0)',
           transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
           willChange: 'opacity, transform',
         };
@@ -227,8 +227,8 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
           ...style,
           opacity: 0,
           transform: isWorkspaceOpen
-            ? 'translate3d(0, 12px, 0) scale(0.986)'
-            : 'translate3d(0, 8px, 0) scale(0.994)',
+            ? 'translate3d(0, 10px, 0)'
+            : 'translate3d(0, 7px, 0)',
           transition: 'none',
           willChange: 'opacity, transform',
         };
@@ -239,7 +239,7 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         mergedStyle = {
           ...style,
           opacity: 1,
-          transform: 'translate3d(0, 0, 0) scale(1)',
+          transform: 'translate3d(0, 0, 0)',
           transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
           willChange: 'opacity, transform',
         };

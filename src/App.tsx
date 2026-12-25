@@ -439,7 +439,8 @@ function useDelayedPresence(
   isOpen: boolean,
   exitDelayMs = 340,
   keepWarm = false,
-  trackSlideVisibility = false
+  trackSlideVisibility = false,
+  idleWarmDelayMs = 0
 ) {
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isVisible, setIsVisible] = useState(isOpen);
@@ -449,6 +450,7 @@ function useDelayedPresence(
     let raf1: number | null = null;
     let raf2: number | null = null;
     let exitTimer: ReturnType<typeof setTimeout> | null = null;
+    let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (isOpen) {
       setShouldRender(true);
@@ -473,14 +475,22 @@ function useDelayedPresence(
           setShouldRender(false);
         }
       }, exitDelayMs);
+
+      if (keepWarm && idleWarmDelayMs > 0 && !shouldRender) {
+        prewarmTimer = setTimeout(() => {
+          setShouldRender(true);
+          setIsDormant(true);
+        }, idleWarmDelayMs);
+      }
     }
 
     return () => {
       if (raf1 !== null) cancelAnimationFrame(raf1);
       if (raf2 !== null) cancelAnimationFrame(raf2);
       if (exitTimer !== null) clearTimeout(exitTimer);
+      if (prewarmTimer !== null) clearTimeout(prewarmTimer);
     };
-  }, [isOpen, exitDelayMs, keepWarm, trackSlideVisibility]);
+  }, [isOpen, exitDelayMs, keepWarm, trackSlideVisibility, idleWarmDelayMs, shouldRender]);
 
   return {
     // Synchronous mount on open prevents 1-frame empty blackout while hiding main stage
@@ -577,20 +587,22 @@ export default function App() {
   const windowBlurTimingsRef = useRef(windowBlurTimings);
   windowBlurTimingsRef.current = windowBlurTimings;
 
-  // Keep studio trees warm briefly during frost switches and defer teardown until after reveal finishes
+  // Keep studio trees warm briefly during frost switches and idle-warm them on workspace entry
   const keepStudiosWarm = activeTab === 'notebooklm';
   const delayedUnmountMs = Math.max(480, windowBlurTimings.inCleanupMs + 140);
   const oneNotePresence = useDelayedPresence(
     isOneNoteOpen,
     delayedUnmountMs,
     keepStudiosWarm,
-    surfaceTransitionMode === 'slide'
+    surfaceTransitionMode === 'slide',
+    keepStudiosWarm ? 450 : 0
   );
   const geminiPresence = useDelayedPresence(
     isGeminiWorkspaceOpen,
     delayedUnmountMs,
     keepStudiosWarm,
-    surfaceTransitionMode === 'slide'
+    surfaceTransitionMode === 'slide',
+    keepStudiosWarm ? 800 : 0
   );
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
@@ -3024,7 +3036,7 @@ export default function App() {
   }, [cursorColorAdapter]);
 
   // Smooth Scrolling Support (Default: ON, persisted in localStorage, bypassed in Low-End Mode)
-  const [lowEndMode] = useLowEndMode();
+  const [lowEndMode, setLowEndMode] = useLowEndMode();
   const [smoothScroll, setSmoothScroll] = useState<boolean>(() => {
     const saved = localStorage.getItem('aether_smooth_scroll');
     return saved !== null ? JSON.parse(saved) : true;
@@ -9832,11 +9844,38 @@ export default function App() {
     handleSelectHeaderTab('settings');
   }, [updateNightcoreMouseConfig, logAudit, nightcoreMouseConfig.dwellMs, handleSelectHeaderTab]);
 
-  // General alerts (Nightcore Mouse beta + archived notebook source notices)
+  const handleEnableLowEndModeFromNotif = useCallback(() => {
+    setLowEndMode(true);
+    setSettingsTabSignal({ tab: 'general', nonce: Date.now() });
+    logAudit('Low-End Mode (Beta)', 'Enabled Low-End Mode from Notification Center', 'system');
+    handleSelectHeaderTab('settings');
+  }, [setLowEndMode, logAudit, handleSelectHeaderTab]);
+
+  // General alerts (Low-End Mode beta + Nightcore Mouse beta + archived notebook source notices)
   const headerNotifications = useMemo<AppNotificationItem[]>(() => {
     const items: AppNotificationItem[] = [];
 
-    // 0. Featured Beta Announcement: Nightcore Mouse
+    // 0. Featured Beta Announcement: Low-End Mode (Beta)
+    items.push({
+      id: 'feature:low-end-mode-beta-v1',
+      tab: 'general',
+      kind: 'feature',
+      iconKind: 'low-end',
+      featured: true,
+      badge: 'BETA',
+      title: 'Low-End Mode',
+      subtitle:
+        'Study smoothly without a dedicated GPU — swaps liquid blur & hover glow for simple translucent cards, zero-shader canvases, and lightweight transitions.',
+      timeLabel: lowEndMode ? 'Active' : 'Beta',
+      ctaLabel: lowEndMode ? 'Configure' : 'Enable Now',
+      onCtaClick: handleEnableLowEndModeFromNotif,
+      onAction: () => {
+        setSettingsTabSignal({ tab: 'general', nonce: Date.now() });
+        handleSelectHeaderTab('settings');
+      },
+    });
+
+    // 1. Featured Beta Announcement: Nightcore Mouse
     items.push({
       id: 'feature:nightcore-mouse-beta-v1',
       tab: 'general',
@@ -9855,7 +9894,7 @@ export default function App() {
       },
     });
 
-    // 1. Expired notebook sources alerts
+    // 2. Expired notebook sources alerts
     expiredSourcesNotice.forEach((notice) => {
       items.push({
         id: `expired-src:${notice.workspaceId}:${notice.sourceId}`,
@@ -9874,6 +9913,8 @@ export default function App() {
     expiredSourcesNotice,
     handleSelectWorkspace,
     handleSelectHeaderTab,
+    lowEndMode,
+    handleEnableLowEndModeFromNotif,
     nightcoreMouseConfig.enabled,
     handleTryNightcoreMouse,
   ]);
@@ -10199,7 +10240,27 @@ export default function App() {
               )}
 
               {(activeTab === 'dashboard' || (isAuthenticated && visitedMainTabs.includes('dashboard'))) && (
-                <div style={activeTab === 'dashboard' ? undefined : { display: 'none' }}>
+                <div
+                  style={
+                    activeTab === 'dashboard'
+                      ? undefined
+                      : {
+                          position: 'fixed',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100dvh',
+                          overflow: 'hidden',
+                          visibility: 'hidden',
+                          opacity: 0,
+                          pointerEvents: 'none',
+                          zIndex: -20,
+                          contain: 'strict',
+                        }
+                  }
+                  aria-hidden={activeTab !== 'dashboard'}
+                  inert={activeTab !== 'dashboard'}
+                >
                   <Dashboard
                     isActive={activeTab === 'dashboard'}
                     studyDays={studyDays}
@@ -10286,7 +10347,27 @@ export default function App() {
                 ))}
 
               {(activeTab === 'library' || (isAuthenticated && visitedMainTabs.includes('library'))) && (
-                <div style={activeTab === 'library' ? undefined : { display: 'none' }}>
+                <div
+                  style={
+                    activeTab === 'library'
+                      ? undefined
+                      : {
+                          position: 'fixed',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100dvh',
+                          overflow: 'hidden',
+                          visibility: 'hidden',
+                          opacity: 0,
+                          pointerEvents: 'none',
+                          zIndex: -20,
+                          contain: 'strict',
+                        }
+                  }
+                  aria-hidden={activeTab !== 'library'}
+                  inert={activeTab !== 'library'}
+                >
                   <LibraryView
                     isActive={activeTab === 'library'}
                     items={libraryItems}
@@ -10316,7 +10397,27 @@ export default function App() {
               )}
 
               {(activeTab === 'analytics' || (isAuthenticated && visitedMainTabs.includes('analytics'))) && (
-                <div style={activeTab === 'analytics' ? undefined : { display: 'none' }}>
+                <div
+                  style={
+                    activeTab === 'analytics'
+                      ? undefined
+                      : {
+                          position: 'fixed',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100dvh',
+                          overflow: 'hidden',
+                          visibility: 'hidden',
+                          opacity: 0,
+                          pointerEvents: 'none',
+                          zIndex: -20,
+                          contain: 'strict',
+                        }
+                  }
+                  aria-hidden={activeTab !== 'analytics'}
+                  inert={activeTab !== 'analytics'}
+                >
                   <AnalyticsView
                     isActive={activeTab === 'analytics'}
                     workspaces={workspaces}
@@ -10335,7 +10436,27 @@ export default function App() {
               )}
 
               {(activeTab === 'settings' || (isAuthenticated && visitedMainTabs.includes('settings'))) && (
-                <div style={activeTab === 'settings' ? undefined : { display: 'none' }}>
+                <div
+                  style={
+                    activeTab === 'settings'
+                      ? undefined
+                      : {
+                          position: 'fixed',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100dvh',
+                          overflow: 'hidden',
+                          visibility: 'hidden',
+                          opacity: 0,
+                          pointerEvents: 'none',
+                          zIndex: -20,
+                          contain: 'strict',
+                        }
+                  }
+                  aria-hidden={activeTab !== 'settings'}
+                  inert={activeTab !== 'settings'}
+                >
                   <SettingsView
                     isActive={activeTab === 'settings'}
                     darkMode={darkMode}

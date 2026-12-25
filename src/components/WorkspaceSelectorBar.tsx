@@ -17,6 +17,7 @@ import {
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { Workspace, ColorPalette } from '../types';
 import { useSmoothHoverHorizontalScroll } from '../hooks/useSmoothHoverHorizontalScroll';
+import { useLowEndMode } from '../utils/lowEndMode';
 
 interface WorkspaceSelectorBarProps {
   isOpen: boolean;
@@ -49,6 +50,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   activePalette,
   darkMode,
 }) => {
+  const [lowEndMode] = useLowEndMode();
   const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<string | null>(null);
   const [editingWs, setEditingWs] = useState<Workspace | null>(null);
   const [editName, setEditName] = useState('');
@@ -147,27 +149,33 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
           {/* Frosted Scrim Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] } }}
-            exit={{ opacity: 0, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }}
+            animate={{
+              opacity: 1,
+              transition: { duration: lowEndMode ? 0.2 : 0.56, ease: [0.22, 1, 0.36, 1] },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: lowEndMode ? 0.16 : 0.34, ease: [0.22, 1, 0.36, 1] },
+            }}
             onClick={onClose}
             style={{ willChange: 'opacity' }}
-            className={`fixed inset-0 pointer-events-auto backdrop-blur-sm ${
+            className={`fixed inset-0 pointer-events-auto ${lowEndMode ? '' : 'backdrop-blur-sm'} ${
               darkMode ? 'bg-slate-950/60' : 'bg-slate-900/28'
             }`}
           />
 
-          {/* Outer Slide Wrapper: silky downward Studio glide and clean exit */}
+          {/* Outer Slide Wrapper: unhurried silky downward Studio glide and clean exit */}
           <motion.div
-            initial={{ y: '-100%', opacity: 0.88 }}
+            initial={{ y: '-100%', opacity: 0.78 }}
             animate={{
               y: '0%',
               opacity: 1,
-              transition: { duration: 0.42, ease: [0.16, 1, 0.3, 1] },
+              transition: { duration: lowEndMode ? 0.24 : 0.72, ease: [0.22, 1, 0.36, 1] },
             }}
             exit={{
               y: '-100%',
-              opacity: 0.88,
-              transition: { duration: 0.28, ease: [0.32, 0, 0.24, 1] },
+              opacity: 0.85,
+              transition: { duration: lowEndMode ? 0.18 : 0.36, ease: [0.32, 0, 0.24, 1] },
             }}
             style={{ willChange: 'transform, opacity', transform: 'translate3d(0, 0, 0)' }}
             className={`relative z-10 w-full ${isOpen ? 'pointer-events-auto' : 'pointer-events-none'}`}
@@ -359,12 +367,14 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           style={{
                             borderColor: isActive
                               ? activePalette.primary
-                              : isHovered
+                              : isHovered && !lowEndMode
                               ? `${activePalette.primary}90`
                               : darkMode
                               ? `${activePalette.primary}45`
                               : `${activePalette.primary}50`,
-                            boxShadow: isActive
+                            boxShadow: lowEndMode
+                              ? undefined
+                              : isActive
                               ? `0 0 22px -4px ${activePalette.primary}48, 0 10px 28px -8px rgba(0,0,0,0.42)`
                               : isHovered
                               ? `0 0 18px -4px ${activePalette.primary}34`
