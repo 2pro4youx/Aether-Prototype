@@ -3194,6 +3194,28 @@ export default function App() {
     [glowMultiplierRef, setGlowMultiplier, updateGlowMultiplier]
   );
 
+  // Dismiss initial pre-paint #aether-boot-loader cleanly once React has committed first frame
+  useEffect(() => {
+    const loader = document.getElementById('aether-boot-loader');
+    if (!loader) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    let removeTimer: number | null = null;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        loader.classList.add('aether-boot-exit');
+        removeTimer = window.setTimeout(() => {
+          loader.remove();
+        }, 420);
+      });
+    });
+    return () => {
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (removeTimer !== null) window.clearTimeout(removeTimer);
+    };
+  }, []);
+
   // Hardware GPU Check ("NASA PC or Nah"): prompts once after initial setup, or anytime from Settings
   useEffect(() => {
     const onOpenGpuPrompt = () => setIsGpuPromptOpen(true);
@@ -3214,7 +3236,7 @@ export default function App() {
       if (!hasAnsweredGpuPrompt()) {
         setIsGpuPromptOpen(true);
       }
-    }, 360);
+    }, 520);
     return () => window.clearTimeout(timerId);
   }, [isAuthModalOpen, isCreateModalOpen, isReleaseChangelogOpen, activeTab, isAuthenticated]);
 

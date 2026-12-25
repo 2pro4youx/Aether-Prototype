@@ -1753,11 +1753,11 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   darkMode ? 'text-slate-400' : 'text-slate-600'
                 }`}
               >
-                {hardwareReport.autoApplied && lowEndMode
-                  ? 'Auto-enabled from detected device specs'
+                {lowEndMode
+                  ? 'Lightweight visuals for faster laptop speeds'
                   : hardwareReport.isLowEnd
-                  ? `Recommended (${hardwareReport.reasons[0] || 'lightweight hardware'})`
-                  : `Auto hardware check: ${hardwareReport.cpuCores ? `${hardwareReport.cpuCores} threads` : 'GPU ready'}${hardwareReport.memoryGb ? ` · ${hardwareReport.memoryGb}GB RAM` : ''}`}
+                  ? 'Recommended for your device'
+                  : 'Full liquid glass & shader visuals'}
               </p>
             </div>
 

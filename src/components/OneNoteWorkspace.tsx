@@ -5237,9 +5237,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
         }}
         className={`group relative flex flex-col md:flex-row md:items-start gap-1 md:gap-1.5 py-1 md:py-0.5 px-1 md:px-2 rounded-xl transition-[background-color,box-shadow] duration-150 ease-out ${
           isVisuallyDragged
-            ? darkMode
-              ? 'ring-1 ring-white/25'
-              : 'ring-1 ring-slate-300/80'
+            ? ''
             : isReadMode || (isSelectMode && isBlockSelected)
             ? ''
             : darkMode
@@ -5250,20 +5248,20 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           isVisuallyDragged
             ? {
                 background: darkMode
-                  ? `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 18%, rgba(12, 16, 28, 0.72)), rgba(15, 23, 42, 0.68))`
-                  : `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 14%, rgba(255, 255, 255, 0.78)), rgba(248, 250, 252, 0.74))`,
+                  ? `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 12%, rgba(12, 16, 28, 0.26)), rgba(15, 23, 42, 0.18))`
+                  : `linear-gradient(135deg, color-mix(in srgb, ${effectiveThemeColor} 10%, rgba(255, 255, 255, 0.42)), rgba(248, 250, 252, 0.28))`,
                 ...(document.documentElement.hasAttribute('data-low-end-mode')
                   ? {}
                   : {
-                      backdropFilter: 'blur(20px) saturate(160%)',
-                      WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+                      backdropFilter: 'blur(7px) saturate(130%)',
+                      WebkitBackdropFilter: 'blur(7px) saturate(130%)',
                     }),
-                boxShadow: `inset 0 0 0 1.5px ${effectiveThemeColor}88, inset 0 1px 0 ${
-                  darkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.85)'
+                boxShadow: `inset 0 0 0 1px ${effectiveThemeColor}75, inset 0 1px 0 ${
+                  darkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.72)'
                 }, ${
                   darkMode
-                    ? `0 18px 38px -8px rgba(0, 0, 0, 0.64), 0 0 0 1px ${effectiveThemeColor}45`
-                    : `0 16px 34px -8px rgba(15, 23, 42, 0.18), 0 0 0 1px ${effectiveThemeColor}3a`
+                    ? `0 12px 28px -8px rgba(0, 0, 0, 0.46), 0 0 0 1px ${effectiveThemeColor}28`
+                    : `0 12px 24px -8px rgba(15, 23, 42, 0.12), 0 0 0 1px ${effectiveThemeColor}26`
                 }`,
               }
             : isSelectMode && isBlockSelected
