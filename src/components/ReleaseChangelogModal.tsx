@@ -47,6 +47,21 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-aet-encrypted-format',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'New · AES-256 .aet',
+    title: 'Native Encrypted .aet Archive Format for Every Export',
+    summary:
+      'Aether now exports all full backups, Library folders, selective workspaces, and standalone assets exclusively as native binary .aet archives sealed with AES-256-GCM encryption and gzip compression—never plaintext JSON.',
+    bullets: [
+      'Uses Web Crypto AES-256-GCM with AAD-authenticated binary headers, PBKDF2-HMAC-SHA256 key derivation, and gzip payload compression for compact, tamper-evident archives.',
+      'Add an optional custom passphrase when exporting backups or individual workspaces, with instant passphrase unlock prompts during import and automatic legacy .json import support.',
+      'Featured inside the Notification Center with one-tap access to Encrypted Backup & Restore in Settings.',
+    ],
+  },
+  {
     id: 'rel-hw-auto-low-end',
     category: 'performance',
     releaseGroup: 'dec25-late',
@@ -104,21 +119,6 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
       'Added smooth blur-out -> hold -> blur-in transitions when switching between General, Gemini Model, Personalisation, and Nightcore Mouse subpages.',
       'Added a dedicated Pointer Glow Opacity slider card (15%–250% with quick presets) synced live with right-click vertical drag HUD.',
       'Rebound outside-workspace Alt + 3 to Analytics and Alt + 4 to Settings; inside a focused workspace Alt + 1/2/3 still select Gemini Workspace, Aether Studio, and Aether Note.',
-    ],
-  },
-  {
-    id: 'rel-aet-encrypted-format',
-    category: 'workspace',
-    releaseGroup: 'dec25-late',
-    dateLabel: 'Dec 25, 2026 · v2.40',
-    tag: 'Encrypted .aet',
-    title: 'Native Encrypted .aet File Format for All Exports',
-    summary:
-      'Every backup, folder, workspace, and library asset export now compiles into a native binary .aet container encrypted with AES-256-GCM and gzip compression instead of plaintext JSON.',
-    bullets: [
-      'Uses Web Crypto AES-256-GCM with AAD-authenticated binary headers, PBKDF2-HMAC-SHA256 key derivation, and gzip payload compression.',
-      'Optional custom passphrase lock when exporting full backups or individual workspaces, with instant passphrase unlock during import.',
-      'Legacy .json backup files remain automatically supported during import for seamless backwards compatibility.',
     ],
   },
   {

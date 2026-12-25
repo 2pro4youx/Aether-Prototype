@@ -9419,6 +9419,11 @@ export default function App() {
     handleSelectHeaderTab('settings');
   }, [setLowEndMode, logAudit, handleSelectHeaderTab]);
 
+  const handleOpenEncryptedBackupFromNotif = useCallback(() => {
+    setSettingsTabSignal({ tab: 'general', nonce: Date.now() });
+    handleSelectHeaderTab('settings');
+  }, [handleSelectHeaderTab]);
+
   const handleToggleNotifications = useCallback(() => {
     window.dispatchEvent(new CustomEvent('aether-toggle-notifications'));
   }, []);
@@ -10585,6 +10590,23 @@ export default function App() {
   const headerNotifications = useMemo<AppNotificationItem[]>(() => {
     const items: AppNotificationItem[] = [];
 
+    // -1. Featured Selling Announcement: Native Encrypted .aet Format
+    items.push({
+      id: 'feature:encrypted-aet-format-v1',
+      tab: 'general',
+      kind: 'feature',
+      iconKind: 'encrypted-aet',
+      featured: true,
+      badge: 'NEW · AES-256',
+      title: 'Encrypted .aet Archives',
+      subtitle:
+        'Every backup, folder & workspace export now seals into a compact binary .aet archive protected with AES-256-GCM encryption, gzip compression & optional passphrase locks.',
+      timeLabel: '.aet v1',
+      ctaLabel: 'Open Backup',
+      onCtaClick: handleOpenEncryptedBackupFromNotif,
+      onAction: handleOpenEncryptedBackupFromNotif,
+    });
+
     // 0. Featured Beta Announcement: Low-End Mode (Beta)
     items.push({
       id: 'feature:low-end-mode-beta-v1',
@@ -10645,6 +10667,7 @@ export default function App() {
     handleSelectHeaderTab,
     lowEndMode,
     handleEnableLowEndModeFromNotif,
+    handleOpenEncryptedBackupFromNotif,
     nightcoreMouseConfig.enabled,
     handleTryNightcoreMouse,
   ]);

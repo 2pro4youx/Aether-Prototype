@@ -22,6 +22,7 @@ import {
   Maximize2,
   Minimize2,
   Gauge,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   CalendarEventEntry,
@@ -55,7 +56,7 @@ export interface AppNotificationItem {
   id: string;
   tab?: NotificationTab;
   kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable';
-  iconKind?: 'low-end';
+  iconKind?: 'low-end' | 'encrypted-aet';
   title: string;
   subtitle: string;
   timeLabel?: string;
@@ -109,9 +110,9 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-dec25-v240-hw-flicker-shortcuts-glow-archive',
     tag: 'Latest',
-    title: 'Encrypted .aet Format, Hardware Auto Low-End Mode, Zero-Flicker Engine & Studio Nav',
+    title: 'Native Encrypted .aet Format, Auto Low-End Mode, Zero-Flicker Engine & Studio Nav',
     summary:
-      'Every export (full backup, folder, workspace, and asset) now uses Aether’s native binary .aet format encrypted with AES-256-GCM + gzip compression and optional passphrase lock (while keeping legacy .json import support); added automatic hardware detection on first launch for Low-End Mode (Beta); eliminated load and workspace-entry flickers; added Alt+1..i and Alt+Arrow Workspaces Studio navigation with dynamic border glow; rebound Alt+3 to Analytics and Alt+4 to Settings; added Settings blur transitions, a Pointer Glow Opacity slider, Disable Source Archiving with storage warning, and a first-launch changelog modal.',
+      'Every backup, folder, workspace, and library asset export now compiles into a native binary .aet container encrypted with Web Crypto AES-256-GCM + gzip compression and optional passphrase protection (with seamless legacy .json import support); added automatic hardware detection on first launch for Low-End Mode (Beta); eliminated initial load and workspace-entry flickers; added Alt+1..i and Alt+Arrow Workspaces Studio navigation with dynamic border glow; rebound Alt+3 to Analytics and Alt+4 to Settings; added Settings blur transitions, a Pointer Glow Opacity slider, Disable Source Archiving with storage warning, and a first-launch changelog modal.',
     dateLabel: 'Dec 25, 2026',
   },
   {
@@ -1263,6 +1264,9 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         case 'feature':
           if (item.iconKind === 'low-end') {
             return <Gauge className="w-3.5 h-3.5" />;
+          }
+          if (item.iconKind === 'encrypted-aet') {
+            return <ShieldCheck className="w-3.5 h-3.5" />;
           }
           return <MousePointerClick className="w-3.5 h-3.5" />;
         default:
