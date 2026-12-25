@@ -116,6 +116,7 @@ import {
   buildCustomPalette,
 } from './data/mockData';
 
+import { Dashboard } from './components/Dashboard';
 import { PolygonCanvas } from './components/PolygonCanvas';
 import { Header } from './components/Header';
 import type {
@@ -123,13 +124,18 @@ import type {
   NotificationScheduleFeed,
 } from './components/NotificationCenterPopover';
 import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
+import { ReleaseChangelogModal } from './components/ReleaseChangelogModal';
 import { DEFAULT_DASHBOARD_CARDS, normalizeDashboardCards } from './utils/dashboardDefaults';
 import type { CreationItemType } from './components/CreateModal';
 import type { SettingsTabId } from './components/SettingsView';
-import { usePointerSpotlightEngine } from './hooks/usePointerSpotlightEngine';
+import {
+  clampGlowMultiplier,
+  GLOW_MULTIPLIER_CHANGE_EVENT,
+  GLOW_MULTIPLIER_STORAGE_KEY,
+  usePointerSpotlightEngine,
+} from './hooks/usePointerSpotlightEngine';
 import { CommandPalette, type CommandPaletteActionTarget } from './components/CommandPalette';
 
-const loadDashboard = () => import('./components/Dashboard').then((m) => ({ default: m.Dashboard }));
 const loadNotebookLMView = () => import('./components/NotebookLMView').then((m) => ({ default: m.NotebookLMView }));
 const loadOneNoteWorkspace = () => import('./components/OneNoteWorkspace').then((m) => ({ default: m.OneNoteWorkspace }));
 const loadGeminiWorkspace = () => import('./components/GeminiWorkspace').then((m) => ({ default: m.GeminiWorkspace }));
@@ -140,7 +146,6 @@ const loadSettingsView = () => import('./components/SettingsView').then((m) => (
 const loadFloatingGeminiChat = () => import('./components/FloatingGeminiChat').then((m) => ({ default: m.FloatingGeminiChat }));
 const loadAuthOnboardingModal = () => import('./components/AuthOnboardingModal').then((m) => ({ default: m.AuthOnboardingModal }));
 
-const Dashboard = lazy(loadDashboard);
 const NotebookLMView = lazy(loadNotebookLMView);
 const OneNoteWorkspace = lazy(loadOneNoteWorkspace);
 const GeminiWorkspace = lazy(loadGeminiWorkspace);
@@ -163,7 +168,11 @@ import {
 import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
-import { getLowEndMode, useLowEndMode } from './utils/lowEndMode';
+import {
+  getLowEndMode,
+  initializeLowEndModeFromHardware,
+  useLowEndMode,
+} from './utils/lowEndMode';
 import {
   DEFAULT_GEMINI_PERSONALIZATION,
   GeminiPersonalizationConfig,
@@ -203,7 +212,9 @@ import {
   MANUAL_DELETED_SOURCE_EXCERPT,
   pruneExpiredWorkspaceSources,
   RemovedExpiredSourceInfo,
+  setSourceArchivingDisabled,
   SOURCE_TOUCH_DEBOUNCE_MS,
+  useSourceArchivingDisabled,
 } from './utils/sourceRetention';
 
 const EMPTY_SOURCES: NotebookSource[] = [];
@@ -502,6 +513,13 @@ function useDelayedPresence(
   };
 }
 
+// Auto-detect hardware profile once on first launch before initial React state reads
+if (typeof window !== 'undefined') {
+  initializeLowEndModeFromHardware();
+}
+
+const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec25_seen_v1';
+
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
   const firebaseUserRef = useRef<User | null>(firebaseUser);
@@ -597,17 +615,18 @@ export default function App() {
     delayedUnmountMs,
     keepStudiosWarm,
     surfaceTransitionMode === 'slide',
-    keepStudiosWarm ? 450 : 0
+    keepStudiosWarm ? 1050 : 0
   );
   const geminiPresence = useDelayedPresence(
     isGeminiWorkspaceOpen,
     delayedUnmountMs,
     keepStudiosWarm,
     surfaceTransitionMode === 'slide',
-    keepStudiosWarm ? 800 : 0
+    keepStudiosWarm ? 1450 : 0
   );
 
   const windowBlurPhaseRef = useRef<'idle' | 'out' | 'hold' | 'in'>('idle');
+  const blurTransitionSeqRef = useRef(0);
   const invalidateCachedRectsRef = useRef<(() => void) | null>(null);
   const flushStudyCountersRef = useRef<((persist?: boolean) => void) | null>(null);
   const [pendingHeaderTab, setPendingHeaderTab] = useState<ActiveTab | null>(null);
@@ -664,6 +683,7 @@ export default function App() {
       }
     ) => {
       clearWindowBlurTimers();
+      const seq = ++blurTransitionSeqRef.current;
       const mode = options?.mode ?? 'full';
       const preset: WindowBlurPreset = options?.timingPreset ?? 'default';
       if (options?.nextTab !== undefined) {
@@ -672,6 +692,26 @@ export default function App() {
       if (options?.nextStudioSurface !== undefined) {
         setPendingStudioSurface(options.nextStudioSurface);
       }
+
+      // Ensure target lazy JS chunks resolve during blur-out so Suspense never flashes an empty frame on reveal
+      const preloadPromises: Promise<unknown>[] = [];
+      if (options?.nextTab === 'notebooklm') {
+        if (options.nextStudioSurface === 'onenote') {
+          preloadPromises.push(loadOneNoteWorkspace());
+        } else if (options.nextStudioSurface === 'gemini') {
+          preloadPromises.push(loadGeminiWorkspace());
+        } else {
+          preloadPromises.push(loadNotebookLMView());
+        }
+      } else if (options?.nextTab === 'library') {
+        preloadPromises.push(loadLibraryView());
+      } else if (options?.nextTab === 'analytics') {
+        preloadPromises.push(loadAnalyticsView());
+      } else if (options?.nextTab === 'settings') {
+        preloadPromises.push(loadSettingsView());
+      }
+      const chunksReadyPromise =
+        preloadPromises.length > 0 ? Promise.all(preloadPromises).catch(() => {}) : null;
 
       const baseTimings = windowBlurTimingsRef.current;
       const isLowEnd = getLowEndMode();
@@ -696,6 +736,7 @@ export default function App() {
         : baseTimings;
 
       const startRevealFromMid = () => {
+        if (blurTransitionSeqRef.current !== seq) return;
         windowBlurPhaseRef.current = 'hold';
         setWindowBlurSnapshot('hold', timings, preset);
         if (options?.nextTab === 'dashboard' || options?.nextTab === 'analytics') {
@@ -719,7 +760,7 @@ export default function App() {
 
         let enteredIn = false;
         const beginIn = () => {
-          if (enteredIn) return;
+          if (enteredIn || blurTransitionSeqRef.current !== seq) return;
           enteredIn = true;
           const timers = windowBlurTimersRef.current;
           if (timers.raf1 !== null) {
@@ -737,6 +778,7 @@ export default function App() {
           windowBlurPhaseRef.current = 'in';
           setWindowBlurSnapshot('in', timings, preset);
           timers.inTimer = window.setTimeout(() => {
+            if (blurTransitionSeqRef.current !== seq) return;
             timers.inTimer = null;
             windowBlurPhaseRef.current = 'idle';
             setIsWorkspaceSwitchPending((prev) => (prev ? false : prev));
@@ -756,8 +798,18 @@ export default function App() {
         });
       };
 
+      const revealWhenChunksReady = () => {
+        if (!chunksReadyPromise) {
+          startRevealFromMid();
+          return;
+        }
+        void chunksReadyPromise.finally(() => {
+          startRevealFromMid();
+        });
+      };
+
       if (mode === 'reveal-only') {
-        startRevealFromMid();
+        revealWhenChunksReady();
         return;
       }
 
@@ -770,7 +822,7 @@ export default function App() {
       windowBlurTimersRef.current.outTimer = window.setTimeout(
         () => {
           windowBlurTimersRef.current.outTimer = null;
-          startRevealFromMid();
+          revealWhenChunksReady();
         },
         alreadyHidden ? timings.alreadyHiddenDelayMs : timings.outDelayMs
       );
@@ -783,6 +835,7 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const isAuthModalOpenRef = useRef(isAuthModalOpen);
   isAuthModalOpenRef.current = isAuthModalOpen;
+  const [isReleaseChangelogOpen, setIsReleaseChangelogOpen] = useState(false);
 
   type SyncSliceKey = 'workspaces' | AppStateKey;
   const TAB_DIRTY_SLICES_KEY = 'aether_tab_dirty_slices_v1';
@@ -3039,6 +3092,7 @@ export default function App() {
 
   // Smooth Scrolling Support (Default: ON, persisted in localStorage, bypassed in Low-End Mode)
   const [lowEndMode, setLowEndMode] = useLowEndMode();
+  const [disableSourceArchiving] = useSourceArchivingDisabled();
   const [smoothScroll, setSmoothScroll] = useState<boolean>(() => {
     const saved = localStorage.getItem('aether_smooth_scroll');
     return saved !== null ? JSON.parse(saved) : true;
@@ -3112,6 +3166,56 @@ export default function App() {
     windowBlurPhaseRef,
     invalidateCachedRectsRef,
   });
+
+  const handleChangeGlowMultiplier = useCallback(
+    (val: number) => {
+      const clamped = clampGlowMultiplier(val);
+      glowMultiplierRef.current = clamped;
+      setGlowMultiplier(clamped);
+      updateGlowMultiplier(clamped);
+      try {
+        localStorage.setItem(GLOW_MULTIPLIER_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage quota errors
+      }
+      window.dispatchEvent(
+        new CustomEvent(GLOW_MULTIPLIER_CHANGE_EVENT, { detail: { value: clamped } })
+      );
+    },
+    [glowMultiplierRef, setGlowMultiplier, updateGlowMultiplier]
+  );
+
+  // First-launch-only What's New Changelog modal + Notification Center trigger listener
+  useEffect(() => {
+    if (!isAuthenticated || activeTab === 'lander') return;
+    let timerId: number | null = null;
+    try {
+      const seen = localStorage.getItem(RELEASE_CHANGELOG_SEEN_KEY);
+      if (!seen) {
+        timerId = window.setTimeout(() => {
+          try {
+            localStorage.setItem(RELEASE_CHANGELOG_SEEN_KEY, 'true');
+          } catch {
+            // Ignore storage errors
+          }
+          setIsReleaseChangelogOpen(true);
+        }, 420);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [isAuthenticated, activeTab]);
+
+  useEffect(() => {
+    const handleOpenChangelog = () => {
+      setIsReleaseChangelogOpen(true);
+    };
+    window.addEventListener('aether-open-release-changelog', handleOpenChangelog);
+    return () => window.removeEventListener('aether-open-release-changelog', handleOpenChangelog);
+  }, []);
 
   // Dynamically synchronize theme (dark/light) & palette variables
   useEffect(() => {
@@ -3265,6 +3369,7 @@ export default function App() {
       cursorColorAdapter,
       smoothScroll,
       glowMultiplier,
+      disableSourceArchiving,
       geminiApiKey: syncedGeminiKey,
       customUserName: geminiPersonalization.customName,
       geminiName: geminiPersonalization.geminiName,
@@ -3316,6 +3421,7 @@ export default function App() {
       cursorColorAdapter,
       smoothScroll,
       glowMultiplier,
+      disableSourceArchiving,
       geminiApiKey: syncedGeminiKey,
       customUserName: geminiPersonalization.customName,
       geminiName: geminiPersonalization.geminiName,
@@ -3583,6 +3689,12 @@ export default function App() {
     if (typeof p.cursorColorAdapter === 'number' && p.cursorColorAdapter !== cur.cursorColorAdapter) willUpdateState = true;
     if (typeof p.smoothScroll === 'boolean' && p.smoothScroll !== cur.smoothScroll) willUpdateState = true;
     if (typeof p.glowMultiplier === 'number' && p.glowMultiplier !== cur.glowMultiplier) willUpdateState = true;
+    if (
+      typeof p.disableSourceArchiving === 'boolean' &&
+      p.disableSourceArchiving !== Boolean(cur.disableSourceArchiving)
+    ) {
+      willUpdateState = true;
+    }
     if (personalizationChanged) willUpdateState = true;
 
     if (willUpdateState) {
@@ -3661,6 +3773,12 @@ export default function App() {
     if (typeof p.glowMultiplier === 'number' && p.glowMultiplier !== cur.glowMultiplier) {
       setGlowMultiplier(p.glowMultiplier);
       updateGlowMultiplier(p.glowMultiplier);
+    }
+    if (
+      typeof p.disableSourceArchiving === 'boolean' &&
+      p.disableSourceArchiving !== Boolean(cur.disableSourceArchiving)
+    ) {
+      setSourceArchivingDisabled(p.disableSourceArchiving);
     }
     if (typeof p.geminiApiKey === 'string' && p.geminiApiKey.trim()) {
       setActiveGeminiApiKey(p.geminiApiKey.trim());
@@ -5062,6 +5180,7 @@ export default function App() {
     cursorColorAdapter,
     smoothScroll,
     glowMultiplier,
+    disableSourceArchiving,
     syncedGeminiKey,
     geminiPersonalization,
   });
@@ -5523,6 +5642,7 @@ export default function App() {
       prev.cursorColorAdapter !== cursorColorAdapter ||
       prev.smoothScroll !== smoothScroll ||
       prev.glowMultiplier !== glowMultiplier ||
+      prev.disableSourceArchiving !== disableSourceArchiving ||
       prev.syncedGeminiKey !== syncedGeminiKey ||
       prev.geminiPersonalization !== geminiPersonalization;
     prevPreferencesSyncRef.current = {
@@ -5540,6 +5660,7 @@ export default function App() {
       cursorColorAdapter,
       smoothScroll,
       glowMultiplier,
+      disableSourceArchiving,
       syncedGeminiKey,
       geminiPersonalization,
     };
@@ -5617,6 +5738,7 @@ export default function App() {
     cursorColorAdapter,
     smoothScroll,
     glowMultiplier,
+    disableSourceArchiving,
     syncedGeminiKey,
     geminiPersonalization,
     firebaseUser,
@@ -6214,6 +6336,15 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleResumeCheck);
     };
   }, [runExpiredSourceSweep]);
+
+  const prevArchivingDisabledRef = useRef(disableSourceArchiving);
+  useEffect(() => {
+    const wasDisabled = prevArchivingDisabledRef.current;
+    prevArchivingDisabledRef.current = disableSourceArchiving;
+    if (wasDisabled && !disableSourceArchiving) {
+      runExpiredSourceSweep();
+    }
+  }, [disableSourceArchiving, runExpiredSourceSweep]);
 
   const handleDismissExpiredNotice = useCallback((workspaceId?: string) => {
     if (!workspaceId) {
@@ -7734,6 +7865,7 @@ export default function App() {
           cursorColorAdapter: latestSlicesRef.current.preferences.cursorColorAdapter,
           smoothScroll: latestSlicesRef.current.preferences.smoothScroll,
           glowMultiplier: latestSlicesRef.current.preferences.glowMultiplier,
+          disableSourceArchiving: latestSlicesRef.current.preferences.disableSourceArchiving,
           ...(canvasQuality ? { canvasQuality } : {}),
           aiResponseLength: getStoredResponseLength(),
           ...(customOneNoteFonts.length > 0 ? { customOneNoteFonts } : {}),
@@ -7955,6 +8087,9 @@ export default function App() {
           ...(typeof p.cursorColorAdapter === 'number' ? { cursorColorAdapter: p.cursorColorAdapter } : {}),
           ...(typeof p.smoothScroll === 'boolean' ? { smoothScroll: p.smoothScroll } : {}),
           ...(typeof p.glowMultiplier === 'number' ? { glowMultiplier: p.glowMultiplier } : {}),
+          ...(typeof p.disableSourceArchiving === 'boolean'
+            ? { disableSourceArchiving: p.disableSourceArchiving }
+            : {}),
           ...(typeof p.canvasQuality === 'string' ? { canvasQuality: p.canvasQuality } : {}),
           ...(resolvedPersonalization
             ? {
@@ -8296,6 +8431,9 @@ export default function App() {
           setGlowMultiplier(nextPrefs.glowMultiplier);
           updateGlowMultiplier(nextPrefs.glowMultiplier);
         }
+        if (typeof nextPrefs.disableSourceArchiving === 'boolean') {
+          setSourceArchivingDisabled(nextPrefs.disableSourceArchiving);
+        }
         if (resolvedPersonalization) {
           const savedPers = setGeminiPersonalization(resolvedPersonalization);
           setGeminiPersonalizationState(savedPers);
@@ -8394,6 +8532,7 @@ export default function App() {
     setCursorColorAdapter(70);
     setGeminiPersonalization(DEFAULT_GEMINI_PERSONALIZATION, { silent: true });
     setGeminiPersonalizationState(DEFAULT_GEMINI_PERSONALIZATION);
+    setSourceArchivingDisabled(false);
     if (!preservedAuth) {
       setActiveTab('lander');
     }
@@ -8458,6 +8597,9 @@ export default function App() {
     if (isWorkspaceSelectorOpenRef.current) {
       finalizeWorkspaceSelectorClose();
     } else {
+      void loadNotebookLMView();
+      void loadOneNoteWorkspace();
+      void loadGeminiWorkspace();
       setIsWorkspaceSelectorOpen(true);
     }
   }, [finalizeWorkspaceSelectorClose]);
@@ -9159,7 +9301,6 @@ export default function App() {
     if (!isInActiveWorkspaceApp) return;
     let cancelled = false;
     const warmStages: Array<{ loader: () => Promise<unknown>; mountTab?: WarmMainTab }> = [
-      { loader: loadDashboard, mountTab: 'dashboard' },
       { loader: loadSettingsView, mountTab: 'settings' },
       { loader: loadLibraryView, mountTab: 'library' },
       { loader: loadAnalyticsView, mountTab: 'analytics' },
@@ -9329,7 +9470,9 @@ export default function App() {
         smoothScroll,
         cursorStyle,
         cursorColorAdapter,
+        glowMultiplier,
         blurTransitionSpeed,
+        disableSourceArchiving,
         selectedModel,
         availableModels: AVAILABLE_GEMINI_MODELS.map((m) => ({ id: m.id, label: m.name })),
         enableThinking,
@@ -9378,7 +9521,9 @@ export default function App() {
       smoothScroll,
       cursorStyle,
       cursorColorAdapter,
+      glowMultiplier,
       blurTransitionSpeed,
+      disableSourceArchiving,
       selectedModel,
       enableThinking,
       nightcoreMouseConfig.enabled,
@@ -10193,6 +10338,20 @@ export default function App() {
               const applied = setBlurTransitionSpeed(p.blurTransitionSpeed);
               changes.push(`Blur Speed: ${applied}x`);
             }
+            if (typeof p.glowMultiplier === 'number' && !Number.isNaN(p.glowMultiplier)) {
+              const applied = clampGlowMultiplier(p.glowMultiplier);
+              handleChangeGlowMultiplier(applied);
+              changes.push(`Glow Opacity: ${Math.round(applied * 100)}%`);
+            }
+            if (typeof p.disableSourceArchiving === 'boolean') {
+              setSourceArchivingDisabled(p.disableSourceArchiving);
+              logAudit(
+                'Source Archiving Setting',
+                `Eclipse ${p.disableSourceArchiving ? 'disabled' : 'enabled'} 14-day idle source archiving`,
+                'system'
+              );
+              changes.push(`Source Archiving: ${p.disableSourceArchiving ? 'Disabled' : '14d Auto'}`);
+            }
             if (changes.length === 0) {
               return { ok: false, summary: 'No recognized appearance settings were provided.' };
             }
@@ -10595,7 +10754,7 @@ export default function App() {
     <div
       className={`relative ${
         activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-[100dvh] md:h-screen overflow-hidden' : 'min-h-[100dvh] md:min-h-screen overflow-x-clip'
-      } flex flex-col font-sans ${activeTab === 'lander' ? '' : 'transition-colors duration-300'} ${
+      } flex flex-col font-sans ${
         darkMode ? 'dark text-slate-100' : 'text-slate-900'
       }`}
       style={{
@@ -10774,7 +10933,6 @@ export default function App() {
           isOccluded={surfaceTransitionMode === 'frost' && (isOneNoteOpen || isGeminiWorkspaceOpen)}
           className={`flex-1 min-h-0 w-full ${activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-full overflow-hidden flex flex-col' : 'min-h-[100dvh] md:min-h-screen'}`}
         >
-          <Suspense fallback={null}>
               {activeTab === 'lander' && (
                 <PolygonCanvas
                   isLoggedIn={Boolean(firebaseUser) || (isAuthenticated && Boolean(authProfile.isGuest))}
@@ -10862,48 +11020,52 @@ export default function App() {
 
               {activeTab === 'notebooklm' &&
                 (activeWorkspace?.mode === 'onenote-only' ? (
-                  <OneNoteWorkspace
-                    workspaceId={activeWorkspace.id}
-                    standalone={true}
-                    isOpen={true}
-                    notebooks={oneNoteNotebooks}
-                    onCloseBack={handleBackToLibraryFromOneNote}
-                    onUpdateNotebooks={handleUpdateActiveNotebooks}
-                    onWorkspaceLocalActivity={handleWorkspaceLocalActivity}
-                    activePalette={activePalette}
-                    darkMode={darkMode}
-                    smoothScroll={effectiveSmoothScroll}
-                  />
+                  <Suspense fallback={null}>
+                    <OneNoteWorkspace
+                      workspaceId={activeWorkspace.id}
+                      standalone={true}
+                      isOpen={true}
+                      notebooks={oneNoteNotebooks}
+                      onCloseBack={handleBackToLibraryFromOneNote}
+                      onUpdateNotebooks={handleUpdateActiveNotebooks}
+                      onWorkspaceLocalActivity={handleWorkspaceLocalActivity}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      smoothScroll={effectiveSmoothScroll}
+                    />
+                  </Suspense>
                 ) : (
-                  <NotebookLMView
-                    workspaceId={activeWorkspace?.id}
-                    workspaceName={activeWorkspace?.name}
-                    chatMessages={activeWorkspace?.chatMessages}
-                    onUpdateChatMessages={handleUpdateActiveChatMessages}
-                    sources={sources}
-                    oneNoteNotebooks={oneNoteNotebooks}
-                    onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
-                    onToggleSource={handleToggleSource}
-                    onAddSource={handleAddSource}
-                    onPatchSource={handlePatchSource}
-                    onDeleteSource={handleDeleteSource}
-                    onReuploadSource={handleReuploadSource}
-                    onTouchSources={handleTouchSources}
-                    expiredSourcesNotice={activeWorkspaceExpiredNotice}
-                    onDismissExpiredNotice={handleDismissActiveExpiredNotice}
-                    onOpenOneNoteNotes={handleOpenOneNoteModal}
-                    onOpenGeminiWorkspace={handleOpenGeminiModal}
-                    onBack={handleBackFromNotebookLM}
-                    selectedModel={selectedModel}
-                    onChangeModel={handleChangeModelGlobal}
-                    enableThinking={enableThinking}
-                    activePalette={activePalette}
-                    darkMode={darkMode}
-                    smoothScroll={effectiveSmoothScroll}
-                    userName={activeUserName}
-                    hasGeminiApiKey={hasGeminiApiKey}
-                    onOpenSettings={handleOpenSettingsFromAi}
-                  />
+                  <Suspense fallback={null}>
+                    <NotebookLMView
+                      workspaceId={activeWorkspace?.id}
+                      workspaceName={activeWorkspace?.name}
+                      chatMessages={activeWorkspace?.chatMessages}
+                      onUpdateChatMessages={handleUpdateActiveChatMessages}
+                      sources={sources}
+                      oneNoteNotebooks={oneNoteNotebooks}
+                      onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
+                      onToggleSource={handleToggleSource}
+                      onAddSource={handleAddSource}
+                      onPatchSource={handlePatchSource}
+                      onDeleteSource={handleDeleteSource}
+                      onReuploadSource={handleReuploadSource}
+                      onTouchSources={handleTouchSources}
+                      expiredSourcesNotice={activeWorkspaceExpiredNotice}
+                      onDismissExpiredNotice={handleDismissActiveExpiredNotice}
+                      onOpenOneNoteNotes={handleOpenOneNoteModal}
+                      onOpenGeminiWorkspace={handleOpenGeminiModal}
+                      onBack={handleBackFromNotebookLM}
+                      selectedModel={selectedModel}
+                      onChangeModel={handleChangeModelGlobal}
+                      enableThinking={enableThinking}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                      smoothScroll={effectiveSmoothScroll}
+                      userName={activeUserName}
+                      hasGeminiApiKey={hasGeminiApiKey}
+                      onOpenSettings={handleOpenSettingsFromAi}
+                    />
+                  </Suspense>
                 ))}
 
               {(activeTab === 'library' || (isAuthenticated && visitedMainTabs.includes('library'))) && (
@@ -10928,31 +11090,33 @@ export default function App() {
                   aria-hidden={activeTab !== 'library'}
                   inert={activeTab !== 'library'}
                 >
-                  <LibraryView
-                    isActive={activeTab === 'library'}
-                    items={libraryItems}
-                    folders={folders}
-                    workspaces={workspaces}
-                    onOpenItem={handleOpenLibraryItem}
-                    onAddFolder={handleAddFolder}
-                    onRenameFolder={handleRenameFolder}
-                    onDeleteFolder={handleDeleteFolder}
-                    onReorderFolders={handleReorderFoldersStable}
-                    onReorderItems={handleReorderLibraryCards}
-                    onToggleStar={handleToggleStar}
-                    onSelectWorkspace={handleSelectWorkspace}
-                    onAssignWorkspaceToFolder={handleAssignWorkspaceToFolder}
-                    onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
-                    onUpdateWorkspace={handleUpdateWorkspace}
-                    onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
-                    onCreateWorkspaceInFolder={handleCreateWorkspaceInFolderStable}
-                    onExportWorkspace={handleExportWorkspace}
-                    onExportFolder={handleExportFolder}
-                    onImportLibraryPackage={handleImportLibraryPackage}
-                    folderSignal={libraryFolderSignal}
-                    activePalette={activePalette}
-                    darkMode={darkMode}
-                  />
+                  <Suspense fallback={null}>
+                    <LibraryView
+                      isActive={activeTab === 'library'}
+                      items={libraryItems}
+                      folders={folders}
+                      workspaces={workspaces}
+                      onOpenItem={handleOpenLibraryItem}
+                      onAddFolder={handleAddFolder}
+                      onRenameFolder={handleRenameFolder}
+                      onDeleteFolder={handleDeleteFolder}
+                      onReorderFolders={handleReorderFoldersStable}
+                      onReorderItems={handleReorderLibraryCards}
+                      onToggleStar={handleToggleStar}
+                      onSelectWorkspace={handleSelectWorkspace}
+                      onAssignWorkspaceToFolder={handleAssignWorkspaceToFolder}
+                      onRemoveWorkspaceFromFolder={handleRemoveWorkspaceFromFolder}
+                      onUpdateWorkspace={handleUpdateWorkspace}
+                      onDeleteWorkspacePermanently={handleDeleteWorkspacePermanently}
+                      onCreateWorkspaceInFolder={handleCreateWorkspaceInFolderStable}
+                      onExportWorkspace={handleExportWorkspace}
+                      onExportFolder={handleExportFolder}
+                      onImportLibraryPackage={handleImportLibraryPackage}
+                      folderSignal={libraryFolderSignal}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -10978,20 +11142,22 @@ export default function App() {
                   aria-hidden={activeTab !== 'analytics'}
                   inert={activeTab !== 'analytics'}
                 >
-                  <AnalyticsView
-                    isActive={activeTab === 'analytics'}
-                    workspaces={workspaces}
-                    folders={folders}
-                    activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
-                    workspaceSeconds={workspaceSeconds}
-                    workspaceInteractions={workspaceInteractions}
-                    dailyStudySeconds={dailyStudySeconds}
-                    auditLogs={auditLogs}
-                    onJumpToAudit={handleJumpToAudit}
-                    onOpenFolderInLibrary={handleOpenFolderInLibrary}
-                    activePalette={activePalette}
-                    darkMode={darkMode}
-                  />
+                  <Suspense fallback={null}>
+                    <AnalyticsView
+                      isActive={activeTab === 'analytics'}
+                      workspaces={workspaces}
+                      folders={folders}
+                      activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
+                      workspaceSeconds={workspaceSeconds}
+                      workspaceInteractions={workspaceInteractions}
+                      dailyStudySeconds={dailyStudySeconds}
+                      auditLogs={auditLogs}
+                      onJumpToAudit={handleJumpToAudit}
+                      onOpenFolderInLibrary={handleOpenFolderInLibrary}
+                      activePalette={activePalette}
+                      darkMode={darkMode}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -11017,87 +11183,90 @@ export default function App() {
                   aria-hidden={activeTab !== 'settings'}
                   inert={activeTab !== 'settings'}
                 >
-                  <SettingsView
-                    isActive={activeTab === 'settings'}
-                    darkMode={darkMode}
-                    onToggleDarkMode={handleToggleDarkMode}
-                    activePaletteId={activePaletteId}
-                    activePalette={activePalette}
-                    onSelectPalette={handleSelectPalette}
-                    customPaletteConfig={customPaletteConfig}
-                    onUpdateCustomPalette={handleUpdateCustomPalette}
-                    savedCustomPalettes={savedCustomPalettes}
-                    onSaveCustomPalette={handleSaveCustomPalette}
-                    onDeleteSavedCustomPalette={handleDeleteSavedCustomPalette}
-                    customSolidPaletteConfig={customSolidPaletteConfig}
-                    onUpdateCustomSolidPalette={handleUpdateCustomSolidPalette}
-                    savedCustomSolidPalettes={savedCustomSolidPalettes}
-                    onSaveCustomSolidPalette={handleSaveCustomSolidPalette}
-                    onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
-                    iconPack={iconPack}
-                    onChangeIconPack={(pack) => {
-                      if (pack === iconPack) return;
-                      scheduleWindowBlurCommit(
-                        () => {
-                          setIconPack(pack);
-                          logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
-                        },
-                        { mode: 'full' }
-                      );
-                    }}
-                    backgroundTexture={backgroundTexture}
-                    onChangeBackgroundTexture={(tex) => {
-                      if (tex === backgroundTexture) return;
-                      scheduleWindowBlurCommit(
-                        () => {
-                          setBackgroundTexture(tex);
-                          logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
-                        },
-                        { mode: 'full' }
-                      );
-                    }}
-                    selectedModel={selectedModel}
-                    onChangeModel={handleChangeModelGlobal}
-                    enableThinking={enableThinking}
-                    onToggleThinking={handleToggleThinkingGlobal}
-                    onResetData={handleResetData}
-                    cursorStyle={cursorStyle}
-                    onChangeCursorStyle={(s) => {
-                      setCursorStyle(s);
-                      logAudit('Cursor Style Changed', `Set pointer cursor style to ${s}`, 'system');
-                    }}
-                    cursorColorAdapter={cursorColorAdapter}
-                    onChangeCursorColorAdapter={setCursorColorAdapter}
-                    smoothScroll={smoothScroll}
-                    onToggleSmoothScroll={(val) => {
-                      setSmoothScroll(val);
-                      logAudit('Smooth Scrolling', `Smooth momentum scrolling set to ${val ? 'ON' : 'OFF'}`, 'system');
-                    }}
-                    onSignOut={handleSignOut}
-                    authenticatedEmail={activeUserEmail}
-                    authenticatedName={effectiveFullName || accountBaseName}
-                    accountBaseName={accountBaseName}
-                    isGuestSession={isGuestSession}
-                    personalization={geminiPersonalization}
-                    onUpdatePersonalization={handleUpdatePersonalization}
-                    cloudSyncStatus={cloudSyncStatus}
-                    cloudSyncError={cloudSyncError}
-                    lastCloudSyncAt={lastCloudSyncAt}
-                    onForceCloudSync={handleForceCloudSync}
-                    onConnectGoogleAccount={handleConnectGoogleFromSettings}
-                    isSigningOut={isSigningOut}
-                    workspaceCount={workspaces.length}
-                    nightcoreMouseConfig={nightcoreMouseConfig}
-                    onUpdateNightcoreMouseConfig={updateNightcoreMouseConfig}
-                    settingsTabSignal={settingsTabSignal}
-                    folderCount={folders.length}
-                    taskCount={tasks.length}
-                    onExportData={handleExportData}
-                    onImportData={handleImportData}
-                  />
+                  <Suspense fallback={null}>
+                    <SettingsView
+                      isActive={activeTab === 'settings'}
+                      darkMode={darkMode}
+                      onToggleDarkMode={handleToggleDarkMode}
+                      activePaletteId={activePaletteId}
+                      activePalette={activePalette}
+                      onSelectPalette={handleSelectPalette}
+                      customPaletteConfig={customPaletteConfig}
+                      onUpdateCustomPalette={handleUpdateCustomPalette}
+                      savedCustomPalettes={savedCustomPalettes}
+                      onSaveCustomPalette={handleSaveCustomPalette}
+                      onDeleteSavedCustomPalette={handleDeleteSavedCustomPalette}
+                      customSolidPaletteConfig={customSolidPaletteConfig}
+                      onUpdateCustomSolidPalette={handleUpdateCustomSolidPalette}
+                      savedCustomSolidPalettes={savedCustomSolidPalettes}
+                      onSaveCustomSolidPalette={handleSaveCustomSolidPalette}
+                      onDeleteSavedCustomSolidPalette={handleDeleteSavedCustomSolidPalette}
+                      iconPack={iconPack}
+                      onChangeIconPack={(pack) => {
+                        if (pack === iconPack) return;
+                        scheduleWindowBlurCommit(
+                          () => {
+                            setIconPack(pack);
+                            logAudit('Icon Pack Changed', `Switched icon pack to ${pack}`, 'system');
+                          },
+                          { mode: 'full' }
+                        );
+                      }}
+                      backgroundTexture={backgroundTexture}
+                      onChangeBackgroundTexture={(tex) => {
+                        if (tex === backgroundTexture) return;
+                        scheduleWindowBlurCommit(
+                          () => {
+                            setBackgroundTexture(tex);
+                            logAudit('Background Texture Changed', `Switched background texture to ${tex}`, 'system');
+                          },
+                          { mode: 'full' }
+                        );
+                      }}
+                      selectedModel={selectedModel}
+                      onChangeModel={handleChangeModelGlobal}
+                      enableThinking={enableThinking}
+                      onToggleThinking={handleToggleThinkingGlobal}
+                      onResetData={handleResetData}
+                      cursorStyle={cursorStyle}
+                      onChangeCursorStyle={(s) => {
+                        setCursorStyle(s);
+                        logAudit('Cursor Style Changed', `Set pointer cursor style to ${s}`, 'system');
+                      }}
+                      cursorColorAdapter={cursorColorAdapter}
+                      onChangeCursorColorAdapter={setCursorColorAdapter}
+                      smoothScroll={smoothScroll}
+                      onToggleSmoothScroll={(val) => {
+                        setSmoothScroll(val);
+                        logAudit('Smooth Scrolling', `Smooth momentum scrolling set to ${val ? 'ON' : 'OFF'}`, 'system');
+                      }}
+                      onSignOut={handleSignOut}
+                      authenticatedEmail={activeUserEmail}
+                      authenticatedName={effectiveFullName || accountBaseName}
+                      accountBaseName={accountBaseName}
+                      isGuestSession={isGuestSession}
+                      personalization={geminiPersonalization}
+                      onUpdatePersonalization={handleUpdatePersonalization}
+                      cloudSyncStatus={cloudSyncStatus}
+                      cloudSyncError={cloudSyncError}
+                      lastCloudSyncAt={lastCloudSyncAt}
+                      onForceCloudSync={handleForceCloudSync}
+                      onConnectGoogleAccount={handleConnectGoogleFromSettings}
+                      isSigningOut={isSigningOut}
+                      workspaceCount={workspaces.length}
+                      nightcoreMouseConfig={nightcoreMouseConfig}
+                      onUpdateNightcoreMouseConfig={updateNightcoreMouseConfig}
+                      settingsTabSignal={settingsTabSignal}
+                      glowMultiplier={glowMultiplier}
+                      onChangeGlowMultiplier={handleChangeGlowMultiplier}
+                      folderCount={folders.length}
+                      taskCount={tasks.length}
+                      onExportData={handleExportData}
+                      onImportData={handleImportData}
+                    />
+                  </Suspense>
                 </div>
               )}
-          </Suspense>
         </WindowBlurMotionMain>
       </div>
 
@@ -11125,8 +11294,8 @@ export default function App() {
         )}
 
       {/* FULLSCREEN ONENOTE WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
-      <Suspense fallback={null}>
-        {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
+      {activeWorkspace?.mode !== 'onenote-only' && oneNotePresence.shouldRender && (
+        <Suspense fallback={null}>
           <OneNoteWorkspace
             workspaceId={activeWorkspace?.id}
             notebooks={oneNoteNotebooks}
@@ -11140,10 +11309,12 @@ export default function App() {
             darkMode={darkMode}
             smoothScroll={effectiveSmoothScroll}
           />
-        )}
+        </Suspense>
+      )}
 
-        {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
-        {geminiPresence.shouldRender && (
+      {/* FULLSCREEN GEMINI WORKSPACE (WARM-CACHED IN STUDIO FOR 0ms FRAME-LOCKED TRANSITIONS) */}
+      {geminiPresence.shouldRender && (
+        <Suspense fallback={null}>
           <GeminiWorkspace
             workspaceId={activeWorkspace?.id}
             isOpen={surfaceTransitionMode === 'frost' ? isGeminiWorkspaceOpen : geminiPresence.isVisible}
@@ -11166,10 +11337,12 @@ export default function App() {
             onOpenOneNoteNotes={handleOpenOneNoteModal}
             workspaceSources={activeWorkspace?.sources}
           />
-        )}
+        </Suspense>
+      )}
 
-        {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (Floats over OneNote window) */}
-        {isAuthenticated && (
+      {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (Floats over OneNote window) */}
+      {isAuthenticated && (
+        <Suspense fallback={null}>
           <FloatingGeminiChat
             selectedModel={selectedModel}
             onChangeModel={handleChangeModelGlobal}
@@ -11221,10 +11394,12 @@ export default function App() {
             eclipseControlContext={eclipseControlContext}
             onExecuteEclipseAction={handleApplyEclipseAction}
           />
-        )}
+        </Suspense>
+      )}
 
-        {/* Creation Modal Triggered by Dominant '+' Header Button or Folder Add Workspace */}
-        {isCreateModalOpen && (
+      {/* Creation Modal Triggered by Dominant '+' Header Button or Folder Add Workspace */}
+      {isCreateModalOpen && (
+        <Suspense fallback={null}>
           <CreateModal
             isOpen={isCreateModalOpen}
             onClose={() => {
@@ -11236,10 +11411,12 @@ export default function App() {
             darkMode={darkMode}
             activePalette={activePalette}
           />
-        )}
+        </Suspense>
+      )}
 
-        {/* Google Auth & Gemini Key Onboarding Modal triggered by "Launch Aether" */}
-        {isAuthModalOpen && (
+      {/* Google Auth & Gemini Key Onboarding Modal triggered by "Launch Aether" */}
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
           <AuthOnboardingModal
             isOpen={isAuthModalOpen}
             onClose={() => setIsAuthModalOpen(false)}
@@ -11285,8 +11462,16 @@ export default function App() {
             activePalette={activePalette}
             darkMode={darkMode}
           />
-        )}
-      </Suspense>
+        </Suspense>
+      )}
+
+      {/* First-launch What's New Changelog Modal (reopenable anytime via Notification Center) */}
+      <ReleaseChangelogModal
+        isOpen={isReleaseChangelogOpen}
+        onClose={() => setIsReleaseChangelogOpen(false)}
+        activePalette={activePalette}
+        darkMode={darkMode}
+      />
 
       {/* Global Command Palette & Keyboard Shortcuts Overlay (Cmd/Ctrl+K, Cmd/Ctrl+/ or Alt+/, Alt+K) */}
       <CommandPalette
@@ -11305,6 +11490,7 @@ export default function App() {
           !isAuthModalOpen &&
           !isMetaverseEdit
         }
+        isWorkspaceSelectorOpen={isWorkspaceSelectorOpen}
         workspaces={workspaces}
         darkMode={darkMode}
         activePalette={activePalette}

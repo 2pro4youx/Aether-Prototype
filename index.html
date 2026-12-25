@@ -5,8 +5,114 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#090d16" />
+    <meta name="theme-color" content="#0a0a0c" />
     <title>Aether App</title>
+    <script>
+      (function () {
+        try {
+          var d = document.documentElement;
+          var darkRaw = localStorage.getItem('aether_dark_mode');
+          var isDark = darkRaw !== null ? JSON.parse(darkRaw) : true;
+          var pid = localStorage.getItem('aether_palette') || 'titanium-mono';
+          var map = {
+            'titanium-mono': ['#94a3b8', '#e2e8f0', '#0a0a0c', 0],
+            'gold-obsidian': ['#f59e0b', '#dc2626', '#090d16', 0],
+            'crimson-velvet': ['#e11d48', '#fb7185', '#12070a', 0],
+            'nordic-frost': ['#06b6d4', '#38bdf8', '#071018', 0],
+            'emerald-solarium': ['#10b981', '#34d399', '#05130f', 0],
+            'cyberpunk-amber': ['#eab308', '#f97316', '#141005', 0],
+            'midnight-sapphire': ['#3b82f6', '#6366f1', '#070b19', 0],
+            'travertine-minimal': ['#c84b31', '#8e2820', '#140c0b', 0],
+            'amethyst-royal': ['#a855f7', '#d946ef', '#12081c', 0],
+            'tokyo-neon': ['#ec4899', '#14b8a6', '#0e0817', 0],
+            autumn: ['#e05a1b', '#b91c1c', '#130804', 0],
+            'oled-gradient': ['#e2e8f0', '#38bdf8', '#000000', 0],
+            'solid-titanium': ['#94a3b8', '#94a3b8', '#0a0a0c', 1],
+            'solid-amber': ['#f59e0b', '#f59e0b', '#090d16', 1],
+            'solid-crimson': ['#e11d48', '#e11d48', '#12070a', 1],
+            'solid-cyan': ['#06b6d4', '#06b6d4', '#071018', 1],
+            'solid-emerald': ['#10b981', '#10b981', '#05130f', 1],
+            'solid-gold': ['#eab308', '#eab308', '#141005', 1],
+            'solid-sapphire': ['#3b82f6', '#3b82f6', '#070b19', 1],
+            'solid-terracotta': ['#c84b31', '#c84b31', '#140c0b', 1],
+            'solid-amethyst': ['#a855f7', '#a855f7', '#12081c', 1],
+            'solid-magenta': ['#ec4899', '#ec4899', '#0e0817', 1],
+            'solid-sienna': ['#e05a1b', '#e05a1b', '#130804', 1],
+            'oled-solid': ['#f8fafc', '#f8fafc', '#000000', 1]
+          };
+          var p = map[pid];
+          if (!p && pid === 'custom') {
+            var cp = JSON.parse(localStorage.getItem('aether_custom_palette') || '{}');
+            if (cp && cp.primary) p = [cp.primary, cp.accent || cp.primary, cp.bgDark || '#0a0914', 0];
+          } else if (!p && pid === 'custom-solid') {
+            var sp = JSON.parse(localStorage.getItem('aether_custom_solid_palette') || '{}');
+            if (sp && sp.primary) p = [sp.primary, sp.primary, sp.bgDark || '#090d16', 1];
+          }
+          if (!p && pid.indexOf('saved-solid-') === 0) {
+            var slist = JSON.parse(localStorage.getItem('aether_saved_custom_solid_palettes_v1') || '[]');
+            for (var si = 0; si < slist.length; si++) {
+              if (slist[si] && slist[si].id === pid) {
+                p = [slist[si].primary, slist[si].primary, slist[si].bgDark || '#090d16', 1];
+                break;
+              }
+            }
+          }
+          if (!p && pid.indexOf('saved-custom-') === 0) {
+            var clist = JSON.parse(localStorage.getItem('aether_saved_custom_palettes_v1') || '[]');
+            for (var ci = 0; ci < clist.length; ci++) {
+              if (clist[ci] && clist[ci].id === pid) {
+                p = [clist[ci].primary, clist[ci].accent || clist[ci].primary, clist[ci].bgDark || '#0a0914', 0];
+                break;
+              }
+            }
+          }
+          if (!p) p = map['titanium-mono'];
+
+          var hasAuth = false;
+          try {
+            var authRaw = localStorage.getItem('aether_auth_user');
+            var authObj = authRaw ? JSON.parse(authRaw) : null;
+            hasAuth = Boolean(authObj && (authObj.email || authObj.name || authObj.uid));
+          } catch (e) {}
+
+          var useDarkCanvas = isDark || !hasAuth;
+          if (isDark) d.classList.add('dark'); else d.classList.remove('dark');
+          d.style.colorScheme = useDarkCanvas ? 'dark' : 'light';
+          var bg = useDarkCanvas ? p[2] : '#f8fafc';
+          d.style.backgroundColor = bg;
+          d.style.setProperty('--palette-bg', bg);
+          d.style.setProperty('--palette-primary', p[0]);
+          d.style.setProperty('--palette-accent', p[1]);
+          d.style.setProperty('--palette-gradient', p[3] ? p[0] : 'linear-gradient(135deg, ' + p[0] + ', ' + p[1] + ')');
+          d.style.setProperty('--card-bg', useDarkCanvas ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.65)');
+          d.style.setProperty('--card-border', useDarkCanvas ? 'rgba(255, 255, 255, 0.1)' : 'rgba(226, 232, 240, 0.85)');
+          d.style.setProperty('--text-main', useDarkCanvas ? '#f8fafc' : '#0f172a');
+          d.style.setProperty('--text-muted', useDarkCanvas ? '#94a3b8' : '#475569');
+
+          var hex = (p[0] || '#94a3b8').replace('#', '');
+          if (hex.length >= 6) {
+            var r = parseInt(hex.substring(0, 2), 16) || 148;
+            var g = parseInt(hex.substring(2, 4), 16) || 163;
+            var b = parseInt(hex.substring(4, 6), 16) || 184;
+            d.style.setProperty('--palette-glow', 'rgba(' + r + ', ' + g + ', ' + b + ', 0.25)');
+            d.style.setProperty('--palette-shadow', 'rgba(' + r + ', ' + g + ', ' + b + ', 0.2)');
+          }
+
+          d.dataset.paletteFinish = p[3] ? 'solid' : 'gradient';
+          d.dataset.oled = pid === 'oled-gradient' || pid === 'oled-solid' ? 'true' : 'false';
+          d.dataset.bgTexture = localStorage.getItem('aether_bg_texture_v1') || 'topographic';
+
+          var gm = parseFloat(localStorage.getItem('aether_glow_multiplier_v3') || '0.95');
+          if (!isNaN(gm)) d.style.setProperty('--glow-opacity-multiplier', String(Math.max(0.15, Math.min(2.5, gm))));
+
+          var lem = localStorage.getItem('aether_low_end_mode_v1');
+          if (lem === 'true' || lem === '1') d.setAttribute('data-low-end-mode', 'true');
+
+          var tc = document.querySelector('meta[name="theme-color"]');
+          if (tc) tc.setAttribute('content', bg);
+        } catch (e) {}
+      })();
+    </script>
     <meta name="description" content="A fluid, flexible and capable knowledge studio, uniting note taking with artificial intelligence and topographic study tracking with fully customizable liquid glass aesthetics and dashboards" />
     <meta property="og:title" content="Aether App" />
     <meta property="og:description" content="A fluid, flexible and capable knowledge studio, uniting note taking with artificial intelligence and topographic study tracking with fully customizable liquid glass aesthetics and dashboards" />
@@ -24,7 +130,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
   </head>
-  <body class="antialiased min-h-screen font-sans transition-colors duration-300">
+  <body class="antialiased min-h-screen font-sans">
     <!-- Liquid Glass Chromatic Dispersion & Refraction SVG Filter -->
     <svg class="glass-surface__filter pointer-events-none fixed -top-full -left-full w-0 h-0 opacity-0 overflow-hidden" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>

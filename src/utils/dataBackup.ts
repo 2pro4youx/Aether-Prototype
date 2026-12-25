@@ -60,6 +60,7 @@ export interface AetherBackupPreferences {
   cursorColorAdapter?: number;
   smoothScroll?: boolean;
   glowMultiplier?: number;
+  disableSourceArchiving?: boolean;
   canvasQuality?: 'eco' | 'balanced' | 'high' | 'ultra';
   aiResponseLength?: AiResponseLength;
   customOneNoteFonts?: CustomOneNoteFont[];

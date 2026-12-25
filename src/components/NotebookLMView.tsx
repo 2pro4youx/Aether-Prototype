@@ -52,7 +52,11 @@ import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
-import { formatSourceExpiryBadge, RemovedExpiredSourceInfo } from '../utils/sourceRetention';
+import {
+  formatSourceExpiryBadge,
+  RemovedExpiredSourceInfo,
+  useSourceArchivingDisabled,
+} from '../utils/sourceRetention';
 import {
   extractOneNoteGroundingSources,
   buildOneNoteScopeContextHeader,
@@ -578,6 +582,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   hasGeminiApiKey = true,
   onOpenSettings,
 }) => {
+  const [sourceArchivingDisabled] = useSourceArchivingDisabled();
   const initialWsMem = getWorkspaceViewMemory(workspaceId).notebookLM;
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [includeOneNoteNotes, setIncludeOneNoteNotes] = useState<boolean>(() => {
@@ -2844,7 +2849,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
 
               {sources.map((source, index) => {
-                const expiry = formatSourceExpiryBadge(source);
+                const expiry = formatSourceExpiryBadge(source, Date.now(), sourceArchivingDisabled);
                 return (
                 <div
                   key={source.id}
@@ -2876,6 +2881,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? source.expiredReason === 'manual'
                         ? 'Source deleted — click to reupload'
                         : 'Stored content cleared after 14+ days idle — click to reupload'
+                      : sourceArchivingDisabled
+                      ? 'Source archiving disabled — stored locally indefinitely'
                       : 'Click to preview source in viewer (resets 14-day inactivity timer)'
                   }
                 >
@@ -4681,7 +4688,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     ) : (
                       <>
                         {retainedPreviewSource.words} words · Grounded in Aether Studio ·{' '}
-                        {formatSourceExpiryBadge(retainedPreviewSource).label} (auto-clears after 14d idle)
+                        {formatSourceExpiryBadge(retainedPreviewSource, Date.now(), sourceArchivingDisabled).label}{' '}
+                        {sourceArchivingDisabled ? '(archiving disabled · stored locally)' : '(auto-clears after 14d idle)'}
                       </>
                     )}
                   </p>

@@ -107,8 +107,16 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-dec25-hold-esc-eclipse-moon-navigation',
+    id: 'chg-dec25-v240-hw-flicker-shortcuts-glow-archive',
     tag: 'Latest',
+    title: 'Hardware Auto Low-End Mode, Zero-Flicker Engine, Studio Key Nav, Glow Slider & Storage Control',
+    summary:
+      'Added automatic hardware detection on first launch to enable Low-End Mode (Beta) for lower-spec CPUs/GPUs without overriding manual settings; eliminated initial page load and workspace-entry flicker via pre-paint styling, eager Dashboard bundling, and isolated Suspense preloading; added Alt+1..i and Alt+Arrow keyboard navigation with dynamic border glow in Workspaces Studio; rebound outside-workspace Alt+3 to Analytics and Alt+4 to Settings; added smooth blur transitions between Settings subpages plus a Pointer Glow Opacity slider; added a Disable Source Archiving toggle (with local storage usage warning); and introduced a first-launch What’s New changelog modal re-openable anytime from Notification Center.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
+    id: 'chg-dec25-hold-esc-eclipse-moon-navigation',
+    tag: 'Release',
     title: 'Hold-Esc Exit Timer, Moon Eclipse Icon, Full-App Copilot & Alt+/ / Alt+K',
     summary:
       'Added a circular progress timer HUD when holding Esc inside an active workspace to exit cleanly; designed a custom solar-lunar Eclipse icon across Eclipse and Settings; removed the noisy source-count subtitle line from Aether Studio; added Alt+/ for Keyboard Shortcuts and Alt+K for Notifications; and upgraded Eclipse to guide users across Aether, inspect live Study Analytics, and apply Settings, Theme Appearance, Personalization, Nightcore Mouse, and Workspace actions directly.',
@@ -1896,6 +1904,24 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                       </button>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.dispatchEvent(new CustomEvent('aether-open-release-changelog'));
+                            onClose();
+                          }}
+                          className={`adaptive-icon-btn px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                            darkMode
+                              ? 'bg-white/[0.04] border-white/10 text-slate-200 hover:text-white hover:bg-white/[0.09]'
+                              : 'bg-white/80 border-slate-200 text-slate-700 hover:text-slate-950 hover:bg-white'
+                          }`}
+                          style={{ borderColor: `${activePalette.primary}45` }}
+                          title="Open full What's New Changelog popup"
+                          aria-label="Open full What's New Changelog popup"
+                        >
+                          <Sparkles className="w-2.5 h-2.5 shrink-0" style={{ color: activePalette.primary }} />
+                          <span className="mobile-hide-icon-text">Full Log</span>
+                        </button>
                         <button
                           type="button"
                           onClick={handleToggleAllChangelogs}

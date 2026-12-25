@@ -36,6 +36,8 @@ import {
   Layers,
   Compass,
   Gauge,
+  AlertTriangle,
+  Archive,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -91,7 +93,13 @@ import {
 } from '../utils/dataBackup';
 import { NightcoreMouseConfig } from '../utils/nightcoreMouse';
 import { NightcoreMouseSettingsPanel } from './NightcoreMouseSettingsPanel';
-import { useLowEndMode } from '../utils/lowEndMode';
+import { getLowEndHardwareReport, useLowEndMode } from '../utils/lowEndMode';
+import { useSourceArchivingDisabled } from '../utils/sourceRetention';
+import {
+  clampGlowMultiplier,
+  GLOW_MULTIPLIER_CHANGE_EVENT,
+  GLOW_MULTIPLIER_STORAGE_KEY,
+} from '../hooks/usePointerSpotlightEngine';
 
 export type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization' | 'nightcore-mouse';
 
@@ -160,6 +168,8 @@ interface SettingsViewProps {
       | ((prev: NightcoreMouseConfig) => NightcoreMouseConfig)
   ) => void;
   settingsTabSignal?: { tab: SettingsTabId; nonce: number } | null;
+  glowMultiplier?: number;
+  onChangeGlowMultiplier?: (val: number) => void;
   isActive?: boolean;
 }
 
@@ -945,21 +955,151 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   nightcoreMouseConfig,
   onUpdateNightcoreMouseConfig,
   settingsTabSignal = null,
+  glowMultiplier: glowMultiplierProp,
+  onChangeGlowMultiplier,
   isActive = true,
 }) => {
   const [lowEndMode, setLowEndMode] = useLowEndMode();
-  const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>(
-    settingsTabSignal?.tab ?? 'general'
+  const hardwareReport = useMemo(() => getLowEndHardwareReport(), []);
+  const [blurSpeed] = useBlurTransitionSpeed();
+  const [archivingDisabled, setArchivingDisabled] = useSourceArchivingDisabled();
+  const [localGlowMultiplier, setLocalGlowMultiplier] = useState<number>(() => {
+    if (typeof glowMultiplierProp === 'number') return clampGlowMultiplier(glowMultiplierProp);
+    try {
+      const saved = localStorage.getItem(GLOW_MULTIPLIER_STORAGE_KEY);
+      return saved ? clampGlowMultiplier(parseFloat(saved)) : 0.95;
+    } catch {
+      return 0.95;
+    }
+  });
+  useEffect(() => {
+    if (typeof glowMultiplierProp === 'number') {
+      setLocalGlowMultiplier(clampGlowMultiplier(glowMultiplierProp));
+    }
+  }, [glowMultiplierProp]);
+  useEffect(() => {
+    const onExternalGlow = (e: Event) => {
+      const detail = (e as CustomEvent<number>).detail;
+      if (typeof detail === 'number') {
+        setLocalGlowMultiplier(clampGlowMultiplier(detail));
+      }
+    };
+    window.addEventListener(GLOW_MULTIPLIER_CHANGE_EVENT, onExternalGlow);
+    return () => window.removeEventListener(GLOW_MULTIPLIER_CHANGE_EVENT, onExternalGlow);
+  }, []);
+
+  const commitGlowMultiplier = useCallback(
+    (rawVal: number, persist = true) => {
+      const clamped = clampGlowMultiplier(rawVal);
+      setLocalGlowMultiplier(clamped);
+      document.documentElement.style.setProperty('--glow-opacity-multiplier', String(clamped));
+      if (persist) {
+        try {
+          localStorage.setItem(GLOW_MULTIPLIER_STORAGE_KEY, String(clamped));
+        } catch {
+          // ignore storage quota errors
+        }
+        window.dispatchEvent(new CustomEvent<number>(GLOW_MULTIPLIER_CHANGE_EVENT, { detail: clamped }));
+        onChangeGlowMultiplier?.(clamped);
+      }
+      return clamped;
+    },
+    [onChangeGlowMultiplier]
   );
-  const hasSwitchedInnerTabRef = useRef(false);
+
+  const initialTab = settingsTabSignal?.tab ?? 'general';
+  const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>(initialTab);
+  const [displayedSettingsTab, setDisplayedSettingsTab] = useState<SettingsTabId>(initialTab);
+  const [subpageBlurPhase, setSubpageBlurPhase] = useState<'idle' | 'out' | 'hold' | 'in'>('idle');
+  const subpageTimersRef = useRef<{ out?: number; in?: number; hold?: number; raf1?: number; raf2?: number }>({});
+
+  const clearSubpageTimers = useCallback(() => {
+    const t = subpageTimersRef.current;
+    if (t.out !== undefined) window.clearTimeout(t.out);
+    if (t.in !== undefined) window.clearTimeout(t.in);
+    if (t.hold !== undefined) window.clearTimeout(t.hold);
+    if (t.raf1 !== undefined) window.cancelAnimationFrame(t.raf1);
+    if (t.raf2 !== undefined) window.cancelAnimationFrame(t.raf2);
+    subpageTimersRef.current = {};
+  }, []);
+
+  useEffect(() => () => clearSubpageTimers(), [clearSubpageTimers]);
+
+  const switchSettingsTab = useCallback(
+    (nextTab: SettingsTabId) => {
+      setActiveSettingsTab(nextTab);
+      if (nextTab === displayedSettingsTab && subpageBlurPhase === 'idle') return;
+
+      clearSubpageTimers();
+      const timings = getBlurTransitionTimings(blurSpeed);
+      const outMs = lowEndMode ? 75 : Math.max(90, Math.round(timings.outDelayMs * 0.72));
+      const inMs = lowEndMode ? 105 : Math.max(150, Math.round(timings.inSec * 1000 * 0.84));
+
+      setSubpageBlurPhase('out');
+      subpageTimersRef.current.out = window.setTimeout(() => {
+        setSubpageBlurPhase('hold');
+        setDisplayedSettingsTab(nextTab);
+        let startedIn = false;
+        const enterIn = () => {
+          if (startedIn) return;
+          startedIn = true;
+          setSubpageBlurPhase('in');
+          subpageTimersRef.current.in = window.setTimeout(() => {
+            setSubpageBlurPhase('idle');
+          }, inMs + 25);
+        };
+        subpageTimersRef.current.hold = window.setTimeout(enterIn, 48);
+        subpageTimersRef.current.raf1 = window.requestAnimationFrame(() => {
+          subpageTimersRef.current.raf2 = window.requestAnimationFrame(enterIn);
+        });
+      }, outMs);
+    },
+    [blurSpeed, clearSubpageTimers, displayedSettingsTab, lowEndMode, subpageBlurPhase]
+  );
+
   useEffect(() => {
     if (settingsTabSignal?.tab) {
-      if (settingsTabSignal.tab !== activeSettingsTab) {
-        hasSwitchedInnerTabRef.current = true;
-      }
-      setActiveSettingsTab(settingsTabSignal.tab);
+      switchSettingsTab(settingsTabSignal.tab);
     }
   }, [settingsTabSignal?.tab, settingsTabSignal?.nonce]);
+
+  const subpageTimings = getBlurTransitionTimings(blurSpeed);
+  const subpageOutSec = lowEndMode ? 0.075 : +(Math.max(0.09, subpageTimings.outSec * 0.72)).toFixed(3);
+  const subpageInSec = lowEndMode ? 0.105 : +(Math.max(0.15, subpageTimings.inSec * 0.84)).toFixed(3);
+  const subpageContainerStyle: React.CSSProperties =
+    subpageBlurPhase === 'idle'
+      ? { opacity: 1, filter: 'none' }
+      : lowEndMode
+      ? {
+          opacity: subpageBlurPhase === 'out' || subpageBlurPhase === 'hold' ? 0 : 1,
+          transition:
+            subpageBlurPhase === 'hold'
+              ? 'none'
+              : `opacity ${subpageBlurPhase === 'out' ? subpageOutSec : subpageInSec}s ease-out`,
+        }
+      : subpageBlurPhase === 'out'
+      ? {
+          opacity: 0,
+          filter: 'blur(12px)',
+          transform: 'translate3d(0, 4px, 0) scale(0.996)',
+          transition: `opacity ${subpageOutSec}s cubic-bezier(0.32, 0, 0.24, 1), filter ${subpageOutSec}s cubic-bezier(0.32, 0, 0.24, 1), transform ${subpageOutSec}s cubic-bezier(0.32, 0, 0.24, 1)`,
+          willChange: 'opacity, filter, transform',
+        }
+      : subpageBlurPhase === 'hold'
+      ? {
+          opacity: 0,
+          filter: 'blur(12px)',
+          transform: 'translate3d(0, -4px, 0) scale(0.996)',
+          transition: 'none',
+          willChange: 'opacity, filter, transform',
+        }
+      : {
+          opacity: 1,
+          filter: 'blur(0px)',
+          transform: 'translate3d(0, 0, 0) scale(1)',
+          transition: `opacity ${subpageInSec}s cubic-bezier(0.16, 1, 0.3, 1), filter ${subpageInSec}s cubic-bezier(0.16, 1, 0.3, 1), transform ${subpageInSec}s cubic-bezier(0.16, 1, 0.3, 1)`,
+          willChange: 'opacity, filter, transform',
+        };
   const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
   const [googleConnectError, setGoogleConnectError] = useState<string | null>(null);
   const [confirmGuestSignOut, setConfirmGuestSignOut] = useState(false);
@@ -1376,12 +1516,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 aria-selected={isActive}
                 aria-label={tab.label}
                 title={tab.label}
-                onClick={() => {
-                  if (tab.id !== activeSettingsTab) {
-                    hasSwitchedInnerTabRef.current = true;
-                  }
-                  setActiveSettingsTab(tab.id);
-                }}
+                onClick={() => switchSettingsTab(tab.id)}
                 style={
                   isActive
                     ? {
@@ -1450,8 +1585,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         </div>
       </div>
 
-      {activeSettingsTab === 'general' && (
-      <div className={`space-y-3.5 md:space-y-8 ${hasSwitchedInnerTabRef.current ? 'settings-tab-reveal' : ''}`}>
+      <div style={subpageContainerStyle} className="space-y-3.5 md:space-y-8">
+      {displayedSettingsTab === 'general' && (
+      <div className="space-y-3.5 md:space-y-8">
 
       {/* Top Inline Row: Theme Appearance & Low-End Mode (Beta) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
@@ -1528,25 +1664,38 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           }}
         >
           <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 md:gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <Gauge className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <h3
-                className={`text-sm md:text-base font-bold whitespace-nowrap ${
-                  darkMode ? 'text-slate-100' : 'text-slate-900'
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <Gauge className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+                <h3
+                  className={`text-sm md:text-base font-bold whitespace-nowrap ${
+                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  }`}
+                >
+                  Low-End Mode
+                </h3>
+                <span
+                  className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-extrabold uppercase tracking-wider border shrink-0"
+                  style={{
+                    backgroundColor: `${activePalette.primary}20`,
+                    borderColor: `${activePalette.primary}50`,
+                    color: darkMode ? '#ffffff' : activePalette.primary,
+                  }}
+                >
+                  Beta
+                </span>
+              </div>
+              <p
+                className={`text-[11px] truncate ${
+                  darkMode ? 'text-slate-400' : 'text-slate-600'
                 }`}
               >
-                Low-End Mode
-              </h3>
-              <span
-                className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-extrabold uppercase tracking-wider border shrink-0"
-                style={{
-                  backgroundColor: `${activePalette.primary}20`,
-                  borderColor: `${activePalette.primary}50`,
-                  color: darkMode ? '#ffffff' : activePalette.primary,
-                }}
-              >
-                Beta
-              </span>
+                {hardwareReport.autoApplied && lowEndMode
+                  ? 'Auto-enabled from detected device specs'
+                  : hardwareReport.isLowEnd
+                  ? `Recommended (${hardwareReport.reasons[0] || 'lightweight hardware'})`
+                  : `Auto hardware check: ${hardwareReport.cpuCores ? `${hardwareReport.cpuCores} threads` : 'GPU ready'}${hardwareReport.memoryGb ? ` · ${hardwareReport.memoryGb}GB RAM` : ''}`}
+              </p>
             </div>
 
             <div
@@ -3465,11 +3614,198 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       {/* Blur Transition Speed Controller (Aether-Note, Eclipse, Library, Gemini Workspace) */}
       <BlurTransitionSpeedCard activePalette={activePalette} darkMode={darkMode} />
+
+      {/* Pointer Glow Opacity Slider (Synced with Right-Click Glow HUD) */}
+      <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h4
+            className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span>Pointer Glow Opacity</span>
+          </h4>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className="text-xs font-mono font-extrabold px-3 py-1 rounded-xl border tabular-nums"
+              style={{
+                backgroundColor: `${activePalette.primary}1e`,
+                borderColor: `${activePalette.primary}50`,
+                color: darkMode ? '#ffffff' : activePalette.primary,
+              }}
+            >
+              {Math.round(localGlowMultiplier * 100)}%
+            </span>
+            {Math.abs(localGlowMultiplier - 0.95) >= 0.01 && (
+              <button
+                type="button"
+                onClick={() => commitGlowMultiplier(0.95, true)}
+                className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
+                  darkMode
+                    ? 'bg-white/5 border-white/12 text-slate-300 hover:text-white hover:bg-white/10'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+                title="Reset glow opacity to 95% default"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>95%</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <input
+            type="range"
+            min={0.15}
+            max={2.5}
+            step={0.05}
+            value={localGlowMultiplier}
+            onInput={(e) => {
+              const next = parseFloat((e.target as HTMLInputElement).value);
+              commitGlowMultiplier(next, false);
+            }}
+            onChange={(e) => {
+              commitGlowMultiplier(parseFloat(e.target.value), true);
+            }}
+            onPointerUp={(e) => {
+              commitGlowMultiplier(parseFloat((e.target as HTMLInputElement).value), true);
+            }}
+            className="w-full cursor-pointer"
+            style={{ accentColor: activePalette.primary }}
+            aria-label="Pointer hover glow opacity multiplier"
+          />
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { label: 'Subtle · 45%', val: 0.45 },
+                { label: 'Balanced · 95%', val: 0.95 },
+                { label: 'Vivid · 145%', val: 1.45 },
+                { label: 'Max · 220%', val: 2.2 },
+              ].map((preset) => {
+                const isActive = Math.abs(localGlowMultiplier - preset.val) < 0.04;
+                return (
+                  <button
+                    key={preset.val}
+                    type="button"
+                    onClick={() => commitGlowMultiplier(preset.val, true)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition cursor-pointer ${
+                      isActive
+                        ? darkMode
+                          ? 'text-white'
+                          : 'text-slate-950'
+                        : darkMode
+                        ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10'
+                        : 'bg-white/80 border-slate-200 text-slate-700 hover:bg-white'
+                    }`}
+                    style={
+                      isActive
+                        ? {
+                            backgroundColor: `${activePalette.primary}24`,
+                            borderColor: `${activePalette.primary}58`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-[10.5px] font-mono opacity-60 tabular-nums">
+              Range: 15% – 250%
+            </span>
+          </div>
+          {lowEndMode && (
+            <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              Pointer hover glow rendering is paused while Low-End Mode is enabled.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Source Archiving Toggle + Browser Local Storage Warning */}
+      <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <h4
+              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <Archive className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
+              <span>Disable Source Archiving</span>
+            </h4>
+            <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              By default, Aether Studio archives inactive file data after 14 days to keep browser storage lean.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={archivingDisabled}
+            onClick={() => setArchivingDisabled(!archivingDisabled)}
+            className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+              archivingDisabled ? '' : darkMode ? 'bg-slate-800' : 'bg-slate-300'
+            }`}
+            style={
+              archivingDisabled
+                ? {
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    boxShadow: `0 0 16px ${activePalette.primary}40`,
+                  }
+                : {}
+            }
+            title={
+              archivingDisabled
+                ? 'Archiving is disabled — click to re-enable 14-day inactivity archiving'
+                : 'Click to disable automatic 14-day source archiving'
+            }
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                archivingDisabled ? 'translate-x-6' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div
+          className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
+            darkMode
+              ? archivingDisabled
+                ? 'bg-amber-500/14 border-amber-400/40 text-amber-100'
+                : 'bg-amber-500/8 border-amber-500/25 text-amber-200/90'
+              : archivingDisabled
+              ? 'bg-amber-50 border-amber-400/70 text-amber-950'
+              : 'bg-amber-50/70 border-amber-200 text-amber-900'
+          }`}
+        >
+          <AlertTriangle
+            className={`w-4 h-4 shrink-0 mt-0.5 ${
+              darkMode ? 'text-amber-300' : 'text-amber-600'
+            }`}
+          />
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              {archivingDisabled
+                ? 'Archiving disabled — local storage usage will increase as per usage.'
+                : 'Warning: Local storage usage will increase as per usage if disabled.'}
+            </p>
+            <p className="text-[11px] opacity-85 leading-relaxed">
+              Every uploaded PDF, Office document, image, and extracted source text stays permanently stored inside browser storage until you manually delete it.
+            </p>
+          </div>
+        </div>
+      </div>
       </div>
       )}
 
-      {activeSettingsTab === 'gemini-model' && (
-      <div className={`space-y-3.5 md:space-y-8 ${hasSwitchedInnerTabRef.current ? 'settings-tab-reveal' : ''}`}>
+      {displayedSettingsTab === 'gemini-model' && (
+      <div className="space-y-3.5 md:space-y-8">
       {/* Gemini AI Model Changer & Thinking Mode */}
       <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3.5 md:gap-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 md:gap-3">
@@ -3684,7 +4020,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
       )}
 
-      {activeSettingsTab === 'gemini-personalization' && (() => {
+      {displayedSettingsTab === 'gemini-personalization' && (() => {
         const { geminiName: savedGeminiName, eclipseName: savedEclipseName } =
           getAgentDisplayNames(activePersonalization);
         const isShared = activePersonalization.sharePersonalizationSettings !== false;
@@ -3903,7 +4239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         };
 
         return (
-          <div className={`space-y-3.5 md:space-y-6 ${hasSwitchedInnerTabRef.current ? 'settings-tab-reveal' : ''}`}>
+          <div className="space-y-3.5 md:space-y-6">
             {/* 1. Customize Your Name Card */}
             <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl space-y-3 md:space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 md:gap-3">
@@ -4632,7 +4968,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         );
       })()}
 
-      {activeSettingsTab === 'nightcore-mouse' &&
+      {displayedSettingsTab === 'nightcore-mouse' &&
         nightcoreMouseConfig &&
         onUpdateNightcoreMouseConfig && (
           <NightcoreMouseSettingsPanel
@@ -4644,8 +4980,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         )}
 
       {/* Account Session & Reset Controls (Visible cleanly across Settings) */}
-      {activeSettingsTab !== 'gemini-personalization' &&
-        activeSettingsTab !== 'nightcore-mouse' && (
+      {displayedSettingsTab !== 'gemini-personalization' &&
+        displayedSettingsTab !== 'nightcore-mouse' && (
       <>
       {/* Authenticated Account & Session Management */}
       <div className="p-3.5 md:p-5 rounded-2xl liquid-glass overflow-hidden flex flex-col gap-3 md:gap-4">
@@ -5091,6 +5427,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       </div>
       </>
       )}
+      </div>
 
       {/* Minimal App Version */}
       <div

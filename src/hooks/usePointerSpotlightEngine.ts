@@ -2,10 +2,18 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ActiveTab } from '../types';
 import { LOW_END_MODE_ATTR, LOW_END_MODE_CHANGE_EVENT } from '../utils/lowEndMode';
 
+export const GLOW_MULTIPLIER_STORAGE_KEY = 'aether_glow_multiplier_v3';
+export const GLOW_MULTIPLIER_CHANGE_EVENT = 'aether-glow-multiplier-change';
+
 interface UsePointerSpotlightEngineOptions {
   activeTabRef: React.MutableRefObject<ActiveTab>;
   windowBlurPhaseRef: React.MutableRefObject<'idle' | 'out' | 'hold' | 'in'>;
   invalidateCachedRectsRef: React.MutableRefObject<(() => void) | null>;
+}
+
+export function clampGlowMultiplier(val: number): number {
+  if (!Number.isFinite(val)) return 0.95;
+  return Math.max(0.15, Math.min(2.5, Math.round(val * 100) / 100));
 }
 
 export function usePointerSpotlightEngine({
@@ -14,8 +22,8 @@ export function usePointerSpotlightEngine({
   invalidateCachedRectsRef,
 }: UsePointerSpotlightEngineOptions) {
   const [glowMultiplier, setGlowMultiplier] = useState<number>(() => {
-    const saved = localStorage.getItem('aether_glow_multiplier_v3');
-    return saved ? Math.max(0.15, Math.min(2.5, parseFloat(saved))) : 0.95;
+    const saved = localStorage.getItem(GLOW_MULTIPLIER_STORAGE_KEY);
+    return saved ? clampGlowMultiplier(parseFloat(saved)) : 0.95;
   });
   const [isHudMounted, setIsHudMounted] = useState(false);
   const [isHudVisible, setIsHudVisible] = useState(false);
@@ -103,14 +111,51 @@ export function usePointerSpotlightEngine({
   }, []);
 
   const updateGlowMultiplier = useCallback((val: number) => {
-    const clamped = Math.max(0.15, Math.min(2.5, Math.round(val * 100) / 100));
+    const clamped = clampGlowMultiplier(val);
     document.documentElement.style.setProperty('--glow-opacity-multiplier', String(clamped));
     return clamped;
   }, []);
 
   useEffect(() => {
     updateGlowMultiplier(glowMultiplier);
-  }, [updateGlowMultiplier]);
+  }, [glowMultiplier, updateGlowMultiplier]);
+
+  useEffect(() => {
+    const applyExternalGlow = (val: number) => {
+      const clamped = clampGlowMultiplier(val);
+      glowMultiplierRef.current = clamped;
+      document.documentElement.style.setProperty('--glow-opacity-multiplier', String(clamped));
+      setGlowMultiplier((prev) => (Math.abs(prev - clamped) < 0.001 ? prev : clamped));
+      if (hudBadgeRef.current) {
+        hudBadgeRef.current.textContent = `${Math.round(clamped * 100)}%`;
+      }
+      if (hudInputRef.current) {
+        hudInputRef.current.value = String(clamped);
+        const pct = Math.round(((clamped - 0.15) / 2.35) * 100);
+        hudInputRef.current.style.background = `linear-gradient(to right, var(--palette-primary, #f59e0b) 0%, var(--palette-accent, #ef4444) ${pct}%, rgba(100, 116, 139, 0.25) ${pct}%)`;
+      }
+    };
+
+    const onGlowEvent = (e: Event) => {
+      const detail = (e as CustomEvent<number>).detail;
+      if (typeof detail === 'number') {
+        applyExternalGlow(detail);
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === GLOW_MULTIPLIER_STORAGE_KEY && e.newValue) {
+        applyExternalGlow(parseFloat(e.newValue));
+      }
+    };
+
+    window.addEventListener(GLOW_MULTIPLIER_CHANGE_EVENT, onGlowEvent);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(GLOW_MULTIPLIER_CHANGE_EVENT, onGlowEvent);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const triggerAllSurfacesGlowRipple = useCallback(
     (clientX: number, clientY: number, clickedTarget: HTMLElement | null = null) => {
@@ -360,7 +405,8 @@ export function usePointerSpotlightEngine({
       if (hasDraggedRef.current) {
         const finalVal = glowMultiplierRef.current;
         setGlowMultiplier(finalVal);
-        localStorage.setItem('aether_glow_multiplier_v3', String(finalVal));
+        localStorage.setItem(GLOW_MULTIPLIER_STORAGE_KEY, String(finalVal));
+        window.dispatchEvent(new CustomEvent<number>(GLOW_MULTIPLIER_CHANGE_EVENT, { detail: finalVal }));
       } else if (activeTabRef.current !== 'lander') {
         const isInteractiveInput = (e.target as HTMLElement | null)?.closest?.(
           'input, textarea, select, a, button'

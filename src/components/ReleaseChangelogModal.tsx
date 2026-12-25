@@ -1,0 +1,480 @@
+import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Archive,
+  Bot,
+  Cpu,
+  Gauge,
+  Keyboard,
+  Layers,
+  Sliders,
+  Sparkles,
+  X,
+  CheckCircle2,
+  BookOpen,
+} from 'lucide-react';
+import { ColorPalette } from '../types';
+import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
+import { useLowEndMode } from '../utils/lowEndMode';
+import { getReadableAccentTextColor } from '../utils/contrastUtils';
+
+interface ReleaseChangelogModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  activePalette: ColorPalette;
+  darkMode: boolean;
+}
+
+type ChangelogCategory =
+  | 'all'
+  | 'navigation'
+  | 'performance'
+  | 'appearance'
+  | 'workspace'
+  | 'ai';
+
+interface ReleaseSection {
+  id: string;
+  category: Exclude<ChangelogCategory, 'all'>;
+  releaseGroup: 'dec25-late' | 'dec25-core' | 'dec24-dec23';
+  dateLabel: string;
+  tag: string;
+  title: string;
+  summary: string;
+  bullets: string[];
+}
+
+export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
+  {
+    id: 'rel-hw-auto-low-end',
+    category: 'performance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'Hardware Auto-Detect',
+    title: 'Automatic Hardware Detection for Low-End Mode',
+    summary:
+      'Aether now inspects your CPU thread count, system memory, WebGL GPU renderer (including software/integrated profiles), Data Saver, and Reduced Motion preferences on first launch—turning on Low-End Mode (Beta) automatically when lower-spec hardware is detected without overriding manual user preferences.',
+    bullets: [
+      'Detects low-core CPUs, <= 4 GB memory profiles, SwiftShader/llvmpipe software WebGL, and prefers-reduced-motion automatically on initial setup.',
+      'Replaces heavy backdrop-filter shaders, hover glows, ambient orbs, and smooth-scroll loops with crisp translucent study cards.',
+      'Live hardware telemetry diagnostics displayed inline inside Settings -> General.',
+    ],
+  },
+  {
+    id: 'rel-zero-flicker-engine',
+    category: 'performance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'Zero Flicker',
+    title: 'Flicker-Free Page Load & Workspace Entry Transitions',
+    summary:
+      'Eliminated initial first-paint theme flashes and lazy-chunk frame pops when entering or switching workspaces.',
+    bullets: [
+      'Added synchronous pre-paint script in index.html to apply dark/light theme, active palette variables, background texture, glow opacity, and Low-End Mode before Frame 0 renders.',
+      'Made Dashboard eagerly bundled, preloaded lazy Studio chunks inside blur transitions before revealing, and isolated every view inside its own Suspense boundary.',
+      'Removed Chromium compositor transform isolation jumps and dark scrim blinks during Frost window transitions.',
+    ],
+  },
+  {
+    id: 'rel-studio-keyboard-nav',
+    category: 'navigation',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'Workspaces Studio',
+    title: 'Workspaces Studio Alt+1..i, Alt+Arrow Navigation & Dynamic Glow Border',
+    summary:
+      'Navigate open workspaces directly inside Workspaces Studio using the keyboard while the accent border glow and Workspace Glimpse preview follow smoothly.',
+    bullets: [
+      'Press Alt + 1, Alt + 2, ..., Alt + i (indexed sequentially per open workspace card) to highlight cards and scroll them into center view.',
+      'Use Alt + Left/Right (or Arrow keys) to cycle cleanly through workspaces, Enter to open the highlighted workspace, and Esc to close.',
+      'Border glow and shadow halo track the currently navigated workspace card in real time.',
+    ],
+  },
+  {
+    id: 'rel-settings-blur-glow-shortcuts',
+    category: 'appearance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'Settings & Hotkeys',
+    title: 'Settings Subpage Blur Transitions, Pointer Glow Slider & Rebound Shortcuts',
+    summary:
+      'Switching subpages in Settings now animates with a smooth blur transition, Pointer Glow Opacity can be calibrated directly in Settings, and top-level hotkeys are streamlined.',
+    bullets: [
+      'Added smooth blur-out -> hold -> blur-in transitions when switching between General, Gemini Model, Personalisation, and Nightcore Mouse subpages.',
+      'Added a dedicated Pointer Glow Opacity slider card (15%–250% with quick presets) synced live with right-click vertical drag HUD.',
+      'Rebound outside-workspace Alt + 3 to Analytics and Alt + 4 to Settings; inside a focused workspace Alt + 1/2/3 still select Gemini Workspace, Aether Studio, and Aether Note.',
+    ],
+  },
+  {
+    id: 'rel-archiving-toggle',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'Storage Control',
+    title: 'Disable Source Archiving Setting with Local Storage Warning',
+    summary:
+      'Keep uploaded documents and extracted payloads stored locally indefinitely by disabling the 14-day automatic inactivity archiver inside Settings -> General.',
+    bullets: [
+      'Added Disable Source Archiving toggle synchronized with cloud preferences and full JSON backups.',
+      'Includes an explicit warning that disabling archiving causes local storage usage to grow per uploaded document and workspace.',
+      'Displays Always Kept status inside Aether Studio source cards when enabled.',
+    ],
+  },
+  {
+    id: 'rel-hold-esc-eclipse-moon',
+    category: 'ai',
+    releaseGroup: 'dec25-core',
+    dateLabel: 'Dec 25, 2026',
+    tag: 'Eclipse & Exit UX',
+    title: 'Hold-Esc Workspace Exit Timer, Moon Eclipse Emblem & Full-App Control',
+    summary:
+      'Holding Esc inside any focused workspace shows a progressive circular exit ring while Eclipse gained its signature solar-lunar emblem and full app navigation/settings actions.',
+    bullets: [
+      'Hold Esc inside an active workspace to fill the circular HUD timer and exit cleanly back to your previous tab without breaking single-tap Esc modals.',
+      'Designed a custom solar-lunar Eclipse icon across floating chat, onboarding, and Settings personalization.',
+      'Eclipse can navigate views, check live Study Analytics, open/close/switch workspaces, create folders, update themes/palettes, toggle Low-End Mode, and adjust Personalization or Nightcore Mouse via confirmation cards.',
+      'Removed the redundant source/canvas count subtitle line from Aether Studio.',
+    ],
+  },
+  {
+    id: 'rel-studio-rebrand-note-crop',
+    category: 'workspace',
+    releaseGroup: 'dec25-core',
+    dateLabel: 'Dec 25, 2026',
+    tag: 'Aether Studio & Note',
+    title: 'Aether Studio Rebrand, Ctrl+V Image Paste & Crop, Smart Block Deletion',
+    summary:
+      'Unified Aether Notebook into Aether Studio and made Aether-Note faster for visual and structured note-taking.',
+    bullets: [
+      'Press Ctrl+V / Cmd+V anywhere inside Aether-Note to paste clipboard images with auto-fit framing and an interactive crop & rotation studio.',
+      'Pressing Delete or Backspace on an empty bullet or empty block deletes it cleanly and moves cursor focus back to the previous bullet/block.',
+      'Added Alt+/ alongside Cmd/Ctrl+/ for Keyboard Shortcuts, Alt+K for Notification Center, and Alt+N for Create New.',
+    ],
+  },
+  {
+    id: 'rel-prebeta-highlights',
+    category: 'appearance',
+    releaseGroup: 'dec24-dec23',
+    dateLabel: 'Dec 23–24, 2026',
+    tag: 'Pre-Beta Suite',
+    title: 'Command Palette, Titanium Default, Repeating Task Sync & Weekly Timetable',
+    summary:
+      'Major UI & workflow milestones bringing Aether to Pre-Beta readiness.',
+    bullets: [
+      'Liquid-glass Command Palette (Cmd/Ctrl+K) indexing workspaces, Aether-Note pages, Gemini chats, sources, and shortcuts.',
+      'Titanium Monochrome & Solid Titanium defaults alongside animated OLED themes, Horizontal Topographic Strata, and Nightcore Mouse (Beta) dwell auto-clicking.',
+      'Auto-syncing Repeating Tasks <-> Weekly Timetable with Pause schedules, per-day Lunch windows, Dashboard Card Lock, and 120 FPS FLIP block reordering.',
+    ],
+  },
+];
+
+const CATEGORY_TABS: Array<{ id: ChangelogCategory; label: string }> = [
+  { id: 'all', label: 'All Updates' },
+  { id: 'performance', label: 'Hardware & Speed' },
+  { id: 'navigation', label: 'Workspaces & Keys' },
+  { id: 'appearance', label: 'Settings & Glow' },
+  { id: 'workspace', label: 'Studio & Notes' },
+  { id: 'ai', label: 'Eclipse AI' },
+];
+
+function getCategoryIcon(category: Exclude<ChangelogCategory, 'all'>) {
+  switch (category) {
+    case 'performance':
+      return <Gauge className="w-3.5 h-3.5" />;
+    case 'navigation':
+      return <Keyboard className="w-3.5 h-3.5" />;
+    case 'appearance':
+      return <Sliders className="w-3.5 h-3.5" />;
+    case 'workspace':
+      return <BookOpen className="w-3.5 h-3.5" />;
+    case 'ai':
+      return <Bot className="w-3.5 h-3.5" />;
+  }
+}
+
+export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React.memo(
+  ({ isOpen, onClose, activePalette, darkMode }) => {
+    const [lowEndMode] = useLowEndMode();
+    const [blurSpeed] = useBlurTransitionSpeed();
+    const blurTimings = useMemo(() => getBlurTransitionTimings(blurSpeed), [blurSpeed]);
+    const [activeCategory, setActiveCategory] = useState<ChangelogCategory>('all');
+    const accentText = getReadableAccentTextColor(activePalette.primary, darkMode);
+
+    const visibleSections = useMemo(() => {
+      if (activeCategory === 'all') return RELEASE_CHANGELOG_SECTIONS;
+      return RELEASE_CHANGELOG_SECTIONS.filter((s) => s.category === activeCategory);
+    }, [activeCategory]);
+
+    if (typeof document === 'undefined') return null;
+
+    return createPortal(
+      <AnimatePresence>
+        {isOpen && (
+          <div className="fixed inset-0 z-[430] flex items-center justify-center p-3 sm:p-6 pointer-events-auto">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{
+                opacity: 1,
+                transition: { duration: lowEndMode ? 0.14 : Math.max(0.18, blurTimings.eclipseInSec * 0.65) },
+              }}
+              exit={{
+                opacity: 0,
+                transition: { duration: lowEndMode ? 0.12 : Math.max(0.14, blurTimings.eclipseOutSec * 0.65) },
+              }}
+              onClick={onClose}
+              className={`fixed inset-0 ${lowEndMode ? '' : 'backdrop-blur-md'} ${
+                darkMode ? 'bg-slate-950/72' : 'bg-slate-900/35'
+              }`}
+            />
+
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Aether Release Changelog"
+              data-lenis-prevent
+              data-lenis-prevent-wheel
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                scale: 1,
+                transition: { duration: lowEndMode ? 0.16 : 0.28, ease: [0.22, 1, 0.36, 1] },
+              }}
+              exit={{
+                opacity: 0,
+                y: 10,
+                scale: 0.97,
+                transition: { duration: lowEndMode ? 0.12 : 0.2, ease: [0.22, 1, 0.36, 1] },
+              }}
+              style={{
+                borderColor: darkMode ? `${activePalette.primary}45` : `${activePalette.primary}55`,
+                boxShadow: darkMode
+                  ? `0 28px 72px -12px rgba(0,0,0,0.84), 0 0 36px -8px ${activePalette.primary}28`
+                  : `0 28px 72px -12px rgba(15,23,42,0.22), 0 0 28px -8px ${activePalette.primary}18`,
+              }}
+              className={`relative z-10 w-full max-w-3xl max-h-[86dvh] flex flex-col rounded-3xl border overflow-hidden shadow-2xl liquid-glass no-lift ${
+                darkMode ? 'bg-slate-950/92 text-slate-100' : 'bg-white/95 text-slate-900'
+              }`}
+            >
+              {/* Modal Header */}
+              <div
+                className={`px-5 sm:px-6 py-4 border-b flex items-start justify-between gap-4 shrink-0 ${
+                  darkMode ? 'border-white/10 bg-white/[0.02]' : 'border-slate-200/90 bg-slate-50/80'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border"
+                    style={{
+                      backgroundColor: `${activePalette.primary}1f`,
+                      borderColor: `${activePalette.primary}45`,
+                      color: accentText,
+                    }}
+                  >
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className={`text-base sm:text-lg font-bold tracking-tight ${darkMode ? 'text-white' : 'text-slate-950'}`}>
+                        What&apos;s New in Aether
+                      </h2>
+                      <span
+                        className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border"
+                        style={{
+                          borderColor: `${activePalette.primary}50`,
+                          backgroundColor: `${activePalette.primary}18`,
+                          color: accentText,
+                        }}
+                      >
+                        Dec 25 Release
+                      </span>
+                    </div>
+                    <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Full changelog of performance, keyboard workflow, studio, and storage updates. Re-open anytime from Notification Center.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className={`p-1.5 rounded-xl border transition cursor-pointer shrink-0 ${
+                    darkMode
+                      ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
+                      : 'border-slate-200 text-slate-500 hover:text-slate-950 hover:bg-slate-100'
+                  }`}
+                  aria-label="Close changelog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Filter Tabs */}
+              <div
+                className={`px-5 sm:px-6 py-2.5 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 ${
+                  darkMode ? 'border-white/[0.07]' : 'border-slate-200/80'
+                }`}
+              >
+                {CATEGORY_TABS.map((tab) => {
+                  const selected = activeCategory === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveCategory(tab.id)}
+                      className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border whitespace-nowrap transition cursor-pointer ${
+                        selected
+                          ? darkMode
+                            ? 'text-white'
+                            : 'text-slate-950'
+                          : darkMode
+                          ? 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:text-slate-950'
+                      }`}
+                      style={
+                        selected
+                          ? {
+                              backgroundColor: `${activePalette.primary}22`,
+                              borderColor: `${activePalette.primary}60`,
+                              color: accentText,
+                            }
+                          : undefined
+                      }
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Scrollable Changelog Timeline */}
+              <div
+                data-lenis-prevent
+                data-lenis-prevent-wheel
+                className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-4 space-y-3.5 overscroll-contain"
+              >
+                {visibleSections.map((sec) => {
+                  const isHighlight = sec.releaseGroup === 'dec25-late';
+                  return (
+                    <div
+                      key={sec.id}
+                      className={`rounded-2xl border p-4 space-y-2.5 transition-colors ${
+                        darkMode
+                          ? isHighlight
+                            ? 'bg-white/[0.045] border-white/15'
+                            : 'bg-white/[0.02] border-white/[0.08]'
+                          : isHighlight
+                          ? 'bg-slate-50 border-slate-300/90'
+                          : 'bg-white/75 border-slate-200/80'
+                      }`}
+                      style={
+                        isHighlight
+                          ? {
+                              borderColor: `${activePalette.primary}45`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: `${activePalette.primary}1c`,
+                              color: accentText,
+                            }}
+                          >
+                            {getCategoryIcon(sec.category)}
+                          </span>
+                          <span
+                            className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border"
+                            style={{
+                              borderColor: isHighlight
+                                ? `${activePalette.primary}50`
+                                : darkMode
+                                ? 'rgba(255,255,255,0.12)'
+                                : 'rgba(148,163,184,0.35)',
+                              backgroundColor: isHighlight
+                                ? `${activePalette.primary}15`
+                                : darkMode
+                                ? 'rgba(255,255,255,0.04)'
+                                : 'rgba(241,245,249,0.9)',
+                              color: isHighlight ? accentText : undefined,
+                            }}
+                          >
+                            {sec.tag}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10.5px] font-mono tabular-nums ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {sec.dateLabel}
+                        </span>
+                      </div>
+
+                      <h3 className={`text-sm font-bold leading-snug ${darkMode ? 'text-white' : 'text-slate-950'}`}>
+                        {sec.title}
+                      </h3>
+
+                      <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                        {sec.summary}
+                      </p>
+
+                      <ul className="space-y-1.5 pt-0.5">
+                        {sec.bullets.map((b, bIdx) => (
+                          <li
+                            key={bIdx}
+                            className={`flex items-start gap-2 text-[11.5px] leading-relaxed ${
+                              darkMode ? 'text-slate-300/95' : 'text-slate-700'
+                            }`}
+                          >
+                            <CheckCircle2
+                              className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                              style={{ color: accentText }}
+                            />
+                            <span>{b}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Footer */}
+              <div
+                className={`px-5 sm:px-6 py-3.5 border-t flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                  darkMode ? 'border-white/10 bg-white/[0.02]' : 'border-slate-200/90 bg-slate-50/80'
+                }`}
+              >
+                <div className={`flex items-center gap-2 text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  <Cpu className="w-3.5 h-3.5" style={{ color: accentText }} />
+                  <span>
+                    <strong className={darkMode ? 'text-slate-200' : 'text-slate-800'}>Tip:</strong> Open{' '}
+                    <span className="font-mono font-semibold">Alt + K</span> Notification Center anytime to view this changelog again.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  style={{
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 shadow-md hover:opacity-95 active:scale-[0.98] transition cursor-pointer"
+                >
+                  Continue to Aether
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>,
+      document.body
+    );
+  }
+);
+
+ReleaseChangelogModal.displayName = 'ReleaseChangelogModal';

@@ -52,6 +52,8 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
 }) => {
   const [lowEndMode] = useLowEndMode();
   const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<string | null>(null);
+  const [focusedWorkspaceId, setFocusedWorkspaceId] = useState<string | null>(null);
+  const [keyboardPreviewId, setKeyboardPreviewId] = useState<string | null>(null);
   const [editingWs, setEditingWs] = useState<Workspace | null>(null);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
@@ -59,6 +61,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const justDraggedRef = useRef(false);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useSmoothHoverHorizontalScroll(carouselRef, {
     enabled: isOpen,
@@ -73,24 +76,163 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [newWsName, setNewWsName] = useState('');
   const [newWsDesc, setNewWsDesc] = useState('');
 
-  useEffect(() => {
-    if (!isOpen && hoveredWorkspaceId !== null) {
-      // Clear after outer slide-out finishes so the glimpse drawer doesn't trigger a height reflow mid-exit
-      const t = window.setTimeout(() => {
-        setHoveredWorkspaceId(null);
-      }, 280);
-      return () => window.clearTimeout(t);
-    }
-  }, [isOpen, hoveredWorkspaceId]);
-
   const openWorkspaces = React.useMemo(() => {
     return workspaces.filter((w) => !w.isClosed);
   }, [workspaces]);
 
+  useEffect(() => {
+    if (isOpen) {
+      const initialFocus =
+        openWorkspaces.find((w) => w.id === activeWorkspaceId)?.id ||
+        openWorkspaces[0]?.id ||
+        null;
+      setFocusedWorkspaceId(initialFocus);
+      setKeyboardPreviewId(null);
+    } else {
+      // Clear after outer slide-out finishes so the glimpse drawer doesn't trigger a height reflow mid-exit
+      const t = window.setTimeout(() => {
+        setHoveredWorkspaceId(null);
+        setKeyboardPreviewId(null);
+        setFocusedWorkspaceId(null);
+      }, 280);
+      return () => window.clearTimeout(t);
+    }
+  }, [isOpen, activeWorkspaceId, openWorkspaces.length]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (openWorkspaces.length === 0) {
+      setFocusedWorkspaceId(null);
+      setKeyboardPreviewId(null);
+      return;
+    }
+    if (focusedWorkspaceId && !openWorkspaces.some((w) => w.id === focusedWorkspaceId)) {
+      setFocusedWorkspaceId(openWorkspaces[0].id);
+    }
+  }, [isOpen, openWorkspaces, focusedWorkspaceId]);
+
+  const glimpseWorkspaceId = hoveredWorkspaceId || keyboardPreviewId;
+
   const hoveredWorkspace = React.useMemo(() => {
-    if (!hoveredWorkspaceId || !isOpen) return undefined;
-    return openWorkspaces.find((w) => w.id === hoveredWorkspaceId) || workspaces.find((w) => w.id === hoveredWorkspaceId);
-  }, [hoveredWorkspaceId, isOpen, openWorkspaces, workspaces]);
+    if (!glimpseWorkspaceId || !isOpen) return undefined;
+    return openWorkspaces.find((w) => w.id === glimpseWorkspaceId) || workspaces.find((w) => w.id === glimpseWorkspaceId);
+  }, [glimpseWorkspaceId, isOpen, openWorkspaces, workspaces]);
+
+  const focusWorkspaceByIndex = React.useCallback(
+    (idx: number) => {
+      if (openWorkspaces.length === 0) return;
+      const normalized = ((idx % openWorkspaces.length) + openWorkspaces.length) % openWorkspaces.length;
+      const target = openWorkspaces[normalized];
+      if (!target) return;
+      setHoveredWorkspaceId(null);
+      setFocusedWorkspaceId(target.id);
+      setKeyboardPreviewId(target.id);
+      const cardEl = cardRefs.current[target.id];
+      if (cardEl) {
+        cardEl.scrollIntoView({
+          behavior: lowEndMode ? 'auto' : 'smooth',
+          block: 'nearest',
+          inline: 'center',
+        });
+      }
+    },
+    [openWorkspaces, lowEndMode]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        if (editingWs) {
+          e.preventDefault();
+          setEditingWs(null);
+          return;
+        }
+        if (showCreateModal) {
+          e.preventDefault();
+          setShowCreateModal(false);
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+
+      if (editingWs || showCreateModal) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const hasMod = e.metaKey || e.ctrlKey;
+      if (hasMod) return;
+
+      // Alt + 1..9 selects/focuses workspace by index in Workspaces Studio
+      if (e.altKey) {
+        const digitMatch = e.code.match(/^Digit([1-9])$/);
+        if (digitMatch) {
+          const idx = Number(digitMatch[1]) - 1;
+          if (idx >= 0 && idx < openWorkspaces.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            focusWorkspaceByIndex(idx);
+          }
+          return;
+        }
+      }
+
+      // Alt + Left/Right or plain Left/Right steps through open workspaces
+      if (e.key === 'ArrowRight' || (e.altKey && e.code === 'ArrowRight')) {
+        if (openWorkspaces.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const currentIdx = openWorkspaces.findIndex((w) => w.id === focusedWorkspaceId);
+        const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % openWorkspaces.length : 0;
+        focusWorkspaceByIndex(nextIdx);
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || (e.altKey && e.code === 'ArrowLeft')) {
+        if (openWorkspaces.length === 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const currentIdx = openWorkspaces.findIndex((w) => w.id === focusedWorkspaceId);
+        const prevIdx =
+          currentIdx >= 0
+            ? (currentIdx - 1 + openWorkspaces.length) % openWorkspaces.length
+            : openWorkspaces.length - 1;
+        focusWorkspaceByIndex(prevIdx);
+        return;
+      }
+
+      if (e.key === 'Enter' && !e.altKey && focusedWorkspaceId) {
+        e.preventDefault();
+        e.stopPropagation();
+        onSelectWorkspace(focusedWorkspaceId);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
+  }, [
+    isOpen,
+    editingWs,
+    showCreateModal,
+    openWorkspaces,
+    focusedWorkspaceId,
+    focusWorkspaceByIndex,
+    onClose,
+    onSelectWorkspace,
+  ]);
 
   const handleStartEdit = (ws: Workspace) => {
     setEditingWs(ws);
@@ -225,7 +367,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   </span>
                 </div>
                 <p className={`hidden md:block text-xs relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                  Select a workspace context. Each workspace stores its own independent sources, Aether-Note canvas, and AI chat.
+                  Select a workspace context. Use <span className="font-mono font-semibold">Alt+1..N</span> or <span className="font-mono font-semibold">Alt+←/→</span> to navigate · <span className="font-mono font-semibold">Enter</span> to open.
                 </p>
               </div>
             </div>
@@ -276,9 +418,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                 className="flex items-stretch gap-3 md:gap-6 w-max min-w-full"
               >
                 <AnimatePresence mode="popLayout" initial={false}>
-                  {openWorkspaces.map((ws) => {
+                  {openWorkspaces.map((ws, wsIdx) => {
                     const isActive = ws.id === activeWorkspaceId;
                     const isHovered = ws.id === hoveredWorkspaceId;
+                    const isKeyboardFocused = ws.id === focusedWorkspaceId;
+                    const isHighlighted = isHovered || isKeyboardFocused || (!focusedWorkspaceId && isActive);
                     const isDragged = draggedWorkspaceId === ws.id;
 
                     return (
@@ -355,33 +499,43 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                           onSelectWorkspace(ws.id);
                         }}
                         onMouseEnter={() => {
-                          if (isOpen && !draggedWorkspaceId) setHoveredWorkspaceId(ws.id);
+                          if (isOpen && !draggedWorkspaceId) {
+                            setHoveredWorkspaceId(ws.id);
+                            setFocusedWorkspaceId(ws.id);
+                            setKeyboardPreviewId(null);
+                          }
                         }}
                         onMouseLeave={() => setHoveredWorkspaceId(null)}
                       >
                         <div
+                          ref={(el) => {
+                            cardRefs.current[ws.id] = el;
+                          }}
                           onPointerLeave={() => {
                             setHoveredWorkspaceId(null);
                           }}
                           data-active={isActive ? 'true' : 'false'}
+                          data-focused={isHighlighted ? 'true' : 'false'}
                           style={{
-                            borderColor: isActive
+                            borderColor: isHighlighted
                               ? activePalette.primary
-                              : isHovered && !lowEndMode
-                              ? `${activePalette.primary}90`
-                              : darkMode
-                              ? `${activePalette.primary}45`
-                              : `${activePalette.primary}50`,
-                            boxShadow: lowEndMode
-                              ? undefined
                               : isActive
-                              ? `0 0 22px -4px ${activePalette.primary}48, 0 10px 28px -8px rgba(0,0,0,0.42)`
-                              : isHovered
-                              ? `0 0 18px -4px ${activePalette.primary}34`
+                              ? `${activePalette.primary}75`
+                              : darkMode
+                              ? 'rgba(255,255,255,0.12)'
+                              : 'rgba(148,163,184,0.38)',
+                            boxShadow: lowEndMode
+                              ? isHighlighted
+                                ? `0 0 0 1px ${activePalette.primary}`
+                                : undefined
+                              : isHighlighted
+                              ? `0 0 26px -3px ${activePalette.primary}68, 0 0 0 1px ${activePalette.primary}90, 0 12px 30px -10px rgba(0,0,0,0.48)`
+                              : isActive
+                              ? `0 0 16px -6px ${activePalette.primary}34`
                               : undefined,
                           }}
                           className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-200 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
-                            isActive ? 'shadow-xl' : 'shadow-sm'
+                            isHighlighted ? 'shadow-xl' : 'shadow-sm'
                           }`}
                         >
                           {/* Liquid Glass Chromatic Specular Layer */}
@@ -495,9 +649,26 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                       )}
                     </div>
 
-                    <span className="adaptive-icon-btn text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5 md:gap-1 relative z-20">
-                      <span className="mobile-hide-icon-text">Open</span>
-                      <ArrowRight className="w-3 h-3 shrink-0" />
+                    <span className="flex items-center gap-2 relative z-20">
+                      {wsIdx < 9 && (
+                        <span
+                          className={`hidden md:inline font-mono text-[9.5px] tabular-nums ${
+                            isHighlighted
+                              ? darkMode
+                                ? 'text-slate-200 font-semibold'
+                                : 'text-slate-800 font-semibold'
+                              : darkMode
+                              ? 'text-slate-500'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          Alt+{wsIdx + 1}
+                        </span>
+                      )}
+                      <span className="adaptive-icon-btn text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5 md:gap-1">
+                        <span className="mobile-hide-icon-text">Open</span>
+                        <ArrowRight className="w-3 h-3 shrink-0" />
+                      </span>
                     </span>
                   </div>
                 </div>

@@ -48,6 +48,7 @@ interface CommandPaletteProps {
   activeTab: ActiveTab;
   activeWorkspaceId: string;
   isWorkspaceFocused?: boolean;
+  isWorkspaceSelectorOpen?: boolean;
   workspaces: Workspace[];
   darkMode: boolean;
   activePalette: ColorPalette;
@@ -87,9 +88,10 @@ export const KEYBOARD_SHORTCUTS: ShortcutDef[] = [
   { id: 'alt-k', group: 'Command Palette', label: 'Open / Close Notifications', keys: ['Alt', 'K'] },
   { id: 'alt-1', group: 'Navigation', label: 'Go to Dashboard (Outside Workspace)', keys: ['Alt', '1'] },
   { id: 'alt-2', group: 'Navigation', label: 'Go to My Library (Outside Workspace)', keys: ['Alt', '2'] },
-  { id: 'alt-3', group: 'Navigation', label: 'Open Active Workspace (Outside Workspace)', keys: ['Alt', '3'] },
-  { id: 'alt-4', group: 'Navigation', label: 'Go to Analytics', keys: ['Alt', '4'] },
-  { id: 'alt-5', group: 'Navigation', label: 'Go to Settings', keys: ['Alt', '5'] },
+  { id: 'alt-3', group: 'Navigation', label: 'Go to Analytics (Outside Workspace)', keys: ['Alt', '3'] },
+  { id: 'alt-4', group: 'Navigation', label: 'Go to Settings (Outside Workspace)', keys: ['Alt', '4'] },
+  { id: 'ws-studio-nav', group: 'Navigation', label: 'Navigate Workspaces Studio Cards', keys: ['Alt', '1..9 / ← →'] },
+  { id: 'ws-studio-open', group: 'Navigation', label: 'Open Highlighted Studio Workspace', keys: ['Enter'] },
   { id: 'alt-1-ws', group: 'Studios & Actions', label: 'Gemini Workspace (Focused Workspace)', keys: ['Alt', '1'] },
   { id: 'alt-2-ws', group: 'Studios & Actions', label: 'Aether Studio (Focused Workspace)', keys: ['Alt', '2'] },
   { id: 'alt-3-ws', group: 'Studios & Actions', label: 'Aether Note (Focused Workspace)', keys: ['Alt', '3'] },
@@ -120,6 +122,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
     activeTab,
     activeWorkspaceId,
     isWorkspaceFocused = false,
+    isWorkspaceSelectorOpen = false,
     workspaces,
     darkMode,
     activePalette,
@@ -231,6 +234,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
             Boolean(document.querySelector('[aria-modal="true"]'));
           const workspaceFocusedNow = isWorkspaceFocused && !hasBlockingModal;
 
+          // When Workspaces Studio is open, Alt+1..9 navigate studio cards instead of switching top-level tabs
+          if (isWorkspaceSelectorOpen && /^Digit[1-9]$/.test(e.code)) {
+            return;
+          }
+
           switch (e.code) {
             case 'Digit1':
               e.preventDefault();
@@ -252,17 +260,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
               e.preventDefault();
               if (workspaceFocusedNow) {
                 onSelectStudioSurface('onenote');
-              } else if (activeWorkspaceId) {
-                onSelectWorkspace(activeWorkspaceId);
               } else {
-                onToggleWorkspaceSelector();
+                onSelectTab('analytics');
               }
               break;
             case 'Digit4':
-              e.preventDefault();
-              onSelectTab('analytics');
-              break;
-            case 'Digit5':
               e.preventDefault();
               onSelectTab('settings');
               break;
@@ -310,13 +312,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
       isAuthenticated,
       isOpen,
       isWorkspaceFocused,
+      isWorkspaceSelectorOpen,
       mode,
       onClose,
       onOpenCreate,
       onOpenPalette,
       onSelectStudioSurface,
       onSelectTab,
-      onSelectWorkspace,
       onToggleDarkMode,
       onToggleNotifications,
       onToggleWorkspaceSelector,
@@ -362,7 +364,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Analytics',
           subtitle: 'Study hours, timeline graph & audit activity logs',
           keywords: 'analytics stats time metrics audit',
-          shortcut: 'Alt + 4',
+          shortcut: isWorkspaceFocused ? undefined : 'Alt + 3',
           icon: <BarChart3 className="w-4 h-4" />,
           onSelect: () => onSelectTab('analytics'),
         },
@@ -372,7 +374,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
           title: 'Settings',
           subtitle: 'Themes, palettes, AI models, sync & Nightcore Mouse',
           keywords: 'settings themes preferences sync backup api key',
-          shortcut: 'Alt + 5',
+          shortcut: 'Alt + 4',
           icon: <Settings className="w-4 h-4" />,
           onSelect: () => onSelectTab('settings'),
         },

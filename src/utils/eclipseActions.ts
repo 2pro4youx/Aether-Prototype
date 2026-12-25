@@ -32,7 +32,9 @@ export interface EclipseAppControlContext {
     smoothScroll: boolean;
     cursorStyle: CursorStyleId;
     cursorColorAdapter: number;
+    glowMultiplier: number;
     blurTransitionSpeed: number;
+    disableSourceArchiving: boolean;
     selectedModel: string;
     availableModels: Array<{ id: string; label: string }>;
     enableThinking: boolean;
@@ -86,7 +88,7 @@ export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean 
       q
     );
   const hasTarget =
-    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|dark\s*mode|light\s*mode|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|model|thinking|nightcore|dwell)\b/i.test(
+    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|dark\s*mode|light\s*mode|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell)\b/i.test(
       q
     );
 
@@ -104,8 +106,8 @@ export const ECLIPSE_APP_NAVIGATION_GUIDE = `[AETHER APP NAVIGATION, FEATURES & 
   1. Dashboard (\`dashboard\`): Topographic study heatmap, Work Timeline Graph, Tasks (with repeating weekly sync), Weekly Timetable, Syllabus, Exam Schedule, Planner, Scratchpad, Calendar, plus Metaverse drag/resize edit mode and Layout Lock.
   2. Library (\`library\`): Hierarchical Folders & Workspaces manager, starring, moving, importing/exporting JSON workspace bundles.
   3. Analytics (\`analytics\`): Daily/weekly/all-time study hours, breakdown by workspace, and system activity audit log.
-  4. Settings (\`settings\`) with 4 sub-tabs:
-     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Backup JSON.
+  4. Settings (\`settings\`) with 4 sub-tabs (animated with smooth blur transitions):
+     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Hardware Auto-Detected Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack, Pointer Glow Opacity slider 15%-250%), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Storage & Source Archiving (Disable 14-day Source Archiving toggle with local storage growth warning), Backup JSON.
      - \`gemini-model\`: Gemini API Key, Active Model selector, High Thinking toggle.
      - \`gemini-personalization\`: Preferred user first name, Gemini & Eclipse custom names, Shared vs Independent mode, Memory depth slider (0-100%) + Learned traits, Custom Instructions.
      - \`nightcore-mouse\`: Nightcore Mouse (Beta) dwell auto-clicker (0.10s-2.00s dwell, presets & safety shields).
@@ -113,13 +115,13 @@ export const ECLIPSE_APP_NAVIGATION_GUIDE = `[AETHER APP NAVIGATION, FEATURES & 
 - Keyboard Shortcuts:
   - \`Cmd/Ctrl + K\`: Command Palette (search everything)
   - \`Cmd/Ctrl + /\` or \`Alt + /\`: Keyboard Shortcuts menu
-  - \`Alt + K\`: Notification Center & Changelog
+  - \`Alt + K\`: Notification Center & Changelog (also reopens What's New modal)
   - \`Alt + N\`: Create New modal (Workspace, Folder, Task, Note, Timetable slot)
-  - \`Alt + W\`: Workspaces Studio switcher drawer
+  - \`Alt + W\`: Workspaces Studio switcher drawer (inside Workspaces Studio: \`Alt + 1..i\` or \`Alt + ← / →\` navigates cards with live border glow, \`Enter\` opens, \`Esc\` closes)
   - \`Alt + T\`: Toggle Dark / Light Mode
-  - \`Alt + 1..5\`: Dashboard / Library / Open Active Workspace / Analytics / Settings
+  - Outside focused workspaces: \`Alt + 1\` = Dashboard, \`Alt + 2\` = My Library, \`Alt + 3\` = Analytics, \`Alt + 4\` = Settings
   - Inside a focused Workspace: \`Alt + 1\` = Gemini Workspace, \`Alt + 2\` = Aether Studio, \`Alt + 3\` = Aether Note, \`Hold Esc\` = Exit Workspace.
-- What you (Eclipse) can do for the user: Guide them clearly on any screen/feature, check live Analytics/Settings/Schedule/Notes directly from the snapshot, AND propose instant action confirmation cards for navigation, opening/closing/switching workspaces, Settings/Theme/Palette/Personalization/Nightcore tweaks, Tasks, Timetable, Dashboard cards, Library folders, and Aether-Note pages.`;
+- What you (Eclipse) can do for the user: Guide them clearly on any screen/feature, check live Analytics/Settings/Schedule/Notes directly from the snapshot, AND propose instant action confirmation cards for navigation, opening/closing/switching workspaces, Settings/Theme/Palette/Glow/Archiving/Personalization/Nightcore tweaks, Tasks, Timetable, Dashboard cards, Library folders, and Aether-Note pages.`;
 
 export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext): string {
   const tasksLines =
@@ -200,7 +202,8 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
     sections.push(
       `Live Settings & Personalization Snapshot:`,
       `  - Appearance: darkMode=${s.darkMode} (${s.darkMode ? 'Dark' : 'Light'}), palette="${s.activePaletteName}" (id: "${s.activePaletteId}"), iconPack="${s.iconPack}" (gradient|white|black), backgroundTexture="${s.backgroundTexture}" (none|dots|topographic)`,
-      `  - Performance & Motion: lowEndMode=${s.lowEndMode}, smoothScroll=${s.smoothScroll}, blurTransitionSpeed=${s.blurTransitionSpeed} (range 0.4..2.5)`,
+      `  - Performance & Motion: lowEndMode=${s.lowEndMode}, smoothScroll=${s.smoothScroll}, blurTransitionSpeed=${s.blurTransitionSpeed} (range 0.4..2.5), glowMultiplier=${Math.round(s.glowMultiplier * 100)}% (0.15..2.5)`,
+      `  - Storage Retention: disableSourceArchiving=${s.disableSourceArchiving} (if true, 14-day idle source clearing is off — warn user that local storage usage increases per usage)`,
       `  - Cursor: cursorStyle="${s.cursorStyle}" (arrow|chevron|circle|crosshair|cross|pen), cursorColorAdapter=${s.cursorColorAdapter}% (0..100)`,
       `  - Nightcore Mouse (Beta): enabled=${s.nightcoreMouse.enabled}, dwellMs=${s.nightcoreMouse.dwellMs}ms (${(s.nightcoreMouse.dwellMs / 1000).toFixed(2)}s, range 100..2000ms)`,
       `  - AI Engine: selectedModel="${s.selectedModel}", enableThinking=${s.enableThinking}`,
@@ -319,7 +322,7 @@ Supported \`type\` values and exact JSON schemas:
 17. \`navigate_app\`:
    { "type": "navigate_app", "title": "Open ...", "summary": "...", "details": ["..."], "payload": { "target"?: "lander"|"dashboard"|"library"|"analytics"|"settings", "settingsTab"?: "general"|"gemini-model"|"gemini-personalization"|"nightcore-mouse", "openModal"?: "create"|"command-palette"|"shortcuts"|"notifications"|"workspace-selector"|null } }
 18. \`update_appearance_settings\`:
-   { "type": "update_appearance_settings", "title": "Update Appearance & Theme", "summary": "...", "details": ["..."], "payload": { "darkMode"?: boolean, "paletteIdOrName"?: string, "backgroundTexture"?: "none"|"dots"|"topographic", "iconPack"?: "gradient"|"white"|"black", "lowEndMode"?: boolean, "smoothScroll"?: boolean, "cursorStyle"?: "arrow"|"chevron"|"circle"|"crosshair"|"cross"|"pen", "cursorColorAdapter"?: number (0-100), "blurTransitionSpeed"?: number (0.4-2.5) } }
+   { "type": "update_appearance_settings", "title": "Update Appearance & Theme", "summary": "...", "details": ["..."], "payload": { "darkMode"?: boolean, "paletteIdOrName"?: string, "backgroundTexture"?: "none"|"dots"|"topographic", "iconPack"?: "gradient"|"white"|"black", "lowEndMode"?: boolean, "smoothScroll"?: boolean, "cursorStyle"?: "arrow"|"chevron"|"circle"|"crosshair"|"cross"|"pen", "cursorColorAdapter"?: number (0-100), "blurTransitionSpeed"?: number (0.4-2.5), "glowMultiplier"?: number (0.15-2.5), "disableSourceArchiving"?: boolean } }
 19. \`update_ai_settings\`:
    { "type": "update_ai_settings", "title": "Update AI Engine Settings", "summary": "...", "details": ["..."], "payload": { "selectedModel"?: string (exact ID from Available AI Models), "enableThinking"?: boolean } }
 20. \`update_personalization\`:

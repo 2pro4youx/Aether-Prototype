@@ -110,20 +110,14 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
         : 'cubic-bezier(0.32, 0, 0.24, 1)';
       stageStyle = {
         opacity: 0,
-        transform: isWorkspaceOpen
-          ? 'translate3d(0, -6px, 0)'
-          : 'translate3d(0, -4px, 0)',
-        transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
-        willChange: 'opacity, transform',
+        transition: `opacity ${timings.outSec}s ${ease}`,
+        willChange: 'opacity',
       };
     } else if (phase === 'hold') {
       stageStyle = {
         opacity: 0,
-        transform: isWorkspaceOpen
-          ? 'translate3d(0, 10px, 0)'
-          : 'translate3d(0, 6px, 0)',
         transition: 'none',
-        willChange: 'opacity, transform',
+        willChange: 'opacity',
       };
     } else {
       // phase === 'in'
@@ -132,9 +126,8 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
         : 'cubic-bezier(0.22, 1, 0.36, 1)';
       stageStyle = {
         opacity: 1,
-        transform: 'translate3d(0, 0, 0)',
-        transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
-        willChange: 'opacity, transform',
+        transition: `opacity ${timings.inSec}s ${ease}`,
+        willChange: 'opacity',
       };
     }
 
@@ -216,21 +209,15 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         mergedStyle = {
           ...style,
           opacity: 0,
-          transform: isWorkspaceOpen
-            ? 'translate3d(0, -7px, 0)'
-            : 'translate3d(0, -5px, 0)',
-          transition: `opacity ${timings.outSec}s ${ease}, transform ${timings.outSec}s ${ease}`,
-          willChange: 'opacity, transform',
+          transition: `opacity ${timings.outSec}s ${ease}`,
+          willChange: 'opacity',
         };
       } else if (phase === 'hold') {
         mergedStyle = {
           ...style,
           opacity: 0,
-          transform: isWorkspaceOpen
-            ? 'translate3d(0, 10px, 0)'
-            : 'translate3d(0, 7px, 0)',
           transition: 'none',
-          willChange: 'opacity, transform',
+          willChange: 'opacity',
         };
       } else if (phase === 'in') {
         const ease = isWorkspaceOpen
@@ -239,9 +226,8 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
         mergedStyle = {
           ...style,
           opacity: 1,
-          transform: 'translate3d(0, 0, 0)',
-          transition: `opacity ${timings.inSec}s ${ease}, transform ${timings.inSec}s ${ease}`,
-          willChange: 'opacity, transform',
+          transition: `opacity ${timings.inSec}s ${ease}`,
+          willChange: 'opacity',
         };
       } else {
         // phase === 'idle' — always guarantee opacity: 1 when open

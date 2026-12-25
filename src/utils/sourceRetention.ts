@@ -1,3 +1,4 @@
+import { useState, useEffect, useCallback } from 'react';
 import { NotebookSource, Workspace } from '../types';
 
 // 2 weeks (14 days) in milliseconds
@@ -5,6 +6,9 @@ export const SOURCE_INACTIVITY_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 // Throttle passive interaction touches so repeated clicks within 1 minute avoid extra Firestore writes
 export const SOURCE_TOUCH_DEBOUNCE_MS = 60 * 1000;
+
+export const SOURCE_ARCHIVING_DISABLED_KEY = 'aether_disable_source_archiving_v1';
+export const SOURCE_ARCHIVING_CHANGE_EVENT = 'aether-source-archiving-change';
 
 export const EXPIRED_SOURCE_EXCERPT =
   'Source data cleared after 14+ days without interaction. Click to reupload.';
@@ -20,6 +24,58 @@ export interface RemovedExpiredSourceInfo {
   inactiveDays: number;
 }
 
+export function getSourceArchivingDisabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(SOURCE_ARCHIVING_DISABLED_KEY);
+    return raw === 'true' || raw === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setSourceArchivingDisabled(disabled: boolean): boolean {
+  const next = Boolean(disabled);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SOURCE_ARCHIVING_DISABLED_KEY, next ? 'true' : 'false');
+    } catch {
+      // Ignore storage quota errors
+    }
+    window.dispatchEvent(new CustomEvent<boolean>(SOURCE_ARCHIVING_CHANGE_EVENT, { detail: next }));
+  }
+  return next;
+}
+
+export function useSourceArchivingDisabled(): [boolean, (disabled: boolean) => void] {
+  const [disabled, setDisabledState] = useState<boolean>(() => getSourceArchivingDisabled());
+
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      setDisabledState(typeof detail === 'boolean' ? detail : getSourceArchivingDisabled());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SOURCE_ARCHIVING_DISABLED_KEY) {
+        setDisabledState(getSourceArchivingDisabled());
+      }
+    };
+    window.addEventListener(SOURCE_ARCHIVING_CHANGE_EVENT, onChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SOURCE_ARCHIVING_CHANGE_EVENT, onChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const updateDisabled = useCallback((next: boolean) => {
+    const applied = setSourceArchivingDisabled(next);
+    setDisabledState(applied);
+  }, []);
+
+  return [disabled, updateDisabled];
+}
+
 export function getSourceLastInteractedAt(source: NotebookSource, fallbackNow: number = Date.now()): number {
   if (
     typeof source.lastInteractedAt === 'number' &&
@@ -31,8 +87,13 @@ export function getSourceLastInteractedAt(source: NotebookSource, fallbackNow: n
   return fallbackNow;
 }
 
-export function isSourceExpired(source: NotebookSource, now: number = Date.now()): boolean {
+export function isSourceExpired(
+  source: NotebookSource,
+  now: number = Date.now(),
+  archivingDisabled: boolean = getSourceArchivingDisabled()
+): boolean {
   if (source.isExpired) return true;
+  if (archivingDisabled) return false;
   if (
     typeof source.lastInteractedAt !== 'number' ||
     !Number.isFinite(source.lastInteractedAt) ||
@@ -52,7 +113,8 @@ export function getSourceRemainingMs(source: NotebookSource, now: number = Date.
 
 export function formatSourceExpiryBadge(
   source: NotebookSource,
-  now: number = Date.now()
+  now: number = Date.now(),
+  archivingDisabled: boolean = getSourceArchivingDisabled()
 ): {
   label: string;
   urgency: 'normal' | 'warning' | 'critical';
@@ -73,6 +135,15 @@ export function formatSourceExpiryBadge(
       tooltip: isManual
         ? `Deleted (${expiredDate}) to save storage. Click this card to reupload.`
         : `Stored data cleared (${expiredDate}) due to >14 days without interaction. Click this card to reupload.`,
+    };
+  }
+
+  if (archivingDisabled) {
+    return {
+      label: 'Always Kept',
+      urgency: 'normal',
+      tooltip:
+        'Source archiving is disabled in Settings. Stored files and extracted text stay in local storage until deleted manually.',
     };
   }
 
@@ -113,17 +184,19 @@ export function formatSourceExpiryBadge(
 /**
  * Normalizes legacy sources missing `lastInteractedAt` and archives any NotebookLM
  * sources inactive for > 2 weeks (14 days) by clearing heavy payload (`dataUrl` & `fullContent`)
- * while keeping the source card listed with `isExpired: true` so the user can click to reupload.
+ * unless archiving is explicitly disabled in Settings.
  */
 export function pruneExpiredWorkspaceSources(
   workspaces: Workspace[],
-  now: number = Date.now()
+  now: number = Date.now(),
+  options?: { archivingDisabled?: boolean }
 ): {
   workspaces: Workspace[];
   changed: boolean;
   normalized: boolean;
   removed: RemovedExpiredSourceInfo[];
 } {
+  const archivingDisabled = options?.archivingDisabled ?? getSourceArchivingDisabled();
   let changed = false;
   let normalized = false;
   const removed: RemovedExpiredSourceInfo[] = [];
@@ -150,6 +223,10 @@ export function pruneExpiredWorkspaceSources(
           ...src,
           lastInteractedAt: now,
         };
+      }
+
+      if (archivingDisabled) {
+        return src;
       }
 
       const elapsed = now - src.lastInteractedAt;

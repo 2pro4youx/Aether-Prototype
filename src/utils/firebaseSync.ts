@@ -128,6 +128,7 @@ export interface PreferencesStatePayload {
   cursorColorAdapter: number;
   smoothScroll: boolean;
   glowMultiplier: number;
+  disableSourceArchiving?: boolean;
   canvasQuality?: string;
   geminiApiKey?: string;
   customUserName?: string;

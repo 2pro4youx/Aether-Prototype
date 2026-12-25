@@ -131,47 +131,7 @@ export const WindowTransitionOverlay: React.FC<WindowTransitionOverlayProps> = R
       return () => window.clearTimeout(timer);
     }, [effect]);
 
-    if (lowEndMode) return null;
-
-    if (transitionMode === 'frost' && phase !== 'idle' && activeTab !== 'lander') {
-      const zClass = isOneNoteOpen || isGeminiWorkspaceOpen ? 'z-[58]' : 'z-[35]';
-      const isWorkspaceOpen = preset === 'workspace-open';
-      const easeOut = isWorkspaceOpen
-        ? 'cubic-bezier(0.32, 0, 0.2, 1)'
-        : 'cubic-bezier(0.32, 0, 0.24, 1)';
-      const easeIn = isWorkspaceOpen
-        ? 'cubic-bezier(0.16, 1, 0.3, 1)'
-        : 'cubic-bezier(0.22, 1, 0.36, 1)';
-
-      const opacity =
-        phase === 'out'
-          ? frostEntered
-            ? 0.16
-            : 0
-          : phase === 'hold'
-          ? 0.16
-          : 0;
-
-      const transition =
-        phase === 'out'
-          ? `opacity ${timings.outSec}s ${easeOut}`
-          : phase === 'hold'
-          ? 'none'
-          : `opacity ${timings.inSec}s ${easeIn}`;
-
-      return (
-        <div
-          aria-hidden="true"
-          className={`fixed inset-0 ${zClass} pointer-events-none bg-slate-950/35`}
-          style={{
-            contain: 'strict',
-            opacity,
-            transition,
-            willChange: 'opacity',
-          }}
-        />
-      );
-    }
+    if (lowEndMode || transitionMode === 'frost') return null;
 
     if (!effect) return null;
 
