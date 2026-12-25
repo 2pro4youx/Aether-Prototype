@@ -819,7 +819,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   const firstName = extractFirstName(userName);
   const buildWelcomeText = (name: string) =>
-    `Welcome${name ? `, ${name}` : ''} to your grounded Aether-Notebook workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **Aether-Note Canvas** arrow on the right sidebar to open your companion workspace.`;
+    `Welcome${name ? `, ${name}` : ''} to your grounded Aether Studio workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **Aether-Note Canvas** arrow on the right sidebar to open your companion workspace.`;
 
   const activeModelObj = AVAILABLE_GEMINI_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_GEMINI_MODELS[0];
   const effectiveHasApiKey = hasGeminiApiKey || Boolean(getActiveGeminiApiKey().trim());
@@ -1716,7 +1716,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         msg.content,
         {
           fallbackTitle: title,
-          sourceHint: sourceHint || 'Aether-Notebook Chat',
+          sourceHint: sourceHint || 'Aether Studio Chat',
           includeSourceBanner: false,
         }
       );
@@ -1822,7 +1822,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const guidanceNotice: ChatMessage = {
         id: `notice-${Date.now()}`,
         role: 'assistant',
-        content: `⚠️ **No Sources Grounded in Aether-Notebook**\n\nAether-Notebook synthesizes answers directly from your active grounded documents and Aether-Note Canvas notes.\n\nCurrently, you have 0 active sources or Aether-Note pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **Aether-Note Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Ask me to **"Make notes on <any topic>"** to generate structured notes directly into Aether-Note, or toggle **Unhinged Mode** above.`,
+        content: `⚠️ **No Sources Grounded in Aether Studio**\n\nAether Studio synthesizes answers directly from your active grounded documents and Aether-Note Canvas notes.\n\nCurrently, you have 0 active sources or Aether-Note pages selected in the Sources Deck on the left.\n\n**To get started:**\n1. Add or check a source in the **Sources Deck**, or enable **Aether-Note Canvas Notes**.\n2. Attach a file directly using the **+** button below.\n3. Ask me to **"Make notes on <any topic>"** to generate structured notes directly into Aether-Note, or toggle **Unhinged Mode** above.`,
         model: selectedModel,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
@@ -2016,21 +2016,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         : `${scopeContextHeader}${liveDirectoryPrompt}\n\n`;
 
       const groundingPrefix = isAnnoteAction
-        ? `[Aether-Notebook Annote Mode: Extract and structure ALL meaningful content from the attached image(s), document(s), replied-to context, or selected sources directly into clean Aether-Note Markdown blocks and immediately append them to the currently open Aether-Note page. Stay strictly focused on the attached image/context without adding unrequested filler or follow-up quizzes.]`
+        ? `[Aether Studio Annote Mode: Extract and structure ALL meaningful content from the attached image(s), document(s), replied-to context, or selected sources directly into clean Aether-Note Markdown blocks and immediately append them to the currently open Aether-Note page. Stay strictly focused on the attached image/context without adding unrequested filler or follow-up quizzes.]`
         : unhingedMode
-        ? `[Aether-Notebook Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
+        ? `[Aether Studio Unhinged Mode: Source restrictions are OFF. Talk freely about any subject, pull in broad world knowledge, brainstorm outside ideas, explore tangents, and answer directly without ever refusing or saying a topic is outside the sources.${
             boundedGroundingSources.length > 0
               ? ` If any of the active ${sourceKindLabel} are relevant to the prompt, feel free to weave them in and cite them.`
               : ''
           }]`
         : boundedGroundingSources.length > 0
-        ? `[Aether-Notebook Grounding Protocol: Prioritize and ground your answer deeply in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or Aether-Note notes, provide a thorough, comprehensive answer connecting the material to their question and synthesizing every relevant detail.${
+        ? `[Aether Studio Grounding Protocol: Prioritize and ground your answer deeply in the ${sourceKindLabel}. If the user's question is directly, tangentially, or slightly related to any concepts, themes, contexts, or implications of the sources or Aether-Note notes, provide a thorough, comprehensive answer connecting the material to their question and synthesizing every relevant detail.${
             isMakeNotesRequest
               ? ' The user is asking you to generate notes into Aether-Note — produce deeply detailed, thorough, Google NotebookLM-grade multi-section structured notes extracting every key concept, definition, mechanism, formula, comparison, and concrete detail from the active sources on the requested topic (never a short 5-block summary). Stay focused on the requested topic without inventing unrequested off-topic quizzes, and ask in your brief chat reply if they want any follow-up additions.'
               : ' ONLY if the question is completely unrelated with zero connection to any source or Aether-Note note topics whatsoever, gently state: "⚠️ This topic appears unrelated to the currently active knowledge sources and Aether-Note notes in your notebook." and summarize what topics are covered.'
           }]`
         : isMakeNotesRequest
-        ? `[Aether-Notebook Note Generation Mode: Generate deeply detailed, comprehensive, Google NotebookLM-grade multi-section structured notes for the user's Aether-Note Canvas covering the requested topic thoroughly (definitions, underlying mechanisms, structured ##/###/#### hierarchy, key terms, comparisons, formulas, and concrete examples — never a brief 5-block stub). Stay focused on the requested topic without unrelated tangents or unrequested quizzes, and ask in your brief chat reply if they want any follow-up additions.]`
+        ? `[Aether Studio Note Generation Mode: Generate deeply detailed, comprehensive, Google NotebookLM-grade multi-section structured notes for the user's Aether-Note Canvas covering the requested topic thoroughly (definitions, underlying mechanisms, structured ##/###/#### hierarchy, key terms, comparisons, formulas, and concrete examples — never a brief 5-block stub). Stay focused on the requested topic without unrelated tangents or unrequested quizzes, and ask in your brief chat reply if they want any follow-up additions.]`
         : '';
 
       const replyContextPrefix = activeReplyContext
@@ -2071,7 +2071,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         sources: boundedGroundingSources,
         attachments: combinedAttachments,
         agentContext: {
-          agentName: 'Aether-Notebook',
+          agentName: 'Aether Studio',
           surface: 'notebooklm',
           activeModel: selectedModel,
           hasSources: boundedGroundingSources.length > 0,
@@ -2368,7 +2368,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0">
               <h1 className="text-[14px] font-extrabold tracking-tight truncate">
-                Aether-Notebook
+                Aether Studio
               </h1>
               <span
                 className="w-2 h-2 rounded-full shrink-0"
@@ -2475,8 +2475,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }`}
               >
                 {workspaceName?.trim()
-                  ? `${workspaceName.trim()} · Aether Notebook`
-                  : 'Aether Notebook'}
+                  ? `${workspaceName.trim()} · Aether Studio`
+                  : 'Aether Studio'}
               </h1>
               <span
                 className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 transition-colors"
@@ -2755,7 +2755,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? `${activePalette.accent}60`
                       : undefined,
                 }}
-                title="Control which Aether-Note Canvas pages are read live by Aether-Notebook AI & Studio"
+                title="Control which Aether-Note Canvas pages are read live by Aether Studio AI"
               >
                 <div className="flex items-start gap-2.5">
                   <button
@@ -3397,7 +3397,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   >
                     <Reply className="w-3 h-3" />
                     <span>
-                      Replying to {replyingTo.role === 'assistant' ? 'Aether-Notebook' : 'Your message'}
+                      Replying to {replyingTo.role === 'assistant' ? 'Aether Studio' : 'Your message'}
                     </span>
                   </div>
                   <p className="text-[11px] opacity-85 line-clamp-2">
@@ -3424,7 +3424,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }`}
               >
                 <span>
-                  Aether-Notebook AI is disabled because no Gemini API key is configured. Your sources &amp; notes still work normally.
+                  Aether Studio AI is disabled because no Gemini API key is configured. Your sources &amp; notes still work normally.
                 </span>
                 {onOpenSettings && (
                   <button
@@ -3499,7 +3499,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }}
                   placeholder={
                     !effectiveHasApiKey
-                      ? 'Add a Gemini API key in Settings to enable Aether-Notebook AI...'
+                      ? 'Add a Gemini API key in Settings to enable Aether Studio AI...'
                       : unhingedMode
                       ? 'Unhinged Mode — ask anything...'
                       : attachments.length > 0
@@ -3830,7 +3830,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       {/* ================= MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (< 768px ONLY) ================= */}
       <nav
-        aria-label="Aether-Notebook Workspace Navigation"
+        aria-label="Aether Studio Workspace Navigation"
         className={`md:hidden shrink-0 border-t backdrop-blur-md px-3 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom,0px))] relative z-30 ${
           darkMode
             ? 'bg-slate-950/90 border-white/10'
@@ -3923,7 +3923,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <div>
                   <h3 className="text-sm font-bold">Select Gemini Model</h3>
                   <p className="text-[11px] text-slate-400">
-                    Choose reasoning model for Aether-Notebook chat &amp; synthesis
+                    Choose reasoning model for Aether Studio chat &amp; synthesis
                   </p>
                 </div>
                 <button
@@ -4124,7 +4124,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                             markdown: studioOutput.content,
                             sourceHint:
                               selectedSources.map((s) => s.title).slice(0, 6).join(', ') ||
-                              'Aether-Notebook Studio',
+                              'Aether Studio',
                           },
                         ],
                         { workspaceId }
@@ -4242,7 +4242,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }}
                     role="dialog"
                     aria-modal="true"
-                    aria-label="Add Source to Aether-Notebook"
+                    aria-label="Add Source to Aether Studio"
                   >
                     {/* Liquid Glass Specular Rim & Ambient Refraction Sheen */}
                     <div
@@ -4284,7 +4284,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                               darkMode ? 'text-white' : 'text-slate-900'
                             }`}
                           >
-                            Add Source to Aether-Notebook
+                            Add Source to Aether Studio
                           </h3>
                           <p
                             className={`text-[11px] font-mono ${
@@ -4676,7 +4676,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       </span>
                     ) : (
                       <>
-                        {retainedPreviewSource.words} words · Grounded in Aether-Notebook ·{' '}
+                        {retainedPreviewSource.words} words · Grounded in Aether Studio ·{' '}
                         {formatSourceExpiryBadge(retainedPreviewSource).label} (auto-clears after 14d idle)
                       </>
                     )}

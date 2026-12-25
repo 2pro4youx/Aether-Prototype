@@ -68,6 +68,7 @@ import {
   FileText,
   Folder,
   Eye,
+  Crop,
 } from 'lucide-react';
 import { OneNoteNotebook, OneNoteSection, OneNotePage, NoteBlock, BlockType, ColorPalette, DiagramData, DrawingData } from '../types';
 import { getLanguageTheme, SUPPORTED_LANGUAGES } from '../utils/languageThemes';
@@ -97,6 +98,7 @@ import {
 import { DiagramBlock, createDefaultDiagramData } from './DiagramBlock';
 import { DrawingCanvasBlock, createDefaultDrawingData } from './DrawingCanvasBlock';
 import { OneNoteFontModal, OneNoteTypographySettings } from './OneNoteFontModal';
+import { OneNoteImageCropModal } from './OneNoteImageCropModal';
 import {
   CustomOneNoteFont,
   loadSavedCustomFonts,
@@ -1078,7 +1080,7 @@ interface NoteBlockItemProps {
   onUpdateContent: (id: string, content: string) => void;
   onUpdateBlock: (id: string, patch: Partial<NoteBlock>) => void;
   onToggleTodo: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string, options?: { focusPrevious?: boolean }) => void;
   onInsertBlockAfter?: (afterBlockId: string, type: BlockType) => void;
   onInsertBlocksAfter?: (afterBlockId: string, blocks: NoteBlock[], replaceTarget?: boolean) => void;
   onDetachCompanionBlock?: (
@@ -1086,6 +1088,7 @@ interface NoteBlockItemProps {
     parentPatch: Partial<NoteBlock>,
     childBlock: NoteBlock
   ) => void;
+  onOpenImageCrop?: (imageUrl: string, onApply: (croppedDataUrl: string) => void) => void;
   onContextMenu?: (e: React.MouseEvent, block: NoteBlock) => void;
   numberedStartOffset?: number;
   highlighterMode?: 'off' | 'draw' | 'erase';
@@ -1140,6 +1143,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
   onInsertBlockAfter,
   onInsertBlocksAfter,
   onDetachCompanionBlock,
+  onOpenImageCrop,
   onContextMenu,
   numberedStartOffset = 0,
   highlighterMode = 'off',
@@ -1182,7 +1186,8 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
   const [liveWidth, setLiveWidth] = useState<number | null>(null);
   const [liveHeight, setLiveHeight] = useState<number | null>(null);
   const [isResizing, setIsResizing] = useState(false);
-  const [imageFitCover, setImageFitCover] = useState(true);
+  const isImageFillMode = block.imageFitMode === 'fill';
+  const isSideImageFillMode = block.sideImageFitMode === 'fill';
   const [isSwapping, setIsSwapping] = useState(false);
   const [draggedRowIdx, setDraggedRowIdx] = useState<number | null>(null);
   const [dragOverRowIdx, setDragOverRowIdx] = useState<number | null>(null);
@@ -2282,7 +2287,6 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
   const sideFileInputRef = useRef<HTMLInputElement>(null);
   const [isEnteringSideUrl, setIsEnteringSideUrl] = useState(false);
   const [sideUrlInput, setSideUrlInput] = useState('');
-  const [sideImageFitCover, setSideImageFitCover] = useState(true);
   const [imgLoadError, setImgLoadError] = useState(false);
   const [sideImgLoadError, setSideImgLoadError] = useState(false);
 
@@ -2343,7 +2347,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
   const effectiveWidth = isParallel
     ? Math.min(68, Math.max(32, liveWidth ?? (block.width && block.width < 90 ? block.width : 50)))
     : (liveWidth ?? block.width ?? 100);
-  const effectiveHeight = liveHeight ?? block.height ?? 340;
+  const effectiveHeight = liveHeight ?? block.height;
 
   const computeParallelMenuPos = useCallback(
     (triggerEl: HTMLElement) => {
@@ -2461,7 +2465,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
     reader.onload = (event) => {
       const result = event.target?.result as string;
       if (result) {
-        onUpdateBlock(block.id, { imageUrl: result });
+        onUpdateBlock(block.id, { imageUrl: result, imageFitMode: 'fit', height: undefined });
       }
     };
     reader.readAsDataURL(file);
@@ -2471,7 +2475,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
 
   const handleApplyUrl = () => {
     if (urlInput.trim()) {
-      onUpdateBlock(block.id, { imageUrl: urlInput.trim() });
+      onUpdateBlock(block.id, { imageUrl: urlInput.trim(), imageFitMode: 'fit', height: undefined });
       setUrlInput('');
       setIsEnteringUrl(false);
     }
@@ -2529,7 +2533,9 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
     e.preventDefault();
     e.stopPropagation();
     const startY = e.clientY;
-    const initialHeight = block.height || 340;
+    const renderedImgH = containerRef.current?.querySelector('img')?.getBoundingClientRect().height;
+    const initialHeight =
+      block.height || (renderedImgH ? Math.min(900, Math.max(MIN_TILE_HEIGHT_PX, Math.round(renderedImgH))) : 340);
     let latestHeight = initialHeight;
     let rAFId: number | null = null;
 
@@ -2574,7 +2580,9 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
     const initialWidth = isParallel
       ? Math.min(68, Math.max(32, block.width && block.width < 90 ? block.width : 50))
       : (block.width || 100);
-    const initialHeight = block.height || 340;
+    const renderedImgH = containerRef.current?.querySelector('img')?.getBoundingClientRect().height;
+    const initialHeight =
+      block.height || (renderedImgH ? Math.min(900, Math.max(MIN_TILE_HEIGHT_PX, Math.round(renderedImgH))) : 340);
     let latestWidth = initialWidth;
     let latestHeight = initialHeight;
     let rAFId: number | null = null;
@@ -2846,22 +2854,28 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
           </div>
         )}
 
-        {/* Image Content Body (Bezel-free edge-to-edge layout) */}
+        {/* Image Content Body (Always-fit default with optional crop & fill framing) */}
         <div className="flex-1 flex flex-col justify-between overflow-hidden rounded-b-2xl relative">
           {validMainImageUrl ? (
             <div className="flex-1 flex flex-col justify-between w-full h-full relative">
               <div
-                className={`relative group/img overflow-hidden w-full flex items-center justify-center bg-black/10 ${
-                  isResizing ? '' : 'transition-all'
-                }`}
-                style={{
-                  height: `${effectiveHeight}px`,
-                  maxHeight: `${effectiveHeight}px`,
-                  transition: isResizing ? 'none' : undefined,
-                }}
+                className={`relative group/img overflow-hidden w-full flex items-center justify-center ${
+                  darkMode ? 'bg-slate-950/35' : 'bg-slate-100/60'
+                } ${isResizing ? '' : 'transition-all'}`}
+                style={
+                  isImageFillMode || effectiveHeight != null
+                    ? {
+                        height: `${effectiveHeight ?? 340}px`,
+                        maxHeight: `${effectiveHeight ?? 340}px`,
+                        transition: isResizing ? 'none' : undefined,
+                      }
+                    : {
+                        transition: isResizing ? 'none' : undefined,
+                      }
+                }
               >
                 {imgLoadError ? (
-                  <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center">
+                  <div className="flex flex-col items-center justify-center gap-2.5 p-6 text-center min-h-[200px]">
                     <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
                       <AlertTriangle className="w-6 h-6" />
                     </div>
@@ -2870,7 +2884,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                         Image source could not be loaded
                       </p>
                       <p className="text-[11px] text-slate-400 mt-0.5 max-w-xs">
-                        Upload a local image or paste a valid image URL to replace this block.
+                        Upload a local image, paste with Ctrl+V, or enter a valid image URL.
                       </p>
                     </div>
                     <div className="flex items-center gap-2 mt-1">
@@ -2897,8 +2911,12 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                     src={validMainImageUrl}
                     alt={block.caption || 'Inserted diagram'}
                     draggable={false}
-                    className={`w-full h-full ${
-                      imageFitCover ? 'object-cover' : 'object-contain'
+                    className={`${
+                      isImageFillMode
+                        ? 'w-full h-full object-cover'
+                        : effectiveHeight != null
+                        ? 'w-full h-full object-contain'
+                        : 'w-full h-auto max-h-[68vh] object-contain'
                     } select-none pointer-events-none transition-all duration-200`}
                     onError={() => {
                       setImgLoadError(true);
@@ -2906,19 +2924,55 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                   />
                 )}
 
-                {/* Hover overlay quick buttons (Icon-only: Bezel icon, Split/Parallel toggle icon, Trash icon) */}
-                <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-85 md:opacity-0 md:group-hover/img:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
-                  {/* 1. Bezel Icon (Icon-only) */}
+                {/* Hover overlay quick buttons (Fit/Fill, Crop, Parallel Split, Trash) */}
+                <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-90 md:opacity-0 md:group-hover/img:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
+                  {/* 1. Always-Fit / Fill Frame Toggle */}
                   <button
                     type="button"
-                    onClick={() => setImageFitCover(!imageFitCover)}
-                    className="p-1.5 hover:text-cyan-400 text-slate-300 hover:bg-white/10 rounded-md transition"
-                    title={imageFitCover ? 'Contain (Full diagram)' : 'Fill (No bezels)'}
+                    onClick={() => {
+                      if (isImageFillMode || block.height != null) {
+                        onUpdateBlock(block.id, { imageFitMode: 'fit', height: undefined });
+                      } else {
+                        onUpdateBlock(block.id, { imageFitMode: 'fill', height: 340 });
+                      }
+                    }}
+                    className={`px-1.5 py-1 hover:text-cyan-400 rounded-md transition flex items-center gap-1 text-[10px] font-semibold cursor-pointer ${
+                      !isImageFillMode && block.height == null
+                        ? 'text-cyan-300 bg-cyan-500/15'
+                        : 'text-slate-300 hover:bg-white/10'
+                    }`}
+                    title={
+                      isImageFillMode || block.height != null
+                        ? 'Snap to Natural Fit (full image visible)'
+                        : 'Switch to Fill Frame'
+                    }
                   >
-                    <Maximize2 className="w-3.5 h-3.5" />
+                    <Maximize2 className="w-3 h-3" />
+                    <span>{isImageFillMode || block.height != null ? 'Fit' : 'Fill'}</span>
                   </button>
 
-                  {/* 2. Split / Parallel Toggle Icon (replaces the replace button, icon-only) */}
+                  {/* 2. Crop Tool */}
+                  {!isReadMode && !imgLoadError && onOpenImageCrop && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenImageCrop(validMainImageUrl, (croppedUrl) =>
+                          onUpdateBlock(block.id, {
+                            imageUrl: croppedUrl,
+                            imageFitMode: 'fit',
+                            height: undefined,
+                          })
+                        )
+                      }
+                      className="px-1.5 py-1 hover:text-cyan-400 text-slate-300 hover:bg-white/10 rounded-md transition flex items-center gap-1 text-[10px] font-semibold cursor-pointer"
+                      title="Crop & rotate image"
+                    >
+                      <Crop className="w-3 h-3" />
+                      <span>Crop</span>
+                    </button>
+                  )}
+
+                  {/* 3. Split / Parallel Toggle */}
                   <button
                     type="button"
                     onClick={() => {
@@ -2933,7 +2987,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                         });
                       }
                     }}
-                    className={`p-1.5 rounded-md transition ${
+                    className={`p-1.5 rounded-md transition cursor-pointer ${
                       isParallel
                         ? 'bg-cyan-500/25 text-cyan-300 shadow-sm'
                         : 'text-slate-300 hover:text-cyan-400 hover:bg-white/10'
@@ -2943,12 +2997,12 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                     <Columns className="w-3.5 h-3.5" />
                   </button>
 
-                  {/* 3. Trash Icon (Icon-only, returns to lander) */}
+                  {/* 4. Remove image */}
                   <button
                     type="button"
-                    onClick={() => onUpdateBlock(block.id, { imageUrl: '' })}
-                    className="p-1.5 hover:text-red-400 text-slate-400 hover:bg-red-500/10 rounded-md transition"
-                    title="Remove image (return to lander)"
+                    onClick={() => onUpdateBlock(block.id, { imageUrl: '', height: undefined, imageFitMode: 'fit' })}
+                    className="p-1.5 hover:text-red-400 text-slate-400 hover:bg-red-500/10 rounded-md transition cursor-pointer"
+                    title="Remove image (return to dropzone)"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -2956,12 +3010,13 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
               </div>
             </div>
           ) : (
-            /* Empty State / Dropzone with Sample Diagram Presets */
+            /* Empty State / Dropzone with Ctrl+V Paste + Upload + URL */
             <div className="p-3">
               <div
-                className="p-6 sm:p-8 rounded-xl border-2 border-dashed border-cyan-500/30 hover:border-cyan-500/60 transition-colors flex flex-col items-center justify-center gap-3 text-center bg-cyan-500/[0.03]"
+                tabIndex={isReadMode ? undefined : 0}
+                className="p-6 sm:p-8 rounded-xl border-2 border-dashed border-cyan-500/30 hover:border-cyan-500/60 focus:border-cyan-400 focus:outline-none transition-colors flex flex-col items-center justify-center gap-3 text-center bg-cyan-500/[0.03]"
                 style={{
-                  minHeight: `${Math.min(effectiveHeight, 240)}px`,
+                  minHeight: `${Math.min(effectiveHeight ?? 220, 240)}px`,
                 }}
               >
                 <div className="p-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
@@ -2969,10 +3024,10 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                 </div>
                 <div>
                   <p className="text-xs sm:text-sm font-semibold text-cyan-300">
-                    Select or upload an image diagram
+                    Paste (Ctrl+V), upload, or link an image
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Supports local files (PNG, JPG, SVG, WebP) or web image URLs
+                    Supports clipboard screenshots, local files (PNG, JPG, SVG, WebP), or web URLs
                   </p>
                 </div>
 
@@ -3837,19 +3892,22 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                         return;
                       }
                       if (
-                        e.key === 'Backspace' &&
-                        e.currentTarget.selectionStart === 0 &&
-                        e.currentTarget.selectionEnd === 0
+                        (e.key === 'Backspace' || e.key === 'Delete') &&
+                        (item.text === '' ||
+                          (e.key === 'Backspace' &&
+                            e.currentTarget.selectionStart === 0 &&
+                            e.currentTarget.selectionEnd === 0))
                       ) {
-                        if (indentLevel > 0) {
+                        if (item.text === '' && items.length > 1) {
+                          e.preventDefault();
+                          const next = items.filter((_, i) => i !== idx);
+                          const prevItem = next[Math.max(0, idx - 1)];
+                          updateSideBullets(next, prevItem?.id, prevItem?.text.length ?? 0);
+                        } else if (e.key === 'Backspace' && indentLevel > 0) {
                           e.preventDefault();
                           const next = [...items];
                           next[idx] = { ...item, indent: indentLevel - 1 };
                           updateSideBullets(next, item.id, 0);
-                        } else if (item.text === '' && items.length > 1) {
-                          e.preventDefault();
-                          const next = items.filter((_, i) => i !== idx);
-                          updateSideBullets(next, items[Math.max(0, idx - 1)]?.id);
                         } else if (idx > 0 && item.text !== '') {
                           e.preventDefault();
                           const prevItem = items[idx - 1];
@@ -3985,7 +4043,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                         handleInsertTodoItemAt(idx);
                         return;
                       }
-                      if (e.key === 'Backspace' && item.text === '') {
+                      if ((e.key === 'Backspace' || e.key === 'Delete') && item.text === '') {
                         e.preventDefault();
                         handleDeleteTodoItem(idx);
                       }
@@ -4315,12 +4373,12 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
               {validSideImageUrl ? (
                 <div className="flex-1 flex flex-col justify-between w-full h-full relative">
                   <div
-                    className={`relative group/sideimg overflow-hidden w-full flex items-center justify-center bg-black/10 ${
-                      isResizing ? '' : 'transition-all'
-                    }`}
+                    className={`relative group/sideimg overflow-hidden w-full flex items-center justify-center ${
+                      darkMode ? 'bg-slate-950/35' : 'bg-slate-100/60'
+                    } ${isResizing ? '' : 'transition-all'}`}
                     style={{
-                      height: `${effectiveHeight}px`,
-                      maxHeight: `${effectiveHeight}px`,
+                      height: `${effectiveHeight ?? 340}px`,
+                      maxHeight: `${effectiveHeight ?? 340}px`,
                       transition: isResizing ? 'none' : undefined,
                     }}
                   >
@@ -4357,7 +4415,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                         alt={block.sideCaption || 'Parallel diagram'}
                         draggable={false}
                         className={`w-full h-full ${
-                          sideImageFitCover ? 'object-cover' : 'object-contain'
+                          isSideImageFillMode ? 'object-cover' : 'object-contain'
                         } select-none pointer-events-none transition-all duration-200`}
                         onError={() => {
                           setSideImgLoadError(true);
@@ -4365,16 +4423,44 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                       />
                     )}
 
-                    {/* Hover overlay quick buttons (Icon-only: Bezel icon, Swap icon, Trash icon) */}
-                    <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-85 md:opacity-0 md:group-hover/sideimg:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
+                    {/* Hover overlay quick buttons (Fit/Fill, Crop, Swap, Trash) */}
+                    <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-90 md:opacity-0 md:group-hover/sideimg:opacity-100 transition-opacity bg-slate-950/85 backdrop-blur-md p-1 rounded-lg border border-white/10 shadow-xl z-10">
                       <button
                         type="button"
-                        onClick={() => setSideImageFitCover(!sideImageFitCover)}
-                        className="p-1.5 hover:text-cyan-400 text-slate-300 hover:bg-white/10 rounded-md transition"
-                        title={sideImageFitCover ? 'Contain (Full diagram)' : 'Fill (No bezels)'}
+                        onClick={() =>
+                          onUpdateBlock(block.id, {
+                            sideImageFitMode: isSideImageFillMode ? 'fit' : 'fill',
+                          })
+                        }
+                        className={`px-1.5 py-1 hover:text-cyan-400 rounded-md transition flex items-center gap-1 text-[10px] font-semibold cursor-pointer ${
+                          !isSideImageFillMode
+                            ? 'text-cyan-300 bg-cyan-500/15'
+                            : 'text-slate-300 hover:bg-white/10'
+                        }`}
+                        title={isSideImageFillMode ? 'Fit full image' : 'Fill frame'}
                       >
-                        <Maximize2 className="w-3.5 h-3.5" />
+                        <Maximize2 className="w-3 h-3" />
+                        <span>{isSideImageFillMode ? 'Fit' : 'Fill'}</span>
                       </button>
+
+                      {!isReadMode && !sideImgLoadError && onOpenImageCrop && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenImageCrop(validSideImageUrl, (croppedUrl) =>
+                              onUpdateBlock(block.id, {
+                                sideImageUrl: croppedUrl,
+                                sideImageFitMode: 'fit',
+                              })
+                            )
+                          }
+                          className="px-1.5 py-1 hover:text-cyan-400 text-slate-300 hover:bg-white/10 rounded-md transition flex items-center gap-1 text-[10px] font-semibold cursor-pointer"
+                          title="Crop companion image"
+                        >
+                          <Crop className="w-3 h-3" />
+                          <span>Crop</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -4393,9 +4479,9 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
 
                       <button
                         type="button"
-                        onClick={() => onUpdateBlock(block.id, { sideImageUrl: '' })}
+                        onClick={() => onUpdateBlock(block.id, { sideImageUrl: '', sideImageFitMode: 'fit' })}
                         className="p-1.5 hover:text-red-400 text-slate-400 hover:bg-red-500/10 rounded-md transition"
-                        title="Remove companion image (return to lander)"
+                        title="Remove companion image (return to dropzone)"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -4407,7 +4493,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                   <div
                     className="p-6 sm:p-8 rounded-xl border-2 border-dashed border-cyan-500/30 hover:border-cyan-500/60 transition-colors flex flex-col items-center justify-center gap-3 text-center bg-cyan-500/[0.03]"
                     style={{
-                      minHeight: `${Math.min(effectiveHeight, 240)}px`,
+                      minHeight: `${Math.min(effectiveHeight ?? 220, 240)}px`,
                     }}
                   >
                     <div className="p-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
@@ -4890,11 +4976,12 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
       return;
     }
 
-    // 3. Backspace key at start of a bulleted heading removes the heading bullet without deleting text
+    // 3. Backspace key at start of a bulleted heading with text removes the heading bullet
     if (
       e.key === 'Backspace' &&
       (block.type === 'h1' || block.type === 'h2' || block.type === 'h3' || block.type === 'h4') &&
-      block.bulleted
+      block.bulleted &&
+      block.content.trim() !== ''
     ) {
       const target = e.currentTarget as HTMLInputElement | HTMLTextAreaElement;
       if (target.selectionStart === 0 && target.selectionEnd === 0) {
@@ -4904,18 +4991,11 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
       }
     }
 
-    // 4. Backspace key when empty: un-indents or cancels list mode back to paragraph
-    if (e.key === 'Backspace' && (!block.content || block.content.trim() === '')) {
-      if (block.type === 'bullet' || block.type === 'numbered' || block.type === 'todo') {
-        if (block.indent && block.indent > 0) {
-          e.preventDefault();
-          onUpdateBlock(block.id, { indent: block.indent - 1 });
-          return;
-        }
-        e.preventDefault();
-        onUpdateBlock(block.id, { type: 'paragraph', indent: 0 });
-        return;
-      }
+    // 4. Backspace or Delete on an empty block removes the block and returns focus to the last block
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !isReadMode && block.content === '') {
+      e.preventDefault();
+      onDelete(block.id, { focusPrevious: true });
+      return;
     }
   };
 
@@ -5887,7 +5967,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                 className={`relative group/tile ${isResizing ? '' : 'transition-all duration-150'}`}
                 style={{
                   width: `${effectiveWidth}%`,
-                  minWidth: '340px',
+                  minWidth: 'min(100%, 200px)',
                   maxWidth: '100%',
                   transition: isResizing ? 'none' : undefined,
                   willChange: isResizing ? 'width' : undefined,
@@ -6333,7 +6413,7 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                 : (e) => {
                     if (e.key === 'Backspace' || e.key === 'Delete') {
                       e.preventDefault();
-                      onDelete(block.id);
+                      onDelete(block.id, { focusPrevious: true });
                     }
                   }
             }
@@ -6576,7 +6656,11 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             ? block.bulletItems
             : [{ id: 'b-0', text: block.content || '', indent: block.indent || 0 }];
 
-          const updateItems = (newItems: Array<{ id: string; text: string; indent: number }>, focusId?: string) => {
+          const updateItems = (
+            newItems: Array<{ id: string; text: string; indent: number }>,
+            focusId?: string,
+            caretPos?: number
+          ) => {
             onUpdateBlock(block.id, {
               bulletItems: newItems,
               content: newItems.map((it) => it.text).join('\n'),
@@ -6584,10 +6668,29 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             });
             if (focusId) {
               setEditingField(`bullet:${focusId}`);
-              setTimeout(() => {
-                const el = document.getElementById(`bullet-input-${block.id}-${focusId}`);
-                if (el) el.focus();
-              }, 15);
+              const applyFocus = () => {
+                const el = document.getElementById(
+                  `bullet-input-${block.id}-${focusId}`
+                ) as HTMLTextAreaElement | null;
+                if (el) {
+                  try {
+                    el.focus({ preventScroll: true });
+                  } catch {
+                    el.focus();
+                  }
+                  const pos =
+                    typeof caretPos === 'number' ? caretPos : el.value.length;
+                  try {
+                    el.setSelectionRange(pos, pos);
+                  } catch {
+                    // ignore
+                  }
+                }
+              };
+              requestAnimationFrame(() => {
+                applyFocus();
+                setTimeout(applyFocus, 20);
+              });
             }
           };
 
@@ -6746,6 +6849,18 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                             return;
                           }
 
+                          if ((e.key === 'Backspace' || e.key === 'Delete') && item.text === '') {
+                            e.preventDefault();
+                            if (items.length > 1) {
+                              const next = items.filter((_, i) => i !== idx);
+                              const prevItem = next[Math.max(0, idx - 1)];
+                              updateItems(next, prevItem?.id, prevItem?.text.length ?? 0);
+                            } else {
+                              onDelete(block.id, { focusPrevious: true });
+                            }
+                            return;
+                          }
+
                           if (
                             e.key === 'Backspace' &&
                             e.currentTarget.selectionStart === 0 &&
@@ -6755,27 +6870,14 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                               e.preventDefault();
                               const next = [...items];
                               next[idx] = { ...item, indent: indentLevel - 1 };
-                              updateItems(next, item.id);
-                            } else if (item.text === '' && items.length > 1) {
-                              e.preventDefault();
-                              const next = items.filter((_, i) => i !== idx);
-                              updateItems(next, items[Math.max(0, idx - 1)]?.id);
-                            } else if (idx > 0 && item.text !== '') {
+                              updateItems(next, item.id, 0);
+                            } else if (idx > 0) {
                               e.preventDefault();
                               const prevItem = items[idx - 1];
                               const joinPos = prevItem.text.length;
                               const next = items.filter((_, i) => i !== idx);
                               next[idx - 1] = { ...prevItem, text: prevItem.text + item.text };
-                              updateItems(next, prevItem.id);
-                              setTimeout(() => {
-                                const el = document.getElementById(
-                                  `bullet-input-${block.id}-${prevItem.id}`
-                                ) as HTMLTextAreaElement | null;
-                                if (el) {
-                                  el.focus();
-                                  el.setSelectionRange(joinPos, joinPos);
-                                }
-                              }, 20);
+                              updateItems(next, prevItem.id, joinPos);
                             } else if (items.length === 1) {
                               e.preventDefault();
                               onUpdateBlock(block.id, {
@@ -6836,17 +6938,28 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             });
             if (focusId) {
               setEditingField(`numbered:${focusId}`);
-              setTimeout(() => {
+              const applyFocus = () => {
                 const el = document.getElementById(
                   `numbered-input-${block.id}-${focusId}`
                 ) as HTMLTextAreaElement | null;
                 if (el) {
-                  el.focus();
-                  if (typeof caretPos === 'number') {
-                    el.setSelectionRange(caretPos, caretPos);
+                  try {
+                    el.focus({ preventScroll: true });
+                  } catch {
+                    el.focus();
+                  }
+                  const pos = typeof caretPos === 'number' ? caretPos : el.value.length;
+                  try {
+                    el.setSelectionRange(pos, pos);
+                  } catch {
+                    // ignore
                   }
                 }
-              }, 15);
+              };
+              requestAnimationFrame(() => {
+                applyFocus();
+                setTimeout(applyFocus, 20);
+              });
             }
           };
 
@@ -6975,6 +7088,18 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                             return;
                           }
 
+                          if ((e.key === 'Backspace' || e.key === 'Delete') && item.text === '') {
+                            e.preventDefault();
+                            if (items.length > 1) {
+                              const next = items.filter((_, i) => i !== idx);
+                              const prevItem = next[Math.max(0, idx - 1)];
+                              updateNumberedItems(next, prevItem?.id, prevItem?.text.length ?? 0);
+                            } else {
+                              onDelete(block.id, { focusPrevious: true });
+                            }
+                            return;
+                          }
+
                           if (
                             e.key === 'Backspace' &&
                             e.currentTarget.selectionStart === 0 &&
@@ -6993,13 +7118,8 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                               const next = items.filter((_, i) => i !== idx);
                               next[idx - 1] = { ...prevItem, text: prevItem.text + item.text };
                               updateNumberedItems(next, prevItem.id, joinPos);
-                            } else if (items.length > 1) {
-                              if (item.text === '') {
-                                const next = items.filter((_, i) => i !== idx);
-                                updateNumberedItems(next, next[0]?.id, 0);
-                              }
                             } else {
-                              // Single item at indent 0: convert back to paragraph preserving text
+                              // First item at indent 0: convert back to paragraph preserving text
                               onUpdateBlock(block.id, {
                                 type: 'paragraph',
                                 content: item.text,
@@ -7028,7 +7148,11 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             ? block.todoItems
             : [{ id: 't-0', text: block.content || '', checked: Boolean(block.checked) }];
 
-          const updateItems = (newItems: Array<{ id: string; text: string; checked: boolean }>, focusId?: string) => {
+          const updateItems = (
+            newItems: Array<{ id: string; text: string; checked: boolean }>,
+            focusId?: string,
+            caretPos?: number
+          ) => {
             onUpdateBlock(block.id, {
               todoItems: newItems,
               content: newItems.map((it) => `${it.checked ? '[x] ' : '[ ] '}${it.text}`).join('\n'),
@@ -7036,10 +7160,28 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
             });
             if (focusId) {
               setEditingField(`todo:${focusId}`);
-              setTimeout(() => {
-                const el = document.getElementById(`todo-input-${block.id}-${focusId}`);
-                if (el) el.focus();
-              }, 15);
+              const applyFocus = () => {
+                const el = document.getElementById(
+                  `todo-input-${block.id}-${focusId}`
+                ) as HTMLTextAreaElement | null;
+                if (el) {
+                  try {
+                    el.focus({ preventScroll: true });
+                  } catch {
+                    el.focus();
+                  }
+                  const pos = typeof caretPos === 'number' ? caretPos : el.value.length;
+                  try {
+                    el.setSelectionRange(pos, pos);
+                  } catch {
+                    // ignore
+                  }
+                }
+              };
+              requestAnimationFrame(() => {
+                applyFocus();
+                setTimeout(applyFocus, 20);
+              });
             }
           };
 
@@ -7143,13 +7285,14 @@ const NoteBlockItem = React.memo(React.forwardRef<HTMLDivElement, NoteBlockItemP
                             return;
                           }
 
-                          if (e.key === 'Backspace' && item.text === '') {
+                          if ((e.key === 'Backspace' || e.key === 'Delete') && item.text === '') {
                             e.preventDefault();
                             if (items.length > 1) {
                               const next = items.filter((_, i) => i !== idx);
-                              updateItems(next, items[Math.max(0, idx - 1)]?.id);
+                              const prevItem = next[Math.max(0, idx - 1)];
+                              updateItems(next, prevItem?.id, prevItem?.text.length ?? 0);
                             } else {
-                              onUpdateBlock(block.id, { type: 'paragraph', content: '', todoItems: undefined, checked: false });
+                              onDelete(block.id, { focusPrevious: true });
                             }
                           }
                         }}
@@ -9271,6 +9414,16 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (readModeClearTimerRef.current) clearTimeout(readModeClearTimerRef.current);
     };
   }, []);
+  const [cropModalState, setCropModalState] = useState<{
+    imageUrl: string;
+    onApply: (croppedDataUrl: string) => void;
+  } | null>(null);
+  const handleOpenImageCrop = React.useCallback(
+    (imageUrl: string, onApply: (croppedDataUrl: string) => void) => {
+      setCropModalState({ imageUrl, onApply });
+    },
+    []
+  );
   const [mobilePagesOpen, setMobilePagesOpen] = useState(false);
   const [mobileNavTab, setMobileNavTab] = useState<'pages' | 'notebooks'>('pages');
   const [mobileInsertSheetOpen, setMobileInsertSheetOpen] = useState(false);
@@ -11047,9 +11200,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         checked: false,
         language: type === 'code' ? 'python' : undefined,
         imageUrl: type === 'image' ? '' : undefined,
+        imageFitMode: type === 'image' ? 'fit' : undefined,
         caption: type === 'image' ? '' : undefined,
         width: 100,
-        height: 340,
+        height: type === 'image' ? undefined : 340,
         sideMode: 'none',
         sideBlockType: 'code',
         sideCodeLanguage: 'python',
@@ -12178,7 +12332,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   );
 
   const handleDeleteBlock = React.useCallback(
-    (blockId: string) => {
+    (blockId: string, options?: { focusPrevious?: boolean }) => {
+      const blocksBeforeDelete = currentPageRef.current?.blocks ?? [];
+      const deleteIdx = blocksBeforeDelete.findIndex((b) => b.id === blockId);
+      const prevBlock = deleteIdx > 0 ? blocksBeforeDelete[deleteIdx - 1] : null;
+      const shouldFocusPageTitle = Boolean(options?.focusPrevious && deleteIdx === 0);
+
       prepareRemovalScrollAnchor(new Set([blockId]));
       setBlockExitKind('delete');
       updateCurrentPage(
@@ -12190,9 +12349,313 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         { historyKind: 'structural', deferUpstream: true }
       );
       stabilizeScrollAfterRemoval();
+
+      if (options?.focusPrevious) {
+        const focusEndOfEl = (inputEl: HTMLInputElement | HTMLTextAreaElement) => {
+          try {
+            inputEl.focus({ preventScroll: true });
+          } catch {
+            inputEl.focus();
+          }
+          const endPos = inputEl.value.length;
+          try {
+            inputEl.setSelectionRange(endPos, endPos);
+          } catch {
+            // ignore selection errors on non-text inputs
+          }
+        };
+
+        const focusPreviousTarget = () => {
+          if (shouldFocusPageTitle) {
+            const root = document.querySelector('[data-onenote-root="true"]');
+            const titleInput = root?.querySelector<HTMLInputElement>(
+              'input[placeholder="Page Title..."]'
+            );
+            if (titleInput) {
+              focusEndOfEl(titleInput);
+              return true;
+            }
+            return false;
+          }
+          if (!prevBlock) return false;
+          const prevBlockEl = document.querySelector<HTMLElement>(
+            `[data-block-id="${CSS.escape(prevBlock.id)}"]`
+          );
+          if (!prevBlockEl) return false;
+
+          const escapedId = CSS.escape(prevBlock.id);
+          const candidateSelector = [
+            `[id^="para-input-${escapedId}"]`,
+            `[id^="heading-input-${escapedId}"]`,
+            `[id^="callout-input-${escapedId}"]`,
+            `[id^="quote-input-${escapedId}"]`,
+            `[id^="bullet-input-${escapedId}"]`,
+            `[id^="numbered-input-${escapedId}"]`,
+            `[id^="todo-input-${escapedId}"]`,
+            `[data-rich-block-id="${escapedId}"]`,
+          ].join(', ');
+          const candidates = Array.from(prevBlockEl.querySelectorAll<HTMLElement>(candidateSelector));
+          const lastCandidate = candidates[candidates.length - 1] ?? null;
+
+          if (lastCandidate) {
+            if (
+              lastCandidate instanceof HTMLTextAreaElement ||
+              lastCandidate instanceof HTMLInputElement
+            ) {
+              focusEndOfEl(lastCandidate);
+              return true;
+            }
+            // Previous block or last list item is rendered in rich-HTML display mode: click it to enter edit mode
+            lastCandidate.click();
+            requestAnimationFrame(() => {
+              const afterClickInputs = Array.from(
+                prevBlockEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+                  'textarea, input:not([type="checkbox"]):not([type="file"])'
+                )
+              );
+              const targetInput = afterClickInputs[afterClickInputs.length - 1];
+              if (targetInput) {
+                focusEndOfEl(targetInput);
+              }
+            });
+            return true;
+          }
+
+          const fallbackInputs = Array.from(
+            prevBlockEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+              'textarea, input:not([type="checkbox"]):not([type="file"])'
+            )
+          );
+          const fallbackInput = fallbackInputs[fallbackInputs.length - 1];
+          if (fallbackInput) {
+            focusEndOfEl(fallbackInput);
+            return true;
+          }
+          return false;
+        };
+
+        requestAnimationFrame(() => {
+          if (!focusPreviousTarget()) {
+            window.setTimeout(() => {
+              focusPreviousTarget();
+            }, 25);
+          }
+        });
+      }
     },
     [prepareRemovalScrollAnchor, stabilizeScrollAfterRemoval, updateCurrentPage]
   );
+
+  // Convert clipboard image Blob/File to a normalized data URL (preserves full crispness while protecting storage quota)
+  const readClipboardImageAsDataUrl = React.useCallback(async (file: File): Promise<string | null> => {
+    const rawDataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+    if (!rawDataUrl) return null;
+    if (
+      file.size <= 1_400_000 ||
+      file.type === 'image/svg+xml' ||
+      file.type === 'image/gif'
+    ) {
+      return rawDataUrl;
+    }
+    // Re-encode oversized screenshots cleanly as high-quality WebP so pages stay snappy
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('decode failed'));
+        el.src = rawDataUrl;
+      });
+      const maxDim = 2200;
+      const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return rawDataUrl;
+      ctx.drawImage(img, 0, 0, w, h);
+      const webpUrl = canvas.toDataURL('image/webp', 0.9);
+      if (webpUrl.startsWith('data:image/webp') && webpUrl.length < rawDataUrl.length) {
+        return webpUrl;
+      }
+    } catch {
+      // Fallback to rawDataUrl
+    }
+    return rawDataUrl;
+  }, []);
+
+  // Direct Ctrl+V / Cmd+V clipboard image paste anywhere inside Aether Note
+  const handleInsertClipboardImage = React.useCallback(
+    async (file: File, focusedBlockId: string | null) => {
+      if (!activeIdsRef.current.pageId || isReadModeRef.current) return;
+      const dataUrl = await readClipboardImageAsDataUrl(file);
+      if (!dataUrl || !activeIdsRef.current.pageId) return;
+
+      const currentBlocks = currentPageRef.current?.blocks ?? [];
+      const targetBlock = focusedBlockId
+        ? currentBlocks.find((b) => b.id === focusedBlockId) ?? null
+        : null;
+
+      // Replace an empty image dropzone or empty paragraph cleanly in-place
+      if (
+        targetBlock &&
+        ((targetBlock.type === 'image' && !targetBlock.imageUrl) ||
+          (targetBlock.type === 'paragraph' &&
+            !(targetBlock.content || '').trim() &&
+            (!targetBlock.sideMode || targetBlock.sideMode === 'none')))
+      ) {
+        const targetId = targetBlock.id;
+        updateCurrentPage(
+          (page) => ({
+            ...page,
+            blocks: page.blocks.map((b) =>
+              b.id === targetId
+                ? {
+                    ...b,
+                    type: 'image',
+                    content: '',
+                    imageUrl: dataUrl,
+                    imageFitMode: 'fit',
+                    height: undefined,
+                    width: b.width ?? 100,
+                  }
+                : b
+            ),
+            updatedAt: 'Just now',
+          }),
+          { historyKind: 'structural' }
+        );
+        markNewlyAddedBlocks([targetId], 460);
+        requestAnimationFrame(() => {
+          const blockEl = document.querySelector<HTMLElement>(
+            `[data-block-id="${CSS.escape(targetId)}"]`
+          );
+          if (blockEl) scrollCanvasSmoothlyToElement(blockEl, 'insert-inline');
+        });
+        return;
+      }
+
+      const newBlockId = `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newBlock: NoteBlock = {
+        id: newBlockId,
+        type: 'image',
+        content: '',
+        checked: false,
+        imageUrl: dataUrl,
+        imageFitMode: 'fit',
+        caption: '',
+        width: 100,
+        height: undefined,
+        sideMode: 'none',
+        sideBlockType: 'code',
+        sideCodeLanguage: 'python',
+        sideCodeContent: '',
+        sideContent: '',
+      };
+
+      let resolvedIsBottom = false;
+      captureBlockFlipPositions();
+      markNewlyAddedBlocks([newBlockId], 460);
+
+      updateCurrentPage(
+        (page) => {
+          const nextBlocks = [...page.blocks];
+          if (focusedBlockId) {
+            const idx = nextBlocks.findIndex((b) => b.id === focusedBlockId);
+            if (idx !== -1) {
+              nextBlocks.splice(idx + 1, 0, newBlock);
+              resolvedIsBottom = idx + 1 === nextBlocks.length - 1;
+              return { ...page, blocks: nextBlocks, updatedAt: 'Just now' };
+            }
+          }
+          nextBlocks.push(newBlock);
+          resolvedIsBottom = true;
+          return { ...page, blocks: nextBlocks, updatedAt: 'Just now' };
+        },
+        { historyKind: 'structural' }
+      );
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const blockEl = document.querySelector<HTMLElement>(
+            `[data-block-id="${CSS.escape(newBlockId)}"]`
+          );
+          if (blockEl) {
+            scrollCanvasSmoothlyToElement(
+              blockEl,
+              resolvedIsBottom ? 'insert-bottom' : 'insert-inline'
+            );
+          }
+        });
+      });
+    },
+    [
+      captureBlockFlipPositions,
+      markNewlyAddedBlocks,
+      readClipboardImageAsDataUrl,
+      scrollCanvasSmoothlyToElement,
+      updateCurrentPage,
+    ]
+  );
+
+  useEffect(() => {
+    if (!isOpen || isReadMode) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      if (isReadModeRef.current) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const rootEl = document.querySelector('[data-onenote-root="true"]');
+      if (!rootEl) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      // Only intercept if focus is inside Aether Note (or on body while Aether Note is visible)
+      if (activeEl && activeEl !== document.body && !rootEl.contains(activeEl)) return;
+      // Do not hijack pastes into sidebar search or rename inputs
+      if (activeEl && activeEl.closest('aside')) return;
+
+      const clipboard = e.clipboardData;
+      if (!clipboard) return;
+      let imageFile: File | null = null;
+      if (clipboard.items && clipboard.items.length > 0) {
+        for (let i = 0; i < clipboard.items.length; i++) {
+          const item = clipboard.items[i];
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            const f = item.getAsFile();
+            if (f) {
+              imageFile = f;
+              break;
+            }
+          }
+        }
+      }
+      if (!imageFile && clipboard.files && clipboard.files.length > 0) {
+        for (let i = 0; i < clipboard.files.length; i++) {
+          const f = clipboard.files[i];
+          if (f.type.startsWith('image/')) {
+            imageFile = f;
+            break;
+          }
+        }
+      }
+      if (!imageFile) return;
+
+      // Prevent browser from pasting placeholder text/file-path while image is read
+      e.preventDefault();
+      e.stopPropagation();
+
+      const focusedBlockEl = activeEl?.closest?.('[data-block-id]') as HTMLElement | null;
+      const focusedBlockId = focusedBlockEl?.getAttribute('data-block-id') ?? null;
+      void handleInsertClipboardImage(imageFile, focusedBlockId);
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [isOpen, isReadMode, handleInsertClipboardImage]);
 
   // Execute synchronous pre-paint drag slot compensation and GPU-composited FLIP glide for siblings
   useLayoutEffect(() => {
@@ -17215,6 +17678,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                                     onInsertBlockAfter={handleInsertBlockAfter}
                                     onInsertBlocksAfter={handleInsertBlocksAfter}
                                     onDetachCompanionBlock={handleDetachCompanionBlock}
+                                    onOpenImageCrop={handleOpenImageCrop}
                                     onContextMenu={handleBlockContextMenu}
                                   />
                                 </motion.div>
@@ -18130,6 +18594,21 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           />
         );
       })()}
+
+      {/* Interactive Image Crop Studio Modal */}
+      {cropModalState && (
+        <OneNoteImageCropModal
+          isOpen={Boolean(cropModalState)}
+          imageUrl={cropModalState.imageUrl}
+          darkMode={darkMode}
+          accentColor={currentSection?.color || activePalette.primary}
+          onClose={() => setCropModalState(null)}
+          onApplyCrop={(croppedDataUrl) => {
+            cropModalState.onApply(croppedDataUrl);
+            setCropModalState(null);
+          }}
+        />
+      )}
 
       {/* Seamless Edit <-> Read Mode Optical Frosted Blur Transition Overlay */}
       <ReadModeTransitionOverlay

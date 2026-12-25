@@ -1082,7 +1082,7 @@ export const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = (
     };
   }, [kind, dataUrl, textContent, title]);
 
-  // 1. Generated Markdown documents (e.g. Aether-Notebook Studio outputs)
+  // 1. Generated Markdown documents (e.g. Aether Studio outputs)
   if (isGenerated && textContent) {
     return (
       <iframe

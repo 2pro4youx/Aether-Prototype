@@ -663,8 +663,8 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                 {(() => {
                   const firstName = extractFirstName(signedInUser?.displayName || guestNameInput.trim());
                   return firstName
-                    ? `Hi ${firstName}, add your Google Gemini API key to activate Eclipse, Gemini Workspace, and Aether-Notebook AI. You can also continue without a key — AI features will stay disabled until you add one in Settings.`
-                    : 'Add your Google Gemini API key to activate Eclipse, Gemini Workspace, and Aether-Notebook AI. You can also continue without a key — AI features will stay disabled until you add one in Settings.';
+                    ? `Hi ${firstName}, add your Google Gemini API key to activate Eclipse, Gemini Workspace, and Aether Studio AI. You can also continue without a key — AI features will stay disabled until you add one in Settings.`
+                    : 'Add your Google Gemini API key to activate Eclipse, Gemini Workspace, and Aether Studio AI. You can also continue without a key — AI features will stay disabled until you add one in Settings.';
                 })()}
               </p>
             </div>

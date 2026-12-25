@@ -579,7 +579,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           description:
             linkedWs.description ||
             it.description ||
-            'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
+            'Synchronized Aether Studio, Aether-Note & Gemini research suite.',
           star: Boolean(linkedWs.starred),
         };
       }
@@ -595,8 +595,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           type: 'workspace',
           folder: ws.folder || ASSORTED_FOLDER,
           updatedAt: ws.updatedAt,
-          tags: ['Workspace', 'Aether-Notebook', 'Aether-Note', 'Gemini'],
-          description: ws.description || 'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
+          tags: ['Workspace', 'Aether Studio', 'Aether-Note', 'Gemini'],
+          description: ws.description || 'Synchronized Aether Studio, Aether-Note & Gemini research suite.',
           star: Boolean(ws.starred),
           workspaceId: ws.id,
         });
@@ -1881,7 +1881,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {t === 'all' ? 'All' : t === 'workspace' ? 'Workspaces' : t === 'notebook' ? 'Aether-Notebook' : t}
+                {t === 'all' ? 'All' : t === 'workspace' ? 'Workspaces' : t === 'notebook' ? 'Aether Studio' : t}
               </button>
             ))}
           </div>
@@ -2124,7 +2124,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                 }}
                               >
                                 {isWorkspace && <Layers className="w-3 h-3" />}
-                                <span>{item.type === 'notebook' ? 'Aether-Notebook' : item.type}</span>
+                                <span>{item.type === 'notebook' ? 'Aether Studio' : item.type}</span>
                               </span>
                             </div>
 
@@ -2267,7 +2267,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                 darkMode ? 'bg-slate-950/40 border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
                               }`}
                             >
-                              <span className="flex items-center gap-1" title="Sources in Aether-Notebook">
+                              <span className="flex items-center gap-1" title="Sources in Aether Studio">
                                 <BookOpen
                                   className="w-3.5 h-3.5"
                                   style={{ color: getReadableAccentTextColor(activePalette.primary, darkMode) }}
@@ -3294,8 +3294,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             },
             {
               key: 'includeNotebookChats',
-              title: 'Aether-Notebook Chats',
-              subtitle: 'Grounded Q&A history in Notebook studio',
+              title: 'Aether Studio Chats',
+              subtitle: 'Grounded Q&A history in Aether Studio',
               countLabel:
                 notebookChatCount > 0
                   ? `${notebookChatCount} message${notebookChatCount === 1 ? '' : 's'}`
@@ -3304,7 +3304,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             },
             {
               key: 'includeNotebookSources',
-              title: 'Aether-Notebook Sources',
+              title: 'Aether Studio Sources',
               subtitle: 'Uploaded PDFs, documents, excerpts & references',
               countLabel:
                 notebookSourceCount > 0

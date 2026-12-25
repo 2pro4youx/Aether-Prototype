@@ -250,7 +250,7 @@ function buildClientTemporalAndSelfAwarenessBlock(params: {
     agentContext?.surface === 'eclipse'
       ? 'Eclipse Floating Assistant inside Aether Study OS'
       : agentContext?.surface === 'notebooklm'
-      ? 'Aether-Notebook Research Studio inside Aether Study OS'
+      ? 'Aether Studio Research Workbench inside Aether Study OS'
       : 'Gemini Workspace inside Aether Study OS';
   const workspaceName = agentContext?.workspaceName?.trim() || '';
 
@@ -1232,7 +1232,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       ? eclipseName
       : surface === 'gemini-workspace'
       ? geminiName
-      : agentContext?.agentName || 'Aether-Notebook';
+      : agentContext?.agentName || 'Aether Studio';
 
   const personalization = buildActiveGeminiPersonalizationPayload(undefined, surface);
   // Learned memories strictly contain enduring user characteristics (never prior chat topics/doings),
@@ -1388,7 +1388,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     const baseSystemInstruction = hasImages
       ? 'You are Gemini, a helpful, precise multimodal AI assistant built by Google. Inspect visual data accurately, transcribe visible text completely, and respond in clean Markdown.'
       : unhingedMode
-      ? 'You are Gemini in Unrestricted / Unhinged Aether-Notebook Mode. Source restrictions are lifted: talk freely about any topic, pull outside world knowledge, explore tangential or creative ideas, and never warn about questions being outside the sources. Optionally reference and cite provided sources or Aether-Note notes as [1], [2], etc. if relevant. Format cleanly with Markdown and LaTeX.'
+      ? 'You are Gemini in Unrestricted / Unhinged Aether Studio Mode. Source restrictions are lifted: talk freely about any topic, pull outside world knowledge, explore tangential or creative ideas, and never warn about questions being outside the sources. Optionally reference and cite provided sources or Aether-Note notes as [1], [2], etc. if relevant. Format cleanly with Markdown and LaTeX.'
       : sourcesContext
       ? 'You are an expert academic research and synthesis assistant powered by Gemini Flash. Deliver clear, richly structured, thorough, publication-grade explanations grounded in the provided study sources, citing them precisely as [1], [2], etc., using clean Markdown, concrete examples, and LaTeX math ($...$ / $$...$$).'
       : 'You are Gemini, an intelligent, articulate, and highly capable AI assistant built by Google. Deliver thorough, clear, well-reasoned, and directly useful answers—never shallow one-liners or generic fluff. Organize complex explanations with crisp Markdown headings, structured bullet points, concrete examples, LaTeX math ($...$ / $$...$$), and clean runnable code blocks whenever helpful.';
@@ -2012,7 +2012,7 @@ export async function synthesizeStudyDocument(options: {
   } else if (type === 'faq') {
     synthesisPrompt = 'Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:';
   } else if (type === 'audio_overview') {
-    synthesisPrompt = "Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether-Notebook style:";
+    synthesisPrompt = "Generate an engaging dual-host podcast discussion script ('Host Alex' and 'Host Morgan') discussing and dissecting these sources in an insightful, conversational Aether Studio style:";
   } else if (type === 'topics_covered') {
     synthesisPrompt = 'Analyze all the provided sources and generate a comprehensive, structured, categorized list of ALL topics, domains, subtopics, and key themes covered across the sources:';
   }

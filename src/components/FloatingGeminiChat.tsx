@@ -187,7 +187,7 @@ function buildWorkspaceConversationContext(
     if (valid.length > 0) {
       const lines: string[] = [];
       for (const m of valid) {
-        const speaker = m.role === 'user' ? 'User' : 'Aether-Notebook';
+        const speaker = m.role === 'user' ? 'User' : 'Aether Studio';
         const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 420);
         const line = `- ${speaker}: ${snippet}`;
         if (budget - line.length < 200) break;
@@ -195,7 +195,7 @@ function buildWorkspaceConversationContext(
         lines.push(line);
       }
       if (lines.length > 0) {
-        sections.push(`[Recent Aether-Notebook Chat in This Workspace]:\n${lines.join('\n')}`);
+        sections.push(`[Recent Aether Studio Chat in This Workspace]:\n${lines.join('\n')}`);
       }
     }
   }
@@ -2383,7 +2383,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }
       }
 
-      // Gather active workspace sources (Aether-Notebook sources: images, PDFs, Office docs, text)
+      // Gather active workspace sources (Aether Studio sources: images, PDFs, Office docs, text)
       // and hydrate any compacted binaries from IndexedDB so Eclipse AI always sees real source visuals!
       const rawActiveWorkspaceSources: NotebookSource[] =
         !effectiveWsId

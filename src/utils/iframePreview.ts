@@ -451,7 +451,7 @@ export function buildGeneratedMarkdownIframeDoc(
 <body>
   <article class="page">
     <header class="doc-header">
-      <div class="doc-badge">Aether-Notebook Generated Document</div>
+      <div class="doc-badge">Aether Studio Generated Document</div>
       <h1 class="doc-title">${safeTitle}</h1>
     </header>
     ${bodyHtml}

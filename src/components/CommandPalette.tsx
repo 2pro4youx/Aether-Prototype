@@ -87,13 +87,13 @@ export const KEYBOARD_SHORTCUTS: ShortcutDef[] = [
   { id: 'alt-4', group: 'Navigation', label: 'Go to Analytics', keys: ['Alt', '4'] },
   { id: 'alt-5', group: 'Navigation', label: 'Go to Settings', keys: ['Alt', '5'] },
   { id: 'alt-1-ws', group: 'Studios & Actions', label: 'Gemini Workspace (Focused Workspace)', keys: ['Alt', '1'] },
-  { id: 'alt-2-ws', group: 'Studios & Actions', label: 'Aether Notebook (Focused Workspace)', keys: ['Alt', '2'] },
+  { id: 'alt-2-ws', group: 'Studios & Actions', label: 'Aether Studio (Focused Workspace)', keys: ['Alt', '2'] },
   { id: 'alt-3-ws', group: 'Studios & Actions', label: 'Aether Note (Focused Workspace)', keys: ['Alt', '3'] },
   { id: 'alt-n', group: 'Studios & Actions', label: 'Open Create New', keys: ['Alt', 'N'] },
   { id: 'alt-w', group: 'Studios & Actions', label: 'Toggle Workspaces Studio', keys: ['Alt', 'W'] },
   { id: 'alt-t', group: 'Studios & Actions', label: 'Toggle Dark / Light Mode', keys: ['Alt', 'T'] },
   { id: 'alt-g', group: 'Studios & Actions', label: 'Switch to Gemini Workspace', keys: ['Alt', 'G'] },
-  { id: 'alt-b', group: 'Studios & Actions', label: 'Switch to Aether-Notebook', keys: ['Alt', 'B'] },
+  { id: 'alt-b', group: 'Studios & Actions', label: 'Switch to Aether Studio', keys: ['Alt', 'B'] },
   { id: 'alt-e', group: 'Studios & Actions', label: 'Switch to Aether-Note', keys: ['Alt', 'E'] },
 ];
 
@@ -391,9 +391,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(
         {
           id: 'act-notebooklm',
           group: 'Actions',
-          title: 'Open Aether-Notebook',
+          title: 'Open Aether Studio',
           subtitle: 'Source-grounded study studio & synthesis workbench',
-          keywords: 'notebooklm sources pdf grounding synthesis',
+          keywords: 'aether studio notebooklm sources pdf grounding synthesis',
           shortcut: isWorkspaceFocused ? 'Alt + 2 / B' : 'Alt + B',
           icon: <BookOpen className="w-4 h-4" />,
           onSelect: () => onSelectStudioSurface('notebooklm'),

@@ -1364,7 +1364,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                         </button>
                       )}
 
-                      {/* Aether Notebook */}
+                      {/* Aether Studio */}
                       {workspaceMode !== 'onenote-only' && (
                         <button
                           type="button"
@@ -1381,8 +1381,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                               ? { color: darkMode ? '#ffffff' : activePalette.primary }
                               : undefined
                           }
-                          title="Aether Notebook"
-                          aria-label="Aether Notebook"
+                          title="Aether Studio"
+                          aria-label="Aether Studio"
                         >
                           {activeStudioSurface === 'notebooklm' && (
                             <motion.span
@@ -1393,7 +1393,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                             />
                           )}
                           <BookOpen className="w-3.5 h-3.5 relative z-10 shrink-0" />
-                          <span className="header-adaptive-label relative z-10">Aether Notebook</span>
+                          <span className="header-adaptive-label relative z-10">Aether Studio</span>
                         </button>
                       )}
 

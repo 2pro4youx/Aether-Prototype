@@ -436,7 +436,7 @@ export function buildActiveGeminiPersonalizationPayload(
     surface === 'eclipse'
       ? eclipseName
       : surface === 'notebooklm'
-      ? 'Aether-Notebook'
+      ? 'Aether Studio'
       : geminiName;
 
   const tier = getMemoryTierInfo(effectiveMemoryLevel);

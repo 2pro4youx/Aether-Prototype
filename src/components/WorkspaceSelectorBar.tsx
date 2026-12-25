@@ -117,7 +117,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
     }
     const nextCount = workspaces.length + 1;
     setNewWsName(`Assorted Workspace ${nextCount}`);
-    setNewWsDesc('Synchronized research workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.');
+    setNewWsDesc('Synchronized research workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.');
     setShowCreateModal(true);
   };
 
@@ -467,7 +467,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   >
                     <div className="flex items-center gap-2 md:gap-3 relative z-20">
                       {ws.mode !== 'onenote-only' ? (
-                        <span className="flex items-center gap-1" title="Exclusive sources in Aether-Notebook">
+                        <span className="flex items-center gap-1" title="Exclusive sources in Aether Studio">
                           <BookOpen className="w-3 h-3" style={{ color: activePalette.primary }} />
                           <span>{ws.sources?.length || 0}</span>
                         </span>
@@ -620,7 +620,7 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                               >
                                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: activePalette.primary }} />
                                 <span className="truncate max-w-[180px]">
-                                  Aether-Notebook: {hoveredWorkspace.sources?.[0]?.title?.slice(0, 22) || 'No sources added'}
+                                  Aether Studio: {hoveredWorkspace.sources?.[0]?.title?.slice(0, 22) || 'No sources added'}
                                 </span>
                               </div>
                             )}

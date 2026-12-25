@@ -186,7 +186,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
   const creationOptions = [
     {
       type: 'notebook' as const,
-      title: 'Aether-Notebook Workspace',
+      title: 'Aether Studio Workspace',
       description:
         'Multi-source grounded AI workspace for ingesting PDFs, research papers, and generating audio podcast scripts.',
       icon: BookOpen,
@@ -200,7 +200,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
       type: 'onenote' as const,
       title: 'Aether-Note Multi-Tab Notebook',
       description:
-        'Standalone hierarchical notebook (Notebooks > Color Sections > Pages) with rich block editing and no Aether-Notebook window.',
+        'Standalone hierarchical notebook (Notebooks > Color Sections > Pages) with rich block editing and no Aether Studio window.',
       icon: Layers,
       badge: 'Standalone',
       gradient: 'from-purple-500/20 to-indigo-500/20',
@@ -426,7 +426,7 @@ export const CreateModal: React.FC<CreateModalProps> = ({
                     darkMode ? 'text-slate-400' : 'text-slate-600'
                   }`}
                 >
-                  Launch a grounded Aether-Notebook workspace or a standalone Aether-Note notebook — additional studios are in development.
+                  Launch a grounded Aether Studio workspace or a standalone Aether-Note notebook — additional studios are in development.
                 </p>
               </div>
 

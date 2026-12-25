@@ -107,7 +107,7 @@ function buildThemeSpectrum(primary: string, accent: string): string[] {
 }
 
 const CONTEXT_LABELS: Record<NonNullable<AuditLog['targetContext']>, string> = {
-  notebooklm: 'Aether-Notebook Studio',
+  notebooklm: 'Aether Studio',
   onenote: 'Aether-Note Canvas',
   gemini: 'Gemini Live Chat',
   library: 'My Library',
@@ -1001,7 +1001,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
               const isExpanded = expandedAuditId === log.id;
               const contextLabel = log.targetContext
                 ? CONTEXT_LABELS[log.targetContext]
-                : 'Aether-Notebook Studio';
+                : 'Aether Studio';
 
               return (
                 <div

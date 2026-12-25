@@ -36,7 +36,7 @@ interface NightcoreMouseSettingsPanelProps {
 const SUPPORTED_WORKSPACES = [
   'Dashboard',
   'My Library',
-  'Aether-Notebook',
+  'Aether Studio',
   'Aether-Note',
   'Gemini Workspace',
   'Eclipse Agent',

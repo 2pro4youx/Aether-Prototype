@@ -359,6 +359,8 @@ export interface NoteBlock {
   wordSpacingEm?: number; // e.g. -0.15 .. 0.6 em
   imageUrl?: string;
   caption?: string;
+  imageFitMode?: 'fit' | 'fill';
+  sideImageFitMode?: 'fit' | 'fill';
   width?: number; // width percentage (20 to 100)
   height?: number; // vertical height in px (150 to 900)
   sideMode?: 'none' | 'left' | 'right'; // parallel side-by-side: 'left' (image on left), 'right' (image on right)

@@ -1090,7 +1090,7 @@ export function getActiveOneNoteContext(workspaceId?: string): ActiveOneNoteCont
 
 /**
  * Detects the dedicated `annote` keyword (e.g., "annote", "/annote", "annote this",
- * "annote image", "please annote") used across all agents (Eclipse, Aether-Notebook, Gemini)
+ * "annote image", "please annote") used across all agents (Eclipse, Aether Studio, Gemini)
  * to extract an attached image's or attached context's content and append it straight to the
  * currently open Aether-Note page.
  */
@@ -1145,7 +1145,7 @@ export function buildAnnoteProtocolPrompt(
 
   const targetDirective = activePage && activeSec && activeNb
     ? `[[APPEND_ONENOTE: ${activePage.title} | ${activeSec.title} | ${activeNb.title}]]`
-    : `[[SAVE_ONENOTE: Annotated Notes | AI Generated Notes | Aether-Notebook Notes]]`;
+    : `[[SAVE_ONENOTE: Annotated Notes | AI Generated Notes | Aether Studio Notes]]`;
 
   const sourceHintLines: string[] = [];
   if (options?.hasImages) {
@@ -1650,7 +1650,7 @@ function buildBlocksForNote(spec: ParsedOneNoteSpec, pageTitleForDedup?: string)
     blocks.push({
       id: `b-src-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: 'callout',
-      content: `**Synthesized by Aether-Notebook AI** · Sources: ${spec.sourceHint.trim()}`,
+      content: `**Synthesized by Aether Studio AI** · Sources: ${spec.sourceHint.trim()}`,
     });
   }
 
@@ -1820,7 +1820,7 @@ export function createOneNotePagesFromSpecs(
       : [
           {
             id: `nb-ai-${Date.now()}`,
-            title: 'Aether-Notebook Notes',
+            title: 'Aether Studio Notes',
             description: 'Notes generated and synced from Aether AI.',
             icon: '📓',
             sections: [

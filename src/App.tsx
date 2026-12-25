@@ -6189,7 +6189,7 @@ export default function App() {
       });
       logAudit(
         'Expired Sources Archived',
-        `Auto-cleared stored data for ${removed.length} Aether-Notebook source${
+        `Auto-cleared stored data for ${removed.length} Aether Studio source${
           removed.length === 1 ? '' : 's'
         } inactive for over 14 days`,
         'source'
@@ -6524,7 +6524,7 @@ export default function App() {
         const latest = updated[updated.length - 1];
         if (latest?.content) {
           logAudit(
-            latest.role === 'user' ? 'Aether-Notebook Prompt Sent' : 'Aether-Notebook Grounded Synthesis',
+            latest.role === 'user' ? 'Aether Studio Prompt Sent' : 'Aether Studio Grounded Synthesis',
             `${latest.role === 'user' ? 'Asked' : 'Synthesized'} (${ws?.sources?.filter((s) => s.selected).length || 0} active sources): ${String(latest.content).slice(0, 90)}${String(latest.content).length > 90 ? '…' : ''}`,
             'ai',
             {
@@ -6903,7 +6903,7 @@ export default function App() {
           customDesc ||
           (isOneNoteOnly
             ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
-            : 'Synchronized workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.'),
+            : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
         folder: resolvedFolder,
         mode,
         starred: isStarredTarget,
@@ -7454,7 +7454,7 @@ export default function App() {
                   wsDesc ||
                   (mode === 'onenote-only'
                     ? 'Standalone multi-tab Aether-Note notebook workspace with rich block editing.'
-                    : 'Synchronized workspace with exclusive Aether-Notebook sources, Aether-Note canvas, and Gemini AI.'),
+                    : 'Synchronized workspace with exclusive Aether Studio sources, Aether-Note canvas, and Gemini AI.'),
                 folder: targetFolder === 'Starred' ? 'Assorted Workspaces' : targetFolder,
                 mode,
                 starred: Boolean(p.starred) || targetFolder === 'Starred',
@@ -7658,7 +7658,7 @@ export default function App() {
 
   // Export a single Workspace (project) as a standalone, selective Aether JSON package
   // - Never leaks the sender's folder hierarchy (imports cleanly as a standalone workspace)
-  // - Filters strictly to the 4 user-chosen categories (Gemini chats, Aether-Notebook chats, sources, Aether-Notes)
+  // - Filters strictly to the 4 user-chosen categories (Gemini chats, Aether Studio chats, sources, Aether-Notes)
   // - Eclipse chats stay strictly private and unsharable
   const handleExportWorkspace = useCallback(
     async (
@@ -7731,8 +7731,8 @@ export default function App() {
 
       const includedParts: string[] = [];
       if (opts.includeGeminiChats) includedParts.push('Gemini Chats');
-      if (opts.includeNotebookChats) includedParts.push('Aether-Notebook Chats');
-      if (opts.includeNotebookSources) includedParts.push('Aether-Notebook Sources');
+      if (opts.includeNotebookChats) includedParts.push('Aether Studio Chats');
+      if (opts.includeNotebookSources) includedParts.push('Aether Studio Sources');
       if (opts.includeAetherNotes) includedParts.push('Aether-Notes');
 
       const res = downloadScopedBackupJson(backup, `workspace-${ws.name}`);
@@ -7930,7 +7930,7 @@ export default function App() {
               updatedAt: ws.updatedAt || 'Just now',
               tags: ['Workspace', 'Imported'],
               description:
-                ws.description || 'Synchronized Aether-Notebook, Aether-Note & Gemini research suite.',
+                ws.description || 'Synchronized Aether Studio, Aether-Note & Gemini research suite.',
               star: Boolean(ws.starred),
               workspaceId: ws.id,
             });

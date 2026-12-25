@@ -107,11 +107,19 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec25-aether-studio-note-images-blocks',
+    tag: 'Release',
+    title: 'Aether Studio Rebrand, Note Image Paste & Smart Block Deletion',
+    summary:
+      'Rebranded Aether Notebook to Aether Studio across the suite; added instant Ctrl+V clipboard image pasting into Aether Note with auto-fit sizing and interactive cropping; and made Delete/Backspace on empty bullets or blocks remove them and step focus cleanly back to the previous item.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
     id: 'chg-dec25-keyboard-command-updates',
     tag: 'UX',
     title: 'Updated Keyboard Commands & Focused Workspace Switching',
     summary:
-      'Bound Alt+N to open Create New, removed the standalone ? shortcuts trigger in favor of Cmd/Ctrl+/, and made Alt+1, Alt+2, and Alt+3 switch directly between Gemini Workspace, Aether Notebook, and Aether Note whenever a workspace is opened and focused.',
+      'Bound Alt+N to open Create New, removed the standalone ? shortcuts trigger in favor of Cmd/Ctrl+/, and made Alt+1, Alt+2, and Alt+3 switch directly between Gemini Workspace, Aether Studio, and Aether Note whenever a workspace is opened and focused.',
     dateLabel: 'Dec 25, 2026',
   },
   {
@@ -277,9 +285,9 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-workspace-title-lander-bell',
     tag: 'UI',
-    title: 'Dynamic Notebook Title & Lander Notifications',
+    title: 'Dynamic Workspace Title & Lander Notifications',
     summary:
-      'Aether-Notebook now displays your active workspace name alongside Aether Notebook in the header, and the Notification Center bell is available on the lander page when signed in.',
+      'Aether Studio now displays your active workspace name alongside Aether Studio in the header, and the Notification Center bell is available on the lander page when signed in.',
     dateLabel: 'Dec 20, 2026',
   },
   {
@@ -287,7 +295,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     tag: 'AI',
     title: 'Text-Only Image Extraction with Annote',
     summary:
-      'Using annote on images across Eclipse, Gemini, and Aether-Notebook transcribes structured Markdown notes straight to your open Aether-Note page without appending the raw image.',
+      'Using annote on images across Eclipse, Gemini, and Aether Studio transcribes structured Markdown notes straight to your open Aether-Note page without appending the raw image.',
     dateLabel: 'Dec 19, 2026',
   },
   {
@@ -333,7 +341,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-notebook-perf',
     tag: 'Perf',
-    title: 'Aether-Notebook Smooth Scroll & GPU Optics',
+    title: 'Aether Studio Smooth Scroll & GPU Optics',
     summary:
       'Restored independent column scrolling, pinned the prompt composer reliably, and moved spotlight layers onto the compositor for 60–120fps hover responsiveness.',
     dateLabel: 'Dec 10, 2026',
@@ -381,9 +389,9 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
   {
     id: 'chg-nov-notebook-palettes',
     tag: 'Release',
-    title: 'Aether-Notebook Knowledge Q&A & Palette Studio',
+    title: 'Aether Studio Knowledge Q&A & Palette Studio',
     summary:
-      'Released multi-source document synthesis in Aether-Notebook paired with live theme color palettes, custom saved palettes, and dark/light glass appearance modes.',
+      'Released multi-source document synthesis in Aether Studio paired with live theme color palettes, custom saved palettes, and dark/light glass appearance modes.',
     dateLabel: 'Nov 8, 2026',
   },
   {
