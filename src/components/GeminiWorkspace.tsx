@@ -214,7 +214,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   const [searchQuery, setSearchQuery] = useState<string>(() => initialGeminiMem?.searchQuery || '');
   const [inputMessage, setInputMessage] = useState<string>(() => initialGeminiMem?.inputDraft || '');
   const [selectedModel, setSelectedModel] = useState(
-    propSelectedModel ? mapClientRestModel(propSelectedModel) : 'gemini-4-hydrogen'
+    propSelectedModel ? mapClientRestModel(propSelectedModel) : 'gemini-3.5-flash-lite'
   );
   const [geminiName, setGeminiName] = useState<string>(
     () => getAgentDisplayNames(getGeminiPersonalization()).geminiName

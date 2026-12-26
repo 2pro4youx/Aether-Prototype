@@ -47,18 +47,18 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
-    id: 'rel-eclipse-connectivity-cycles',
+    id: 'rel-moonlight',
     category: 'appearance',
     releaseGroup: 'dec25-late',
     dateLabel: 'Dec 26, 2026 · v2.44',
-    tag: 'Latest · Eclipse Cycles',
-    title: 'Seamless Online/Offline Eclipse Top Animation & Virtual Moon Cycles on Dashboard & Agent',
+    tag: 'Moonlight',
+    title: 'Moonlight — Header Connectivity Moon, Living Daily Moon Sizes & Festival Coloring',
     summary:
-      'Online/offline switches are completely instant with zero loading screens—only a long, slow celestial Eclipse animation glides across the top while displaying explicit Online/Offline status, paired with synced 12-stage virtual eclipse cycles across Eclipse and the Dashboard Moon.',
+      'An ambient celestial layer woven across every header mode, the Dashboard, and Eclipse—delivering instant zero-loading connectivity feedback, automatic daily lunar size & phase progression, festive calendar coloring, and a cleaner Dashboard header.',
     bullets: [
-      'Replaced static disconnect warnings with ConnectivityEclipseBanner (~4.2s GPU-composited top animation): solar & lunar discs slowly converge into totality when internet returns ("Online · Eclipse is back") and slowly separate into darkness when disconnected ("Offline · Eclipse is gone"), plus clean top-left Online/Offline status in Header.',
-      'Built a 12-stage Virtual Eclipse & Lunar Cycle Engine (Total Solar Eclipse, Annular Eclipse, Partial Eclipse, Penumbral Eclipse, Lunar Totality, New Moon, Crescents, Quarters, Gibbous, Full Moon) driving dynamic vector moon geometry inside EclipseMoonIcon.',
-      'Surfaced the interactive Moon emblem right beside Dashboard alongside each cycle name rendered in muted greyed-out Cormorant Garamond italic serif, synced live with the floating Eclipse Agent tile and header.',
+      'Placed an icon-only connectivity Moon (Full Moon online, Crescent Moon offline) on the left beside Aether/Workspace across every top header mode with frosted LiquidGlass hover tooltips; when status changes while docked, the top header pops down to showcase the Moon morph animation.',
+      'Upgraded the 13-stage Astronomical Lunar & Eclipse Engine to advance moon phase and orbital apparent size automatically day-by-day (read-only across Dashboard & Eclipse), complete with Cormorant Garamond italic serif cycle labels.',
+      'Removed redundant Dashboard subtitle lines and cycle sub-captions, and added calendar-aware Festival Moons: full crimson moon across Lunar New Year event weeks and full golden-yellow moon during New Year (Dec 31–Jan 3).',
     ],
   },
   {
@@ -363,7 +363,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 26 · v2.44
+                        Dec 26 · v2.44 · Moonlight
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

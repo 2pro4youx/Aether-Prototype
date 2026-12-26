@@ -27,10 +27,11 @@ export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
   {
     id: 'gemini-3.5-flash-lite',
     name: 'Gemini 3.5 Flash Lite',
-    tag: 'Highest Limit · Ultra-Fast Lite',
-    badge: 'Max Quota',
+    tag: 'Recommended Default · Ultra-Fast Lite',
+    badge: 'Recommended Default',
     limitTier: 'Highest Limit',
     description: 'Latest ultra-fast Gemini 3.5 Flash Lite with maximum quota for rapid Q&A, quick edits, and real-time study notes.',
+    recommended: true,
   },
   {
     id: 'gemini-3.6-flash',
@@ -52,10 +53,9 @@ export const AVAILABLE_GEMINI_MODELS: GeminiModelInfo[] = [
     id: 'gemini-4-hydrogen',
     name: 'Gemini 4 Hydrogen',
     tag: 'High Limit · Gemini 4 Flash',
-    badge: 'Recommended Default',
+    badge: 'Gemini 4 Flash',
     limitTier: 'High Limit',
     description: 'Next-gen Gemini 4 Flash multimodal model balancing speed, reasoning quality, vision accuracy, and nuanced synthesis.',
-    recommended: true,
   },
   {
     id: 'gemini-2.5-flash-lite',
@@ -553,7 +553,7 @@ export function mapClientRestModel(model?: string): string {
     model === 'gemini-1.5-flash' ||
     model === 'gemini-flash-latest'
   ) {
-    return 'gemini-4-hydrogen';
+    return 'gemini-3.5-flash-lite';
   }
   if (
     model === 'gemini-2.5-pro' ||
@@ -1041,12 +1041,12 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
         ? data.models.map((m: any) => String(m?.name || '').replace(/^models\//, ''))
         : [];
       const preferred =
+        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
         modelNames.find((name) => name === 'gemini-4-hydrogen') ||
         modelNames.find((name) => name === 'gemini-3.6-flash') ||
-        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
         modelNames.find((name) => name.includes('gemini-4')) ||
         modelNames.find((name) => name === 'gemini-3.1-flash-lite') ||
-        'gemini-4-hydrogen';
+        'gemini-3.5-flash-lite';
       return {
         valid: true,
         model: preferred,
@@ -1198,7 +1198,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     rawUserMessage,
     skipMemoryLearning = false,
     isolateConversation = false,
-    model = 'gemini-4-hydrogen',
+    model = 'gemini-3.5-flash-lite',
     enableThinking = false,
     enableWebSearch = false,
     unhingedMode = false,
@@ -1851,7 +1851,7 @@ export async function streamGeminiChat(
     message,
     rawUserMessage,
     skipMemoryLearning = false,
-    model = 'gemini-4-hydrogen',
+    model = 'gemini-3.5-flash-lite',
     enableThinking = false,
     enableWebSearch = false,
     sources = [],
@@ -2038,7 +2038,7 @@ export async function synthesizeStudyDocument(options: {
 
   const restResult = await callDirectGoogleRest({
     apiKey,
-    model: model || 'gemini-4-hydrogen',
+    model: model || 'gemini-3.5-flash-lite',
     contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
     systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, insightful markdown documents.',
   });

@@ -108,11 +108,11 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-dec26-v244-eclipse-connectivity-cycles',
-    tag: 'Latest',
-    title: 'Seamless Online/Offline Eclipse Animation & Virtual Eclipse Cycles',
+    id: 'chg-dec26-v244-moonlight',
+    tag: 'Moonlight',
+    title: 'Moonlight — Header Moon Connectivity, Living Daily Lunar Sizes & Festival Moons',
     summary:
-      'Switching online or offline now happens instantaneously with zero loading screens—only a long, fluid top-centered Eclipse animation glides across the top edge (re-aligning back into Totality when internet returns with explicit "Online" status, or drifting apart and dimming when disconnected with explicit "Offline" status), paired with an always-clean top-left Online/Offline readout. Also added a live 12-stage Virtual Eclipse & Lunar Cycle Engine (Total Solar Eclipse, Annular Eclipse, Partial Eclipse, Penumbral Eclipse, Lunar Totality, and all lunar phases) synced between the Eclipse Agent icon and an interactive Moon on the Dashboard displaying each cycle’s name in a greyed-out editorial serif font.',
+      'Every top header mode (main bar, notification bar, studio bar, and workspace switcher) now hosts an icon-only connectivity Moon beside the Aether/Workspace anchor: glowing Full Moon when online, carved Crescent when offline, revealing frosted Aether-Note hover tooltips with zero loading screens—and when connection status flips inside hidden workspace headers, the top bar glides down to animate the Moon phase transition. Across the Dashboard and Eclipse copilot, moon phase and orbital size now progress automatically as days pass (non-editable), turn crimson across the Lunar New Year event weeks and golden-yellow over New Year (Dec 31–Jan 3), and declutter the Dashboard header.',
     dateLabel: 'Dec 26, 2026',
   },
   {

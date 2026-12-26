@@ -17,7 +17,7 @@ import {
   Bell,
   Search,
 } from 'lucide-react';
-import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { HeaderConnectivityMoon } from './HeaderConnectivityMoon';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActiveTab, ColorPalette } from '../types';
@@ -389,6 +389,35 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     isWorkspaceSelectorOpen,
     isCreateStudioOpen,
   ]);
+
+  const prevOnlineStatusRef = useRef<boolean>(isOnline);
+
+  // When online/offline status changes, pop open the top header bar so the moon phase animation is clearly visible
+  useEffect(() => {
+    if (prevOnlineStatusRef.current === isOnline) return;
+    prevOnlineStatusRef.current = isOnline;
+
+    if (!autoHideOnTopEdge) return;
+    if (isWorkspaceSelectorOpen || isCreateStudioOpen) return;
+
+    if (autoExitTimerRef.current !== null) {
+      window.clearTimeout(autoExitTimerRef.current);
+      autoExitTimerRef.current = null;
+    }
+
+    autoExitGraceRef.current = true;
+    setIsEdgeRevealed(true);
+    autoExitTimerRef.current = window.setTimeout(() => {
+      autoExitTimerRef.current = null;
+      autoExitGraceRef.current = false;
+      const pointerAtTopEdge = Boolean(
+        lastNavPointerRef.current && lastNavPointerRef.current.y <= 26
+      );
+      if (!navHoveredRef.current && !draggingExitRef.current && !pointerAtTopEdge) {
+        setIsEdgeRevealed(false);
+      }
+    }, 2300);
+  }, [isOnline, autoHideOnTopEdge, isWorkspaceSelectorOpen, isCreateStudioOpen]);
 
   const getTabStyle = (tab: ActiveTab) => {
     if (activeTab === tab) {
@@ -827,29 +856,16 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         !isStageHidden &&
         createPortal(
           <>
-            {/* Mobile subtle Online/Offline status (top-left, unboxed) */}
-            <div
-              className={`md:hidden fixed top-[calc(1rem+env(safe-area-inset-top,0px))] left-3 z-40 inline-flex items-center gap-1.5 text-[11px] font-medium pointer-events-auto select-none transition-colors duration-300 ${
-                !isOnline
-                  ? darkMode
-                    ? 'text-amber-300/90'
-                    : 'text-amber-700/90'
-                  : darkMode
-                  ? 'text-slate-400/75'
-                  : 'text-slate-500/80'
-              }`}
-              title={
-                !isOnline
-                  ? pendingOfflineCount > 0
-                    ? `Offline — ${pendingOfflineCount} pending local ${
-                        pendingOfflineCount === 1 ? 'change' : 'changes'
-                      } will auto-sync when connected`
-                    : 'Offline — notes & notebooks save locally and sync when reconnected'
-                  : 'Online — Cloud sync & AI connected'
-              }
-            >
-              <EclipseMoonIcon size={13} dimmed={!isOnline} />
-              <span>{isOnline ? 'Online' : 'Offline'}</span>
+            {/* Mobile icon-only connectivity Moon (Full Moon online / Crescent Moon offline, hover reveals tooltip) */}
+            <div className="md:hidden fixed top-[calc(0.95rem+env(safe-area-inset-top,0px))] left-3 z-40 pointer-events-auto">
+              <HeaderConnectivityMoon
+                isOnline={isOnline}
+                darkMode={darkMode}
+                accentColor={activePalette.primary}
+                pendingOfflineCount={pendingOfflineCount}
+                size={16}
+                tooltipSide="bottom"
+              />
             </div>
 
             {/* Mobile Command Palette Button (left of floating Settings) */}
@@ -1187,36 +1203,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       {typeof document !== 'undefined' &&
         createPortal(
           <>
-            {/* Desktop subtle Online/Offline status (top-left, unboxed metadata) */}
-            <div
-              className={`hidden md:inline-flex fixed top-5 left-5 z-[355] items-center gap-1.5 text-[11px] font-medium pointer-events-auto select-none transition-colors duration-300 ${
-                !isOnline
-                  ? darkMode
-                    ? 'text-amber-300/90'
-                    : 'text-amber-700/90'
-                  : darkMode
-                  ? 'text-slate-400/70'
-                  : 'text-slate-500/80'
-              }`}
-              title={
-                !isOnline
-                  ? pendingOfflineCount > 0
-                    ? `Offline — ${pendingOfflineCount} pending local ${
-                        pendingOfflineCount === 1 ? 'change' : 'changes'
-                      } will auto-sync when connected`
-                    : 'Offline — notes & notebooks save locally and sync when reconnected'
-                  : 'Online — Cloud sync & AI connected'
-              }
-            >
-              <EclipseMoonIcon size={13} dimmed={!isOnline} />
-              <span>{isOnline ? 'Online' : 'Offline'}</span>
-              {!isOnline && pendingOfflineCount > 0 && (
-                <span className="opacity-80 font-mono text-[10px]">
-                  · {pendingOfflineCount}
-                </span>
-              )}
-            </div>
-
             {autoHideOnTopEdge && !isWorkspaceSelectorOpen && !isCreateStudioOpen && (
               <div
                 onPointerEnter={() => setIsEdgeRevealed(true)}
@@ -1386,6 +1372,16 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                       }}
                       className="flex items-center gap-2 sm:gap-3 w-max shrink-0"
                     >
+                      {/* Connectivity Moon Indicator (left anchor, visible in Workspace header mode) */}
+                      <HeaderConnectivityMoon
+                        isOnline={isOnline}
+                        darkMode={darkMode}
+                        accentColor={activePalette.primary}
+                        pendingOfflineCount={pendingOfflineCount}
+                        size={16}
+                        tooltipSide="bottom"
+                      />
+
                       {/* Back arrow button to the left of Workspace button (click returns to main bar; drag header down exits to Dashboard) */}
                       <button
                         type="button"
@@ -1562,6 +1558,16 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                     >
                       {/* Core Main Navigation Items (measured independently so Variant 1 always snaps to exact width) */}
                       <div ref={mainCoreRef} className="flex items-center gap-2 sm:gap-3 w-max shrink-0">
+                      {/* Connectivity Moon Indicator (on the left near Aether icon across all main header modes) */}
+                      <HeaderConnectivityMoon
+                        isOnline={isOnline}
+                        darkMode={darkMode}
+                        accentColor={activePalette.primary}
+                        pendingOfflineCount={pendingOfflineCount}
+                        size={16}
+                        tooltipSide="bottom"
+                      />
+
                       {/* Brand / Home anchor with adaptive crisp black (light) / white (dark) A icon */}
                       <button
                         onClick={() => onSelectTab('lander')}

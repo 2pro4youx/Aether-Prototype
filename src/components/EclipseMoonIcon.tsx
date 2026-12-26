@@ -1,37 +1,91 @@
 import React, { useId } from 'react';
-import { EclipseCycleId, ECLIPSE_CYCLES, useEclipseCycle } from '../utils/eclipseCycles';
+import {
+  EclipseCycleId,
+  ECLIPSE_CYCLES,
+  MoonFestivalTheme,
+  useEclipseCycle,
+} from '../utils/eclipseCycles';
 
 interface EclipseMoonIconProps {
   size?: number;
   className?: string;
-  /** Optional explicit cycle override (defaults to synced live virtual eclipse cycle) */
+  /** Optional explicit cycle override (defaults to live daily cycle) */
   cycleId?: EclipseCycleId;
-  /** Render muted/dimmed appearance (e.g. when offline) */
+  /** Optional explicit festival override (defaults to live date check) */
+  festivalTheme?: MoonFestivalTheme;
+  /** Force full sunlit yellow / lunar red look */
   dimmed?: boolean;
 }
 
 /**
- * Minimal geometric solar-lunar eclipse emblem synced dynamically to all 12 virtual eclipse cycles.
- * Pure crisp vector geometry with zero heavy blur bloat.
+ * Minimal geometric solar-lunar eclipse emblem synced dynamically to today's orbital cycle.
+ * Supports Lunar New Year crimson moon & New Year golden-yellow whole moon themes.
  */
 export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
   size = 18,
   className = '',
   cycleId,
+  festivalTheme: festivalOverride,
   dimmed = false,
 }) => {
   const uid = useId().replace(/:/g, '');
-  const { cycle: liveCycle } = useEclipseCycle();
-  const activeCycle = cycleId
+  const { cycle: liveCycle, festivalTheme: liveFestival } = useEclipseCycle();
+  const festivalTheme = festivalOverride ?? liveFestival;
+
+  const baseCycle = cycleId
     ? ECLIPSE_CYCLES.find((c) => c.id === cycleId) || liveCycle
     : liveCycle;
+
+  const activeCycle =
+    festivalTheme === 'lunar-new-year'
+      ? {
+          ...baseCycle,
+          rimColor: '#ef4444',
+          litColor: '#ef4444',
+          umbraColor: '#7f1d1d',
+        }
+      : festivalTheme === 'new-year'
+      ? {
+          ...baseCycle,
+          rimColor: '#facc15',
+          litColor: '#fde047',
+          umbraColor: '#facc15',
+        }
+      : baseCycle;
 
   const maskId = `eclipse-cycle-${uid}`;
   const clipId = `eclipse-disc-${uid}`;
   const penumbraGradId = `eclipse-penumbra-${uid}`;
   const resolvedId = activeCycle.id;
+  const opacity = dimmed ? 0.56 : 1;
 
-  const opacity = dimmed ? 0.52 : 1;
+  // During New Year, the entire moon sphere is colored yellow
+  if (festivalTheme === 'new-year') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+        data-icon-preserve="true"
+        style={{ opacity }}
+        className={`shrink-0 transition-opacity duration-500 ${className}`}
+      >
+        <circle
+          cx="12"
+          cy="12"
+          r="8.2"
+          fill="#fde047"
+          stroke="#facc15"
+          strokeOpacity="0.85"
+          strokeWidth="1"
+        />
+        <circle cx="9.6" cy="9.8" r="1.6" fill="#ca8a04" fillOpacity="0.22" />
+        <circle cx="14.2" cy="13.5" r="2.0" fill="#ca8a04" fillOpacity="0.18" />
+      </svg>
+    );
+  }
 
   return (
     <svg
@@ -79,8 +133,8 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
 
         {resolvedId === 'penumbral-eclipse' && (
           <linearGradient id={penumbraGradId} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#090d16" stopOpacity="0.9" />
-            <stop offset="52%" stopColor="#1e293b" stopOpacity="0.58" />
+            <stop offset="0%" stopColor={activeCycle.umbraColor} stopOpacity="0.9" />
+            <stop offset="52%" stopColor={activeCycle.umbraColor} stopOpacity="0.58" />
             <stop offset="100%" stopColor={activeCycle.litColor} stopOpacity="0.06" />
           </linearGradient>
         )}
@@ -101,7 +155,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="6.8"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.45"
+            strokeOpacity="0.52"
             strokeWidth="0.9"
           />
         </>
@@ -123,7 +177,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="6.1"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.litColor}
-            strokeOpacity="0.32"
+            strokeOpacity="0.35"
             strokeWidth="0.65"
           />
         </>
@@ -144,7 +198,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="6.5"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.38"
+            strokeOpacity="0.45"
             strokeWidth="0.8"
           />
         </>
@@ -159,7 +213,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             cy="12"
             r="8.2"
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.45"
+            strokeOpacity="0.52"
             strokeWidth="0.8"
           />
         </>
@@ -173,7 +227,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             cy="10.4"
             r="5.6"
             fill={activeCycle.litColor}
-            fillOpacity="0.16"
+            fillOpacity="0.2"
             clipPath={`url(#${clipId})`}
           />
           <circle
@@ -181,7 +235,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             cy="12"
             r="8.2"
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.72"
+            strokeOpacity="0.78"
             strokeWidth="1.05"
           />
         </>
@@ -194,7 +248,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
           r="8.1"
           fill={activeCycle.umbraColor}
           stroke={activeCycle.rimColor}
-          strokeOpacity="0.42"
+          strokeOpacity="0.55"
           strokeWidth="1"
         />
       )}
@@ -207,7 +261,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="8.1"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.22"
+            strokeOpacity="0.32"
             strokeWidth="0.8"
           />
           <circle
@@ -228,7 +282,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="8.1"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.22"
+            strokeOpacity="0.32"
             strokeWidth="0.8"
           />
           <circle
@@ -249,11 +303,29 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="8.1"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.28"
+            strokeOpacity="0.36"
             strokeWidth="0.85"
           />
           <path
             d="M12 3.9 A8.1 8.1 0 0 1 12 20.1 Z"
+            fill={activeCycle.litColor}
+          />
+        </>
+      )}
+
+      {resolvedId === 'last-quarter' && (
+        <>
+          <circle
+            cx="12"
+            cy="12"
+            r="8.1"
+            fill={activeCycle.umbraColor}
+            stroke={activeCycle.rimColor}
+            strokeOpacity="0.36"
+            strokeWidth="0.85"
+          />
+          <path
+            d="M12 3.9 A8.1 8.1 0 0 0 12 20.1 Z"
             fill={activeCycle.litColor}
           />
         </>
@@ -267,7 +339,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="8.1"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.28"
+            strokeOpacity="0.36"
             strokeWidth="0.85"
           />
           <path
@@ -285,13 +357,30 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="8.1"
             fill={activeCycle.litColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.65"
+            strokeOpacity="0.72"
             strokeWidth="0.9"
           />
-          {/* Subtle minimal mare markings */}
-          <circle cx="9.6" cy="9.8" r="1.7" fill="#94a3b8" fillOpacity="0.22" />
-          <circle cx="14.2" cy="13.5" r="2.1" fill="#94a3b8" fillOpacity="0.18" />
-          <circle cx="13.4" cy="8.8" r="1.1" fill="#94a3b8" fillOpacity="0.18" />
+          <circle
+            cx="9.6"
+            cy="9.8"
+            r="1.7"
+            fill={festivalTheme === 'lunar-new-year' ? '#991b1b' : '#94a3b8'}
+            fillOpacity="0.22"
+          />
+          <circle
+            cx="14.2"
+            cy="13.5"
+            r="2.1"
+            fill={festivalTheme === 'lunar-new-year' ? '#991b1b' : '#94a3b8'}
+            fillOpacity="0.18"
+          />
+          <circle
+            cx="13.4"
+            cy="8.8"
+            r="1.1"
+            fill={festivalTheme === 'lunar-new-year' ? '#991b1b' : '#94a3b8'}
+            fillOpacity="0.18"
+          />
         </>
       )}
 
@@ -303,7 +392,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             r="8.1"
             fill={activeCycle.umbraColor}
             stroke={activeCycle.rimColor}
-            strokeOpacity="0.28"
+            strokeOpacity="0.36"
             strokeWidth="0.85"
           />
           <path

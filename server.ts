@@ -167,7 +167,7 @@ function mapServerModel(model?: string): string {
     model === 'gemini-1.5-flash' ||
     model === 'gemini-flash-latest'
   ) {
-    return 'gemini-4-hydrogen';
+    return 'gemini-3.5-flash-lite';
   }
   if (
     model === 'gemini-2.5-pro' ||
@@ -507,12 +507,12 @@ async function verifyKeyFast(apiKey: string): Promise<{ valid: boolean; model?: 
         ? data.models.map((m: any) => String(m?.name || '').replace(/^models\//, ''))
         : [];
       const preferred =
+        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
         modelNames.find((name) => name === 'gemini-4-hydrogen') ||
         modelNames.find((name) => name === 'gemini-3.6-flash') ||
-        modelNames.find((name) => name === 'gemini-3.5-flash-lite') ||
         modelNames.find((name) => name.includes('gemini-4')) ||
         modelNames.find((name) => name === 'gemini-3.1-flash-lite') ||
-        'gemini-4-hydrogen';
+        'gemini-3.5-flash-lite';
       return {
         valid: true,
         model: preferred,
@@ -707,7 +707,7 @@ app.get('/api/gemini/status', async (req, res) => {
     return res.json({
       connected: true,
       keyConfigured: true,
-      model: check.model || 'gemini-4-hydrogen',
+      model: check.model || 'gemini-3.5-flash-lite',
       reply: 'PONG',
     });
   }
@@ -960,7 +960,7 @@ app.post('/api/gemini/chat', async (req, res) => {
   try {
     const {
       message,
-      model = 'gemini-4-hydrogen',
+      model = 'gemini-3.5-flash-lite',
       enableThinking = false,
       enableWebSearch = false,
       unhingedMode = false,
@@ -1807,7 +1807,7 @@ app.post('/api/gemini/stream', async (req, res) => {
   try {
     const {
       message,
-      model = 'gemini-4-hydrogen',
+      model = 'gemini-3.5-flash-lite',
       enableThinking = false,
       enableWebSearch = false,
       sources = [],
@@ -2175,7 +2175,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(
         apiKey,
-        requestedModel || 'gemini-4-hydrogen',
+        requestedModel || 'gemini-3.5-flash-lite',
         `${synthesisPrompt}\n\n${combinedSources}`,
         { systemInstruction: synthesisSystemInstruction }
       );
@@ -2191,8 +2191,8 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
 
-    // Use fallback-enabled generator starting with gemini-4-hydrogen or requested model
-    const primaryModel = mapServerModel(requestedModel || 'gemini-4-hydrogen');
+    // Use fallback-enabled generator starting with gemini-3.5-flash-lite or requested model
+    const primaryModel = mapServerModel(requestedModel || 'gemini-3.5-flash-lite');
     const { response, modelUsed } = await generateWithModelFallback(
       ai,
       primaryModel,

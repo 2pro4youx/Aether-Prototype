@@ -2800,6 +2800,22 @@ html:not(.lenis) {
   will-change: opacity, transform;
 }
 
+@keyframes onenoteBubbleTooltipInBottom {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -5px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.onenote-bubble-tooltip-in-bottom {
+  animation: onenoteBubbleTooltipInBottom 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: opacity, transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .onenote-top-glow-sweep,
   .onenote-top-glow-core,
