@@ -34,6 +34,7 @@ import {
   deleteGoogleCalendarEventById,
   extractTimedTasksForCalendar,
   getGoogleCalendarAccessToken,
+  markGoogleEventHiddenLocally,
   mergeGoogleAndLocalEvents,
   pullGoogleCalendarEvents,
   pushDashboardItemsToGoogleCalendar,
@@ -320,6 +321,9 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
     const target = pendingDeleteGoogleEvent;
 
     if (removeLocalOnly || !target.googleEventId) {
+      if (target.googleEventId) {
+        markGoogleEventHiddenLocally(target.googleEventId);
+      }
       onChangeLocalEvents(localEvents.filter((item) => item.id !== target.id));
       setPendingDeleteGoogleEvent(null);
       return;
@@ -330,6 +334,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
     try {
       const token = calendarToken || (await reauthorizeGoogleCalendar());
       await deleteGoogleCalendarEventById(token, target.googleEventId);
+      markGoogleEventHiddenLocally(target.googleEventId);
       onChangeLocalEvents(localEvents.filter((item) => item.id !== target.id));
       setSyncMessage(`Removed "${target.title}" from Google Calendar.`);
       setPendingDeleteGoogleEvent(null);

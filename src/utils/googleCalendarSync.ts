@@ -190,13 +190,58 @@ export async function pullGoogleCalendarEvents(accessToken: string): Promise<Cal
   return mapped;
 }
 
+const HIDDEN_GOOGLE_EVENTS_STORAGE_KEY = 'aether_hidden_google_events_v1';
+
+export function getHiddenGoogleEventIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_GOOGLE_EVENTS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((id): id is string => typeof id === 'string' && id.length > 0))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function markGoogleEventHiddenLocally(googleEventId?: string | null): void {
+  const id = typeof googleEventId === 'string' ? googleEventId.trim() : '';
+  if (!id || typeof window === 'undefined') return;
+  try {
+    const next = getHiddenGoogleEventIds();
+    if (next.has(id)) return;
+    next.add(id);
+    window.localStorage.setItem(
+      HIDDEN_GOOGLE_EVENTS_STORAGE_KEY,
+      JSON.stringify(Array.from(next).slice(-400))
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearHiddenGoogleEventIds(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(HIDDEN_GOOGLE_EVENTS_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function mergeGoogleAndLocalEvents(
   existingEvents: CalendarEventEntry[],
   pulledGoogleEvents: CalendarEventEntry[]
 ): CalendarEventEntry[] {
+  const hiddenGoogleIds = getHiddenGoogleEventIds();
+  const visiblePulled = pulledGoogleEvents.filter(
+    (gev) => !gev.googleEventId || !hiddenGoogleIds.has(gev.googleEventId)
+  );
   const localOnly = existingEvents.filter((ev) => ev.source !== 'google');
   const pulledByGoogleId = new Map<string, CalendarEventEntry>();
-  for (const gev of pulledGoogleEvents) {
+  for (const gev of visiblePulled) {
     if (gev.googleEventId) {
       pulledByGoogleId.set(gev.googleEventId, gev);
     }
@@ -205,7 +250,7 @@ export function mergeGoogleAndLocalEvents(
   const cleanLocal = localOnly.filter(
     (ev) => !ev.googleEventId || !pulledByGoogleId.has(ev.googleEventId)
   );
-  return [...cleanLocal, ...pulledGoogleEvents];
+  return [...cleanLocal, ...visiblePulled];
 }
 
 function addDaysToDateKey(dateKey: string, days: number): string {

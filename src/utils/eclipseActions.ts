@@ -299,6 +299,7 @@ Supported \`type\` values and exact JSON schemas:
    { "type": "delete_timetable_slot", "title": "Delete Timetable Slot: ...", "summary": "...", "details": ["..."], "payload": { "slotId": string } }
 7. \`create_dashboard_card\`:
    { "type": "create_dashboard_card", "title": "Add Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardType": "study_matrix"|"tasks"|"planner"|"syllabus"|"exam_schedule"|"timetable"|"study_graph"|"scratchpad"|"calendar", "title"?: string, "colSpan"?: number (3-12), "height"?: number (200-820), "pinned"?: boolean } }
+   Note: Newly created Dashboard blocks always start completely empty and isolated.
 8. \`update_dashboard_card\`:
    { "type": "update_dashboard_card", "title": "Update Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string, "updates": { "title"?: string, "colSpan"?: number, "widthPct"?: number, "height"?: number, "pinned"?: boolean } } }
 9. \`delete_dashboard_card\`:

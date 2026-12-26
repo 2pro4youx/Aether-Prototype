@@ -1521,7 +1521,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         combined.push(ev);
       }
     };
-    addEvents(localCalendarEvents);
+    const hasPrimaryCalendar = cards.some((c) => c.type === 'calendar' && !c.isolated);
+    if (hasPrimaryCalendar) {
+      addEvents(localCalendarEvents);
+    }
     for (const c of cards) {
       if (c.type === 'calendar' && c.isolated && c.calendarEvents?.length) {
         addEvents(c.calendarEvents);
@@ -1541,7 +1544,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         combined.push(slot);
       }
     };
-    addSlots(timetableSlots);
+    const hasPrimaryTimetable = cards.some((c) => c.type === 'timetable' && !c.isolated);
+    if (hasPrimaryTimetable) {
+      addSlots(timetableSlots);
+    }
     for (const c of cards) {
       if (c.type === 'timetable' && c.isolated && c.timetableSlots?.length) {
         addSlots(c.timetableSlots);
@@ -2800,21 +2806,61 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
   const handleConfirmDeleteCard = () => {
     if (!cardPendingDelete) return;
-    const idToDelete = cardPendingDelete.id;
-    const wasStudyMatrix = cardPendingDelete.type === 'study_matrix';
+    const targetCard = cardPendingDelete;
+    const idToDelete = targetCard.id;
+    const wasStudyMatrix = targetCard.type === 'study_matrix';
     setCardPendingDelete(null);
     setConfirmFactoryReset(false);
-    setCards((prev) => {
-      const next = prev.filter((c) => c.id !== idToDelete);
-      if (wasStudyMatrix && !next.some((c) => c.type === 'study_matrix')) {
-        try {
-          localStorage.setItem('aether_study_matrix_deleted_v1', '1');
-        } catch {
-          // ignore storage restrictions
-        }
+    const nextCards = cardsRef.current.filter((c) => c.id !== idToDelete);
+    if (wasStudyMatrix && !nextCards.some((c) => c.type === 'study_matrix')) {
+      try {
+        localStorage.setItem('aether_study_matrix_deleted_v1', '1');
+      } catch {
+        // ignore storage restrictions
       }
-      return next;
-    });
+    }
+    setCards(nextCards);
+
+    if (!targetCard.isolated && !nextCards.some((c) => c.type === targetCard.type && !c.isolated)) {
+      if (targetCard.type === 'tasks') {
+        if (onReorderTasks) {
+          onReorderTasks([]);
+        } else {
+          tasks.forEach((t) => onDeleteTask(t.id));
+        }
+      } else if (targetCard.type === 'planner') {
+        if (onReorderPlanners) {
+          onReorderPlanners([]);
+        } else {
+          planners.forEach((p) => onDeletePlanner(p.id));
+        }
+      } else if (targetCard.type === 'syllabus') {
+        setSyllabusCourses([]);
+      } else if (targetCard.type === 'exam_schedule') {
+        setExamSchedules([]);
+      } else if (targetCard.type === 'timetable') {
+        setTimetableSlots([]);
+      } else if (targetCard.type === 'calendar') {
+        setLocalCalendarEvents([]);
+      } else if (targetCard.type === 'scratchpad') {
+        setScratchpadNotes([]);
+      }
+    } else if (targetCard.isolated && targetCard.type === 'tasks' && targetCard.tasks?.length) {
+      const removedIds = new Set(targetCard.tasks.map((t) => t.id));
+      const nextSlots = timetableSlotsRef.current.filter(
+        (slot) => !slot.linkedTaskId || !removedIds.has(slot.linkedTaskId)
+      );
+      if (nextSlots.length !== timetableSlotsRef.current.length) {
+        setTimetableSlots(nextSlots);
+      }
+      const nextEvents = localCalendarEventsRef.current.filter(
+        (ev) => !ev.linkedTaskId || !removedIds.has(ev.linkedTaskId)
+      );
+      if (nextEvents.length !== localCalendarEventsRef.current.length) {
+        setLocalCalendarEvents(nextEvents);
+      }
+    }
+
     setFreeLayoutMap((prev) => {
       if (!(idToDelete in prev)) return prev;
       const next = { ...prev };

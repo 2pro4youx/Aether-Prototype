@@ -612,8 +612,17 @@ export function buildLiveTabNotifications(
 
   const ttPause = getStoredTimetablePauseState();
   const todayDateKey = toLocalDateKey(now);
+  const taskById = new Map<string, TaskItem>(tasks.map((t) => [t.id, t]));
 
   for (const slot of timetableSlots) {
+    if (slot.linkedTaskId) {
+      const linkedTask = taskById.get(slot.linkedTaskId);
+      if (!linkedTask) continue;
+      if (linkedTask.completed) {
+        const evalCheck = evaluateTimetableSlotStatus(slot, now);
+        if (!linkedTask.repeatDays?.length || evalCheck.dayDelta === 0) continue;
+      }
+    }
     slotDedupeKeys.add(
       `${slot.day}|${(slot.subject || '').trim().toLowerCase()}|${slot.startTime || ''}`
     );

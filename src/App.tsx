@@ -20,7 +20,9 @@ import {
   setStoredResponseLength,
 } from './utils/geminiClient';
 import {
+  clearHiddenGoogleEventIds,
   getGoogleCalendarAccessToken,
+  markGoogleEventHiddenLocally,
   mergeGoogleAndLocalEvents,
   pullGoogleCalendarEvents,
   setGoogleCalendarAccessToken,
@@ -3541,6 +3543,8 @@ export default function App() {
   tasksRef.current = tasks;
   const timetableSlotsRef = useRef(timetableSlots);
   timetableSlotsRef.current = timetableSlots;
+  const localCalendarEventsRef = useRef(localCalendarEvents);
+  localCalendarEventsRef.current = localCalendarEvents;
   const dashboardCardsRef = useRef(dashboardCards);
   dashboardCardsRef.current = dashboardCards;
   const isGeminiOpenRef = useRef(isGeminiWorkspaceOpen);
@@ -6352,22 +6356,65 @@ export default function App() {
     [scheduleWindowBlurCommit]
   );
 
+  const removeLinkedArtifactsForTaskIds = useCallback(
+    (removedTaskIds: Set<string>) => {
+      if (removedTaskIds.size === 0) return;
+      const nextSlots = timetableSlotsRef.current.filter((slot) => {
+        if (slot.linkedTaskId && removedTaskIds.has(slot.linkedTaskId)) return false;
+        if (slot.seriesId && slot.seriesId.startsWith('series-task-')) {
+          const idFromSeries = slot.seriesId.slice('series-task-'.length);
+          if (removedTaskIds.has(idFromSeries)) return false;
+        }
+        return true;
+      });
+      if (nextSlots.length !== timetableSlotsRef.current.length) {
+        timetableSlotsRef.current = nextSlots;
+        setTimetableSlots(nextSlots);
+        safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextSlots));
+      }
+
+      const nextEvents = localCalendarEventsRef.current.filter((ev) => {
+        if (ev.linkedTaskId && removedTaskIds.has(ev.linkedTaskId)) {
+          if (ev.googleEventId) {
+            markGoogleEventHiddenLocally(ev.googleEventId);
+          }
+          return false;
+        }
+        return true;
+      });
+      if (nextEvents.length !== localCalendarEventsRef.current.length) {
+        localCalendarEventsRef.current = nextEvents;
+        setLocalCalendarEvents(nextEvents);
+        safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(nextEvents));
+      }
+    },
+    []
+  );
+
   // Task actions
   const handleToggleTask = (taskId: string) => {
-    setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id === taskId) {
-          const updated = !t.completed;
-          logAudit(
-            updated ? 'Task Completed' : 'Task Reopened',
-            `Status toggled for task "${t.title}"`,
-            'task'
-          );
-          return { ...t, completed: updated };
-        }
-        return t;
-      })
-    );
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const nextTasks = tasksRef.current.map((t) => {
+      if (t.id !== taskId) return t;
+      const updated = !t.completed;
+      logAudit(
+        updated ? 'Task Completed' : 'Task Reopened',
+        `Status toggled for task "${t.title}"`,
+        'task'
+      );
+      return {
+        ...t,
+        completed: updated,
+        ...(updated && t.repeatDays && t.repeatDays.length > 0
+          ? { lastCompletedDateKey: todayKey }
+          : {}),
+      };
+    });
+    tasksRef.current = nextTasks;
+    setTasks(nextTasks);
+    safeSetLocalStorage('aether_tasks', JSON.stringify(nextTasks));
+    markSliceDirty('dashboard');
   };
 
   // One-time startup reconciliation: ensures pre-existing repeating tasks stay mirrored cleanly in Timetable
@@ -6380,8 +6427,28 @@ export default function App() {
       timetableSlotsRef.current
     );
     if (changed) {
+      timetableSlotsRef.current = reconciled;
       setTimetableSlots(reconciled);
       safeSetLocalStorage('aether_timetable_v1', JSON.stringify(reconciled));
+    }
+
+    const activeTaskIdSet = new Set<string>(tasksRef.current.map((t) => t.id));
+    for (const c of dashboardCardsRef.current) {
+      if (c.type === 'tasks' && c.isolated && c.tasks) {
+        for (const t of c.tasks) activeTaskIdSet.add(t.id);
+      }
+    }
+    const cleanedEvents = localCalendarEventsRef.current.filter((ev) => {
+      if (ev.linkedTaskId && !activeTaskIdSet.has(ev.linkedTaskId)) {
+        if (ev.googleEventId) markGoogleEventHiddenLocally(ev.googleEventId);
+        return false;
+      }
+      return true;
+    });
+    if (cleanedEvents.length !== localCalendarEventsRef.current.length) {
+      localCalendarEventsRef.current = cleanedEvents;
+      setLocalCalendarEvents(cleanedEvents);
+      safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(cleanedEvents));
     }
   }, []);
 
@@ -6442,6 +6509,7 @@ export default function App() {
       setTimetableSlots(nextSlots);
       safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextSlots));
     }
+    removeLinkedArtifactsForTaskIds(new Set([taskId]));
 
     markSliceDirty('dashboard');
   };
@@ -6458,6 +6526,7 @@ export default function App() {
 
   const handleUpdateLocalCalendarEventsImmediate = useCallback(
     (nextEvents: CalendarEventEntry[]) => {
+      localCalendarEventsRef.current = nextEvents;
       setLocalCalendarEvents(nextEvents);
       safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(nextEvents));
       markSliceDirty('dashboard');
@@ -6485,8 +6554,17 @@ export default function App() {
   );
 
   const handleReorderTasks = (nextTasks: TaskItem[]) => {
+    const nextIds = new Set(nextTasks.map((t) => t.id));
+    const removedIds = new Set(
+      tasksRef.current.filter((t) => !nextIds.has(t.id)).map((t) => t.id)
+    );
     tasksRef.current = nextTasks;
     setTasks(nextTasks);
+    safeSetLocalStorage('aether_tasks', JSON.stringify(nextTasks));
+    if (removedIds.size > 0) {
+      removeLinkedArtifactsForTaskIds(removedIds);
+    }
+    markSliceDirty('dashboard');
   };
 
   const handleUpdateTask = (
@@ -8777,6 +8855,7 @@ export default function App() {
     const preservedUid = localStorage.getItem(LAST_SYNCED_UID_KEY);
     localStorage.clear();
     clearAllWorkspaceViewMemory();
+    clearHiddenGoogleEventIds();
     if (preservedAuth) localStorage.setItem('aether_auth_user', preservedAuth);
     if (preservedKey) localStorage.setItem('aether_gemini_api_key', preservedKey);
     if (preservedGoogleKeys) localStorage.setItem('aether_google_api_keys_v1', preservedGoogleKeys);
@@ -8786,6 +8865,9 @@ export default function App() {
     localStorage.setItem('aether_dashboard_reset_v1', 'true');
     liveDailyStudySecondsRef.current = {};
     liveWorkspaceSecondsRef.current = {};
+    tasksRef.current = [];
+    timetableSlotsRef.current = [];
+    localCalendarEventsRef.current = [];
     setTasks([]);
     setPlanners([]);
     setScratchpadNotes([]);
@@ -10227,7 +10309,14 @@ export default function App() {
                 : validType === 'study_matrix'
                 ? { pinned: true }
                 : {}),
-              isolated: Boolean(p.isolated),
+              isolated: true,
+              ...(validType === 'tasks' ? { tasks: [] } : {}),
+              ...(validType === 'planner' ? { planners: [] } : {}),
+              ...(validType === 'syllabus' ? { syllabusCourses: [] } : {}),
+              ...(validType === 'exam_schedule' ? { examSchedules: [] } : {}),
+              ...(validType === 'timetable' ? { timetableSlots: [] } : {}),
+              ...(validType === 'calendar' ? { calendarEvents: [] } : {}),
+              ...(validType === 'scratchpad' ? { scratchpadNotes: [] } : {}),
             };
             handleUpdateDashboardCardsImmediate([...dashboardCardsRef.current, nextCard]);
             logAudit(
@@ -10237,7 +10326,7 @@ export default function App() {
             );
             return {
               ok: true,
-              summary: `Added Dashboard block "${nextCard.title || validType}".`,
+              summary: `Added empty Dashboard block "${nextCard.title || validType}".`,
             };
           }
 
@@ -10298,9 +10387,27 @@ export default function App() {
                 // ignore
               }
             }
-            handleUpdateDashboardCardsImmediate(
-              dashboardCardsRef.current.filter((c) => c.id !== match.id)
-            );
+            const nextCards = dashboardCardsRef.current.filter((c) => c.id !== match.id);
+            handleUpdateDashboardCardsImmediate(nextCards);
+            if (!match.isolated && !nextCards.some((c) => c.type === match.type && !c.isolated)) {
+              if (match.type === 'tasks') {
+                handleReorderTasks([]);
+              } else if (match.type === 'planner') {
+                setPlanners([]);
+              } else if (match.type === 'syllabus') {
+                setSyllabusCourses([]);
+              } else if (match.type === 'exam_schedule') {
+                setExamSchedules([]);
+              } else if (match.type === 'timetable') {
+                handleUpdateTimetableSlotsImmediate([]);
+              } else if (match.type === 'calendar') {
+                handleUpdateLocalCalendarEventsImmediate([]);
+              } else if (match.type === 'scratchpad') {
+                handleUpdateScratchpadNotesImmediate([]);
+              }
+            } else if (match.isolated && match.type === 'tasks' && match.tasks?.length) {
+              removeLinkedArtifactsForTaskIds(new Set(match.tasks.map((t) => t.id)));
+            }
             logAudit(
               'Dashboard Block Removed',
               `Eclipse removed "${match.title || match.type}"`,
@@ -11045,37 +11152,54 @@ export default function App() {
 
   const handleToggleAnyTask = useCallback(
     (taskId: string) => {
-      const inPrimary = tasks.some((t) => t.id === taskId);
+      const now = new Date();
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const inPrimary = tasksRef.current.some((t) => t.id === taskId);
       if (inPrimary) {
-        setTasks((prev) =>
-          prev.map((t) => {
-            if (t.id !== taskId) return t;
-            const updated = !t.completed;
-            logAudit(
-              updated ? 'Task Completed' : 'Task Reopened',
-              `Status toggled for task "${t.title}"`,
-              'task'
-            );
-            return { ...t, completed: updated };
-          })
-        );
+        const nextTasks = tasksRef.current.map((t) => {
+          if (t.id !== taskId) return t;
+          const updated = !t.completed;
+          logAudit(
+            updated ? 'Task Completed' : 'Task Reopened',
+            `Status toggled for task "${t.title}"`,
+            'task'
+          );
+          return {
+            ...t,
+            completed: updated,
+            ...(updated && t.repeatDays && t.repeatDays.length > 0
+              ? { lastCompletedDateKey: todayKey }
+              : {}),
+          };
+        });
+        tasksRef.current = nextTasks;
+        setTasks(nextTasks);
+        safeSetLocalStorage('aether_tasks', JSON.stringify(nextTasks));
+        markSliceDirty('dashboard');
         return;
       }
-      setDashboardCards((prev) =>
-        prev.map((card) => {
-          if (card.type !== 'tasks' || !card.isolated || !card.tasks?.some((t) => t.id === taskId)) {
-            return card;
-          }
-          return {
-            ...card,
-            tasks: card.tasks.map((t) =>
-              t.id === taskId ? { ...t, completed: !t.completed } : t
-            ),
-          };
-        })
-      );
+      const nextCards = dashboardCardsRef.current.map((card) => {
+        if (card.type !== 'tasks' || !card.isolated || !card.tasks?.some((t) => t.id === taskId)) {
+          return card;
+        }
+        return {
+          ...card,
+          tasks: card.tasks.map((t) => {
+            if (t.id !== taskId) return t;
+            const updated = !t.completed;
+            return {
+              ...t,
+              completed: updated,
+              ...(updated && t.repeatDays && t.repeatDays.length > 0
+                ? { lastCompletedDateKey: todayKey }
+                : {}),
+            };
+          }),
+        };
+      });
+      handleUpdateDashboardCardsImmediate(nextCards);
     },
-    [tasks, logAudit]
+    [logAudit, markSliceDirty, handleUpdateDashboardCardsImmediate]
   );
 
   const notificationScheduleFeed = useMemo<NotificationScheduleFeed>(() => {

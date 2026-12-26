@@ -931,6 +931,8 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
     const eventGroups = new Map<string, { candidate: SyncableCandidate; occurrences: number }>();
 
     for (const ev of calendarEvents) {
+      if (ev.linkedTaskId || /^\s*\[Task\]\s+/i.test(ev.title || '')) continue;
+      if (!ev.date || ev.date < todayKey) continue;
       const weekday = dateKeyToWeekday(ev.date);
       const start = ev.allDay ? '' : ev.startTime || '';
       const end = ev.allDay ? '' : ev.endTime || '';
@@ -1187,6 +1189,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
     for (const ev of calendarEvents) {
       if (ev.date !== selectedWeekdayDateKey) continue;
+      if (ev.linkedTaskId || /^\s*\[Task\]\s+/i.test(ev.title || '')) continue;
       const start = ev.allDay ? '' : ev.startTime || '';
       const end = ev.allDay ? '' : ev.endTime || '';
       const dedupKey = `ev|${ev.title.trim().toLowerCase()}|${start}|${end}`;
