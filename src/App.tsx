@@ -130,6 +130,7 @@ import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
 import { ReleaseChangelogModal } from './components/ReleaseChangelogModal';
 import { MonthlyRecapModal } from './components/analytics/MonthlyRecapModal';
 import { EclipseSuggestionToast } from './components/dashboard/EclipseSuggestionToast';
+import { useEclipseEnabled } from './utils/eclipseSuggestions';
 import {
   getDaysRemainingInMonthInclusive,
   getMonthlyRecapMonthKey,
@@ -3293,6 +3294,7 @@ export default function App() {
 
   // Smooth Scrolling Support (Default: ON, persisted in localStorage, bypassed in Low-End Mode)
   const [disableSourceArchiving] = useSourceArchivingDisabled();
+  const [isEclipseEnabled] = useEclipseEnabled();
   const [smoothScroll, setSmoothScroll] = useState<boolean>(() => {
     const saved = localStorage.getItem('aether_smooth_scroll');
     return saved !== null ? JSON.parse(saved) : true;
@@ -3386,9 +3388,17 @@ export default function App() {
   );
 
   // Dismiss initial pre-paint #aether-boot-loader smoothly after first layout/WebGL frames settle
+  // When returning to Dashboard or when skip flag was set pre-paint, remove it immediately so it never flickers.
   useEffect(() => {
     const loader = document.getElementById('aether-boot-loader');
     if (!loader) return;
+    if (
+      document.documentElement.hasAttribute('data-skip-boot-loader') ||
+      (isAuthenticated && activeTab === 'dashboard')
+    ) {
+      loader.remove();
+      return;
+    }
     let raf1 = 0;
     let raf2 = 0;
     let settleTimer: number | null = null;
@@ -11416,7 +11426,10 @@ export default function App() {
   ]);
 
   return (
-    <MotionConfig reducedMotion={lowEndMode ? 'always' : 'user'}>
+    <MotionConfig
+      reducedMotion="user"
+      transition={lowEndMode ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] } : undefined}
+    >
     <div
       className={`relative ${
         activeTab === 'notebooklm' || activeTab === 'lander' ? 'h-[100dvh] md:h-screen overflow-hidden' : 'min-h-[100dvh] md:min-h-screen overflow-x-clip'
@@ -11428,8 +11441,8 @@ export default function App() {
         color: activeTab === 'lander' || darkMode ? '#f8fafc' : '#0f172a',
       }}
     >
-      {/* Dynamic theme-reactive Topographic Background Canvas Layer fitted to entire screen (skipped on lander) */}
-      {activeTab !== 'lander' && (
+      {/* Dynamic theme-reactive Topographic Background Canvas Layer fitted to entire screen (skipped on lander and Low-End Mode) */}
+      {activeTab !== 'lander' && !lowEndMode && (
         <div className="fixed inset-0 pointer-events-none bg-topo z-0" aria-hidden="true" />
       )}
 
@@ -11989,7 +12002,7 @@ export default function App() {
       )}
 
       {/* Occasional 20s Eclipse Suggestion Toast on Dashboard */}
-      {isAuthenticated && activeTab === 'dashboard' && (
+      {isAuthenticated && isEclipseEnabled && activeTab === 'dashboard' && (
         <EclipseSuggestionToast
           active={activeTab === 'dashboard'}
           blocked={
@@ -12012,7 +12025,7 @@ export default function App() {
       )}
 
       {/* Floating Gemini Chatbox on the Right with Liquid Glass Accent (Floats over OneNote window) */}
-      {isAuthenticated && (
+      {isAuthenticated && isEclipseEnabled && (
         <LazySectionBoundary>
           <Suspense fallback={null}>
             <FloatingGeminiChat

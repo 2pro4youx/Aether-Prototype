@@ -106,7 +106,7 @@ import {
 } from '../utils/lowEndMode';
 import { useFpsOverlayEnabled } from '../utils/fpsOverlay';
 import { useSourceArchivingDisabled } from '../utils/sourceRetention';
-import { useEclipseSuggestionsEnabled } from '../utils/eclipseSuggestions';
+import { useEclipseEnabled, useEclipseSuggestionsEnabled } from '../utils/eclipseSuggestions';
 import {
   clampGlowMultiplier,
   GLOW_MULTIPLIER_CHANGE_EVENT,
@@ -756,162 +756,149 @@ const BlurTransitionSpeedCard: React.FC<BlurTransitionSpeedCardProps> = React.me
       100;
 
     return (
-      <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-6 shadow-xl flex flex-col gap-3 md:gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <h3
-            className={`text-sm md:text-base font-bold flex items-center gap-2 min-w-0 ${
-              darkMode ? 'text-slate-100' : 'text-slate-900'
-            }`}
-          >
+      <div className="liquid-glass overflow-hidden rounded-xl p-3 md:p-4 shadow-md flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Sliders
-              className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0"
+              className="w-3.5 h-3.5 shrink-0"
               style={{ color: activePalette.primary }}
             />
-            <span className="truncate">Blur Transition Speed</span>
-          </h3>
-
-          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+            <h3
+              className={`text-xs md:text-sm font-bold truncate ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              Transition Speed
+            </h3>
             <span
-              className="text-[11px] font-mono font-bold px-3 py-1 rounded-full border shadow-sm flex items-center gap-1.5"
+              className="text-[10.5px] font-mono font-bold px-2 py-0.5 rounded-full border shrink-0"
               style={{
-                backgroundColor: `${activePalette.primary}18`,
-                borderColor: `${activePalette.primary}48`,
+                backgroundColor: `${activePalette.primary}16`,
+                borderColor: `${activePalette.primary}45`,
                 color: darkMode ? '#ffffff' : activePalette.primary,
               }}
             >
-              <span
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: activePalette.primary }}
-              />
-              <span>
-                {blurSpeed.toFixed(2).replace(/0$/, '')}x · {formatBlurSpeedLabel(blurSpeed)}
-              </span>
+              {blurSpeed.toFixed(2).replace(/0$/, '')}x · {formatBlurSpeedLabel(blurSpeed)}
             </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {BLUR_SPEED_PRESETS.map((preset) => {
+              const isActive = Math.abs(blurSpeed - preset.value) < 0.04;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setBlurSpeed(preset.value);
+                    triggerPreview(preset.value);
+                  }}
+                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold border transition cursor-pointer ${
+                    isActive
+                      ? 'text-slate-950 shadow-xs'
+                      : darkMode
+                      ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                  style={
+                    isActive
+                      ? {
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          borderColor: activePalette.primary,
+                        }
+                      : undefined
+                  }
+                >
+                  {preset.value.toFixed(1)}x {preset.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Smooth Slider Track */}
+        {/* Compact Slider & Live Preview Row */}
         <div
-          className={`p-3 md:p-4 rounded-xl border flex flex-col gap-3 transition-colors ${
-            darkMode ? 'bg-slate-900/60 border-white/10' : 'bg-slate-50/80 border-slate-200'
+          className={`px-3 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center gap-3 transition-colors ${
+            darkMode ? 'bg-slate-900/55 border-white/10' : 'bg-slate-50/80 border-slate-200'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className={darkMode ? 'text-slate-400' : 'text-slate-600'}>
-              Slower / Cinematic
-            </span>
-            <span className={`font-mono text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              out {Math.round(timings.outSec * 1000)}ms · in {Math.round(timings.inSec * 1000)}ms
-            </span>
-            <span className={darkMode ? 'text-slate-400' : 'text-slate-600'}>
-              Faster / Snappy
-            </span>
+          <div className="flex-1 min-w-0 space-y-1">
+            <div className="flex items-center justify-between text-[10px]">
+              <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>Cinematic</span>
+              <span className={`font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                {Math.round(timings.outSec * 1000)}ms / {Math.round(timings.inSec * 1000)}ms
+              </span>
+              <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>Snappy</span>
+            </div>
+            <input
+              type="range"
+              min={MIN_BLUR_TRANSITION_SPEED}
+              max={MAX_BLUR_TRANSITION_SPEED}
+              step={0.05}
+              value={blurSpeed}
+              onChange={(e) => {
+                const next = parseFloat(e.target.value);
+                setBlurSpeed(next);
+              }}
+              onPointerUp={() => triggerPreview()}
+              onKeyUp={() => triggerPreview()}
+              aria-label="Blur transition animation speed"
+              className="smooth-adapter-slider w-full h-5 rounded-lg appearance-none cursor-pointer focus:outline-none select-none touch-none"
+              style={
+                {
+                  '--slider-track-bg': `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${speedPercent}%, ${
+                    darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'
+                  } ${speedPercent}%)`,
+                  '--slider-thumb-color': activePalette.primary,
+                  '--slider-thumb-glow': `${activePalette.primary}75`,
+                } as React.CSSProperties
+              }
+            />
           </div>
 
-          <input
-            type="range"
-            min={MIN_BLUR_TRANSITION_SPEED}
-            max={MAX_BLUR_TRANSITION_SPEED}
-            step={0.05}
-            value={blurSpeed}
-            onChange={(e) => {
-              const next = parseFloat(e.target.value);
-              setBlurSpeed(next);
-            }}
-            onPointerUp={() => triggerPreview()}
-            onKeyUp={() => triggerPreview()}
-            aria-label="Blur transition animation speed"
-            className="smooth-adapter-slider w-full h-6 md:h-7 rounded-lg appearance-none cursor-pointer focus:outline-none select-none touch-none"
-            style={
-              {
-                '--slider-track-bg': `linear-gradient(to right, ${activePalette.primary} 0%, ${activePalette.accent} ${speedPercent}%, ${
-                  darkMode ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'
-                } ${speedPercent}%)`,
-                '--slider-thumb-color': activePalette.primary,
-                '--slider-thumb-glow': `${activePalette.primary}75`,
-              } as React.CSSProperties
-            }
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {BLUR_SPEED_PRESETS.map((preset) => {
-                const isActive = Math.abs(blurSpeed - preset.value) < 0.04;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setBlurSpeed(preset.value);
-                      triggerPreview(preset.value);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-                      isActive
-                        ? 'text-slate-950 shadow-sm'
-                        : darkMode
-                        ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                    style={
-                      isActive
-                        ? {
-                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                            borderColor: activePalette.primary,
-                          }
-                        : undefined
-                    }
-                  >
-                    {preset.value.toFixed(1)}x {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Live Blur Preview Strip */}
-            <div className="flex items-center gap-2.5">
-              <div
-                className={`px-3 py-1.5 rounded-xl border text-xs font-medium min-w-[210px] text-center overflow-hidden ${
-                  darkMode
-                    ? 'bg-slate-950/70 border-white/10 text-slate-200'
-                    : 'bg-white border-slate-200 text-slate-800'
-                }`}
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium min-w-[156px] text-center overflow-hidden ${
+                darkMode
+                  ? 'bg-slate-950/70 border-white/10 text-slate-200'
+                  : 'bg-white border-slate-200 text-slate-800'
+              }`}
+            >
+              <motion.span
+                className="inline-block"
+                initial={false}
+                animate={
+                  previewPhase === 'out'
+                    ? { opacity: 0, filter: 'blur(14px)', y: -4, scale: 0.985 }
+                    : previewPhase === 'hold'
+                    ? { opacity: 0, filter: 'blur(14px)', y: 5, scale: 0.985 }
+                    : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
+                }
+                transition={
+                  previewPhase === 'hold'
+                    ? { duration: 0 }
+                    : previewPhase === 'out'
+                    ? { duration: timings.outSec, ease: [0.32, 0, 0.24, 1] }
+                    : previewPhase === 'in'
+                    ? { duration: timings.inSec, ease: [0.22, 1, 0.36, 1] }
+                    : { duration: 0 }
+                }
               >
-                <motion.span
-                  className="inline-block"
-                  initial={false}
-                  animate={
-                    previewPhase === 'out'
-                      ? { opacity: 0, filter: 'blur(14px)', y: -5, scale: 0.985 }
-                      : previewPhase === 'hold'
-                      ? { opacity: 0, filter: 'blur(14px)', y: 6, scale: 0.985 }
-                      : { opacity: 1, filter: 'blur(0px)', y: 0, scale: 1 }
-                  }
-                  transition={
-                    previewPhase === 'hold'
-                      ? { duration: 0 }
-                      : previewPhase === 'out'
-                      ? { duration: timings.outSec, ease: [0.32, 0, 0.24, 1] }
-                      : previewPhase === 'in'
-                      ? { duration: timings.inSec, ease: [0.22, 1, 0.36, 1] }
-                      : { duration: 0 }
-                  }
-                >
-                  {previewLabels[previewSlide]}
-                </motion.span>
-              </div>
-              <button
-                type="button"
-                onClick={() => triggerPreview()}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold border transition shrink-0 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-                style={{
-                  borderColor: `${activePalette.primary}45`,
-                  backgroundColor: `${activePalette.primary}15`,
-                  color: darkMode ? '#ffffff' : activePalette.primary,
-                }}
-              >
-                Preview Blur
-              </button>
+                {previewLabels[previewSlide]}
+              </motion.span>
             </div>
+            <button
+              type="button"
+              onClick={() => triggerPreview()}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition shrink-0 hover:brightness-110 active:scale-[0.98] cursor-pointer"
+              style={{
+                borderColor: `${activePalette.primary}45`,
+                backgroundColor: `${activePalette.primary}15`,
+                color: darkMode ? '#ffffff' : activePalette.primary,
+              }}
+            >
+              Preview
+            </button>
           </div>
         </div>
       </div>
@@ -983,6 +970,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const hardwareReport = useMemo(() => getLowEndHardwareReport(), []);
   const [blurSpeed] = useBlurTransitionSpeed();
   const [archivingDisabled, setArchivingDisabled] = useSourceArchivingDisabled();
+  const [eclipseEnabled, setEclipseEnabled] = useEclipseEnabled();
   const [eclipseSuggestionsEnabled, setEclipseSuggestionsEnabled] = useEclipseSuggestionsEnabled();
   const [localGlowMultiplier, setLocalGlowMultiplier] = useState<number>(() => {
     if (typeof glowMultiplierProp === 'number') return clampGlowMultiplier(glowMultiplierProp);
@@ -1053,8 +1041,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
 
       clearSubpageTimers();
       const timings = getBlurTransitionTimings(blurSpeed);
-      const outMs = lowEndMode ? 75 : Math.max(90, Math.round(timings.outDelayMs * 0.72));
-      const inMs = lowEndMode ? 105 : Math.max(150, Math.round(timings.inSec * 1000 * 0.84));
+      const outMs = lowEndMode ? 120 : Math.max(90, Math.round(timings.outDelayMs * 0.72));
+      const inMs = lowEndMode ? 200 : Math.max(150, Math.round(timings.inSec * 1000 * 0.84));
 
       setSubpageBlurPhase('out');
       subpageTimersRef.current.out = window.setTimeout(() => {
@@ -1085,18 +1073,26 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   }, [settingsTabSignal?.tab, settingsTabSignal?.nonce]);
 
   const subpageTimings = getBlurTransitionTimings(blurSpeed);
-  const subpageOutSec = lowEndMode ? 0.075 : +(Math.max(0.09, subpageTimings.outSec * 0.72)).toFixed(3);
-  const subpageInSec = lowEndMode ? 0.105 : +(Math.max(0.15, subpageTimings.inSec * 0.84)).toFixed(3);
+  const subpageOutSec = lowEndMode ? 0.12 : +(Math.max(0.09, subpageTimings.outSec * 0.72)).toFixed(3);
+  const subpageInSec = lowEndMode ? 0.2 : +(Math.max(0.15, subpageTimings.inSec * 0.84)).toFixed(3);
   const subpageContainerStyle: React.CSSProperties =
     subpageBlurPhase === 'idle'
-      ? { opacity: 1, filter: 'none' }
+      ? { opacity: 1, filter: 'none', transform: 'none' }
       : lowEndMode
       ? {
           opacity: subpageBlurPhase === 'out' || subpageBlurPhase === 'hold' ? 0 : 1,
+          transform:
+            subpageBlurPhase === 'out'
+              ? 'translate3d(0, 5px, 0)'
+              : subpageBlurPhase === 'hold'
+              ? 'translate3d(0, -4px, 0)'
+              : 'translate3d(0, 0, 0)',
           transition:
             subpageBlurPhase === 'hold'
               ? 'none'
-              : `opacity ${subpageBlurPhase === 'out' ? subpageOutSec : subpageInSec}s ease-out`,
+              : `opacity ${subpageBlurPhase === 'out' ? subpageOutSec : subpageInSec}s cubic-bezier(0.22, 1, 0.36, 1), transform ${
+                  subpageBlurPhase === 'out' ? subpageOutSec : subpageInSec
+                }s cubic-bezier(0.22, 1, 0.36, 1)`,
         }
       : subpageBlurPhase === 'out'
       ? {
@@ -1672,72 +1668,70 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
       {displayedSettingsTab === 'general' && (
       <div className="space-y-3.5 md:space-y-8">
 
-      {/* Top Inline Row: Theme Appearance & Low-End Mode (Beta) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
-        {/* Theme: Dark or Light Mode */}
-        <div className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-5 shadow-xl flex flex-col justify-center">
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 md:gap-3">
-            <h3
-              className={`text-sm md:text-base font-bold flex items-center gap-2 whitespace-nowrap ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
-            >
-              {darkMode ? (
-                <Moon className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              ) : (
-                <Sun className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-              )}
-              <span>Theme Appearance</span>
-            </h3>
+      {/* Top Inline Row: Compact Appearance & Low-End Mode */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
+        {/* Theme: Dark or Light */}
+        <div className="liquid-glass overflow-hidden rounded-xl px-3 py-2.5 md:px-4 md:py-3 shadow-md flex items-center justify-between gap-2.5">
+          <h3
+            className={`text-xs md:text-sm font-bold flex items-center gap-1.5 whitespace-nowrap ${
+              darkMode ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            {darkMode ? (
+              <Moon className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            ) : (
+              <Sun className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            )}
+            <span>Appearance</span>
+          </h3>
 
-            <div
-              className={`grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto shrink-0 ${
-                darkMode ? 'bg-slate-900 border-white/10' : 'bg-slate-100 border-slate-300'
+          <div
+            className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 ${
+              darkMode ? 'bg-slate-900 border-white/10' : 'bg-slate-100 border-slate-300'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => onToggleDarkMode(false)}
+              style={
+                !darkMode
+                  ? {
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      color: '#0f172a',
+                    }
+                  : {}
+              }
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                !darkMode ? 'shadow-xs' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => onToggleDarkMode(false)}
-                style={
-                  !darkMode
-                    ? {
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                        color: '#0f172a',
-                      }
-                    : {}
-                }
-                className={`px-2.5 py-1.5 md:px-3 md:py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-                  !darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5 shrink-0" />
-                <span>Light Mode</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleDarkMode(true)}
-                style={
-                  darkMode
-                    ? {
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                        color: '#0f172a',
-                      }
-                    : {}
-                }
-                className={`px-2.5 py-1.5 md:px-3 md:py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-                  darkMode ? 'shadow-md' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5 shrink-0" />
-                <span>Dark Mode</span>
-              </button>
-            </div>
+              <Sun className="w-3 h-3 shrink-0" />
+              <span>Light</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleDarkMode(true)}
+              style={
+                darkMode
+                  ? {
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      color: '#0f172a',
+                    }
+                  : {}
+              }
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                darkMode ? 'shadow-xs' : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Moon className="w-3 h-3 shrink-0" />
+              <span>Dark</span>
+            </button>
           </div>
         </div>
 
-        {/* Low-End Mode (Beta) */}
+        {/* Low-End Mode (Compact) */}
         <div
-          className="liquid-glass overflow-hidden rounded-2xl p-3.5 md:p-5 shadow-xl flex flex-col justify-center border"
+          className="liquid-glass overflow-hidden rounded-xl px-3 py-2.5 md:px-4 md:py-3 shadow-md flex flex-col justify-center gap-2 border"
           style={{
             borderColor: lowEndMode
               ? `${activePalette.primary}60`
@@ -1746,45 +1740,37 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               : 'rgba(148,163,184,0.34)',
           }}
         >
-          <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 md:gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <Gauge className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-                <h3
-                  className={`text-sm md:text-base font-bold whitespace-nowrap ${
-                    darkMode ? 'text-slate-100' : 'text-slate-900'
-                  }`}
-                >
-                  Low-End Mode
-                </h3>
-                <span
-                  className="px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-extrabold uppercase tracking-wider border shrink-0"
-                  style={{
-                    backgroundColor: `${activePalette.primary}20`,
-                    borderColor: `${activePalette.primary}50`,
-                    color: darkMode ? '#ffffff' : activePalette.primary,
-                  }}
-                >
-                  Beta
-                </span>
-              </div>
-              <p
-                className={`text-[11px] truncate ${
-                  darkMode ? 'text-slate-400' : 'text-slate-600'
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Gauge className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+              <h3
+                className={`text-xs md:text-sm font-bold whitespace-nowrap ${
+                  darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
-                {lowEndMode
-                  ? 'Lightweight visuals for faster laptop speeds'
-                  : hardwareReport.isLowEnd
-                  ? 'Recommended for your device'
-                  : 'Full liquid glass & shader visuals'}
-              </p>
+                Low-End Mode
+              </h3>
+              <span
+                className="px-1 py-0.2 rounded text-[9px] font-mono font-bold uppercase border shrink-0"
+                style={{
+                  backgroundColor: `${activePalette.primary}18`,
+                  borderColor: `${activePalette.primary}45`,
+                  color: darkMode ? '#ffffff' : activePalette.primary,
+                }}
+              >
+                Beta
+              </span>
+              {hardwareReport.isLowEnd && !lowEndMode && (
+                <span className="text-[10px] text-amber-400 font-medium truncate hidden sm:inline">
+                  · Rec.
+                </span>
+              )}
             </div>
 
             <div
               role="group"
               aria-label="Low-End Mode"
-              className={`grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border w-full sm:w-auto shrink-0 ${
+              className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg border shrink-0 ${
                 darkMode ? 'bg-slate-900 border-white/10' : 'bg-slate-100 border-slate-300'
               }`}
             >
@@ -1800,15 +1786,15 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       }
                     : {}
                 }
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                   !lowEndMode
-                    ? 'shadow-md'
+                    ? 'shadow-xs'
                     : darkMode
                     ? 'text-slate-400 hover:text-white'
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                <span>Off</span>
+                Off
               </button>
               <button
                 type="button"
@@ -1822,79 +1808,66 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                       }
                     : {}
                 }
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                   lowEndMode
-                    ? 'shadow-md'
+                    ? 'shadow-xs'
                     : darkMode
                     ? 'text-slate-400 hover:text-white'
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                <span>On</span>
+                On
               </button>
             </div>
           </div>
 
-          {/* Secondary Utility Row: NASA PC / GPU Check & Live FPS Overlay Toggle */}
           <div
-            className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${
+            className={`pt-1.5 border-t flex items-center justify-between gap-2 text-[10.5px] ${
               darkMode ? 'border-white/10' : 'border-slate-200/80'
             }`}
           >
             <button
               type="button"
               onClick={openGpuHardwarePrompt}
-              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+              className={`px-2 py-0.5 rounded-md border font-medium flex items-center gap-1 transition cursor-pointer ${
                 darkMode
-                  ? 'bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.09]'
+                  ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/[0.08]'
                   : 'bg-slate-50 border-slate-300/80 text-slate-700 hover:bg-slate-100'
               }`}
-              title="Run the NASA PC (Dedicated GPU) hardware check prompt"
+              title="Re-run GPU hardware check"
             >
-              <Cpu className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+              <Cpu className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
               <span>
                 {gpuTierChoice === 'nasa-gpu'
-                  ? 'Hardware: NASA PC'
+                  ? 'NASA PC'
                   : gpuTierChoice === 'integrated-laptop'
-                  ? 'Hardware: Standard'
-                  : 'NASA PC Check'}
+                  ? 'Standard GPU'
+                  : 'GPU Check'}
               </span>
             </button>
 
-            <div className="flex items-center gap-2">
-              <span
-                className={`text-[11px] font-semibold flex items-center gap-1.5 ${
-                  darkMode ? 'text-slate-300' : 'text-slate-700'
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                <span>FPS Overlay</span>
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={fpsOverlayEnabled}
-                aria-label="Toggle live FPS overlay HUD"
-                onClick={() => setFpsOverlayEnabled(!fpsOverlayEnabled)}
-                style={
-                  fpsOverlayEnabled
-                    ? {
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                        color: '#0f172a',
-                      }
-                    : undefined
-                }
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                  fpsOverlayEnabled
-                    ? 'border-transparent shadow-sm'
-                    : darkMode
-                    ? 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'
-                    : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {fpsOverlayEnabled ? 'Visible' : 'Hidden'}
-              </button>
-            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={fpsOverlayEnabled}
+              aria-label="Toggle live FPS overlay HUD"
+              onClick={() => setFpsOverlayEnabled(!fpsOverlayEnabled)}
+              className={`px-2 py-0.5 rounded-md border font-medium flex items-center gap-1 transition cursor-pointer ${
+                fpsOverlayEnabled
+                  ? 'text-slate-950 font-bold border-transparent shadow-xs'
+                  : darkMode
+                  ? 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'
+                  : 'bg-slate-100 border-slate-300 text-slate-600 hover:text-slate-900'
+              }`}
+              style={
+                fpsOverlayEnabled
+                  ? { background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})` }
+                  : undefined
+              }
+            >
+              <Activity className="w-3 h-3 shrink-0" />
+              <span>FPS: {fpsOverlayEnabled ? 'On' : 'Off'}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -3870,20 +3843,26 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* Source Archiving Toggle + Browser Local Storage Warning */}
-      <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
+      {/* Compact Storage & Assistant Preferences */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
+        {/* Source Archiving */}
+        <div
+          className="liquid-glass overflow-hidden rounded-xl p-3 md:p-4 shadow-md flex items-center justify-between gap-3"
+          title="Archiving keeps inactive file payloads compact after 14 days. Disabling it stores all uploaded documents locally until manually deleted."
+        >
+          <div className="min-w-0 space-y-0.5">
             <h4
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              className={`text-xs md:text-sm font-bold flex items-center gap-1.5 ${
                 darkMode ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              <Archive className="w-4 h-4 shrink-0" style={{ color: activePalette.primary }} />
-              <span>Disable Source Archiving</span>
+              <Archive className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+              <span className="truncate">Disable Source Archiving</span>
             </h4>
-            <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-              By default, Aether Studio archives inactive file data after 14 days to keep browser storage lean.
+            <p className={`text-[11px] truncate ${archivingDisabled ? 'text-amber-400 font-medium' : darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              {archivingDisabled
+                ? 'Local storage grows until manual deletion'
+                : 'Auto-archives inactive uploads after 14 days'}
             </p>
           </div>
 
@@ -3892,75 +3871,40 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             role="switch"
             aria-checked={archivingDisabled}
             onClick={() => setArchivingDisabled(!archivingDisabled)}
-            className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
               archivingDisabled ? '' : darkMode ? 'bg-slate-800' : 'bg-slate-300'
             }`}
             style={
               archivingDisabled
                 ? {
                     background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    boxShadow: `0 0 16px ${activePalette.primary}40`,
+                    boxShadow: `0 0 12px ${activePalette.primary}40`,
                   }
                 : {}
-            }
-            title={
-              archivingDisabled
-                ? 'Archiving is disabled — click to re-enable 14-day inactivity archiving'
-                : 'Click to disable automatic 14-day source archiving'
             }
           >
             <span
               aria-hidden="true"
-              className={`pointer-events-none inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                archivingDisabled ? 'translate-x-6' : 'translate-x-0.5'
+              className={`pointer-events-none inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
+                archivingDisabled ? 'translate-x-5' : 'translate-x-0.5'
               }`}
             />
           </button>
         </div>
 
-        <div
-          className={`p-3 rounded-xl border flex items-start gap-2.5 text-xs ${
-            darkMode
-              ? archivingDisabled
-                ? 'bg-amber-500/14 border-amber-400/40 text-amber-100'
-                : 'bg-amber-500/8 border-amber-500/25 text-amber-200/90'
-              : archivingDisabled
-              ? 'bg-amber-50 border-amber-400/70 text-amber-950'
-              : 'bg-amber-50/70 border-amber-200 text-amber-900'
-          }`}
-        >
-          <AlertTriangle
-            className={`w-4 h-4 shrink-0 mt-0.5 ${
-              darkMode ? 'text-amber-300' : 'text-amber-600'
-            }`}
-          />
-          <div className="space-y-0.5">
-            <p className="font-semibold">
-              {archivingDisabled
-                ? 'Archiving disabled — local storage usage will increase as per usage.'
-                : 'Warning: Local storage usage will increase as per usage if disabled.'}
-            </p>
-            <p className="text-[11px] opacity-85 leading-relaxed">
-              Every uploaded PDF, Office document, image, and extracted source text stays permanently stored inside browser storage until you manually delete it.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Eclipse Dashboard Suggestions Toggle */}
-      <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
+        {/* Eclipse Dashboard Suggestions */}
+        <div className="liquid-glass overflow-hidden rounded-xl p-3 md:p-4 shadow-md flex items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
             <h4
-              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+              className={`text-xs md:text-sm font-bold flex items-center gap-1.5 ${
                 darkMode ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              <EclipseMoonIcon size={16} />
-              <span>Eclipse Dashboard Suggestions</span>
+              <EclipseMoonIcon size={14} />
+              <span className="truncate">Eclipse Dashboard Tips</span>
             </h4>
-            <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-              Show an occasional 20-second tip on the Dashboard reminding you that Eclipse can add tasks, manage timetable blocks, and create cards.
+            <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              Occasional 20s prompt hints on Dashboard
             </p>
           </div>
 
@@ -3969,27 +3913,22 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             role="switch"
             aria-checked={eclipseSuggestionsEnabled}
             onClick={() => setEclipseSuggestionsEnabled(!eclipseSuggestionsEnabled)}
-            className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
               eclipseSuggestionsEnabled ? '' : darkMode ? 'bg-slate-800' : 'bg-slate-300'
             }`}
             style={
               eclipseSuggestionsEnabled
                 ? {
                     background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    boxShadow: `0 0 16px ${activePalette.primary}40`,
+                    boxShadow: `0 0 12px ${activePalette.primary}40`,
                   }
                 : {}
-            }
-            title={
-              eclipseSuggestionsEnabled
-                ? 'Eclipse Dashboard suggestions are ON — click to turn off'
-                : 'Eclipse Dashboard suggestions are OFF — click to turn on'
             }
           >
             <span
               aria-hidden="true"
-              className={`pointer-events-none inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                eclipseSuggestionsEnabled ? 'translate-x-6' : 'translate-x-0.5'
+              className={`pointer-events-none inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
+                eclipseSuggestionsEnabled ? 'translate-x-5' : 'translate-x-0.5'
               }`}
             />
           </button>
@@ -4220,6 +4159,61 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             );
           })}
         </div>
+      </div>
+
+      {/* Eclipse Floating Copilot Toggle */}
+      <div className="liquid-glass overflow-hidden rounded-xl p-3 md:p-4 shadow-md flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: '#0b0f18',
+              borderColor: `${activePalette.primary}45`,
+            }}
+          >
+            <EclipseMoonIcon size={16} dimmed={!eclipseEnabled} />
+          </div>
+          <div className="min-w-0">
+            <h4
+              className={`text-xs md:text-sm font-bold truncate ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              Eclipse Floating Copilot
+            </h4>
+            <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              {eclipseEnabled
+                ? 'Enabled across Dashboard and Workspaces'
+                : 'Completely hidden (Gemini Workspace stays active)'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={eclipseEnabled}
+          aria-label="Enable or disable floating Eclipse assistant"
+          onClick={() => setEclipseEnabled(!eclipseEnabled)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+            eclipseEnabled ? '' : darkMode ? 'bg-slate-800' : 'bg-slate-300'
+          }`}
+          style={
+            eclipseEnabled
+              ? {
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  boxShadow: `0 0 12px ${activePalette.primary}40`,
+                }
+              : {}
+          }
+        >
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
+              eclipseEnabled ? 'translate-x-5' : 'translate-x-0.5'
+            }`}
+          />
+        </button>
       </div>
       </div>
       )}
@@ -5777,7 +5771,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           darkMode ? 'text-slate-500/80' : 'text-slate-400'
         }`}
       >
-        Aether v2.43
+        Aether v2.48
       </div>
     </div>
   );

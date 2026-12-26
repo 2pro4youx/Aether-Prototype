@@ -70,7 +70,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
         aria-hidden="true"
         data-icon-preserve="true"
         style={{ opacity }}
-        className={`shrink-0 transition-opacity duration-500 ${className}`}
+        className={`shrink-0 transition-[opacity,transform,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
       >
         <circle
           cx="12"
@@ -96,7 +96,7 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
       aria-hidden="true"
       data-icon-preserve="true"
       style={{ opacity }}
-      className={`shrink-0 transition-opacity duration-500 ${className}`}
+      className={`shrink-0 transition-[opacity,transform,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
     >
       <defs>
         <clipPath id={clipId}>

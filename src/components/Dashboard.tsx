@@ -124,13 +124,13 @@ interface DashboardProps {
 }
 
 const DEFAULT_CARD_TITLES: Record<DashboardCardType, string> = {
-  study_matrix: 'Annual Study Activity & Hours Matrix',
-  study_graph: 'Work Timeline Graph',
+  study_matrix: 'Matrix',
+  study_graph: 'Timeline',
   tasks: 'Tasks',
-  planner: 'Study Planner',
-  syllabus: 'Syllabus Tracker',
-  exam_schedule: 'Exam Schedule',
-  timetable: 'Weekly Timetable',
+  planner: 'Planner',
+  syllabus: 'Syllabus',
+  exam_schedule: 'Exams',
+  timetable: 'Timetable',
   calendar: 'Calendar',
   scratchpad: 'Scratchpad',
 };
@@ -168,7 +168,7 @@ const CARD_CATALOG: Array<{
 }> = [
   {
     type: 'study_matrix',
-    title: 'Annual Study Matrix',
+    title: 'Matrix',
     description: '365-day study hours heatmap with streak metrics and default position pin.',
     defaultColSpan: 12,
     defaultWidthPct: 100,
@@ -186,7 +186,7 @@ const CARD_CATALOG: Array<{
   },
   {
     type: 'planner',
-    title: 'Study Planner',
+    title: 'Planner',
     description: 'Plan study sprints, time slots, milestones, and live progress.',
     defaultColSpan: 5,
     defaultWidthPct: 41.66,
@@ -195,7 +195,7 @@ const CARD_CATALOG: Array<{
   },
   {
     type: 'syllabus',
-    title: 'Syllabus Tracker',
+    title: 'Syllabus',
     description: 'Organize courses, syllabus topics, and unit completion progress.',
     defaultColSpan: 6,
     defaultWidthPct: 50,
@@ -204,7 +204,7 @@ const CARD_CATALOG: Array<{
   },
   {
     type: 'exam_schedule',
-    title: 'Exam Schedule',
+    title: 'Exams',
     description: 'Add exam dates manually or upload a schedule photo to decode automatically.',
     defaultColSpan: 6,
     defaultWidthPct: 50,
@@ -222,7 +222,7 @@ const CARD_CATALOG: Array<{
   },
   {
     type: 'study_graph',
-    title: 'Work Timeline Graph',
+    title: 'Timeline',
     description: 'Smooth area curve of study hours across days, months, and years.',
     defaultColSpan: 6,
     defaultWidthPct: 50,
@@ -3072,11 +3072,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: lowEndMode ? 0.22 : 0.42, ease: [0.22, 1, 0.36, 1] }}
             aria-hidden="true"
             className="fixed inset-0 z-[210] pointer-events-auto overflow-hidden"
             style={{
-              background: `radial-gradient(ellipse 75% 58% at 50% 42%, ${activePalette.primary}12 0%, rgba(3, 6, 14, ${lowEndMode ? '0.94' : '0.90'}) 48%, rgba(1, 2, 6, 0.97) 100%)`,
+              background: `radial-gradient(ellipse 75% 58% at 50% 42%, ${activePalette.primary}14 0%, rgba(3, 6, 14, ${lowEndMode ? '0.94' : '0.90'}) 48%, rgba(1, 2, 6, 0.97) 100%)`,
               ...(lowEndMode
                 ? {}
                 : {
@@ -3086,20 +3086,28 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             }}
           >
             {/* Deep perspective floor grid for Z-axis spatial depth */}
-            <div
+            <motion.div
+              initial={{ opacity: 0, y: 28, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 18, scale: 0.97 }}
+              transition={{ duration: lowEndMode ? 0.22 : 0.46, ease: [0.22, 1, 0.36, 1] }}
               className="absolute inset-x-[-20%] bottom-[-10%] h-[62vh] pointer-events-none"
-              style={{
-                transform: 'perspective(900px) rotateX(68deg)',
-                transformOrigin: 'center bottom',
-                backgroundImage: `
-                  linear-gradient(to right, ${activePalette.primary}1c 1px, transparent 1px),
-                  linear-gradient(to bottom, ${activePalette.primary}14 1px, transparent 1px)
-                `,
-                backgroundSize: '56px 56px',
-                maskImage: 'radial-gradient(ellipse 72% 80% at 50% 60%, black 0%, transparent 78%)',
-                WebkitMaskImage: 'radial-gradient(ellipse 72% 80% at 50% 60%, black 0%, transparent 78%)',
-              }}
-            />
+            >
+              <div
+                className="w-full h-full"
+                style={{
+                  transform: 'perspective(900px) rotateX(68deg)',
+                  transformOrigin: 'center bottom',
+                  backgroundImage: `
+                    linear-gradient(to right, ${activePalette.primary}1c 1px, transparent 1px),
+                    linear-gradient(to bottom, ${activePalette.primary}14 1px, transparent 1px)
+                  `,
+                  backgroundSize: '56px 56px',
+                  maskImage: 'radial-gradient(ellipse 72% 80% at 50% 60%, black 0%, transparent 78%)',
+                  WebkitMaskImage: 'radial-gradient(ellipse 72% 80% at 50% 60%, black 0%, transparent 78%)',
+                }}
+              />
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -3375,9 +3383,9 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         }
         className={`relative w-full dashboard-grid-layout ${
           isMetaverseEdit
-            ? 'z-[220] transition-[height] duration-300 ease-out'
+            ? 'z-[220] transition-[height] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
             : packedLayout
-            ? 'transition-[height] duration-300 ease-out'
+            ? 'transition-[height] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
             : 'flex flex-col gap-3.5 md:gap-6'
         }`}
       >
@@ -3556,11 +3564,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 style={positionedStyle}
                 className={
                   isMetaverseEdit
-                    ? isPinned || isCardsLocked
-                      ? 'cursor-default'
-                      : activeFreeDragId === card.id || isResizing
-                      ? 'cursor-grabbing touch-none'
-                      : 'cursor-grab touch-none'
+                    ? `${
+                        isPinned || isCardsLocked
+                          ? 'cursor-default'
+                          : activeFreeDragId === card.id || isResizing
+                          ? 'cursor-grabbing touch-none'
+                          : 'cursor-grab touch-none'
+                      } ${
+                        activeFreeDragId === card.id || isResizing
+                          ? ''
+                          : 'transition-[left,top,width,height] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      }`
                     : rect
                     ? isNormalDragging
                       ? 'cursor-grabbing touch-none'
@@ -3568,15 +3582,17 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       ? 'transition-[left,top,width,height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]'
                       : draggingCardId !== null
                       ? 'transition-[left,top,width,height] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                      : 'transition-[left,top,width,height] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                      : 'transition-[left,top,width,height] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                     : 'w-full shrink-0'
                 }
               >
                 <div data-card-mover="true" className="w-full h-full">
                   <div
                     style={depthVisualStyle}
-                    className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-hidden transition-[border-color,box-shadow,transform] duration-200 ${
-                      isResizing || isDragging ? 'select-none no-tilt' : ''
+                    className={`w-full group/card relative liquid-glass perf-contain-panel dashboard-card-cq rounded-2xl p-3 md:p-6 shadow-xl flex flex-col overflow-hidden ${
+                      isResizing || isDragging
+                        ? 'transition-[border-color] duration-100 select-none no-tilt'
+                        : 'transition-[border-color,box-shadow,background,transform] duration-[360ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
                     }`}
                   >
                   {/* Quiet top-center drag affordance on hover for unlocked, unpinned cards */}
@@ -3904,7 +3920,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               Add Dashboard Card or Apply Preset
             </p>
             <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Study Matrix · Tasks · Study Planner · Syllabus · Exam Schedule · Timetable · Calendar · Presets
+              Matrix · Tasks · Planner · Syllabus · Exams · Timetable · Calendar · Presets
             </p>
           </div>
         </div>

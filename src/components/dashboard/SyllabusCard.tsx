@@ -1274,7 +1274,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                     darkMode ? 'text-slate-100' : 'text-slate-900'
                   }`}
                 >
-                  {cardTitle || 'Syllabus Tracker'}
+                  {cardTitle || 'Syllabus'}
                 </h3>
               </button>
             ) : (

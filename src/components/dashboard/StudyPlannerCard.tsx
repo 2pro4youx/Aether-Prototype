@@ -171,7 +171,7 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
                   darkMode ? 'text-slate-100' : 'text-slate-900'
                 }`}
               >
-                {cardTitle || 'Study Planner'}
+                {cardTitle || 'Planner'}
               </h3>
             </button>
           ) : (

@@ -339,7 +339,7 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
                     darkMode ? 'text-slate-100' : 'text-slate-900'
                   }`}
                 >
-                  {cardTitle || 'Exam Schedule'}
+                  {cardTitle || 'Exams'}
                 </h3>
               </button>
             ) : (

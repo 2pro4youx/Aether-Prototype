@@ -86,22 +86,28 @@ export const WindowBlurMotionMain: React.FC<WindowBlurMotionMainProps> = React.m
     if (isOccluded || phase === 'idle') {
       stageStyle = {
         opacity: 1,
+        transform: 'none',
       };
     } else if (lowEndMode) {
       if (phase === 'out') {
         stageStyle = {
           opacity: 0,
-          transition: 'opacity 0.09s ease-out',
+          transform: 'translate3d(0, 5px, 0)',
+          transition:
+            'opacity 0.14s cubic-bezier(0.32, 0, 0.24, 1), transform 0.14s cubic-bezier(0.32, 0, 0.24, 1)',
         };
       } else if (phase === 'hold') {
         stageStyle = {
           opacity: 0,
+          transform: 'translate3d(0, -4px, 0)',
           transition: 'none',
         };
       } else {
         stageStyle = {
           opacity: 1,
-          transition: 'opacity 0.12s ease-out',
+          transform: 'translate3d(0, 0, 0)',
+          transition:
+            'opacity 0.21s cubic-bezier(0.22, 1, 0.36, 1), transform 0.21s cubic-bezier(0.22, 1, 0.36, 1)',
         };
       }
     } else if (phase === 'out') {
@@ -187,19 +193,26 @@ export const WindowBlurMotionSurface: React.FC<WindowBlurMotionSurfaceProps> = R
           mergedStyle = {
             ...style,
             opacity: 0,
-            transition: 'opacity 0.09s ease-out',
+            transform: 'translate3d(0, 5px, 0)',
+            transition:
+              'opacity 0.14s cubic-bezier(0.32, 0, 0.24, 1), transform 0.14s cubic-bezier(0.32, 0, 0.24, 1)',
           };
         } else if (phase === 'hold') {
           mergedStyle = {
             ...style,
             opacity: 0,
+            transform: 'translate3d(0, -4px, 0)',
             transition: 'none',
           };
         } else {
           mergedStyle = {
             ...style,
             opacity: 1,
-            transition: phase === 'in' ? 'opacity 0.12s ease-out' : undefined,
+            transform: 'translate3d(0, 0, 0)',
+            transition:
+              phase === 'in'
+                ? 'opacity 0.21s cubic-bezier(0.22, 1, 0.36, 1), transform 0.21s cubic-bezier(0.22, 1, 0.36, 1)'
+                : undefined,
           };
         }
       } else if (phase === 'out') {

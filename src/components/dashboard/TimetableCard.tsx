@@ -1341,7 +1341,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
                     darkMode ? 'text-slate-100' : 'text-slate-900'
                   }`}
                 >
-                  {cardTitle || 'Weekly Timetable'}
+                  {cardTitle || 'Timetable'}
                 </h3>
               </button>
             ) : (

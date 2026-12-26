@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
+export const ECLIPSE_ENABLED_KEY = 'aether_eclipse_enabled_v1';
+export const ECLIPSE_ENABLED_CHANGE_EVENT = 'aether-eclipse-enabled-change';
 export const ECLIPSE_SUGGESTIONS_ENABLED_KEY = 'aether_eclipse_suggestions_enabled_v1';
 export const ECLIPSE_SUGGESTION_LAST_SHOWN_KEY = 'aether_eclipse_suggestion_last_shown_v1';
 export const ECLIPSE_SUGGESTIONS_CHANGE_EVENT = 'aether-eclipse-suggestions-change';
@@ -43,6 +45,62 @@ export const ECLIPSE_DASHBOARD_TIPS: readonly EclipseSuggestionTip[] = [
     ctaLabel: 'Check Insights',
   },
 ];
+
+export function getEclipseEnabled(): boolean {
+  try {
+    const raw = localStorage.getItem(ECLIPSE_ENABLED_KEY);
+    if (raw === null) return true;
+    return raw !== 'false' && raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setEclipseEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(ECLIPSE_ENABLED_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(ECLIPSE_ENABLED_CHANGE_EVENT, { detail: { enabled } })
+    );
+  }
+}
+
+export function useEclipseEnabled(): [boolean, (next: boolean) => void] {
+  const [enabled, setEnabledState] = useState<boolean>(() => getEclipseEnabled());
+
+  useEffect(() => {
+    const onCustom = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled?: boolean }>)?.detail;
+      if (typeof detail?.enabled === 'boolean') {
+        setEnabledState(detail.enabled);
+      } else {
+        setEnabledState(getEclipseEnabled());
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ECLIPSE_ENABLED_KEY || e.key === null) {
+        setEnabledState(getEclipseEnabled());
+      }
+    };
+    window.addEventListener(ECLIPSE_ENABLED_CHANGE_EVENT, onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ECLIPSE_ENABLED_CHANGE_EVENT, onCustom);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const update = useCallback((next: boolean) => {
+    setEnabledState(next);
+    setEclipseEnabled(next);
+  }, []);
+
+  return [enabled, update];
+}
 
 export function getEclipseSuggestionsEnabled(): boolean {
   try {

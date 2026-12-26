@@ -351,7 +351,7 @@ export function getDailyEclipseMoonState(nowMs: number = Date.now()): {
 
 /**
  * Reactive read-only hook tracking the live astronomical moon state.
- * Updates automatically every minute so day-rollover and orbital size changes apply smoothly.
+ * Updates automatically on live ticks, day rollover, connectivity changes, and focus so moon phase & size stay live.
  */
 export function useEclipseCycle(): {
   cycle: EclipseCycleSpec;
@@ -363,16 +363,43 @@ export function useEclipseCycle(): {
   const [state, setState] = useState(() => getDailyEclipseMoonState());
 
   useEffect(() => {
-    const sync = () => setState(getDailyEclipseMoonState());
+    const sync = () => {
+      const next = getDailyEclipseMoonState();
+      setState((prev) =>
+        prev.cycle.id === next.cycle.id &&
+        prev.festivalTheme === next.festivalTheme &&
+        prev.sizeScale === next.sizeScale &&
+        prev.dashboardMoonSizePx === next.dashboardMoonSizePx
+          ? prev
+          : next
+      );
+    };
+
     sync();
-    const timer = window.setInterval(sync, 60_000);
+    const timer = window.setInterval(sync, 20_000);
+
+    // Schedule exact midnight rollover update so day change transitions cleanly right at 00:00
+    const now = new Date();
+    const nextMidnightMs =
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1).getTime() -
+      now.getTime();
+    const midnightTimer = window.setTimeout(sync, Math.max(1000, nextMidnightMs));
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') sync();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', sync);
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(midnightTimer);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
     };
   }, []);
 

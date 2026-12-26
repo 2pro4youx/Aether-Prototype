@@ -66,6 +66,7 @@ import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { OPEN_ECLIPSE_WITH_PROMPT_EVENT } from '../utils/eclipseSuggestions';
+import { useLowEndMode } from '../utils/lowEndMode';
 import {
   extractFirstName,
   getGeminiPersonalization,
@@ -833,6 +834,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   onExecuteEclipseAction,
 }) => {
   const isOnline = useOnlineStatus();
+  const [lowEndMode] = useLowEndMode();
   const { cycle: eclipseCycle, festivalTheme, sizeScale } = useEclipseCycle();
   const canUseAi = hasGeminiApiKey && isOnline;
   const isGlobalSyncMode = eclipseSyncMode === 'global';
@@ -2821,22 +2823,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           <motion.button
             key="gemini-tucked-tab"
             type="button"
-            initial={{ x: 16, opacity: 0, scale: 0.94, filter: 'blur(10px)' }}
+            initial={lowEndMode ? { x: 14, opacity: 0, scale: 0.95 } : { x: 16, opacity: 0, scale: 0.94, filter: 'blur(10px)' }}
             animate={{
               x: 0,
               opacity: 1,
               scale: 1,
-              filter: 'blur(0px)',
-              transitionEnd: { filter: 'none' },
-              transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+              ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
+              transition: { duration: lowEndMode ? 0.2 : blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
             }}
-            exit={{
-              x: 16,
-              opacity: 0,
-              scale: 0.94,
-              filter: 'blur(10px)',
-              transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
-            }}
+            exit={
+              lowEndMode
+                ? { x: 14, opacity: 0, scale: 0.95, transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] } }
+                : {
+                    x: 16,
+                    opacity: 0,
+                    scale: 0.94,
+                    filter: 'blur(10px)',
+                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                  }
+            }
             onClick={() => toggleTucked(false)}
             style={{
               borderColor: `${activePalette.primary}55`,
@@ -2853,31 +2858,30 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-0.5"
               style={{ color: activePalette.primary }}
             />
-            <span
-              className="w-1.5 h-1.5 rounded-full animate-pulse"
-              style={{ backgroundColor: activePalette.primary }}
-            />
           </motion.button>
         ) : !isOpen ? (
           /* Floating Trigger Pill with integrated Hide Arrow (when closed & visible) */
           <motion.div
             key="gemini-trigger-btn"
-            initial={{ scale: 0.94, opacity: 0, x: 12, filter: 'blur(10px)' }}
+            initial={lowEndMode ? { scale: 0.95, opacity: 0, x: 10 } : { scale: 0.94, opacity: 0, x: 12, filter: 'blur(10px)' }}
             animate={{
               scale: 1,
               opacity: 1,
               x: 0,
-              filter: 'blur(0px)',
-              transitionEnd: { filter: 'none' },
-              transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+              ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
+              transition: { duration: lowEndMode ? 0.2 : blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
             }}
-            exit={{
-              scale: 0.94,
-              opacity: 0,
-              x: 12,
-              filter: 'blur(10px)',
-              transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
-            }}
+            exit={
+              lowEndMode
+                ? { scale: 0.95, opacity: 0, x: 10, transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] } }
+                : {
+                    scale: 0.94,
+                    opacity: 0,
+                    x: 12,
+                    filter: 'blur(10px)',
+                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                  }
+            }
             style={{
               borderColor: `${activePalette.primary}60`,
               boxShadow: `0 8px 32px ${activePalette.primary}25`,
@@ -2911,15 +2915,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   cycleId={eclipseCycle.id}
                   festivalTheme={festivalTheme}
                   dimmed={!isOnline}
-                />
-                <span
-                  className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-slate-950 ${
-                    !isOnline
-                      ? 'bg-amber-400/80'
-                      : hasGeminiApiKey
-                      ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
-                      : 'bg-slate-400'
-                  }`}
                 />
               </div>
               <div className="text-left pr-1 hidden md:block">
@@ -2965,27 +2960,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               isDesktop
                 ? {
                     opacity: 0,
-                    filter: 'blur(10px)',
+                    ...(lowEndMode ? {} : { filter: 'blur(10px)' }),
                     scale: 0.96,
                     y: 10,
                     width: activeWidth,
                     height: activeHeight,
                   }
-                : { scale: 0.95, opacity: 0, filter: 'blur(10px)', y: 10 }
+                : { scale: 0.95, opacity: 0, ...(lowEndMode ? {} : { filter: 'blur(10px)' }), y: 10 }
             }
             animate={
               isDesktop
                 ? {
                     opacity: 1,
-                    filter: 'blur(0px)',
+                    ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
                     scale: 1,
                     x: 0,
                     y: 0,
                     width: activeWidth,
                     height: activeHeight,
-                    transitionEnd: { filter: 'none' },
                     transition: {
-                      duration: blurTimings.eclipseInSec,
+                      duration: lowEndMode ? 0.2 : blurTimings.eclipseInSec,
                       ease: [0.22, 1, 0.36, 1],
                       width: { type: 'spring', stiffness: 430, damping: 32, mass: 0.66 },
                       height: { type: 'spring', stiffness: 400, damping: 31, mass: 0.68 },
@@ -2994,11 +2988,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 : {
                     scale: 1,
                     opacity: 1,
-                    filter: 'blur(0px)',
+                    ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
                     x: 0,
                     y: 0,
-                    transitionEnd: { filter: 'none' },
-                    transition: { duration: blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+                    transition: { duration: lowEndMode ? 0.2 : blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
                   }
             }
             exit={
@@ -3006,16 +2999,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 ? {
                     x: 20,
                     opacity: 0,
-                    filter: 'blur(10px)',
+                    ...(lowEndMode ? {} : { filter: 'blur(10px)' }),
                     scale: 0.97,
-                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                    transition: { duration: lowEndMode ? 0.14 : blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
                   }
                 : {
                     scale: 0.96,
                     opacity: 0,
-                    filter: 'blur(10px)',
+                    ...(lowEndMode ? {} : { filter: 'blur(10px)' }),
                     y: 10,
-                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                    transition: { duration: lowEndMode ? 0.14 : blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
                   }
             }
             onAnimationStart={() => {
@@ -3107,15 +3100,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       cycleId={eclipseCycle.id}
                       festivalTheme={festivalTheme}
                       dimmed={!isOnline}
-                    />
-                    <span
-                      className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-slate-950 ${
-                        !isOnline
-                          ? 'bg-amber-400/80'
-                          : hasGeminiApiKey
-                          ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
-                          : 'bg-slate-400'
-                      }`}
                     />
                   </div>
                   <div className="flex items-center gap-1.5 min-w-0">

@@ -47,6 +47,51 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-metaverse-boot-short-cards',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.48',
+    tag: 'Metaverse & Titles',
+    title: 'Smooth Metaverse Spatial Transitions, Zero Dashboard Boot Flicker & Short Card Names',
+    summary:
+      'Polished Dashboard spatial layout transitions, eliminated boot loader flashes when already authenticated on Dashboard, and streamlined every card title.',
+    bullets: [
+      'Seamless Metaverse Enter & Exit — Cards now glide smoothly between their 12-column grid positions and elevated Metaverse freeform coordinates alongside an animated perspective floor grid.',
+      'Instant Dashboard Hydration — Pre-paint boot detection bypasses the #aether-boot-loader on authenticated Dashboard loads so reload flashes disappear cleanly.',
+      'Short, Abstracted Card Titles — Updated default and catalog module names to Matrix, Tasks, Planner, Syllabus, Exams, Timetable, Timeline, Scratchpad, and Calendar.',
+    ],
+  },
+  {
+    id: 'rel-lowend-compact-eclipse-toggle',
+    category: 'performance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.47',
+    tag: 'Speed & Controls',
+    title: 'Fluid Low-End Optimization, Compact Settings Cards & Eclipse Copilot Toggle',
+    summary:
+      'Replaced stiff Low-End snaps with smooth GPU-composited micro-glides, cut scroll layer paints, compacted Settings cards, and added a master switch for Eclipse.',
+    bullets: [
+      'Smooth Low-End Scrolling & Glides — Added panel scroll containment, omitted the fixed background layer in Low-End Mode, removed software blur animations from Eclipse, and replaced 75–90ms cuts with silky 200ms compositor glides.',
+      'Compact Settings Cards — Reduced spacing on top Appearance and Low-End Mode cards and streamlined Transition Speed, Source Archiving, and Eclipse Tips rows.',
+      'Eclipse Floating Copilot Switch — Added a toggle inside Settings -> Gemini Model & API to completely hide or re-enable Eclipse floating chat while keeping Gemini Workspace active.',
+    ],
+  },
+  {
+    id: 'rel-live-moon-coronal-morph',
+    category: 'appearance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.46',
+    tag: 'Moonlight Live',
+    title: 'Live Lunar Cycle Updates, Coronal Connectivity Morph & Clean Eclipse Icon',
+    summary:
+      'Elevated the Moonlight indicator into a live-updating celestial centerpiece and removed cluttered status dots from Eclipse.',
+    bullets: [
+      'Real-Time Orbital Phase Refresh — Lunar cycle phase and daily moon size automatically re-sync across midnight rollovers, tab focus switches, and network changes without reloads.',
+      'Multi-Stage Coronal Connectivity Morph — Online/offline flips trigger an expanding corona ring, counter-rotating astrolabe halo, totality diamond glint, and smooth phase transition on the Moon.',
+      'Clean Eclipse Emblem — Removed the green/status dot badge from the Eclipse floating launcher and chat header.',
+    ],
+  },
+  {
     id: 'rel-wrapped-presets-offline-fixes',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -245,18 +290,45 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     ],
   },
   {
-    id: 'rel-prebeta-highlights',
+    id: 'rel-prebeta-command-palette',
+    category: 'navigation',
+    releaseGroup: 'dec24-dec23',
+    dateLabel: 'Dec 23–24, 2026',
+    tag: 'Pre-Beta Nav',
+    title: 'Command Palette (Cmd/Ctrl+K) & Quick Navigation Overlay',
+    summary:
+      'Unified app-wide search indexing workspaces, Aether-Note pages, Gemini chats, sources, and commands.',
+    bullets: [
+      'Liquid-glass Command Palette with spring height morphing and sliding selection highlights.',
+      'Direct search triggers across every desktop and mobile top header beside Notification Center.',
+    ],
+  },
+  {
+    id: 'rel-prebeta-themes-lowend',
     category: 'appearance',
     releaseGroup: 'dec24-dec23',
     dateLabel: 'Dec 23–24, 2026',
-    tag: 'Pre-Beta Suite',
-    title: 'Command Palette, Titanium Default, Repeating Task Sync & Weekly Timetable',
+    tag: 'Pre-Beta Optics',
+    title: 'Titanium Monochrome Default, OLED Modes & Beta Low-End Mode',
     summary:
-      'Major UI & workflow milestones bringing Aether to Pre-Beta readiness.',
+      'Refined Liquid Glass aesthetics alongside GPU-free translucent cards and horizontal strata backgrounds.',
     bullets: [
-      'Liquid-glass Command Palette (Cmd/Ctrl+K) indexing workspaces, Aether-Note pages, Gemini chats, sources, and shortcuts.',
-      'Titanium Monochrome & Solid Titanium defaults alongside animated OLED themes, Horizontal Topographic Strata, and Nightcore Mouse (Beta) dwell auto-clicking.',
-      'Auto-syncing Repeating Tasks <-> Weekly Timetable with Pause schedules, per-day Lunch windows, Dashboard Card Lock, and 120 FPS FLIP block reordering.',
+      'Titanium Monochrome & Solid Titanium defaults alongside animated OLED Pitch and OLED Black themes.',
+      'Low-End Mode (Beta) and laid-out offscreen tab pre-rendering for smooth integrated-GPU performance.',
+    ],
+  },
+  {
+    id: 'rel-prebeta-schedule-sync',
+    category: 'workspace',
+    releaseGroup: 'dec24-dec23',
+    dateLabel: 'Dec 23–24, 2026',
+    tag: 'Pre-Beta Sync',
+    title: 'Repeating Task Sync, Weekly Timetable Pause & 120 FPS Note FLIP',
+    summary:
+      'Connected recurring tasks straight to Weekly Timetable blocks alongside silky canvas reordering.',
+    bullets: [
+      'Auto-syncing Repeating Tasks <-> Weekly Timetable with Pause schedules, per-day Lunch windows, and Dashboard Card Lock.',
+      'Single-frame multi-slot traversal and GPU FLIP block/page drag-reordering inside Aether-Note.',
     ],
   },
 ];
@@ -379,7 +451,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 26 · v2.45 · Major + Offline Update
+                        Dec 26 · v2.48 · Metaverse, Live Moon & Speed
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
