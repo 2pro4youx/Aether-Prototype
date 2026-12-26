@@ -491,6 +491,22 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                 </div>
               )}
 
+              {/* Offline First-Load Notice Banner */}
+              {!isOnline && (
+                <div
+                  className={`px-3.5 py-2.5 rounded-2xl border text-xs flex items-center gap-2.5 ${
+                    darkMode
+                      ? 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    You&apos;re offline. Initialize your local workspace right now and sync to Google anytime later.
+                  </span>
+                </div>
+              )}
+
               <div className="flex items-center gap-3 my-2">
                 <div className={`flex-1 border-t ${darkMode ? 'border-white/10' : 'border-slate-200'}`} />
                 <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider">or</span>
@@ -507,12 +523,23 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                   setStep('guest-name');
                 }}
                 className={`w-full py-2.5 px-4 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-                  darkMode
+                  !isOnline
+                    ? 'shadow-lg'
+                    : darkMode
                     ? 'border-white/15 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white'
                     : 'border-slate-300 bg-slate-100/80 hover:bg-slate-200/80 text-slate-700 hover:text-slate-900'
                 }`}
+                style={
+                  !isOnline
+                    ? {
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        borderColor: `${activePalette.primary}90`,
+                        color: '#0f172a',
+                      }
+                    : undefined
+                }
               >
-                <span>Continue as Guest</span>
+                <span>{!isOnline ? 'Start Offline as Guest' : 'Continue as Guest'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -536,6 +563,32 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               }
               setGuestNameInput(cleaned);
               setGuestNameError(null);
+              if (!isOnline) {
+                let storedKey = '';
+                try {
+                  storedKey = localStorage.getItem('aether_gemini_api_key')?.trim() || '';
+                  localStorage.setItem(
+                    'aether_auth_user',
+                    JSON.stringify({
+                      email: 'guest@local.aether',
+                      name: cleaned,
+                      isGuest: true,
+                    })
+                  );
+                } catch {
+                  // Ignore storage errors
+                }
+                if (storedKey) {
+                  setActiveGeminiApiKey(storedKey);
+                }
+                onComplete({
+                  email: 'guest@local.aether',
+                  apiKey: storedKey,
+                  displayName: cleaned,
+                  isGuest: true,
+                });
+                return;
+              }
               setStep('gemini-key');
             }}
             className="space-y-5 animate-in fade-in zoom-in-95 duration-200"
@@ -561,7 +614,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                 }}
               >
                 <UserIcon className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
-                <span>Guest Profile</span>
+                <span>{isOnline ? 'Guest Profile' : 'Offline Guest Profile'}</span>
               </div>
             </div>
 
@@ -571,7 +624,9 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                 <span>What should we call you?</span>
               </h3>
               <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Enter your name to personalize your dashboard, neural synthesis greetings, and workspace session on this browser.
+                {isOnline
+                  ? 'Enter your name to personalize your dashboard, neural synthesis greetings, and workspace session on this browser.'
+                  : 'Enter your name to launch straight into your offline local workspace — notes, tasks, and backups work right away without internet.'}
               </p>
             </div>
 
@@ -622,7 +677,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
                   color: '#0f172a',
                 }}
               >
-                <span>Continue</span>
+                <span>{isOnline ? 'Continue' : 'Enter Offline Workspace'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

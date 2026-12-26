@@ -13,10 +13,18 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Workspace, AuditLog, ColorPalette } from '../types';
+import { Workspace, AuditLog, ColorPalette, TaskItem } from '../types';
 import { GENERAL_SESSION_KEY } from '../utils/firebaseSync';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 import { StudyTimelineGraph } from './analytics/StudyTimelineGraph';
+import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { useEclipseCycle } from '../utils/eclipseCycles';
+import {
+  computeMonthlyRecapStats,
+  formatRecapDurationCompact,
+  getMonthlyRecapMonthKey,
+  OPEN_MONTHLY_RECAP_EVENT,
+} from '../utils/monthlyRecap';
 
 interface AnalyticsViewProps {
   workspaces: Workspace[];
@@ -26,8 +34,10 @@ interface AnalyticsViewProps {
   workspaceInteractions: Record<string, number>;
   dailyStudySeconds?: Record<string, number>;
   auditLogs: AuditLog[];
+  tasks?: TaskItem[];
   onJumpToAudit: (log: AuditLog) => void;
   onOpenFolderInLibrary: (folderName: string) => void;
+  onOpenMonthlyRecap?: () => void;
   activePalette: ColorPalette;
   darkMode: boolean;
   isActive?: boolean;
@@ -155,12 +165,37 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   workspaceInteractions,
   dailyStudySeconds = {},
   auditLogs,
+  tasks = [],
   onJumpToAudit,
   onOpenFolderInLibrary,
+  onOpenMonthlyRecap,
   activePalette,
   darkMode,
   isActive = true,
 }) => {
+  const { cycle: activeCycle, festivalTheme } = useEclipseCycle();
+  const currentRecapSummary = useMemo(
+    () =>
+      computeMonthlyRecapStats({
+        monthKey: getMonthlyRecapMonthKey(new Date()),
+        dailyStudySeconds,
+        workspaceSeconds,
+        workspaceInteractions,
+        workspaces,
+        folders,
+        auditLogs,
+        tasks,
+        activeCycle,
+      }),
+    [dailyStudySeconds, workspaceSeconds, workspaceInteractions, workspaces, folders, auditLogs, tasks, activeCycle]
+  );
+  const triggerMonthlyRecap = () => {
+    if (onOpenMonthlyRecap) {
+      onOpenMonthlyRecap();
+    } else if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(OPEN_MONTHLY_RECAP_EVENT));
+    }
+  };
   // Default remains 'workspaces' per requirement, persisted locally and in backups
   const [breakdownMode, setBreakdownMode] = useState<'workspaces' | 'folders'>(() => {
     try {
@@ -499,21 +534,45 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
           </p>
         </div>
 
-        <button
-          onClick={handleExportAudits}
-          disabled={auditLogs.length === 0}
-          style={{
-            backgroundColor: `${activePalette.primary}25`,
-            borderColor: `${activePalette.primary}60`,
-            color: darkMode ? '#ffffff' : activePalette.primary,
-          }}
-          className="adaptive-icon-btn px-3 py-1.5 md:px-4 md:py-2 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1.5 md:gap-2 transition hover:opacity-90 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
-          title="Export Audit Ledger (CSV)"
-          aria-label="Export Audit Ledger CSV"
-        >
-          <Download className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
-          <span className="adaptive-icon-label">Export Audit Ledger (CSV)</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={triggerMonthlyRecap}
+            style={{
+              background: `linear-gradient(135deg, ${activePalette.primary}22, ${activePalette.accent}18)`,
+              borderColor: `${activePalette.primary}55`,
+              color: darkMode ? '#ffffff' : activePalette.primary,
+            }}
+            className="adaptive-icon-btn px-3 py-1.5 md:px-4 md:py-2 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1.5 md:gap-2 transition hover:opacity-90 shadow-sm cursor-pointer"
+            title={`Reveal ${currentRecapSummary.monthName} Monthly Wrapped`}
+            aria-label="Open Monthly Recap"
+          >
+            <EclipseMoonIcon
+              size={14}
+              cycleId={activeCycle.id}
+              festivalTheme={festivalTheme}
+            />
+            <span className="adaptive-icon-label">
+              {currentRecapSummary.shortMonthLabel} Wrapped
+            </span>
+          </button>
+
+          <button
+            onClick={handleExportAudits}
+            disabled={auditLogs.length === 0}
+            style={{
+              backgroundColor: `${activePalette.primary}25`,
+              borderColor: `${activePalette.primary}60`,
+              color: darkMode ? '#ffffff' : activePalette.primary,
+            }}
+            className="adaptive-icon-btn px-3 py-1.5 md:px-4 md:py-2 rounded-xl border text-[11px] md:text-xs font-semibold flex items-center gap-1.5 md:gap-2 transition hover:opacity-90 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            title="Export Audit Ledger (CSV)"
+            aria-label="Export Audit Ledger CSV"
+          >
+            <Download className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" />
+            <span className="adaptive-icon-label">Export Audit Ledger (CSV)</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Cards Strip (2x2 compact on mobile, 4-col on desktop) */}
@@ -605,6 +664,67 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
             </span>
           </span>
         </div>
+      </div>
+
+      {/* Compact Monthly Wrapped Banner */}
+      <div
+        onClick={triggerMonthlyRecap}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            triggerMonthlyRecap();
+          }
+        }}
+        className={`liquid-glass no-tilt rounded-2xl p-3.5 md:px-5 md:py-4 shadow-lg border cursor-pointer transition hover:-translate-y-0.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+        style={{
+          borderColor: `${activePalette.primary}45`,
+        }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: '#090c14',
+              borderColor: `${activePalette.primary}50`,
+            }}
+          >
+            <EclipseMoonIcon
+              size={20}
+              cycleId={activeCycle.id}
+              festivalTheme={festivalTheme}
+            />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono uppercase tracking-wider">
+              <span className="font-bold" style={{ color: primaryAccent }}>
+                {currentRecapSummary.monthName} Recap Ready
+              </span>
+              <span className={darkMode ? 'text-slate-600' : 'text-slate-400'}>·</span>
+              <span className={darkMode ? 'text-slate-400' : 'text-slate-500'}>
+                {currentRecapSummary.archetype.title}
+              </span>
+            </div>
+            <p className={`text-xs md:text-sm font-semibold truncate ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}>
+              {formatRecapDurationCompact(currentRecapSummary.totalMonthSeconds)} logged across{' '}
+              {currentRecapSummary.activeDaysCount} active {currentRecapSummary.activeDaysCount === 1 ? 'day' : 'days'} ·{' '}
+              {currentRecapSummary.longestStreakDays}d best streak
+            </p>
+          </div>
+        </div>
+
+        <span
+          className="px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 shrink-0 self-start sm:self-center"
+          style={{
+            backgroundColor: `${activePalette.primary}20`,
+            borderColor: `${activePalette.primary}55`,
+            color: darkMode ? '#ffffff' : activePalette.primary,
+          }}
+        >
+          <Sparkles className="w-3.5 h-3.5" style={{ color: primaryAccent }} />
+          <span>Watch Eclipse Reveal</span>
+        </span>
       </div>
 
       {/* Sleek Work Timeline Area Graph Analytic (Y = hours, X = months, Day/Month/Year icons + small year switcher) */}

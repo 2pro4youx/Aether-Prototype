@@ -18,6 +18,7 @@ import {
   ChevronDown,
   GripHorizontal,
   RotateCcw,
+  LayoutGrid,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -70,6 +71,8 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   DEFAULT_STUDY_MATRIX_CARD,
   DEFAULT_DASHBOARD_CARDS,
+  DASHBOARD_PRESETS,
+  buildCardsFromPreset,
   normalizeDashboardCards,
 } from '../utils/dashboardDefaults';
 
@@ -1305,6 +1308,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   }, [matrixYear, currentYear, studyDays, dailyStudySeconds]);
 
   const [showAddCardModal, setShowAddCardModal] = useState(false);
+  const [addCardModalTab, setAddCardModalTab] = useState<'modules' | 'presets'>('modules');
   const [cardPendingDelete, setCardPendingDelete] = useState<DashboardCardInstance | null>(null);
   const [confirmFactoryReset, setConfirmFactoryReset] = useState(false);
   const [editingTitleCard, setEditingTitleCard] = useState<DashboardCardInstance | null>(null);
@@ -3161,8 +3165,38 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           </div>
         </div>
 
-        {/* Layout Lock & METAVERSE Freeform Edit Controls */}
+        {/* Layout Presets, Lock & METAVERSE Freeform Edit Controls */}
         <div className="flex items-center gap-2 shrink-0 self-start md:self-auto">
+          <button
+            type="button"
+            disabled={isCardsLocked || isMetaverseEdit}
+            onClick={() => {
+              setAddCardModalTab('presets');
+              setShowAddCardModal(true);
+            }}
+            title={
+              isCardsLocked
+                ? 'Unlock cards to switch dashboard presets'
+                : 'Choose a curated Dashboard card preset layout'
+            }
+            className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-3.5 md:py-2 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-semibold inline-flex items-center justify-center gap-1.5 border shrink-0 transition duration-200 focus:outline-none ${
+              isCardsLocked || isMetaverseEdit
+                ? 'opacity-45 cursor-not-allowed liquid-glass'
+                : `liquid-glass shadow-inner cursor-pointer ${
+                    darkMode
+                      ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                      : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                  }`
+            }`}
+            style={{
+              borderColor: `${activePalette.primary}45`,
+              boxShadow: `0 6px 20px -8px ${activePalette.primary}30`,
+            }}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
+            <span className="adaptive-icon-label">Presets</span>
+          </button>
+
           <motion.button
             type="button"
             onClick={toggleCardsLocked}
@@ -3867,10 +3901,10 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 darkMode ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              Add Dashboard Card
+              Add Dashboard Card or Apply Preset
             </p>
             <p className={`hidden sm:block text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Study Matrix · Tasks · Study Planner · Syllabus · Exam Schedule · Timetable · Calendar
+              Study Matrix · Tasks · Study Planner · Syllabus · Exam Schedule · Timetable · Calendar · Presets
             </p>
           </div>
         </div>
@@ -3887,70 +3921,227 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         </span>
       </button>
 
-      {/* Card Picker Modal */}
+      {/* Card & Presets Picker Modal */}
       <DashboardModal
         isOpen={showAddCardModal}
         onClose={() => setShowAddCardModal(false)}
-        title="Add Card to Dashboard"
-        subtitle="Select a workspace module. Every card can be dragged to reorder and resized from any corner."
-        icon={<Plus className="w-4 h-4" style={{ color: activePalette.primary }} />}
+        title={addCardModalTab === 'presets' ? 'Dashboard Layout Presets' : 'Add Card to Dashboard'}
+        subtitle={
+          addCardModalTab === 'presets'
+            ? 'Switch to a curated multi-card workspace arrangement in one click. Existing items stay preserved.'
+            : 'Select a workspace module. Every card can be dragged to reorder and resized from any corner.'
+        }
+        icon={
+          addCardModalTab === 'presets' ? (
+            <LayoutGrid className="w-4 h-4" style={{ color: activePalette.primary }} />
+          ) : (
+            <Plus className="w-4 h-4" style={{ color: activePalette.primary }} />
+          )
+        }
         activePalette={activePalette}
         darkMode={darkMode}
         maxWidthClass="max-w-2xl"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {CARD_CATALOG.filter((item) => !(isMobileViewport && item.type === 'study_matrix')).map((item) => {
-            const Icon = item.icon;
-            const countInGrid = cards.filter((c) => c.type === item.type).length;
-            return (
-              <button
-                key={item.type}
-                type="button"
-                onClick={() => handleAddCard(item.type)}
-                className={`p-4 rounded-2xl border text-left transition-all duration-150 flex items-start gap-3 cursor-pointer hover:scale-[1.01] active:scale-[0.985] ${
-                  darkMode
-                    ? 'border-white/15 bg-white/[0.04] hover:bg-white/[0.09] hover:border-white/30'
-                    : 'border-slate-200/80 bg-white/60 hover:bg-white/90 hover:border-slate-300 shadow-sm'
-                }`}
-              >
-                <div
-                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border"
-                  style={{
-                    backgroundColor: `${activePalette.primary}15`,
-                    borderColor: `${activePalette.primary}35`,
-                  }}
+        <div className="space-y-4">
+          <div
+            className={`inline-flex items-center p-1 rounded-xl border ${
+              darkMode ? 'bg-slate-950/60 border-white/10' : 'bg-slate-100 border-slate-200'
+            }`}
+          >
+            {(
+              [
+                { id: 'modules', label: 'Add Module' },
+                { id: 'presets', label: 'Layout Presets' },
+              ] as const
+            ).map((tab) => {
+              const selected = addCardModalTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAddCardModalTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    selected
+                      ? darkMode
+                        ? 'text-white shadow-sm'
+                        : 'text-slate-950 shadow-xs'
+                      : darkMode
+                      ? 'text-slate-400 hover:text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  style={
+                    selected
+                      ? {
+                          backgroundColor: `${activePalette.primary}26`,
+                          color: darkMode ? '#ffffff' : activePalette.primary,
+                        }
+                      : undefined
+                  }
                 >
-                  <Icon className="w-4 h-4" style={{ color: activePalette.primary }} />
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`text-sm font-bold truncate ${
-                        darkMode ? 'text-slate-100' : 'text-slate-900'
-                      }`}
-                    >
-                      {item.title}
-                    </span>
-                    {countInGrid > 0 && (
-                      <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
-                        style={{ color: activePalette.primary }}
-                      >
-                        {countInGrid} active
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    className={`text-xs leading-relaxed ${
-                      darkMode ? 'text-slate-400' : 'text-slate-600'
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {addCardModalTab === 'modules' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {CARD_CATALOG.filter((item) => !(isMobileViewport && item.type === 'study_matrix')).map((item) => {
+                const Icon = item.icon;
+                const countInGrid = cards.filter((c) => c.type === item.type).length;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    onClick={() => handleAddCard(item.type)}
+                    className={`p-4 rounded-2xl border text-left transition-all duration-150 flex items-start gap-3 cursor-pointer hover:scale-[1.01] active:scale-[0.985] ${
+                      darkMode
+                        ? 'border-white/15 bg-white/[0.04] hover:bg-white/[0.09] hover:border-white/30'
+                        : 'border-slate-200/80 bg-white/60 hover:bg-white/90 hover:border-slate-300 shadow-sm'
                     }`}
                   >
-                    {item.description}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+                    <div
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border"
+                      style={{
+                        backgroundColor: `${activePalette.primary}15`,
+                        borderColor: `${activePalette.primary}35`,
+                      }}
+                    >
+                      <Icon className="w-4 h-4" style={{ color: activePalette.primary }} />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-sm font-bold truncate ${
+                            darkMode ? 'text-slate-100' : 'text-slate-900'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
+                        {countInGrid > 0 && (
+                          <span
+                            className="text-[11px] font-mono tabular-nums shrink-0"
+                            style={{ color: activePalette.primary }}
+                          >
+                            {countInGrid} active
+                          </span>
+                        )}
+                      </div>
+                      <p
+                        className={`text-xs leading-relaxed ${
+                          darkMode ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        {item.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3">
+              {DASHBOARD_PRESETS.map((preset) => {
+                const isExactMatch =
+                  cards.length === preset.cards.length &&
+                  preset.cards.every((spec, idx) => cards[idx]?.type === spec.type);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      const nextCards = buildCardsFromPreset(preset.id);
+                      setCards(nextCards);
+                      setShowAddCardModal(false);
+                      window.setTimeout(() => {
+                        resizeLenis();
+                      }, 80);
+                    }}
+                    className={`p-4 rounded-2xl border text-left transition-all duration-150 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 cursor-pointer hover:scale-[1.006] active:scale-[0.99] ${
+                      darkMode
+                        ? 'border-white/15 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/30'
+                        : 'border-slate-200/80 bg-white/75 hover:bg-white hover:border-slate-300 shadow-sm'
+                    }`}
+                    style={
+                      isExactMatch
+                        ? {
+                            borderColor: `${activePalette.primary}80`,
+                            backgroundColor: `${activePalette.primary}14`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div
+                        className={`w-16 h-12 rounded-xl border p-1.5 grid grid-cols-12 gap-0.5 shrink-0 ${
+                          darkMode
+                            ? 'bg-slate-950/75 border-white/12'
+                            : 'bg-slate-100 border-slate-200'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {preset.cards.slice(0, 6).map((c, idx) => (
+                          <div
+                            key={idx}
+                            className="rounded-[3px]"
+                            style={{
+                              gridColumn: `span ${Math.max(2, Math.min(12, c.colSpan))} / span ${Math.max(2, Math.min(12, c.colSpan))}`,
+                              minHeight: '7px',
+                              backgroundColor:
+                                idx === 0
+                                  ? `${activePalette.primary}90`
+                                  : darkMode
+                                  ? 'rgba(255,255,255,0.22)'
+                                  : 'rgba(15,23,42,0.18)',
+                            }}
+                          />
+                        ))}
+                      </div>
+
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-sm font-bold ${
+                              darkMode ? 'text-slate-100' : 'text-slate-900'
+                            }`}
+                          >
+                            {preset.name}
+                          </span>
+                          <span
+                            className={`text-[10.5px] font-mono ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            · {preset.tagline}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-xs leading-relaxed ${
+                            darkMode ? 'text-slate-400' : 'text-slate-600'
+                          }`}
+                        >
+                          {preset.summary}
+                        </p>
+                      </div>
+                    </div>
+
+                    <span
+                      className="px-3 py-1.5 rounded-xl border text-[11px] font-semibold shrink-0 self-end sm:self-center"
+                      style={{
+                        backgroundColor: isExactMatch
+                          ? `${activePalette.primary}28`
+                          : `${activePalette.primary}15`,
+                        borderColor: `${activePalette.primary}55`,
+                        color: darkMode ? '#ffffff' : activePalette.primary,
+                      }}
+                    >
+                      {isExactMatch ? 'Active Layout' : 'Apply Preset'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </DashboardModal>
 

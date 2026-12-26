@@ -65,6 +65,7 @@ import { callGeminiChat } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { OPEN_ECLIPSE_WITH_PROMPT_EVENT } from '../utils/eclipseSuggestions';
 import {
   extractFirstName,
   getGeminiPersonalization,
@@ -1522,6 +1523,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
   const [input, setInput] = useState('');
+
+  useEffect(() => {
+    const handleOpenWithPrompt = (ev: Event) => {
+      const prompt = (ev as CustomEvent<{ prompt?: string }>)?.detail?.prompt;
+      setIsTucked(false);
+      setIsOpen(true);
+      if (typeof prompt === 'string' && prompt.trim()) {
+        setInput(prompt.trim());
+      }
+    };
+    window.addEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
+    return () => window.removeEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
+  }, []);
   const [loadingByWorkspace, setLoadingByWorkspace] = useState<Record<string, boolean>>({});
   const isLoading = Boolean(loadingByWorkspace[activeWsKey]);
   const abortControllersByWsRef = useRef<Record<string, AbortController>>({});

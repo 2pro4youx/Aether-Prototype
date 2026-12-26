@@ -106,6 +106,7 @@ import {
 } from '../utils/lowEndMode';
 import { useFpsOverlayEnabled } from '../utils/fpsOverlay';
 import { useSourceArchivingDisabled } from '../utils/sourceRetention';
+import { useEclipseSuggestionsEnabled } from '../utils/eclipseSuggestions';
 import {
   clampGlowMultiplier,
   GLOW_MULTIPLIER_CHANGE_EVENT,
@@ -982,6 +983,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const hardwareReport = useMemo(() => getLowEndHardwareReport(), []);
   const [blurSpeed] = useBlurTransitionSpeed();
   const [archivingDisabled, setArchivingDisabled] = useSourceArchivingDisabled();
+  const [eclipseSuggestionsEnabled, setEclipseSuggestionsEnabled] = useEclipseSuggestionsEnabled();
   const [localGlowMultiplier, setLocalGlowMultiplier] = useState<number>(() => {
     if (typeof glowMultiplierProp === 'number') return clampGlowMultiplier(glowMultiplierProp);
     try {
@@ -3942,6 +3944,55 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               Every uploaded PDF, Office document, image, and extracted source text stays permanently stored inside browser storage until you manually delete it.
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Eclipse Dashboard Suggestions Toggle */}
+      <div className="liquid-glass overflow-hidden rounded-2xl p-4 md:p-6 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <h4
+              className={`text-sm md:text-base font-bold flex items-center gap-2 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              <EclipseMoonIcon size={16} />
+              <span>Eclipse Dashboard Suggestions</span>
+            </h4>
+            <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              Show an occasional 20-second tip on the Dashboard reminding you that Eclipse can add tasks, manage timetable blocks, and create cards.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={eclipseSuggestionsEnabled}
+            onClick={() => setEclipseSuggestionsEnabled(!eclipseSuggestionsEnabled)}
+            className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+              eclipseSuggestionsEnabled ? '' : darkMode ? 'bg-slate-800' : 'bg-slate-300'
+            }`}
+            style={
+              eclipseSuggestionsEnabled
+                ? {
+                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    boxShadow: `0 0 16px ${activePalette.primary}40`,
+                  }
+                : {}
+            }
+            title={
+              eclipseSuggestionsEnabled
+                ? 'Eclipse Dashboard suggestions are ON — click to turn off'
+                : 'Eclipse Dashboard suggestions are OFF — click to turn on'
+            }
+          >
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none inline-block h-5.5 w-5.5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                eclipseSuggestionsEnabled ? 'translate-x-6' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
         </div>
       </div>
       </div>

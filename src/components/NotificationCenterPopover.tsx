@@ -24,6 +24,8 @@ import {
   Gauge,
   ShieldCheck,
 } from 'lucide-react';
+import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { useEclipseCycle } from '../utils/eclipseCycles';
 import {
   CalendarEventEntry,
   ColorPalette,
@@ -56,7 +58,7 @@ export interface AppNotificationItem {
   id: string;
   tab?: NotificationTab;
   kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable';
-  iconKind?: 'low-end' | 'encrypted-aet';
+  iconKind?: 'low-end' | 'encrypted-aet' | 'monthly-recap';
   title: string;
   subtitle: string;
   timeLabel?: string;
@@ -107,6 +109,14 @@ interface ChangelogEntry {
 }
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
+  {
+    id: 'chg-dec26-v245-wrapped-presets-offline-fixes',
+    tag: 'Major',
+    title: 'Monthly Wrapped Eclipse Reveal, Dashboard Presets, Tips & Offline Init + Fixes',
+    summary:
+      'Major + Offline + Bug-Fix update: added a single-page Monthly Recap ("Eclipse Wrapped") revealed by a multi-stage totality & diamond-ring Moon animation (accessible anytime in Analytics and auto-surfaced during the last 5 days of the month); added curated Dashboard Card Presets and a toggleable 20-second Eclipse Dashboard suggestion toast; guaranteed instant first-load onboarding when starting offline with zero network hangs; and fixed Notification Center deleted-task persistence, empty isolated card creation via Eclipse, and Timetable/Google Calendar deletion sync.',
+    dateLabel: 'Dec 26, 2026',
+  },
   {
     id: 'chg-dec26-v244-moonlight',
     tag: 'Moonlight',
@@ -1288,6 +1298,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
       []
     );
 
+    const { cycle: activeCycle, festivalTheme } = useEclipseCycle();
+
     const renderKindIcon = (item: AppNotificationItem) => {
       switch (item.kind) {
         case 'exam':
@@ -1303,6 +1315,15 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
         case 'task':
           return <CheckCircle2 className="w-3.5 h-3.5" />;
         case 'feature':
+          if (item.iconKind === 'monthly-recap') {
+            return (
+              <EclipseMoonIcon
+                size={15}
+                cycleId={activeCycle.id}
+                festivalTheme={festivalTheme}
+              />
+            );
+          }
           if (item.iconKind === 'low-end') {
             return <Gauge className="w-3.5 h-3.5" />;
           }

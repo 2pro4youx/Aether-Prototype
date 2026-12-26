@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-wrapped-presets-offline-fixes',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.45',
+    tag: 'Major + Offline + Fixes',
+    title: 'Eclipse Wrapped Monthly Recap, Dashboard Presets, Eclipse Suggestions & Offline First-Load + Bug Fixes',
+    summary:
+      'A major milestone pairing a single-page Spotify/YouTube-style Monthly Recap revealed by a multi-stage Eclipse totality animation, curated Dashboard card presets, 20s Eclipse Dashboard suggestions with a Settings toggle, zero-internet cold-start initialization, and three key reliability fixes.',
+    bullets: [
+      'Monthly Recap ("Eclipse Wrapped") — Accessible anytime from Analytics and surfaced automatically in Notification Center and via an auto-popup during the last 5 days of each month; unveils one compact single-page overview packed with focus metrics, 31-day equalizer skyline bars, top workspaces, activity mix, task completion ring, and Eclipse archetype via an orbital Moon convergence -> totality -> diamond-ring -> corona burst animation (with Skip & Replay).',
+      'Dashboard Layout Presets & 20s Eclipse Suggestions — Switch instantly between 5 curated 12-column Bento presets (Balanced Command, Deep Focus Studio, Semester Planner, Exam Crunch Sprint, Minimal Sanctuary) inside the Dashboard "+ Add Module / Presets" modal; occasional 20-second Dashboard tips from Eclipse offer one-click prompts and can be toggled off anytime in Settings -> General.',
+      'Offline First-Load Initialization & PWA Hardening — Cold browser launches with zero internet now enter local Guest workspaces cleanly straight from onboarding without waiting on Firebase auth persistence, Firestore network hydration, or lazy chunk fetches, backed by eager Workbox cache claiming.',
+      'Critical Bug Fixes — Filtered deleted tasks out of Notification Center alerts, guaranteed Eclipse-created Dashboard cards start completely empty with clean starter lists, and ensured deleted or replaced calendar/timetable sessions never resurrect during startup repeating-task sync.',
+    ],
+  },
+  {
     id: 'rel-moonlight',
     category: 'appearance',
     releaseGroup: 'dec25-late',
@@ -363,7 +379,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 26 · v2.44 · Moonlight
+                        Dec 26 · v2.45 · Major + Offline Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
