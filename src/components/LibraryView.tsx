@@ -3674,7 +3674,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 >
                   <div className="flex items-center gap-2 text-[11px] font-semibold">
                     <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
-                    <span>Optional .aet Passphrase Lock (leave blank for automatic AES-256 encryption)</span>
+                    <span>Optional .aet Passphrase Lock (leave blank for automatic secure encryption)</span>
                   </div>
                   <div className="relative flex items-center">
                     <input

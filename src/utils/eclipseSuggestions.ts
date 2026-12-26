@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 export const ECLIPSE_ENABLED_KEY = 'aether_eclipse_enabled_v1';
 export const ECLIPSE_ENABLED_CHANGE_EVENT = 'aether-eclipse-enabled-change';
+export const ECLIPSE_AUTO_CONFIRM_KEY = 'aether_eclipse_auto_confirm_v1';
+export const ECLIPSE_AUTO_CONFIRM_CHANGE_EVENT = 'aether-eclipse-auto-confirm-change';
 export const ECLIPSE_SUGGESTIONS_ENABLED_KEY = 'aether_eclipse_suggestions_enabled_v1';
 export const ECLIPSE_SUGGESTION_LAST_SHOWN_KEY = 'aether_eclipse_suggestion_last_shown_v1';
 export const ECLIPSE_SUGGESTIONS_CHANGE_EVENT = 'aether-eclipse-suggestions-change';
@@ -97,6 +99,61 @@ export function useEclipseEnabled(): [boolean, (next: boolean) => void] {
   const update = useCallback((next: boolean) => {
     setEnabledState(next);
     setEclipseEnabled(next);
+  }, []);
+
+  return [enabled, update];
+}
+
+export function getEclipseAutoConfirm(): boolean {
+  try {
+    const raw = localStorage.getItem(ECLIPSE_AUTO_CONFIRM_KEY);
+    return raw === 'true' || raw === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setEclipseAutoConfirm(enabled: boolean): void {
+  try {
+    localStorage.setItem(ECLIPSE_AUTO_CONFIRM_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(ECLIPSE_AUTO_CONFIRM_CHANGE_EVENT, { detail: { enabled } })
+    );
+  }
+}
+
+export function useEclipseAutoConfirm(): [boolean, (next: boolean) => void] {
+  const [enabled, setEnabledState] = useState<boolean>(() => getEclipseAutoConfirm());
+
+  useEffect(() => {
+    const onCustom = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled?: boolean }>)?.detail;
+      if (typeof detail?.enabled === 'boolean') {
+        setEnabledState(detail.enabled);
+      } else {
+        setEnabledState(getEclipseAutoConfirm());
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ECLIPSE_AUTO_CONFIRM_KEY || e.key === null) {
+        setEnabledState(getEclipseAutoConfirm());
+      }
+    };
+    window.addEventListener(ECLIPSE_AUTO_CONFIRM_CHANGE_EVENT, onCustom);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ECLIPSE_AUTO_CONFIRM_CHANGE_EVENT, onCustom);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const update = useCallback((next: boolean) => {
+    setEnabledState(next);
+    setEclipseAutoConfirm(next);
   }, []);
 
   return [enabled, update];

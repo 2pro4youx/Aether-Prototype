@@ -123,11 +123,6 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
       : '#94a3b8';
 
   const tooltipTitle = isOnline ? 'Online' : 'Offline';
-  const tooltipMeta = isOnline
-    ? `${cycle.name} · Cloud sync & AI connected`
-    : pendingOfflineCount > 0
-    ? `${pendingOfflineCount} pending local ${pendingOfflineCount === 1 ? 'change' : 'changes'}`
-    : `${cycle.name} · Working locally`;
 
   const tooltipAccent =
     festivalTheme === 'lunar-new-year'
@@ -143,7 +138,6 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
   return (
     <LiquidGlassTooltip
       title={tooltipTitle}
-      meta={tooltipMeta}
       darkMode={darkMode}
       accentColor={tooltipAccent}
       isActive={!isOnline || festivalTheme !== 'default'}
@@ -152,7 +146,7 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
       <div
         role="status"
         tabIndex={0}
-        aria-label={`${tooltipTitle} — ${tooltipMeta}`}
+        aria-label={tooltipTitle}
         className="relative w-6 h-6 rounded-full flex items-center justify-center shrink-0 cursor-default focus:outline-none overflow-visible"
       >
         {/* Multi-Stage Orbital Eclipse Burst on Connectivity Flip or Cycle Rollover */}

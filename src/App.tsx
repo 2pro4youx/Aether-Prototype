@@ -136,6 +136,7 @@ import {
   getMonthlyRecapMonthKey,
   hasSeenMonthlyRecap,
   isLastFiveDaysOfMonth,
+  markMonthlyRecapSeen,
   OPEN_MONTHLY_RECAP_EVENT,
 } from './utils/monthlyRecap';
 import { DEFAULT_DASHBOARD_CARDS, normalizeDashboardCards } from './utils/dashboardDefaults';
@@ -897,6 +898,7 @@ export default function App() {
   isAuthModalOpenRef.current = isAuthModalOpen;
   const [isReleaseChangelogOpen, setIsReleaseChangelogOpen] = useState(false);
   const [isMonthlyRecapOpen, setIsMonthlyRecapOpen] = useState(false);
+  const autoOpenedMonthlyRecapMonthRef = useRef<string | null>(null);
   const [recapDayKey, setRecapDayKey] = useState<string>(() => new Date().toDateString());
   const [isGpuPromptOpen, setIsGpuPromptOpen] = useState(false);
   const isOnline = useOnlineStatus();
@@ -3526,12 +3528,20 @@ export default function App() {
     const now = new Date();
     if (!isLastFiveDaysOfMonth(now)) return;
     const monthKey = getMonthlyRecapMonthKey(now);
-    if (hasSeenMonthlyRecap(monthKey)) return;
+    if (autoOpenedMonthlyRecapMonthRef.current === monthKey || hasSeenMonthlyRecap(monthKey)) {
+      return;
+    }
 
     const timerId = window.setTimeout(() => {
       const freshNow = new Date();
       const freshKey = getMonthlyRecapMonthKey(freshNow);
-      if (isLastFiveDaysOfMonth(freshNow) && !hasSeenMonthlyRecap(freshKey)) {
+      if (
+        isLastFiveDaysOfMonth(freshNow) &&
+        autoOpenedMonthlyRecapMonthRef.current !== freshKey &&
+        !hasSeenMonthlyRecap(freshKey)
+      ) {
+        autoOpenedMonthlyRecapMonthRef.current = freshKey;
+        markMonthlyRecapSeen(freshKey);
         setIsMonthlyRecapOpen(true);
       }
     }, 950);
@@ -11217,10 +11227,10 @@ export default function App() {
       kind: 'feature',
       iconKind: 'encrypted-aet',
       featured: true,
-      badge: 'NEW · AES-256',
+      badge: 'NEW · SECURE',
       title: 'Encrypted .aet Archives',
       subtitle:
-        'Every backup, folder & workspace export now seals into a compact binary .aet archive protected with AES-256-GCM encryption, gzip compression & optional passphrase locks.',
+        'Every backup, folder & workspace export now seals into a compact, secure encrypted .aet archive with optional passphrase locks.',
       timeLabel: '.aet v1',
       ctaLabel: 'Open Backup',
       onCtaClick: handleOpenEncryptedBackupFromNotif,
@@ -11423,6 +11433,21 @@ export default function App() {
     handleJumpToAnalytics,
   ]);
 
+  const handleCloseMonthlyRecap = useCallback(() => {
+    const key = getMonthlyRecapMonthKey(new Date());
+    autoOpenedMonthlyRecapMonthRef.current = key;
+    markMonthlyRecapSeen(key);
+    setIsMonthlyRecapOpen(false);
+  }, []);
+
+  const handleJumpToAnalyticsFromRecap = useCallback(() => {
+    const key = getMonthlyRecapMonthKey(new Date());
+    autoOpenedMonthlyRecapMonthRef.current = key;
+    markMonthlyRecapSeen(key);
+    setIsMonthlyRecapOpen(false);
+    handleSelectHeaderTab('analytics');
+  }, [handleSelectHeaderTab]);
+
   return (
     <MotionConfig
       reducedMotion="user"
@@ -11439,8 +11464,8 @@ export default function App() {
         color: activeTab === 'lander' || darkMode ? '#f8fafc' : '#0f172a',
       }}
     >
-      {/* Dynamic theme-reactive Topographic Background Canvas Layer fitted to entire screen (skipped on lander and Low-End Mode) */}
-      {activeTab !== 'lander' && !lowEndMode && (
+      {/* Dynamic theme-reactive Topographic Background Canvas Layer fitted to entire screen (skipped only on lander) */}
+      {activeTab !== 'lander' && (
         <div className="fixed inset-0 pointer-events-none bg-topo z-0" aria-hidden="true" />
       )}
 
@@ -12145,7 +12170,7 @@ export default function App() {
       {/* Monthly Recap ("Eclipse Wrapped") Modal with Multi-Stage Eclipse Reveal */}
       <MonthlyRecapModal
         isOpen={isMonthlyRecapOpen}
-        onClose={() => setIsMonthlyRecapOpen(false)}
+        onClose={handleCloseMonthlyRecap}
         workspaces={workspaces}
         folders={folders}
         workspaceSeconds={workspaceSeconds}
@@ -12155,10 +12180,7 @@ export default function App() {
         tasks={tasks}
         activePalette={activePalette}
         darkMode={darkMode}
-        onJumpToAnalytics={() => {
-          setIsMonthlyRecapOpen(false);
-          handleSelectHeaderTab('analytics');
-        }}
+        onJumpToAnalytics={handleJumpToAnalyticsFromRecap}
       />
 
       {/* First-launch What's New Changelog Modal (reopenable anytime via Notification Center) */}

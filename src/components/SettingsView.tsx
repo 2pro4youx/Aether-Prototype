@@ -43,6 +43,7 @@ import {
   EyeOff,
   Activity,
   WifiOff,
+  Zap,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -106,7 +107,11 @@ import {
 } from '../utils/lowEndMode';
 import { useFpsOverlayEnabled } from '../utils/fpsOverlay';
 import { useSourceArchivingDisabled } from '../utils/sourceRetention';
-import { useEclipseEnabled, useEclipseSuggestionsEnabled } from '../utils/eclipseSuggestions';
+import {
+  useEclipseAutoConfirm,
+  useEclipseEnabled,
+  useEclipseSuggestionsEnabled,
+} from '../utils/eclipseSuggestions';
 import {
   clampGlowMultiplier,
   GLOW_MULTIPLIER_CHANGE_EVENT,
@@ -971,6 +976,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   const [blurSpeed] = useBlurTransitionSpeed();
   const [archivingDisabled, setArchivingDisabled] = useSourceArchivingDisabled();
   const [eclipseEnabled, setEclipseEnabled] = useEclipseEnabled();
+  const [eclipseAutoConfirm, setEclipseAutoConfirm] = useEclipseAutoConfirm();
   const [eclipseSuggestionsEnabled, setEclipseSuggestionsEnabled] = useEclipseSuggestionsEnabled();
   const [localGlowMultiplier, setLocalGlowMultiplier] = useState<number>(() => {
     if (typeof glowMultiplierProp === 'number') return clampGlowMultiplier(glowMultiplierProp);
@@ -4219,6 +4225,66 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           />
         </button>
       </div>
+
+      {/* Eclipse Auto-Confirm Prompts Toggle */}
+      <div
+        className={`liquid-glass overflow-hidden rounded-xl p-3 md:p-4 shadow-md flex items-center justify-between gap-3 transition-opacity ${
+          eclipseEnabled ? 'opacity-100' : 'opacity-55'
+        }`}
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: darkMode ? '#0b0f18' : 'rgba(241, 245, 249, 0.9)',
+              borderColor: `${activePalette.primary}45`,
+              color: activePalette.primary,
+            }}
+          >
+            <Zap className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <h4
+              className={`text-xs md:text-sm font-bold truncate ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              Auto-Confirm Eclipse Prompts
+            </h4>
+            <p className={`text-[11px] truncate ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              {eclipseAutoConfirm
+                ? 'Automatically confirms and applies proposed Eclipse actions right away'
+                : 'Shows interactive Confirm & Apply cards before applying changes'}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={eclipseAutoConfirm}
+          aria-label="Automatically confirm and apply proposed Eclipse actions"
+          onClick={() => setEclipseAutoConfirm(!eclipseAutoConfirm)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+            eclipseAutoConfirm ? '' : darkMode ? 'bg-slate-800' : 'bg-slate-300'
+          }`}
+          style={
+            eclipseAutoConfirm
+              ? {
+                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                  boxShadow: `0 0 12px ${activePalette.primary}40`,
+                }
+              : {}
+          }
+        >
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out ${
+              eclipseAutoConfirm ? 'translate-x-5' : 'translate-x-0.5'
+            }`}
+          />
+        </button>
+      </div>
       </div>
       )}
 
@@ -5462,7 +5528,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                     }`}
                   >
                     <ShieldCheck className="w-3 h-3" />
-                    AES-256 Encrypted (.aet) · API keys excluded
+                    Secure Encrypted (.aet) · API keys excluded
                   </span>
                 </div>
                 <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -5522,7 +5588,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
                 <span className="text-[11px] font-medium truncate">
-                  Optional Export Passphrase (leave empty for automatic Aether AES-256 encryption)
+                  Optional Export Passphrase (leave empty for automatic secure Aether encryption)
                 </span>
               </div>
               <div className="relative flex items-center sm:w-64 shrink-0">
@@ -5775,7 +5841,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           darkMode ? 'text-slate-500/80' : 'text-slate-400'
         }`}
       >
-        Aether v2.49
+        Aether v2.50
       </div>
     </div>
   );

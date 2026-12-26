@@ -68,6 +68,7 @@ export interface EclipseProposedAction {
   summary: string;
   details?: string[];
   status: 'pending' | 'applied' | 'dismissed';
+  autoApplied?: boolean;
   payload: Record<string, any>;
 }
 

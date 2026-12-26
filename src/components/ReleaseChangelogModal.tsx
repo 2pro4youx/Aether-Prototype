@@ -47,6 +47,24 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v250-minor-patch-autoconfirm-recap',
+    category: 'ai',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.50',
+    tag: 'Minor Patch',
+    title: 'Eclipse Auto-Confirm, Monthly Recap Stability & Connectivity Tooltip Cleanup',
+    summary:
+      'A focused minor patch adding hands-free Eclipse action execution from Settings or natural-language prompts, fixing Monthly Recap auto-replay on exit, and cleaning up header/recap UI edge cases.',
+    bullets: [
+      'Auto-Confirm Eclipse Prompts (Settings) — Added a toggle inside Settings -> Gemini Model & API to automatically confirm and execute proposed Eclipse actions (with an Auto-Applied badge) instead of waiting on manual button clicks.',
+      'Smart Prompt & Follow-Up Intention Reading — Saying phrases like "auto confirm", "just do it", or "without asking" auto-executes actions in the same prompt, while follow-ups like "confirm all", "apply all", or "yes do it" immediately confirm pending action cards.',
+      'Monthly Recap Anti-Replay & Daily Rhythm Fix — Stabilized recap open/close callbacks so parent timer ticks never re-trigger the reveal sequence mid-view or after exiting, and removed the redundant Daily Rhythm Peak block from Wrapped.',
+      'Minimal Online / Offline Moon Tooltip — Streamlined the top-header Moon hover tooltip across all header modes to show clean "Online" or "Offline" status text.',
+      'Low-End Background Glow & Textures — Kept the static palette ambient glow and Clean / Micro Dots / Topographic texture customizations active in Low-End Mode with translucent palette-tinted cards and zero blur lag.',
+      'Secure Archive Wording & Expanded Fix History — Standardized backup and changelog descriptions around secure encrypted .aet archives and surfaced discrete historical bug fixes across prior releases.',
+    ],
+  },
+  {
     id: 'rel-v249-minor-fixes-aisort-eclipse-prompts',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -60,6 +78,7 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
       'Reordered Icon-Only Dashboard Toolbar (Feature Revision) — Reordered controls to Lock -> AI Sort -> Presets -> Metaverse, converted every control to uniform icon-only square buttons with frosted hover tooltips, and added matching SVG spring micro-animations.',
       'Monthly Recap Consistency & Seamless Exit (Feature Revision & Fix) — Moved Consistency directly below Focus Logged inside Eclipse Wrapped, replaced the abrupt portal exit with a coordinated fade-and-scale envelope, and restored the optical 0px -> 32px -> 0px Light/Dark Mode switch blur medallion.',
       'Eclipse Confirmation Card Reliability (Minor Bug Fix) — Kept live workspace action directives active across follow-up turns, hardened directive/JSON extraction, and added deterministic fallback card synthesis so Confirm & Apply / Open Now cards never go missing.',
+      'Light Mode Settings Contrast Fix (Bug Fix) — Fixed active and hover text contrast on the Light Mode switch button while dark theme is active.',
     ],
   },
   {
@@ -75,6 +94,7 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
       'Seamless Metaverse Enter & Exit — Cards now glide smoothly between their 12-column grid positions and elevated Metaverse freeform coordinates alongside an animated perspective floor grid.',
       'Instant Dashboard Hydration — Pre-paint boot detection bypasses the #aether-boot-loader on authenticated Dashboard loads so reload flashes disappear cleanly.',
       'Short, Abstracted Card Titles — Updated default and catalog module names to Matrix, Tasks, Planner, Syllabus, Exams, Timetable, Timeline, Scratchpad, and Calendar.',
+      'Grid Drag Pointer Capture Guard — Prevented accidental edge-resize triggers while initiating card drags in packed mode.',
     ],
   },
   {
@@ -87,9 +107,10 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     summary:
       'Replaced stiff Low-End snaps with smooth GPU-composited micro-glides, cut scroll layer paints, compacted Settings cards, and added a master switch for Eclipse.',
     bullets: [
-      'Smooth Low-End Scrolling & Glides — Added panel scroll containment, omitted the fixed background layer in Low-End Mode, removed software blur animations from Eclipse, and replaced 75–90ms cuts with silky 200ms compositor glides.',
+      'Smooth Low-End Scrolling & Glides — Added panel scroll containment, kept a static composited background layer for textures, removed software blur animations from Eclipse, and replaced 75–90ms cuts with silky 200ms compositor glides.',
       'Compact Settings Cards — Reduced spacing on top Appearance and Low-End Mode cards and streamlined Transition Speed, Source Archiving, and Eclipse Tips rows.',
       'Eclipse Floating Copilot Switch — Added a toggle inside Settings -> Gemini Model & API to completely hide or re-enable Eclipse floating chat while keeping Gemini Workspace active.',
+      'Backdrop Root Isolation Fix — Eliminated stuck filter blur wrappers on resting panels so frosted translucency stays crisp without Chromium composite lag.',
     ],
   },
   {
@@ -188,14 +209,15 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     category: 'workspace',
     releaseGroup: 'dec25-late',
     dateLabel: 'Dec 25, 2026 · v2.40',
-    tag: 'AES-256 .aet',
-    title: 'Native Encrypted .aet Archive Format for Every Export',
+    tag: 'Secure .aet',
+    title: 'Native Secure .aet Archive Format for Every Export',
     summary:
-      'Aether now exports all full backups, Library folders, selective workspaces, and standalone assets exclusively as native binary .aet archives sealed with AES-256-GCM encryption and gzip compression—never plaintext JSON.',
+      'Aether now exports all full backups, Library folders, selective workspaces, and standalone assets exclusively as compact, secure encrypted .aet archives—never plaintext JSON.',
     bullets: [
-      'Uses Web Crypto AES-256-GCM with AAD-authenticated binary headers, PBKDF2-HMAC-SHA256 key derivation, and gzip payload compression for compact, tamper-evident archives.',
-      'Add an optional custom passphrase when exporting backups or individual workspaces, with instant passphrase unlock prompts during import and automatic legacy .json import support.',
-      'Featured inside the Notification Center with one-tap access to Encrypted Backup & Restore in Settings.',
+      'Produces compact, tamper-resistant secure archives with integrity verification and hardened header protection.',
+      'Add an optional custom passphrase when exporting backups or individual workspaces, with instant unlock prompts during import.',
+      'Preserves full backwards compatibility for importing legacy .json backups without data loss.',
+      'Featured inside the Notification Center with one-tap navigation straight to Data Backup & Restore in Settings.',
     ],
   },
 
@@ -317,6 +339,8 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     bullets: [
       'Liquid-glass Command Palette with spring height morphing and sliding selection highlights.',
       'Direct search triggers across every desktop and mobile top header beside Notification Center.',
+      'Fixed keyboard ArrowDown wrap-around skipping the top pinned result in narrow palettes.',
+      'Restored viewport scroll position reliably when dismissing modals with Esc.',
     ],
   },
   {
@@ -331,6 +355,9 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     bullets: [
       'Titanium Monochrome & Solid Titanium defaults alongside animated OLED Pitch and OLED Black themes.',
       'Low-End Mode (Beta) and laid-out offscreen tab pre-rendering for smooth integrated-GPU performance.',
+      'Fixed light-mode Gemini user chat bubble contrast and Library card divider hairlines.',
+      'Calibrated radial cursor spotlight bounds inside nested modal surfaces.',
+      'Aligned Settings icon-only tab strip spacing across narrow viewports.',
     ],
   },
   {
@@ -345,6 +372,8 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
     bullets: [
       'Auto-syncing Repeating Tasks <-> Weekly Timetable with Pause schedules, per-day Lunch windows, and Dashboard Card Lock.',
       'Single-frame multi-slot traversal and GPU FLIP block/page drag-reordering inside Aether-Note.',
+      'Fixed startup reconciliation duplicate block generation on overlapping weekday repeat rules.',
+      'Preserved Aether-Note caret selection during live Discord Markdown and inline code toggles.',
     ],
   },
 ];
@@ -467,7 +496,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 26 · v2.49 · Minor Fixes & Revisions
+                        Dec 26 · v2.50 · Minor Patch
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

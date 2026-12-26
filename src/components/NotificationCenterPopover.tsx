@@ -105,88 +105,179 @@ interface ChangelogEntry {
   tag: string;
   title: string;
   summary: string;
+  changes?: string[];
   dateLabel: string;
 }
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec26-v250-eclipse-autoconfirm-patch',
+    tag: 'Minor Patch',
+    title: 'Eclipse Auto-Confirm Mode & Intention Detection',
+    summary:
+      'Added an Auto-Confirm Eclipse Prompts setting alongside same-prompt and follow-up intention reading so actions execute hands-free when requested.',
+    changes: [
+      'Added Auto-Confirm Eclipse Prompts switch inside Settings -> Gemini Model & API',
+      'Auto-applies same-turn requests like "just do it", "without asking", or "auto confirm"',
+      'Handles follow-ups ("confirm all", "apply all", "yes do it") on pending action cards immediately',
+      'Shows clear Auto-Applied badges on executed cards and normalizes response wording',
+    ],
+    dateLabel: 'Dec 26, 2026',
+  },
+  {
+    id: 'chg-dec26-v250-recap-moon-aet-patch',
+    tag: 'Minor Patch',
+    title: 'Recap Anti-Replay Fix, Minimal Moon Tooltip & Changelog Hardening',
+    summary:
+      'Stopped Monthly Recap from replaying on exit, trimmed the header Moon hover text to Online / Offline, and sanitized secure .aet references.',
+    changes: [
+      'Stabilized MonthlyRecapModal open/close callbacks so parent ticks never re-run the reveal sequence',
+      'Added one-shot per-month session guard preventing auto-recap from reopening right after dismissal',
+      'Removed the redundant Daily Rhythm Peak block from the Wrapped equalizer header',
+      'Simplified the connectivity Moon hover tooltip cleanly to Online or Offline',
+      'Preserved static background ambient glows and Dots/Topographic texture customizations inside Low-End Mode with translucent tinted cards',
+      'Standardized archive copy to secure encrypted .aet across docs and settings',
+    ],
+    dateLabel: 'Dec 26, 2026',
+  },
+  {
     id: 'chg-dec26-v249-minor-features-fixes',
     tag: 'Fixes & Features',
-    title: 'Dashboard AI Sort, Icon Toolbar, Eclipse Prompt Fix, Recap & Theme Morph Restore',
+    title: 'Dashboard AI Sort, Icon Toolbar, Eclipse Prompt Fix & Theme Morph',
     summary:
-      'Minor bug fixes, feature additions, and UI revisions: added intelligent Dashboard AI Sort (with 12-column row packing), reordered the toolbar to Lock -> AI Sort -> Presets -> Metaverse as icon-only animated controls with hover tooltips, moved Monthly Recap Consistency beneath Focus Logged with a seamless Eclipse Wrapped exit animation, restored the optical fullscreen blur transition on Light/Dark Mode switches, and fixed missing Eclipse Confirm & Apply action cards across casual follow-ups.',
+      'Minor bug fixes, feature additions, and UI revisions across Dashboard layout controls, Recap consistency placement, Theme switching, and Eclipse action reliability.',
+    changes: [
+      'Added context-aware Dashboard AI Sort with automatic 12-column row packing & offline heuristic fallback',
+      'Reordered Dashboard controls to Lock -> AI Sort -> Presets -> Metaverse with animated icon-only tooltips',
+      'Moved Consistency below Focus Logged and smoothed Monthly Recap modal exit transitions',
+      'Restored optical 0px -> 32px -> 0px Dark/Light mode transition veil and fixed Light button hover ink',
+      'Fixed missing Eclipse Confirm & Apply cards on casual follow-ups via tightened parser & fallback recovery',
+    ],
     dateLabel: 'Dec 26, 2026',
   },
   {
     id: 'chg-dec26-v248-metaverse-boot-titles',
     tag: 'UX & UI',
-    title: 'Smooth Metaverse Spatial Transition, Zero Dashboard Boot Flicker & Short Card Names',
+    title: 'Smooth Metaverse Spatial Transition, Zero Boot Flicker & Short Names',
     summary:
-      'Entering and exiting Metaverse Edit mode now animates cards smoothly between the 12-column packed grid and elevated spatial coordinates alongside a sliding perspective floor grid; bypassing the pre-paint boot screen once signed into Dashboard eliminates reload flashes so connectivity changes celebrate cleanly on the Moon; and Dashboard cards use crisp, short titles (Matrix, Tasks, Planner, Syllabus, Exams, Timetable, Timeline, Scratchpad, Calendar).',
+      'Entering and exiting Metaverse Edit now animates smoothly between packed bento positions and elevated spatial depth while authenticated Dashboard loads skip boot flashes.',
+    changes: [
+      'Synced spatial transform coordinates and animated horizon perspective grid on Metaverse enter/exit',
+      'Bypassed pre-paint boot loader when hydrating straight into an authenticated Dashboard',
+      'Shortened card titles cleanly to Matrix, Tasks, Planner, Syllabus, Exams, Timetable, Timeline, Scratchpad, Calendar',
+      'Prevented accidental edge resize capture when initiating full-card drags',
+    ],
     dateLabel: 'Dec 26, 2026',
   },
   {
     id: 'chg-dec26-v247-lowend-compact-eclipse-toggle',
     tag: 'Perf',
-    title: 'Fluid Low-End Optimization, Compact Settings Cards & Eclipse Copilot Toggle',
+    title: 'Fluid Low-End Optimization, Compact Settings & Eclipse Master Switch',
     summary:
-      'Replaced choppy 75–90ms cuts in Low-End Mode with GPU-composited opacity + translate3d micro-glides, skipped full-viewport background layer compositing, added CSS scroll containment, and stripped software blur passes on Eclipse for smooth scrolling and window switches. Shrunk top Settings cards (Appearance & Low-End Mode) and abstracted Storage/Tips rows, plus added an Eclipse Floating Copilot toggle inside Settings -> Gemini Model & API.',
+      'Replaced choppy Low-End transitions with GPU-composited micro-glides, cut redundant background layer paints, compacted Settings top cards, and added a toggle to hide Eclipse.',
+    changes: [
+      'Added CSS scroll layout containment across dense dashboard cards in Low-End Mode',
+      'Removed stuck resting blur filters that broke Chromium live glass refraction on nested panels',
+      'Compacted Appearance, Low-End Mode, Storage, and Eclipse Tips rows in Settings',
+    ],
     dateLabel: 'Dec 26, 2026',
   },
   {
     id: 'chg-dec26-v246-live-moon-celestial-morph',
     tag: 'Moonlight',
-    title: 'Live Lunar Cycle Updates, Coronal Connectivity Morph & Clean Eclipse Icon',
+    title: 'Live Lunar Cycle Updates, Coronal Connectivity Morph & Clean Icon',
     summary:
-      'Moon phases and daily lunar sizes now refresh live across midnight ticks, tab focus changes, and connectivity shifts without page reloads; header connectivity transitions trigger a dramatic multi-stage totality ring, diamond glint, astrolabe halo, and phase sweep; and the green circular status dot on Eclipse was removed for a pure astronomical silhouette.',
+      'Moon phases and daily lunar sizes refresh live across midnight ticks, tab focus changes, and connectivity flips without page reloads.',
+    changes: [
+      'Added expanding corona shockwave, astrolabe halo, and diamond glint during online/offline flips',
+      'Removed green circular status dot badge from Eclipse launcher and header emblem',
+      'Synced live midnight tick and visibility listeners for automatic phase progression',
+    ],
     dateLabel: 'Dec 26, 2026',
   },
   {
     id: 'chg-dec26-v245-wrapped-presets-offline-fixes',
     tag: 'Major',
-    title: 'Eclipse Wrapped Monthly Recap, Dashboard Presets, 20s Tips & Offline Cold Init',
+    title: 'Eclipse Wrapped Recap, Dashboard Presets, 20s Tips & Offline Cold Init',
     summary:
-      'Added the single-page Monthly Recap ("Eclipse Wrapped") revealed by a multi-stage totality Moon animation (in Analytics and auto-surfaced during the last 5 days of the month), 5 one-click Dashboard Layout Presets, toggleable 20-second Eclipse Dashboard suggestion tips, instant zero-internet offline onboarding, and fixes for deleted notifications, clean Eclipse card creation, and repeating-task timetable sync.',
+      'Added single-page Monthly Recap revealed by a multi-stage totality Moon animation, 5 Dashboard Layout Presets, optional 20s Eclipse tips, instant offline onboarding, and critical sync fixes.',
+    changes: [
+      'Built Analytics & last-5-days Wrapped recap modal with Skip Reveal and Replay controls',
+      'Added 5 curated 12-column Bento layout presets inside Dashboard Add/Presets menu',
+      'Filtered deleted tasks out of Notification Center and kept Eclipse-created cards empty',
+      'Fixed deleted or replaced repeating timetable blocks resurrecting during startup sync',
+      'Enabled zero-internet cold boot directly into Guest Workspace without Firestore stalls',
+    ],
     dateLabel: 'Dec 26, 2026',
   },
   {
     id: 'chg-dec26-v244-moonlight',
     tag: 'Moonlight',
-    title: 'Moonlight — Header Connectivity Moon, Daily Lunar Sizes & Festival Moons',
+    title: 'Moonlight — Header Connectivity Moon, Daily Sizes & Festival Moons',
     summary:
-      'Every top header mode now hosts an icon-only connectivity Moon beside the Aether/Workspace anchor (Full Moon online, Crescent offline with frosted LiquidGlass hover tooltips and zero loading screens). Across Dashboard and Eclipse, moon phase and orbital size progress automatically as days pass, turning crimson across Lunar New Year weeks and golden-yellow over New Year (Dec 31–Jan 3).',
+      'Placed an icon-only connectivity Moon beside the header anchor across every view alongside automatic daily Moon size progression and festival colorways.',
+    changes: [
+      'Full Moon online and crescent Moon offline across Dashboard, Library, Analytics, Settings & Workspaces',
+      'Header bar pops down smoothly during connectivity transitions to highlight the lunar morph',
+      'Automatic daily Moon cycle progression rendered in Cormorant Garamond italic serif',
+      'Added red Lunar New Year weeks and golden-yellow New Year (Dec 31–Jan 3) Moon themes',
+      'Removed redundant Dashboard subtitle captions for a cleaner command center header',
+    ],
     dateLabel: 'Dec 26, 2026',
   },
   {
     id: 'chg-dec25-v243-pwa-offline-sync-guards',
     tag: 'PWA',
-    title: 'Offline-First PWA, IndexedDB Auto-Sync, Offline Badge & AI/Cloud Guards',
+    title: 'Offline-First PWA, IndexedDB Auto-Sync & AI/Cloud Offline Guards',
     summary:
-      'Added full Progressive Web App support via vite-plugin-pwa (autoUpdate service worker caching JS, CSS, HTML, icons, SVGs, and fonts with a pitch-black #000000 standalone manifest and Settings install prompt); built a local IndexedDB snapshot store and sync queue so notes, notebooks, workspaces, and dashboard edits work offline and automatically flush to Firestore when connectivity returns; and added navigator.onLine tracking with graceful disabled tooltips on AI/RAG chat, Eclipse, AI photo decoders, Google Sign-In, and Google Calendar sync.',
+      'Added standalone offline PWA support with IndexedDB workspace mirrors, queued offline mutations that auto-reconcile on reconnect, and clean offline disabled states.',
+    changes: [
+      'Configured pitch-black #000000 standalone manifest and automatic precaching service worker',
+      'Added in-app PWA Install trigger inside Settings -> Session',
+      'Guarded AI/RAG chat, photo schedule scanners, and Google Calendar sync with offline tooltips',
+    ],
     dateLabel: 'Dec 25, 2026',
   },
   {
     id: 'chg-dec25-v242-boot-loader-gfx-drag-blur',
     tag: 'Perf',
-    title: 'Theme-Matched Boot Loader, Simplified Graphics Setup & Lighter Note Drag Blur',
+    title: 'Theme-Matched Boot Loader, Graphics Card & Lighter Note Drag Blur',
     summary:
-      'Introduced a sleek GPU-composited startup loading animation matching your active theme & palette while workspace bundles hydrate cleanly; streamlined Graphics & Low-End Mode controls into an uncluttered one-glance card; and toned down the frosted backdrop blur on dragged Aether-Note blocks for lighter, crisper translucency.',
+      'Matched startup boot animation immediately to saved Dark/Light palettes, streamlined Graphics controls, and lightened frosted drag blur in Aether-Note.',
+    changes: [
+      'Rendered zero-flash theme CSS variables before initial React mount',
+      'Reduced drag card backdrop blur weight for steadier 120Hz block dragging',
+      'Abstracted Low-End Mode and GPU toggles into a scannable one-glance Settings row',
+    ],
     dateLabel: 'Dec 25, 2026',
   },
   {
     id: 'chg-dec25-v241-nasa-pc-fps-minimal-eclipse-header',
     tag: 'Release',
-    title: 'NASA PC GPU Prompt, Deep Low-End Mode Optimization, FPS Overlay & Minimal Eclipse Icon',
+    title: 'NASA PC GPU Prompt, Low-End Overhaul, FPS Overlay & Minimal Eclipse',
     summary:
-      'Added a dedicated "NASA PC (GPU) or nah?" hardware prompt on first launch (re-openable in Settings); deeply optimized Low-End Mode by detaching spotlight pointer listeners, scaling down PolygonCanvas WebGL meshes, unmounting offscreen tabs, and removing heavy blur/SVG passes; added a toggleable FPS overlay HUD in Settings; simplified Eclipse into a minimal crescent icon; and animated the top header reveal whenever switching workspaces or studio windows.',
+      'Added first-launch GPU check prompt, deep Low-End WebGL/listener optimizations, toggleable FPS telemetry overlay, and top-header workspace showcase reveals.',
+    changes: [
+      'Detached spotlight pointer listeners and throttled WebGL polygon meshes in Low-End Mode',
+      'Unmounted dormant offscreen tabs cleanly to reclaim GPU texture memory',
+      'Added zero-rerender FPS & frame-time overlay toggle inside Settings -> General',
+      'Animated desktop top header glide-down showcase on workspace and studio window switches',
+    ],
     dateLabel: 'Dec 25, 2026',
   },
   {
     id: 'chg-dec25-v240-hw-flicker-shortcuts-glow-archive',
     tag: 'Release',
-    title: 'Native Encrypted .aet Format, Auto Low-End Mode, Zero-Flicker Engine & Studio Nav',
+    title: 'Native Secure .aet Archives, Auto Low-End & Studio Keyboard Nav',
     summary:
-      'Every backup, folder, workspace, and library asset export now compiles into a native binary .aet container encrypted with Web Crypto AES-256-GCM + gzip compression and optional passphrase protection (with seamless legacy .json import support); added automatic hardware detection on first launch for Low-End Mode (Beta); eliminated initial load and workspace-entry flickers; added Alt+1..i and Alt+Arrow Workspaces Studio navigation with dynamic border glow; rebound Alt+3 to Analytics and Alt+4 to Settings; and added Disable Source Archiving with storage warnings.',
+      'All full backups, Library folders, workspaces, and asset exports now bundle into compact, secure encrypted .aet archives (with legacy .json import compatibility).',
+    changes: [
+      'Added optional custom passphrase locking on full and workspace .aet exports',
+      'Added hardware auto-detection on first launch for Low-End Mode without overriding user choice',
+      'Added Alt+1..i and Alt+Arrow Workspaces Studio navigation with live border glow tracking',
+      'Rebound outside-workspace Alt+3 to Analytics and Alt+4 to Settings',
+      'Added Disable Source Archiving toggle with clear local storage usage warnings',
+    ],
     dateLabel: 'Dec 25, 2026',
   },
   {
@@ -374,131 +465,285 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     dateLabel: 'Dec 21, 2026',
   },
   {
-    id: 'chg-header-outside-back',
+    id: 'chg-dec20-header-outside-back',
     tag: 'Nav',
     title: 'Smart Header Pull-Down Navigation',
     summary:
       'Pulling down the floating header from inside any workspace now returns you directly to the last page you had open outside the workspace instead of always jumping to Dashboard.',
+    changes: [
+      'Preserved prior Analytics/Library/Settings scroll offset on exit',
+      'Cleaned up edge swipe threshold conflicts near mobile notches',
+    ],
     dateLabel: 'Dec 20, 2026',
   },
   {
-    id: 'chg-studio-glide-safe-close',
+    id: 'chg-dec20-studio-glide-safe-close',
     tag: 'Update',
     title: 'Workspaces Studio Slow Glide & Safe Close',
     summary:
       'Workspaces Studio now glides smoothly into view, and closing or deleting workspaces removes cards cleanly without lag or automatically opening another workspace.',
+    changes: [
+      'Fixed ghost border flash when deleting the last workspace in a folder',
+      'Deferred heavy preview unmounts until close animation finishes',
+      'Guarded duplicate close invocations on rapid double-clicks',
+    ],
     dateLabel: 'Dec 20, 2026',
   },
   {
-    id: 'chg-workspace-title-lander-bell',
+    id: 'chg-dec20-workspace-title-lander-bell',
     tag: 'UI',
     title: 'Dynamic Workspace Title & Lander Notifications',
     summary:
-      'Aether Studio now displays your active workspace name alongside Aether Studio in the header, and the Notification Center bell is available on the lander page when signed in.',
+      'Aether Studio displays your active workspace name in the header alongside Notification Center bell visibility on the signed-in lander.',
+    changes: [
+      'Truncated long workspace titles cleanly without crowding header pills',
+      'Synced notification badge unread counter live with lander bell',
+    ],
     dateLabel: 'Dec 20, 2026',
   },
   {
-    id: 'chg-annote-notes-only',
+    id: 'chg-dec20-modal-focus-escape-polish',
+    tag: 'Fix',
+    title: 'Modal Focus Traps & Header Z-Order Polish',
+    summary:
+      'Fixed Escape dismissal order across stacked dialogs so pressing Esc closes only the topmost overlay.',
+    changes: [
+      'Prevented background shortcut triggers while typing inside rename inputs',
+      'Raised portal tooltip z-index above open drawers',
+    ],
+    dateLabel: 'Dec 20, 2026',
+  },
+  {
+    id: 'chg-dec19-annote-notes-only',
     tag: 'AI',
     title: 'Text-Only Image Extraction with Annote',
     summary:
       'Using annote on images across Eclipse, Gemini, and Aether Studio transcribes structured Markdown notes straight to your open Aether-Note page without appending the raw image.',
+    changes: [
+      'Normalized multi-column OCR table output into clean Markdown lists',
+      'Retained clipboard paste preview crops on explicit attachment uploads',
+    ],
     dateLabel: 'Dec 19, 2026',
   },
   {
-    id: 'chg-aethernote-sections-blur',
+    id: 'chg-dec19-aethernote-sections-blur',
     tag: 'Notes',
     title: 'Distinct Section Colors & Page Tile Transitions',
     summary:
       'Every newly created Aether-Note section automatically picks a color distinct from prior sections, and page tiles smoothly blur-transition whenever switching sections.',
+    changes: [
+      'Avoided repeating adjacent accent hues across 8-color section cycles',
+      'Fixed active section underline lagging behind fast keyboard switches',
+    ],
     dateLabel: 'Dec 19, 2026',
   },
   {
-    id: 'chg-aethernote-editor-polish',
+    id: 'chg-dec19-note-paste-bounds-fix',
+    tag: 'Fix',
+    title: 'Clipboard Paste Hygiene & Section Switch Guard',
+    summary:
+      'Stripped noisy styling wrappers on rich-text pastes and ensured deleted empty pages clear cleanly from breadcrumb history.',
+    changes: [
+      'Sanitized external HTML font spans during Cmd/Ctrl+V paste',
+      'Cleared stale selection rectangles when deleting an active page',
+      'Improved touch hit targets on compact section tabs',
+    ],
+    dateLabel: 'Dec 19, 2026',
+  },
+  {
+    id: 'chg-dec18-aethernote-editor-polish',
     tag: 'Perf',
     title: 'Jitter-Free Block Reorder & Faster Clipboard Flow',
     summary:
-      'Eliminated single/multi-block reorder jitter with a subtle drag backdrop blur, sped up cut, paste, undo, and redo animations, and isolated the block-insert bar from custom page fonts.',
+      'Eliminated block reorder jitter with subtle drag backdrop blur, sped up cut/paste/undo/redo feedback, and isolated the block-insert bar from custom page fonts.',
+    changes: [
+      'Debounced layout measurement callbacks during high-frequency drags',
+      'Kept toolbar UI typography crisp when user uploads decorative page fonts',
+    ],
     dateLabel: 'Dec 18, 2026',
   },
   {
-    id: 'chg-aethernote-blur-focus-cleanup',
+    id: 'chg-dec18-aethernote-blur-focus-cleanup',
     tag: 'Fix',
     title: 'Instant Block Outline Fade & Caret Preservation',
     summary:
-      'Resolved stale active block outlines lingering after clicking away in Aether-Note and hardened zero-caret-jump cursor placement across inline formatting toggles and bullet indentation.',
+      'Resolved stale active block outlines lingering after clicking away in Aether-Note and hardened zero-caret-jump cursor placement across inline formatting toggles.',
+    changes: [
+      'Restored exact selection anchor after toggling bold, italic, and code spans',
+      'Cleared leftover focus rings when clicking outside the note canvas',
+      'Fixed Shift+Tab outdent skipping empty sibling bullet blocks',
+    ],
     dateLabel: 'Dec 18, 2026',
   },
   {
-    id: 'chg-local-docs-export-cache',
+    id: 'chg-dec18-table-keyboard-nav',
+    tag: 'Notes',
+    title: 'Tab Navigation & Cell Highlight Fixes in Tables',
+    summary:
+      'Smoothed Tab / Shift+Tab cell navigation and aligned Light Mode borders across Interactive Table blocks.',
+    changes: [
+      'Fixed cell tint bleed over rounded table corner borders',
+      'Auto-grew bottom rows cleanly when pressing Tab inside the final cell',
+    ],
+    dateLabel: 'Dec 18, 2026',
+  },
+  {
+    id: 'chg-dec16-local-docs-export-cache',
     tag: 'Release',
     title: 'IndexedDB Local Source & Attachment Binary Persistence',
     summary:
-      'Uploaded PDFs, Office files, images, and Eclipse attachments now persist in local IndexedDB storage, restore reliably on preview/download, and bundle cleanly inside workspace and folder exports.',
+      'Uploaded PDFs, Office files, images, and Eclipse attachments persist in IndexedDB, restore reliably on preview, and bundle cleanly inside workspace exports.',
+    changes: [
+      'Deduped unchanged attachment hashes to reduce local browser disk usage',
+      'Fixed preview modal download filenames retaining special characters',
+    ],
     dateLabel: 'Dec 16, 2026',
   },
   {
-    id: 'chg-local-docs-theme-bullets',
+    id: 'chg-dec16-local-docs-theme-bullets',
     tag: 'UI',
     title: 'Theme-Matched Note Bullets & Section Page Tinting',
     summary:
-      'Aether-Note list bullets and checkmarks now adapt automatically to your active accent palette while newly created note pages inherit crisp section tinting and tactile click animations.',
+      'Aether-Note list bullets and checkmarks adapt automatically to your active accent palette while newly created note pages inherit subtle section tinting.',
+    changes: [
+      'Balanced checkbox border contrast in Light Mode solid themes',
+      'Applied tactile click bounce consistently to nested checklist items',
+    ],
     dateLabel: 'Dec 16, 2026',
   },
   {
-    id: 'chg-local-docs-polish-scroll',
+    id: 'chg-dec16-local-docs-polish-scroll',
     tag: 'Perf',
     title: 'Fluid Studio Horizontal Track, Scratchpad & Notification Scrolling',
     summary:
-      'Upgraded Workspaces Studio horizontal card wheel scrolling alongside silky Lenis momentum scrolling inside Scratchpad and Notification Center lists with polished card rim glow seams.',
+      'Upgraded Workspaces Studio horizontal card wheel scrolling alongside Lenis momentum scrolling inside Scratchpad and Notification Center lists.',
+    changes: [
+      'Prevented nested wheel scroll chaining when scrolling inside Scratchpad textarea',
+      'Smoothed horizontal trackpad inertia across wide Workspaces Studio lists',
+      'Fixed faint seam artifact along bottom card glow borders',
+    ],
     dateLabel: 'Dec 16, 2026',
   },
   {
-    id: 'chg-notif-center-4-tabs',
+    id: 'chg-dec16-attachment-viewer-zoom',
+    tag: 'Fix',
+    title: 'Document Viewer Zoom Clamp & PDF Pagination Fix',
+    summary:
+      'Clamped viewer zoom scaling cleanly and fixed stale page counters when switching directly between attached PDFs.',
+    changes: [
+      'Reset pan offset cleanly when rotating or refitting pasted images',
+      'Fixed broken image thumbnail aspect ratio in tight attachment strips',
+    ],
+    dateLabel: 'Dec 16, 2026',
+  },
+  {
+    id: 'chg-dec14-notif-center-4-tabs',
     tag: 'Update',
     title: '4-Tab Notification Center with Momentum Encouragement',
     summary:
       'Introduced the unified General, Timetable, Exam Schedule, and Tasks Notification Center popover with live daily study comparison insights and changelog history.',
+    changes: [
+      'Added tabular-nums countdown formatting for upcoming classes and exams',
+      'Persisted dismissed alert IDs cleanly across page reloads',
+    ],
     dateLabel: 'Dec 14, 2026',
   },
   {
-    id: 'chg-notif-auto-done',
+    id: 'chg-dec14-notif-auto-done',
     tag: 'Sync',
     title: 'Auto-Done Past Schedules & Clean Past Alert Pruning',
     summary:
-      'Timetable slots, Exam dates, and Calendar entries now transition automatically to Done once their scheduled window elapses and clear outdated notification alerts in real time.',
+      'Timetable slots, Exam dates, and Calendar entries transition automatically to Done once their scheduled window elapses and clear outdated notification alerts.',
+    changes: [
+      'Evaluated local timezone boundaries accurately near midnight rollovers',
+      'Fixed overdue banner flicker when completing the final task of the day',
+      'Aligned live-now status dot pulse with active clock minute ticks',
+    ],
     dateLabel: 'Dec 14, 2026',
   },
   {
-    id: 'chg-liquid-studio-textures',
+    id: 'chg-dec14-task-badge-filtering',
+    tag: 'Fix',
+    title: 'Notification Unread Count & Popover Positioning Fixes',
+    summary:
+      'Stopped read alerts from inflating the header bell counter and clamped Notification Center popovers inside narrow mobile screens.',
+    changes: [
+      'Recalculated unread count immediately after Clear All / Mark All Read',
+      'Pinned popover height within safe viewport bounds on landscape tablets',
+    ],
+    dateLabel: 'Dec 14, 2026',
+  },
+  {
+    id: 'chg-dec12-liquid-studio-textures',
     tag: 'UI',
     title: 'Creator Studio Liquid Glass Optics & Scroll-Tracked Glows',
     summary:
-      'Upgraded Creator Studio and Library modals with sculpted Liquid Glass depth and GPU-composited cursor glow tracking that stays locked cleanly during list scrolling.',
+      'Upgraded Creator Studio and Library modals with sculpted Liquid Glass depth and GPU-composited cursor glow tracking that stays locked during list scrolling.',
+    changes: [
+      'Recalibrated radial gradient radius so border beams align across curved corners',
+      'Fixed bright border flash during modal enter opacity keyframes',
+    ],
     dateLabel: 'Dec 12, 2026',
   },
   {
-    id: 'chg-library-direct-edit',
+    id: 'chg-dec12-library-direct-edit',
     tag: 'UX',
     title: 'Direct Workspace Metadata Editing & Reordering in My Library',
     summary:
       'Rename workspaces, refine descriptions, reassign folder organization, and drag-reorder Library cards directly from the My Library grid.',
+    changes: [
+      'Validated duplicate folder names safely without overwriting existing directories',
+      'Saved Library card drag order straight to local & cloud sync queues',
+      'Preserved starred pinning filters when switching folder views',
+    ],
     dateLabel: 'Dec 12, 2026',
   },
   {
-    id: 'chg-notebook-perf-columns',
+    id: 'chg-dec12-library-folder-delete-guard',
+    tag: 'Fix',
+    title: 'Safe Folder Deletion & Starring Persistence Fixes',
+    summary:
+      'Reassigned contained workspaces cleanly when removing custom folders and synced star toggles across Library and Sidebar switchers.',
+    changes: [
+      'Moved orphaned workspaces to Assorted Workspaces instead of hiding them',
+      'Fixed inline rename input losing focus on first keypress inside Library',
+    ],
+    dateLabel: 'Dec 12, 2026',
+  },
+  {
+    id: 'chg-dec10-notebook-perf-columns',
     tag: 'Perf',
     title: 'Independent Studio Column Scrolling & Pinned Prompt Composer',
     summary:
-      'Decoupled Sources, Chat, and Studio Outline column scrolling in Aether Studio and anchored the prompt composer reliably at the viewport floor without overflow shifting.',
+      'Decoupled Sources, Chat, and Studio Outline column scrolling in Aether Studio and anchored the prompt composer reliably at the viewport floor.',
+    changes: [
+      'Stopped long source titles from pushing Studio Action buttons off-screen',
+      'Kept multi-line prompt composers scrollable above keyboard on mobile',
+    ],
     dateLabel: 'Dec 10, 2026',
   },
   {
-    id: 'chg-notebook-perf-compositor',
+    id: 'chg-dec10-notebook-perf-compositor',
     tag: 'Perf',
     title: '120 FPS Compositor Spotlight Layering & Reduced Paint Thrash',
     summary:
       'Moved dynamic hover spotlight layers onto dedicated GPU compositor layers to maintain smooth frame pacing across multi-panel study views.',
+    changes: [
+      'Batched pointer move reads via requestAnimationFrame to eliminate layout thrashing',
+      'Fixed faint horizontal seam during rapid Studio tab switches',
+    ],
+    dateLabel: 'Dec 10, 2026',
+  },
+  {
+    id: 'chg-dec10-studio-source-select-fix',
+    tag: 'Fix',
+    title: 'Source Selection Persistence & Grounding Citation Trim',
+    summary:
+      'Fixed checked/unchecked Studio source toggles resetting on tab switches and trimmed oversized citation excerpts cleanly.',
+    changes: [
+      'Preserved per-workspace source checkmarks across studio view toggles',
+      'Improved empty-source helper callout visibility in Light Mode',
+    ],
     dateLabel: 'Dec 10, 2026',
   },
   {
@@ -507,6 +752,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Floating Eclipse Copilot Across Dashboard & Workspaces',
     summary:
       'Introduced the resizable, edge-tuckable Eclipse floating sidekick for quick multi-turn Q&A, file analysis, and contextual study help from anywhere in Aether.',
+    changes: [
+      'Added corner/edge resize handles respecting safe viewport boundaries',
+      'Persisted chat thread history cleanly per workspace key',
+    ],
     dateLabel: 'Nov 29, 2026',
   },
   {
@@ -515,6 +764,22 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Workspaces Studio Switcher & Per-Workspace View Memory',
     summary:
       'Launched the quick-access Workspaces Studio bar for reordering and switching open workspaces while restoring your exact active studio panel, note page, and scroll position.',
+    changes: [
+      'Remembered last visited note section & scroll offset per workspace',
+      'Added quick edge hover and shortcut triggers to peek open workspaces',
+    ],
+    dateLabel: 'Nov 29, 2026',
+  },
+  {
+    id: 'chg-nov29-eclipse-edge-tuck-fix',
+    tag: 'Fix',
+    title: 'Eclipse Edge-Tuck Reopen Geometry & Scroll Stickiness',
+    summary:
+      'Fixed tucked Eclipse pill drifting off-screen on window resize and restored auto-scroll to newest bot replies.',
+    changes: [
+      'Re-clamped floating panel geometry smoothly after browser window resizes',
+      'Kept manual scroll-up intact when reading earlier replies while streaming',
+    ],
     dateLabel: 'Nov 29, 2026',
   },
   {
@@ -523,6 +788,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Block-Based Aether-Note Spatial Canvas & Live Markdown',
     summary:
       'Launched the block-based Aether-Note editor with real-time Discord Markdown rendering, H1–H4 structured headings, divider blocks, and fluid multi-notebook navigation.',
+    changes: [
+      'Added Enter split, Shift+Enter soft break, and *** divider auto-conversion',
+      'Supported multi-level checklist and bullet indentation shortcuts',
+    ],
     dateLabel: 'Nov 25, 2026',
   },
   {
@@ -531,6 +800,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Mermaid Flow Diagrams, KaTeX Math & Runnable Code Blocks',
     summary:
       'Added interactive diagram canvases, crisp KaTeX mathematical equation blocks, and VS Code-themed multi-language code blocks inside Aether-Note.',
+    changes: [
+      'Auto-detected inline/block math formulas cleanly without double delimiters',
+      'Added copy-code and language badge formatting on syntax-highlighted blocks',
+    ],
     dateLabel: 'Nov 25, 2026',
   },
   {
@@ -539,6 +812,23 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Pressure-Sensitive Ink Canvases, Highlighters & Custom Fonts',
     summary:
       'Integrated embedded freehand drawing canvases, rich text/highlight swatches, and custom .ttf/.otf/.woff font uploads alongside Google Fonts.',
+    changes: [
+      'Tuned pen stroke smoothing for responsive stylus and trackpad drawing',
+      'Fixed custom font style flicker when switching note pages rapidly',
+      'Added transparent eraser & ink stroke undo/redo stack persistence',
+    ],
+    dateLabel: 'Nov 25, 2026',
+  },
+  {
+    id: 'chg-nov25-note-overflow-wrapping-fix',
+    tag: 'Fix',
+    title: 'Long Token Wrapping & Diagram Port Hitbox Fixes',
+    summary:
+      'Stopped long URLs and KaTeX blocks from causing horizontal overflow on mobile and enlarged node connector ports inside Diagram blocks.',
+    changes: [
+      'Applied break-words wrap guards across note viewports',
+      'Doubled connector handle hit-area padding for reliable touch wiring',
+    ],
     dateLabel: 'Nov 25, 2026',
   },
   {
@@ -547,6 +837,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Google Calendar Two-Way Pull & Push Synchronization',
     summary:
       'Connected live Google Calendar event pull and push synchronization inside the Dashboard Calendar module so schedules stay unified across devices.',
+    changes: [
+      'Handled all-day vs timed event conversions consistently across local zones',
+      'Added clear re-auth recovery if temporary OAuth tokens expire mid-session',
+    ],
     dateLabel: 'Nov 21, 2026',
   },
   {
@@ -555,6 +849,22 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Gemini Vision Decoders for Timetable, Exams & Syllabi',
     summary:
       'Added photo and PDF schedule scanning powered by Gemini Vision to extract Weekly Timetable classes, Exam countdowns, and multi-course Syllabi in seconds.',
+    changes: [
+      'Normalized 12h/24h parsed lecture ranges cleanly into HH:MM timetable slots',
+      'Highlighted ambiguous or overlapping parsed dates before final import confirmation',
+    ],
+    dateLabel: 'Nov 21, 2026',
+  },
+  {
+    id: 'chg-nov21-timetable-overlap-layout-fix',
+    tag: 'Fix',
+    title: 'Timetable Weekday Filter & Exam Countdown Tie-Break Fix',
+    summary:
+      'Fixed weekend visibility toggles hiding custom Sunday study sessions and sorted same-day exams chronologically by start time.',
+    changes: [
+      'Aligned weekend show/hide toggle across desktop and mobile timetable views',
+      'Corrected exam countdown off-by-one phrasing when exam day arrives',
+    ],
     dateLabel: 'Nov 21, 2026',
   },
   {
@@ -563,6 +873,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: '12-Column Modular Dashboard Grid & 4-Corner Resizing',
     summary:
       'Launched resizable dashboard cards with 4-corner/edge drag handles, row-stable 12-column packing, inline title renaming, and isolated card instances.',
+    changes: [
+      'Clamped minimum card dimensions to keep inner controls readable',
+      'Fixed ghost grid preview offset when scrolling mid-resize',
+    ],
     dateLabel: 'Nov 17, 2026',
   },
   {
@@ -571,6 +885,22 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Metaverse Freeform Canvas & Card Pinning',
     summary:
       'Added Metaverse spatial arrangement mode for dragging and stacking dashboard cards freely in Z-order alongside one-click pin locks.',
+    changes: [
+      'Preserved freeform coordinates cleanly across viewport width resizes',
+      'Added click-to-front Z-index elevation during Metaverse editing',
+    ],
+    dateLabel: 'Nov 17, 2026',
+  },
+  {
+    id: 'chg-nov17-dashboard-rename-blur-fix',
+    tag: 'Fix',
+    title: 'Inline Card Rename Enter Guard & Empty Grid Safety',
+    summary:
+      'Committed inline dashboard card renames cleanly on Enter/blur and prevented accidental deletion of the last pinned Matrix card.',
+    changes: [
+      'Reverted blank card titles back to defaults automatically',
+      'Preserved isolated card local storage state across title renames',
+    ],
     dateLabel: 'Nov 17, 2026',
   },
   {
@@ -579,6 +909,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: '365-Day Study Activity Matrix & Timeline Area Graph',
     summary:
       'Built live workspace study time tracking rendered across a multi-year GitHub-style heatmap and a luminous Day/Month/Year Study Timeline curve.',
+    changes: [
+      'Smoothed spline tangent tension to avoid false negative dips at zero-study days',
+      'Added sticky hovered day tooltips across desktop and touch devices',
+    ],
     dateLabel: 'Nov 12, 2026',
   },
   {
@@ -587,6 +921,22 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Activity Breakdown & Exportable CSV Audit Ledger',
     summary:
       'Added per-workspace interaction distribution telemetry and a timestamped Activity Audit Ledger with one-click CSV report export inside Analytics.',
+    changes: [
+      'Escaped commas and quotes safely during CSV ledger serialization',
+      'Filtered archived or empty workspaces neatly at the bottom of breakdowns',
+    ],
+    dateLabel: 'Nov 12, 2026',
+  },
+  {
+    id: 'chg-nov12-timer-idle-accuracy-fix',
+    tag: 'Fix',
+    title: 'Study Timer Visibility Pause & Midnight Rollover Fix',
+    summary:
+      'Handled midnight date-key transitions cleanly so late-night study sessions credit the proper calendar day without losing ticks.',
+    changes: [
+      'Prevented negative elapsed deltas after laptop sleep wakeups',
+      'Flushed active session seconds cleanly before switching workspaces',
+    ],
     dateLabel: 'Nov 12, 2026',
   },
   {
@@ -595,6 +945,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Multi-Source Aether Studio Knowledge Q&A',
     summary:
       'Released grounded document synthesis across PDFs, slides, and docs with automated study guides, FAQs, briefings, and audio overview scripts.',
+    changes: [
+      'Added one-click export of generated Study Guides & Briefings straight to notes',
+      'Improved chunking tolerance for messy academic slide decks',
+    ],
     dateLabel: 'Nov 8, 2026',
   },
   {
@@ -603,6 +957,22 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Theme Palette Studio & Custom Color Configurator',
     summary:
       'Introduced curated Liquid Glass themes, Custom Palette builders, and Light/Dark appearance synchronization across every panel and chart.',
+    changes: [
+      'Added hex validation & instant preview inside Custom Palette swatches',
+      'Synced CSS accent variables smoothly across SVG charts and scrollbars',
+    ],
+    dateLabel: 'Nov 8, 2026',
+  },
+  {
+    id: 'chg-nov8-palette-contrast-clamp',
+    tag: 'Fix',
+    title: 'Readable Accent Ink Contrast & Mobile Palette Picker Fix',
+    summary:
+      'Calculated automatic luminance contrast helpers so bright custom accent colors remain legible in Light Mode buttons and headers.',
+    changes: [
+      'Fixed dark-text contrast loss on pastel custom primary hexes',
+      'Adjusted color input touch sizing on compact phones',
+    ],
     dateLabel: 'Nov 8, 2026',
   },
   {
@@ -611,14 +981,34 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Liquid Glass Architecture & Polygon Mesh WebGL Lander',
     summary:
       'First public release uniting frosted Liquid Glass optical surfaces with an interactive WebGL polygon simulation lander.',
+    changes: [
+      'Responsive canvas DPI scaling for sharp polygon edges on Retina displays',
+      'Smooth onboarding CTA routing straight into Guest or signed-in workspaces',
+    ],
     dateLabel: 'Nov 3, 2026',
   },
   {
     id: 'chg-nov-firebase-backups',
     tag: 'Sync',
-    title: 'Firebase Cloud Persistence & Full Archive JSON Backups',
+    title: 'Firebase Cloud Persistence & Portable Backup Support',
     summary:
-      'Connected multi-device Firebase Authentication & Cloud Firestore sync alongside complete portable archive backup/restore support.',
+      'Connected multi-device Firebase Authentication & Cloud Firestore sync alongside complete portable archive backup and restore support.',
+    changes: [
+      'Added safe empty-collection guards against stale overwrite races on sign-in',
+      'Auto-migrated legacy localStorage workspace records cleanly on upgrade',
+    ],
+    dateLabel: 'Nov 3, 2026',
+  },
+  {
+    id: 'chg-nov3-auth-session-resilience',
+    tag: 'Fix',
+    title: 'Guest-to-Account Migration & Sign-Out State Reset Fix',
+    summary:
+      'Fixed residual Guest state leaking after signing out and preserved Guest notebooks cleanly if migrating onto a brand-new account.',
+    changes: [
+      'Cleared transient modal states reliably on account switches',
+      'Fixed rare undefined workspace folder fallback during initial load',
+    ],
     dateLabel: 'Nov 3, 2026',
   },
   {
@@ -627,6 +1017,10 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Nightcore Mouse Dwell Auto-Click & Radial HUD',
     summary:
       'Hands-free dwell clicking (0.10s–2.00s configurable threshold) with a theme-reactive radial charge ring and Fast/Nightcore/Relaxed timing presets.',
+    changes: [
+      'Added jitter-radius tolerance so slight cursor micro-drift preserves dwell charge',
+      'Synced ring stroke glow dynamically with active palette primary tint',
+    ],
     dateLabel: 'Experimental',
   },
   {
@@ -635,6 +1029,22 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
     title: 'Smart Editor Failsafes & Global Escape Abort',
     summary:
       'Built automatic dwell-click pause guards over text inputs, rich-note editors, scrollbars, and drawing canvases alongside instant Escape cancellation.',
+    changes: [
+      'Bypassed dwell firing over disabled controls and drag-resize handles',
+      'Suppressed repeated dwell triggers until the pointer moves to a new target',
+    ],
+    dateLabel: 'Experimental',
+  },
+  {
+    id: 'chg-experimental-cursor-blend',
+    tag: 'UI',
+    title: 'Precision Custom Cursors & Color Blend Slider',
+    summary:
+      'Refined SVG precision pointer hotspots and added a 0–100% palette color blend slider for custom cursors.',
+    changes: [
+      'Aligned crosshair and pen-tip exact click hotspots at subpixel DPI scales',
+      'Auto-hid custom cursor overlay cleanly during touch input events',
+    ],
     dateLabel: 'Experimental',
   },
 ];
@@ -2353,7 +2763,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
 
                                             <AnimatePresence initial={false}>
                                               {!isEntryMinimized && (
-                                                <motion.p
+                                                <motion.div
                                                   key={`chg-desc-${entry.id}`}
                                                   initial={{ height: 0, opacity: 0 }}
                                                   animate={{ height: 'auto', opacity: 1 }}
@@ -2363,8 +2773,15 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                                                     darkMode ? 'text-slate-400' : 'text-slate-600'
                                                   }`}
                                                 >
-                                                  {entry.summary}
-                                                </motion.p>
+                                                  <p>{entry.summary}</p>
+                                                  {entry.changes && entry.changes.length > 0 && (
+                                                    <ul className="mt-1.5 space-y-0.5 pl-3.5 list-disc text-[10.5px] opacity-90">
+                                                      {entry.changes.map((item, idx) => (
+                                                        <li key={idx}>{item}</li>
+                                                      ))}
+                                                    </ul>
+                                                  )}
+                                                </motion.div>
                                               )}
                                             </AnimatePresence>
                                           </div>

@@ -65,7 +65,10 @@ import { callGeminiChat } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { OPEN_ECLIPSE_WITH_PROMPT_EVENT } from '../utils/eclipseSuggestions';
+import {
+  OPEN_ECLIPSE_WITH_PROMPT_EVENT,
+  useEclipseAutoConfirm,
+} from '../utils/eclipseSuggestions';
 import { useLowEndMode } from '../utils/lowEndMode';
 import {
   extractFirstName,
@@ -120,6 +123,8 @@ import {
   EclipseAppControlContext,
   buildLiveAppControlContextPrompt,
   detectExplicitWorkspaceActionIntent,
+  detectFollowUpConfirmPendingIntent,
+  detectSamePromptAutoConfirmIntent,
   extractEclipseActionDirectives,
   synthesizeFallbackEclipseProposals,
 } from '../utils/eclipseActions';
@@ -667,7 +672,11 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                             : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        {isApplied ? 'Saved ✓' : 'Dismissed'}
+                        {isApplied
+                          ? proposal.autoApplied
+                            ? 'Auto-Applied ✓'
+                            : 'Saved ✓'
+                          : 'Dismissed'}
                       </span>
                     )}
                   </div>
@@ -836,6 +845,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 }) => {
   const isOnline = useOnlineStatus();
   const [lowEndMode] = useLowEndMode();
+  const [eclipseAutoConfirm] = useEclipseAutoConfirm();
+  const eclipseAutoConfirmRef = useRef(eclipseAutoConfirm);
+  eclipseAutoConfirmRef.current = eclipseAutoConfirm;
   const { cycle: eclipseCycle, festivalTheme, sizeScale } = useEclipseCycle();
   const canUseAi = hasGeminiApiKey && isOnline;
   const isGlobalSyncMode = eclipseSyncMode === 'global';
@@ -2404,6 +2416,86 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const hasLiveWorkspaceControl = Boolean(
         onExecuteEclipseActionRef.current && eclipseControlContextRef.current
       );
+      const followUpIntent = hasLiveWorkspaceControl
+        ? detectFollowUpConfirmPendingIntent(userText)
+        : { wantsConfirmPending: false, isPureConfirmation: false };
+      const pendingActionPairs: Array<{ msgId: string; proposal: EclipseProposedAction }> = [];
+      if (hasLiveWorkspaceControl && followUpIntent.wantsConfirmPending) {
+        for (const msg of messagesRef.current) {
+          if (msg.role !== 'assistant' || !msg.actionProposals?.length) continue;
+          for (const p of msg.actionProposals) {
+            if (p.status === 'pending') {
+              pendingActionPairs.push({ msgId: msg.id, proposal: p });
+            }
+          }
+        }
+      }
+
+      if (
+        followUpIntent.wantsConfirmPending &&
+        pendingActionPairs.length > 0 &&
+        onExecuteEclipseActionRef.current
+      ) {
+        const execFn = onExecuteEclipseActionRef.current;
+        const outcomes = new Map<string, { ok: boolean; summary: string }>();
+        for (const pair of pendingActionPairs) {
+          const res = await execFn(pair.proposal);
+          outcomes.set(pair.proposal.id, res);
+        }
+
+        const affectedMsgIds = new Set(pendingActionPairs.map((pair) => pair.msgId));
+        setMessages(
+          (prev) =>
+            prev.map((m) =>
+              affectedMsgIds.has(m.id)
+                ? {
+                    ...m,
+                    actionProposals: m.actionProposals?.map((p) => {
+                      const res = outcomes.get(p.id);
+                      if (!res) return p;
+                      return {
+                        ...p,
+                        status: res.ok ? 'applied' : 'dismissed',
+                        autoApplied: res.ok,
+                        summary: res.summary || p.summary,
+                      };
+                    }),
+                  }
+                : m
+            ),
+          originWorkspaceId
+        );
+
+        if (followUpIntent.isPureConfirmation) {
+          const appliedLines = pendingActionPairs
+            .filter((pair) => outcomes.get(pair.proposal.id)?.ok)
+            .map((pair) => `- **${pair.proposal.title}**: ${outcomes.get(pair.proposal.id)?.summary || pair.proposal.summary}`);
+          const replyText =
+            appliedLines.length > 0
+              ? `Confirmed and applied **${appliedLines.length}** pending ${
+                  appliedLines.length === 1 ? 'change' : 'changes'
+                }:\n${appliedLines.join('\n')}`
+              : 'Checked pending changes, though none could be applied.';
+
+          const confirmBotMsg: Message = {
+            id: `b-${Date.now()}`,
+            role: 'assistant',
+            text: replyText,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+          setMessages((prev) => [...prev, confirmBotMsg], originWorkspaceId);
+          return;
+        }
+      }
+
+      const wantsSamePromptAutoConfirm =
+        hasLiveWorkspaceControl && detectSamePromptAutoConfirmIntent(userText);
+      const autoConfirmThisTurn = Boolean(
+        hasLiveWorkspaceControl &&
+          (eclipseAutoConfirmRef.current ||
+            wantsSamePromptAutoConfirm ||
+            followUpIntent.wantsConfirmPending)
+      );
       const wantsWorkspaceAction = Boolean(
         hasLiveWorkspaceControl && detectExplicitWorkspaceActionIntent(userText)
       );
@@ -2573,7 +2665,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       const liveAppControlSection =
         hasLiveWorkspaceControl && eclipseControlContextRef.current
-          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL}\n\n`
+          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL}${
+              autoConfirmThisTurn
+                ? '\n[AUTO-CONFIRM MODE ACTIVE FOR THIS TURN]: Emit exact [[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]] JSON blocks as normal, and write your response as actively applying the changes directly (do NOT tell the user to click Confirm & Apply).\n'
+                : ''
+            }\n\n`
           : '';
 
       if (hasNoteWriter) {
@@ -2622,7 +2718,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           ? extractEclipseActionDirectives(replyWithoutNoteTags)
           : { cleanedText: replyWithoutNoteTags, proposals: [] as EclipseProposedAction[] };
 
-      const actionProposals: EclipseProposedAction[] =
+      let actionProposals: EclipseProposedAction[] =
         extractedActionProposals.length > 0
           ? extractedActionProposals
           : hasLiveWorkspaceControl &&
@@ -2635,12 +2731,41 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             )
           : [];
 
+      if (
+        autoConfirmThisTurn &&
+        actionProposals.length > 0 &&
+        onExecuteEclipseActionRef.current
+      ) {
+        const execFn = onExecuteEclipseActionRef.current;
+        const appliedProposals: EclipseProposedAction[] = [];
+        for (const proposal of actionProposals) {
+          const res = await execFn(proposal);
+          appliedProposals.push({
+            ...proposal,
+            status: res.ok ? 'applied' : 'dismissed',
+            autoApplied: res.ok,
+            summary: res.summary || proposal.summary,
+          });
+        }
+        actionProposals = appliedProposals;
+      }
+
       // 2. Process chat-level image/PDF media directives
       const mediaResult = await processAiMediaDirectives(replyWithoutActionTags, effectiveAttachments, {
         enableWebSearch,
       });
       if (ac.signal.aborted) return;
       workingReply = mediaResult.cleanedText;
+
+      if (autoConfirmThisTurn && actionProposals.some((p) => p.status === 'applied')) {
+        workingReply = workingReply
+          .replace(
+            /\b(?:Click|Hit|Press|Tap)\s+\*{0,2}(?:Confirm\s*&\s*Apply|Confirm\s*&\s*Save|Confirm\s+All|Open\s+Now)\*{0,2}(?:\s+below)?(?:\s+to\s+[^.!?\n]+)?[.!]?/gi,
+            'Auto-confirmed and applied.'
+          )
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      }
 
       if (hasNoteWriter && onUpdateOneNoteNotebooks && latestContextWsIdRef.current === originContextWsId) {
         let extractedSpecs: ParsedOneNoteSpec[] = directiveSpecs.map((spec) => ({
@@ -2734,18 +2859,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
 
       if (!workingReply.trim() && actionProposals.length > 0) {
-        const isNavOnly = actionProposals.every(
-          (p) =>
-            p.type === 'navigate_app' ||
-            p.type === 'open_workspace' ||
-            p.type === 'switch_studio_surface'
-        );
-        workingReply =
-          actionProposals.length === 1
-            ? `Review the proposed change below and click **${
-                isNavOnly ? 'Open Now' : 'Confirm & Apply'
-              }** when ready.`
-            : `Review the **${actionProposals.length} proposed changes** below and confirm the ones you'd like to apply.`;
+        const allAutoApplied = actionProposals.every((p) => p.autoApplied && p.status === 'applied');
+        if (allAutoApplied) {
+          workingReply =
+            actionProposals.length === 1
+              ? `Auto-confirmed and applied **${actionProposals[0].title}**.`
+              : `Auto-confirmed and applied **${actionProposals.length} changes**.`;
+        } else {
+          const isNavOnly = actionProposals.every(
+            (p) =>
+              p.type === 'navigate_app' ||
+              p.type === 'open_workspace' ||
+              p.type === 'switch_studio_surface'
+          );
+          workingReply =
+            actionProposals.length === 1
+              ? `Review the proposed change below and click **${
+                  isNavOnly ? 'Open Now' : 'Confirm & Apply'
+                }** when ready.`
+              : `Review the **${actionProposals.length} proposed changes** below and confirm the ones you'd like to apply.`;
+        }
       }
 
       const botMsg: Message = {

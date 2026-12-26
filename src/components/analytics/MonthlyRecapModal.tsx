@@ -76,6 +76,10 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
     const [revealStage, setRevealStage] = useState<RevealStage>('converge');
     const [hoveredBarDay, setHoveredBarDay] = useState<number | null>(null);
     const stageTimersRef = useRef<number[]>([]);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+    const wasOpenRef = useRef(false);
+    const closingGuardRef = useRef(false);
 
     const clearStageTimers = useCallback(() => {
       for (const id of stageTimersRef.current) {
@@ -104,29 +108,49 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
       stageTimersRef.current = [t1, t2, t3];
     }, [clearStageTimers, lowEndMode]);
 
+    const startEclipseRevealRef = useRef(startEclipseReveal);
+    startEclipseRevealRef.current = startEclipseReveal;
+
+    const requestClose = useCallback(() => {
+      if (closingGuardRef.current) return;
+      closingGuardRef.current = true;
+      clearStageTimers();
+      markMonthlyRecapSeen(getMonthlyRecapMonthKey(new Date()));
+      onCloseRef.current();
+    }, [clearStageTimers]);
+
     useEffect(() => {
       if (!isOpen) {
+        wasOpenRef.current = false;
+        closingGuardRef.current = false;
         clearStageTimers();
         return;
       }
-      const currentKey = getMonthlyRecapMonthKey(new Date());
-      setSelectedMonthKey(currentKey);
-      markMonthlyRecapSeen(currentKey);
-      setHoveredBarDay(null);
-      startEclipseReveal();
 
+      if (!wasOpenRef.current) {
+        wasOpenRef.current = true;
+        closingGuardRef.current = false;
+        const currentKey = getMonthlyRecapMonthKey(new Date());
+        setSelectedMonthKey(currentKey);
+        markMonthlyRecapSeen(currentKey);
+        setHoveredBarDay(null);
+        startEclipseRevealRef.current();
+      }
+    }, [isOpen, clearStageTimers]);
+
+    useEffect(() => {
+      if (!isOpen) return;
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
-          onClose();
+          requestClose();
         }
       };
       window.addEventListener('keydown', onKeyDown, true);
       return () => {
-        clearStageTimers();
         window.removeEventListener('keydown', onKeyDown, true);
       };
-    }, [isOpen, clearStageTimers, onClose, startEclipseReveal]);
+    }, [isOpen, requestClose]);
 
     const stats = useMemo(
       () =>
@@ -160,14 +184,6 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
     );
     const hasPrevMonth = monthIndex < availableMonths.length - 1;
     const hasNextMonth = monthIndex > 0;
-
-    const hoveredBar = useMemo(
-      () =>
-        hoveredBarDay !== null
-          ? stats.dailyBars.find((b) => b.day === hoveredBarDay) || null
-          : null,
-      [hoveredBarDay, stats.dailyBars]
-    );
 
     const auditSegments = useMemo(() => {
       const { ai, note, source, task } = stats.categoryCounts;
@@ -221,7 +237,7 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
           >
             {/* Cosmic Backdrop */}
             <div
-              onClick={onClose}
+              onClick={requestClose}
               aria-hidden="true"
               className={`fixed inset-0 ${lowEndMode ? '' : 'backdrop-blur-xl'} ${
                 darkMode ? 'bg-slate-950/88' : 'bg-slate-900/55'
@@ -610,7 +626,7 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
 
                         <button
                           type="button"
-                          onClick={onClose}
+                          onClick={requestClose}
                           className={`p-1.5 rounded-xl border transition cursor-pointer ${
                             darkMode
                               ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
@@ -761,26 +777,6 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
                             >
                               {stats.archetype.subtitle}
                             </p>
-                          </div>
-
-                          <div className="text-right shrink-0">
-                            <span
-                              className={`text-[10px] font-mono uppercase block ${
-                                darkMode ? 'text-slate-400' : 'text-slate-500'
-                              }`}
-                            >
-                              {hoveredBar ? `${stats.shortMonthLabel} ${hoveredBar.day}` : 'Daily Rhythm'}
-                            </span>
-                            <span
-                              className="text-xs font-mono font-bold tabular-nums"
-                              style={{ color: accentText }}
-                            >
-                              {hoveredBar
-                                ? formatRecapDurationCompact(hoveredBar.seconds)
-                                : stats.peakDay
-                                ? `Peak ${formatRecapDurationCompact(stats.peakDay.seconds)}`
-                                : '31d Window'}
-                            </span>
                           </div>
                         </div>
 

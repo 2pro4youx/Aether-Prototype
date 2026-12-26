@@ -129,13 +129,75 @@ export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean 
   return (hasVerb && hasTarget) || hasDirectPhrase;
 }
 
+/**
+ * Reads user intention inside a single prompt when they explicitly want Eclipse
+ * to auto-confirm / execute actions immediately without waiting for a button click.
+ */
+export function detectSamePromptAutoConfirmIntent(userQuery: string): boolean {
+  const q = userQuery.trim();
+  if (!q) return false;
+
+  // Respect explicit negations asking NOT to auto-confirm
+  if (
+    /\b(don'?t|do\s+not|never|stop)\s+(?:auto[\s-]*confirm|auto[\s-]*apply|auto[\s-]*approve|skip\s+confirm)/i.test(
+      q
+    ) ||
+    /\b(ask\s+(?:me\s+)?first|wait\s+for\s+(?:my\s+)?confirm|require\s+confirm)\b/i.test(q)
+  ) {
+    return false;
+  }
+
+  return (
+    /\b(?:auto[\s-]*(?:confirm|apply|approve|execute|save)|confirm\s+automatically|apply\s+automatically|confirm\s+all)\b/i.test(
+      q
+    ) ||
+    /\b(?:just\s+(?:do|apply|save|switch|make|turn|run|open)\s+(?:it|that|this|them)|don'?t\s+ask(?:\s+just)?|do\s+not\s+ask(?:\s+just)?|without\s+asking|skip\s+(?:the\s+)?confirmation|no\s+(?:need\s+to\s+ask|confirmation\s+needed)|right\s+away|immediately|do\s+it\s+(?:now|already))\b/i.test(
+      q
+    )
+  );
+}
+
+/**
+ * Reads user intention when replying with a follow-up prompt like
+ * "confirm all", "auto confirm", "yes do it", "apply all", "go ahead", etc.
+ */
+export function detectFollowUpConfirmPendingIntent(userQuery: string): {
+  wantsConfirmPending: boolean;
+  isPureConfirmation: boolean;
+} {
+  const q = userQuery.trim();
+  if (!q) {
+    return { wantsConfirmPending: false, isPureConfirmation: false };
+  }
+
+  if (/\b(cancel|dismiss|reject|never\s*mind|don'?t|stop|skip\s+(?:all|that|it))\b/i.test(q)) {
+    return { wantsConfirmPending: false, isPureConfirmation: false };
+  }
+
+  const purePattern =
+    /^(?:(?:please|ok(?:ay)?|alright|bet|sure|yo|hey)\s+)*(?:auto[\s-]*(?:confirm|apply|approve)(?:\s+(?:all|everything|them|it|that|changes|pending))?|(?:confirm|apply|approve|accept|execute|run|save)\s*(?:all|everything|them|it|that|changes|pending|those)?|yes(?:\s*,?\s*(?:please|do\s+it|confirm(?:\s+all)?|apply(?:\s+all)?|go\s+ahead|open\s+now))?|yep(?:\s+do\s+it)?|yeah(?:\s+do\s+it)?|go\s+ahead|do\s+it(?:\s+now)?|proceed|open\s+(?:it|them|all)\s+now|open\s+now)[.!?]*$/i;
+
+  if (purePattern.test(q)) {
+    return { wantsConfirmPending: true, isPureConfirmation: true };
+  }
+
+  const mixedPattern =
+    /\b(?:confirm\s+all|auto[\s-]*confirm(?:\s+all)?|apply\s+all|approve\s+all|confirm\s+(?:those|them|the\s+pending|pending\s+changes|previous)|yes\s+(?:confirm|apply)\s+(?:those|them|all))\b/i;
+
+  if (mixedPattern.test(q)) {
+    return { wantsConfirmPending: true, isPureConfirmation: false };
+  }
+
+  return { wantsConfirmPending: false, isPureConfirmation: false };
+}
+
 export const ECLIPSE_APP_NAVIGATION_GUIDE = `[AETHER APP NAVIGATION, FEATURES & SHORTCUTS GUIDE]:
 - Main Views:
   1. Dashboard (\`dashboard\`): Topographic study heatmap, Work Timeline Graph, Tasks (with repeating weekly sync), Weekly Timetable, Syllabus, Exam Schedule, Planner, Scratchpad, Calendar, plus Metaverse drag/resize edit mode and Layout Lock.
   2. Library (\`library\`): Hierarchical Folders & Workspaces manager, starring, moving, importing/exporting encrypted .aet workspace/folder bundles (plus legacy .json import).
   3. Analytics (\`analytics\`): Daily/weekly/all-time study hours, breakdown by workspace, and system activity audit log.
   4. Settings (\`settings\`) with 4 sub-tabs (animated with smooth blur transitions):
-     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Hardware Auto-Detected Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack, Pointer Glow Opacity slider 15%-250%), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Storage & Source Archiving (Disable 14-day Source Archiving toggle with local storage growth warning), Encrypted Backup (.aet with AES-256-GCM & optional passphrase, plus legacy .json import).
+     - \`general\`: Theme Appearance (Dark/Light mode + gradient/solid palettes + custom studio + Hardware Auto-Detected Low-End Mode Beta), Surface & Icon Finish (Topographic/Dots/None textures, Gradient/White/Black icon pack, Pointer Glow Opacity slider 15%-250%), Motion & Scrolling (Smooth Scroll, Blur Transition Speed 0.4x-2.5x), Precision Cursor (arrow/chevron/circle/crosshair/cross/pen + palette blend), Workspace Sync, Storage & Source Archiving (Disable 14-day Source Archiving toggle with local storage growth warning), Encrypted Backup (secure .aet archive with optional passphrase, plus legacy .json import).
      - \`gemini-model\`: Gemini API Key, Active Model selector, High Thinking toggle.
      - \`gemini-personalization\`: Preferred user first name, Gemini & Eclipse custom names, Shared vs Independent mode, Memory depth slider (0-100%) + Learned traits, Custom Instructions.
      - \`nightcore-mouse\`: Nightcore Mouse (Beta) dwell auto-clicker (0.10s-2.00s dwell, presets & safety shields).
