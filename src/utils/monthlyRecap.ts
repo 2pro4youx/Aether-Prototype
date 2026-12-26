@@ -158,6 +158,58 @@ export function markMonthlyRecapSeen(monthKey: string): void {
   }
 }
 
+/**
+ * Prevents Eclipse Wrapped / Monthly Recap from appearing for brand-new users
+ * who have virtually no study time, completed tasks, or workspace activity yet.
+ */
+export function hasEligibleMonthlyRecapActivity(params: {
+  dailyStudySeconds?: Record<string, number>;
+  workspaceSeconds?: Record<string, number>;
+  workspaceInteractions?: Record<string, number>;
+  auditLogs?: AuditLog[];
+  tasks?: TaskItem[];
+  workspaces?: Workspace[];
+}): boolean {
+  const dailyMap = params.dailyStudySeconds || {};
+  const wsSecMap = params.workspaceSeconds || {};
+  const wsIntMap = params.workspaceInteractions || {};
+  const logs = params.auditLogs || [];
+  const tasks = params.tasks || [];
+  const workspaces = params.workspaces || [];
+
+  let totalDailySeconds = 0;
+  let activeDays = 0;
+  for (const secs of Object.values(dailyMap)) {
+    const val = Math.max(0, secs || 0);
+    if (val > 0) {
+      totalDailySeconds += val;
+      activeDays += 1;
+    }
+  }
+
+  let totalWorkspaceSeconds = 0;
+  for (const secs of Object.values(wsSecMap)) {
+    totalWorkspaceSeconds += Math.max(0, secs || 0);
+  }
+
+  let totalInteractions = 0;
+  for (const count of Object.values(wsIntMap)) {
+    totalInteractions += Math.max(0, count || 0);
+  }
+
+  const completedTasksCount = tasks.filter((t) => Boolean(t.completed)).length;
+  const meaningfulLogCount = logs.length;
+
+  // Qualify if the user has logged >= 5 min total focus, studied across 2+ days,
+  // completed 2+ tasks, or recorded meaningful workspace usage beyond initial setup.
+  if (totalDailySeconds >= 300 || totalWorkspaceSeconds >= 300) return true;
+  if (activeDays >= 2) return true;
+  if (completedTasksCount >= 2) return true;
+  if (workspaces.length >= 1 && (totalInteractions >= 8 || meaningfulLogCount >= 6)) return true;
+
+  return false;
+}
+
 function parseMonthKey(monthKey: string): { year: number; monthIndex: number } {
   const [yStr, mStr] = monthKey.split('-');
   const y = parseInt(yStr || '', 10);

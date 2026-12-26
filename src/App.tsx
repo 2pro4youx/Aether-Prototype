@@ -134,6 +134,7 @@ import { useEclipseEnabled } from './utils/eclipseSuggestions';
 import {
   getDaysRemainingInMonthInclusive,
   getMonthlyRecapMonthKey,
+  hasEligibleMonthlyRecapActivity,
   hasSeenMonthlyRecap,
   isLastFiveDaysOfMonth,
   markMonthlyRecapSeen,
@@ -3512,6 +3513,19 @@ export default function App() {
     return () => window.removeEventListener(OPEN_MONTHLY_RECAP_EVENT, handleOpenMonthlyRecap);
   }, []);
 
+  const isEligibleForMonthlyRecap = useMemo(
+    () =>
+      hasEligibleMonthlyRecapActivity({
+        dailyStudySeconds,
+        workspaceSeconds,
+        workspaceInteractions,
+        auditLogs,
+        tasks,
+        workspaces,
+      }),
+    [dailyStudySeconds, workspaceSeconds, workspaceInteractions, auditLogs, tasks, workspaces]
+  );
+
   useEffect(() => {
     if (
       !isAuthenticated ||
@@ -3521,7 +3535,8 @@ export default function App() {
       isAuthModalOpen ||
       isCreateModalOpen ||
       isReleaseChangelogOpen ||
-      isMonthlyRecapOpen
+      isMonthlyRecapOpen ||
+      !isEligibleForMonthlyRecap
     ) {
       return;
     }
@@ -3555,6 +3570,7 @@ export default function App() {
     isCreateModalOpen,
     isReleaseChangelogOpen,
     isMonthlyRecapOpen,
+    isEligibleForMonthlyRecap,
     recapDayKey,
   ]);
 
@@ -11200,7 +11216,7 @@ export default function App() {
     const items: AppNotificationItem[] = [];
     const now = new Date();
 
-    if (isLastFiveDaysOfMonth(now)) {
+    if (isLastFiveDaysOfMonth(now) && isEligibleForMonthlyRecap) {
       const monthKey = getMonthlyRecapMonthKey(now);
       const daysLeft = getDaysRemainingInMonthInclusive(now);
       const monthName = now.toLocaleString('en-US', { month: 'long' });
@@ -11293,6 +11309,7 @@ export default function App() {
     return items;
   }, [
     recapDayKey,
+    isEligibleForMonthlyRecap,
     expiredSourcesNotice,
     handleSelectWorkspace,
     handleSelectHeaderTab,

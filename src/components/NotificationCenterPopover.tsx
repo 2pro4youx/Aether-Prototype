@@ -132,7 +132,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
       'Stopped Monthly Recap from replaying on exit, trimmed the header Moon hover text to Online / Offline, and sanitized secure .aet references.',
     changes: [
       'Stabilized MonthlyRecapModal open/close callbacks so parent ticks never re-run the reveal sequence',
-      'Added one-shot per-month session guard preventing auto-recap from reopening right after dismissal',
+      'Added one-shot per-month session guard and newbie activity gate so brand-new accounts never see empty Wrapped popups or alerts',
       'Removed the redundant Daily Rhythm Peak block from the Wrapped equalizer header',
       'Simplified the connectivity Moon hover tooltip cleanly to Online or Offline',
       'Preserved static background ambient glows and Dots/Topographic texture customizations inside Low-End Mode with translucent tinted cards',
