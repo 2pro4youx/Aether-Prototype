@@ -47,11 +47,26 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-eclipse-connectivity-cycles',
+    category: 'appearance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.44',
+    tag: 'Latest · Eclipse Cycles',
+    title: 'Seamless Online/Offline Eclipse Top Animation & Virtual Moon Cycles on Dashboard & Agent',
+    summary:
+      'Online/offline switches are completely instant with zero loading screens—only a long, slow celestial Eclipse animation glides across the top while displaying explicit Online/Offline status, paired with synced 12-stage virtual eclipse cycles across Eclipse and the Dashboard Moon.',
+    bullets: [
+      'Replaced static disconnect warnings with ConnectivityEclipseBanner (~4.2s GPU-composited top animation): solar & lunar discs slowly converge into totality when internet returns ("Online · Eclipse is back") and slowly separate into darkness when disconnected ("Offline · Eclipse is gone"), plus clean top-left Online/Offline status in Header.',
+      'Built a 12-stage Virtual Eclipse & Lunar Cycle Engine (Total Solar Eclipse, Annular Eclipse, Partial Eclipse, Penumbral Eclipse, Lunar Totality, New Moon, Crescents, Quarters, Gibbous, Full Moon) driving dynamic vector moon geometry inside EclipseMoonIcon.',
+      'Surfaced the interactive Moon emblem right beside Dashboard alongside each cycle name rendered in muted greyed-out Cormorant Garamond italic serif, synced live with the floating Eclipse Agent tile and header.',
+    ],
+  },
+  {
     id: 'rel-pwa-offline-sync',
     category: 'workspace',
     releaseGroup: 'dec25-late',
     dateLabel: 'Dec 25, 2026 · v2.43',
-    tag: 'Latest · Offline PWA',
+    tag: 'Offline PWA',
     title: 'Offline-First Progressive Web App, IndexedDB Auto-Sync & Graceful Offline Guards',
     summary:
       'Aether now installs cleanly as an offline-ready standalone PWA (#000000 pitch-black manifest, autoUpdate service worker, and IndexedDB sync queue) so you can create and edit notes offline and sync automatically when connectivity returns.',
@@ -348,7 +363,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 25 · v2.43
+                        Dec 26 · v2.44
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

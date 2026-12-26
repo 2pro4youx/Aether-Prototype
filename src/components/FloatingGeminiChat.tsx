@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { useEclipseCycle } from '../utils/eclipseCycles';
 
 import {
   ColorPalette,
@@ -831,6 +832,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   onExecuteEclipseAction,
 }) => {
   const isOnline = useOnlineStatus();
+  const { cycle: eclipseCycle, advanceCycle: advanceEclipseCycle } = useEclipseCycle();
   const canUseAi = hasGeminiApiKey && isOnline;
   const isGlobalSyncMode = eclipseSyncMode === 'global';
   const effectiveContextWsId =
@@ -2880,8 +2882,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               type="button"
               onClick={() => setIsOpen(true)}
               className="relative z-10 flex items-center gap-2.5 w-11 h-11 justify-center md:w-auto md:h-auto md:pl-3.5 md:pr-2.5 md:py-3 md:justify-start cursor-pointer hover:brightness-110 active:scale-[0.98] transition"
-              title={`Open ${eclipseName}`}
-              aria-label={`Open ${eclipseName} Assistant`}
+              title={`Open ${eclipseName} · ${eclipseCycle.name} (${eclipseCycle.latinSubtitle})`}
+              aria-label={`Open ${eclipseName} Assistant (${eclipseCycle.name})`}
             >
               <div
                 className="w-8 h-8 rounded-xl flex items-center justify-center shadow-md relative shrink-0 border"
@@ -2890,10 +2892,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   borderColor: `${activePalette.primary}55`,
                 }}
               >
-                <EclipseMoonIcon size={20} />
+                <EclipseMoonIcon size={20} cycleId={eclipseCycle.id} dimmed={!isOnline} />
                 <span
                   className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full ring-2 ring-slate-950 ${
-                    hasGeminiApiKey
+                    !isOnline
+                      ? 'bg-amber-400/80'
+                      : hasGeminiApiKey
                       ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
                       : 'bg-slate-400'
                   }`}
@@ -2902,9 +2906,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               <div className="text-left pr-1 hidden md:block">
                 <p className="text-xs font-bold transition flex items-center gap-1.5" style={{ color: activePalette.primary }}>
                   <span>{eclipseName}</span>
+                  <span
+                    style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
+                    className={`italic font-semibold text-[12px] tracking-[0.03em] ${
+                      darkMode ? 'text-slate-400/75' : 'text-slate-500/80'
+                    }`}
+                  >
+                    {eclipseCycle.name}
+                  </span>
                 </p>
                 <p className={`text-[10px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                  {!hasGeminiApiKey ? 'AI Disabled · No Key' : enableThinking ? 'High Thinking' : selectedModel}
+                  {!hasGeminiApiKey
+                    ? 'AI Disabled · No Key'
+                    : !isOnline
+                    ? 'Offline'
+                    : enableThinking
+                    ? 'High Thinking'
+                    : selectedModel}
                 </p>
               </div>
             </button>
@@ -3064,22 +3082,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               {/* Row 1: Identity & Window Actions */}
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div
-                    className="w-7 h-7 rounded-lg flex items-center justify-center shadow-sm relative shrink-0 border"
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      advanceEclipseCycle();
+                    }}
+                    title={`${eclipseCycle.name} · ${eclipseCycle.latinSubtitle} — Click to step eclipse cycle`}
+                    aria-label={`Eclipse cycle: ${eclipseCycle.name}. Click to switch cycle.`}
+                    className="w-7 h-7 rounded-lg flex items-center justify-center shadow-sm relative shrink-0 border cursor-pointer hover:scale-105 active:scale-95 transition-transform"
                     style={{
                       background: 'linear-gradient(145deg, #090b10, #151822)',
                       borderColor: `${activePalette.primary}55`,
                     }}
                   >
-                    <EclipseMoonIcon size={18} />
+                    <EclipseMoonIcon size={18} cycleId={eclipseCycle.id} dimmed={!isOnline} />
                     <span
                       className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-1 ring-slate-950 ${
-                        hasGeminiApiKey
+                        !isOnline
+                          ? 'bg-amber-400/80'
+                          : hasGeminiApiKey
                           ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
                           : 'bg-slate-400'
                       }`}
                     />
-                  </div>
+                  </button>
                   <div className="flex items-center gap-1.5 min-w-0">
                     <h4
                       className={`text-xs font-bold leading-tight shrink-0 ${
@@ -3088,6 +3115,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     >
                       {eclipseName}
                     </h4>
+                    <span
+                      style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
+                      title={`${eclipseCycle.name} — ${eclipseCycle.description}`}
+                      className={`hidden sm:inline truncate italic font-medium text-[12.5px] tracking-[0.03em] ${
+                        darkMode ? 'text-slate-400/70' : 'text-slate-500/80'
+                      }`}
+                    >
+                      {eclipseCycle.name}
+                    </span>
                     {(workspaceName || onToggleEclipseSyncMode) && (
                       <button
                         type="button"

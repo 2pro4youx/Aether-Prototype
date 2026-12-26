@@ -64,6 +64,9 @@ import { resizeLenis, getLenis } from '../hooks/useSmoothScroll';
 import { extractFirstName } from '../utils/personalization';
 import { setStoredTimetablePauseState } from '../utils/scheduleStatus';
 import { useLowEndMode } from '../utils/lowEndMode';
+import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { useEclipseCycle } from '../utils/eclipseCycles';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   DEFAULT_STUDY_MATRIX_CARD,
   DEFAULT_DASHBOARD_CARDS,
@@ -1237,6 +1240,13 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   isActive = true,
 }) => {
   const [lowEndMode] = useLowEndMode();
+  const isOnline = useOnlineStatus();
+  const {
+    cycle: eclipseCycle,
+    mode: eclipseCycleMode,
+    advanceCycle: advanceEclipseCycle,
+    resetToAuto: resetEclipseCycleAuto,
+  } = useEclipseCycle();
   const currentYear = useMemo(() => new Date().getFullYear(), []);
   const [matrixYear, setMatrixYear] = useState<number>(currentYear);
   const [matrixYearMenuOpen, setMatrixYearMenuOpen] = useState(false);
@@ -3047,7 +3057,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
       {/* Top Welcome & Metaverse Edit Control */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-2.5 md:gap-4">
-        <div className="pr-28 md:pr-0">
+        <div className="pr-28 md:pr-0 min-w-0">
           {(() => {
             const firstName = extractFirstName(userName);
             if (!firstName) return null;
@@ -3060,13 +3070,68 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
               </div>
             );
           })()}
-          <h1
-            className={`text-2xl md:text-4xl font-extrabold tracking-tight ${
-              darkMode ? 'text-slate-100' : 'text-slate-900'
-            }`}
-          >
-            Dashboard
-          </h1>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <h1
+              className={`text-2xl md:text-4xl font-extrabold tracking-tight ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              Dashboard
+            </h1>
+
+            {/* Virtual Eclipse Moon & Greyed-Out Stylish Cycle Title (synced with Eclipse Agent) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                if (e.shiftKey) {
+                  resetEclipseCycleAuto();
+                } else {
+                  advanceEclipseCycle();
+                }
+              }}
+              onDoubleClick={() => resetEclipseCycleAuto()}
+              title={`${eclipseCycle.name} · ${eclipseCycle.latinSubtitle} — Click to step cycle (Double-click / Shift+Click for Auto)`}
+              aria-label={`Eclipse cycle: ${eclipseCycle.name}. Click to advance virtually.`}
+              className="group/moon inline-flex items-center gap-2.5 py-0.5 text-left cursor-pointer focus:outline-none rounded-xl transition-opacity"
+            >
+              <span
+                className="relative w-7 h-7 md:w-8 md:h-8 rounded-full flex items-center justify-center shrink-0 transition-transform duration-300 group-hover/moon:scale-110 group-active/moon:scale-95 border"
+                style={{
+                  background: darkMode
+                    ? 'radial-gradient(circle at 35% 35%, #161b29, #070910)'
+                    : 'radial-gradient(circle at 35% 35%, #1e2436, #0b0f18)',
+                  borderColor: `${eclipseCycle.rimColor}45`,
+                  boxShadow: isOnline ? `0 0 14px -3px ${eclipseCycle.rimColor}45` : 'none',
+                }}
+              >
+                <EclipseMoonIcon
+                  size={20}
+                  cycleId={eclipseCycle.id}
+                  dimmed={!isOnline}
+                />
+              </span>
+              <span className="flex flex-col leading-none">
+                <span
+                  style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
+                  className={`text-lg md:text-[22px] font-semibold italic tracking-[0.04em] transition-colors ${
+                    darkMode
+                      ? 'text-slate-400/75 group-hover/moon:text-slate-300/90'
+                      : 'text-slate-500/80 group-hover/moon:text-slate-700'
+                  }`}
+                >
+                  {eclipseCycle.name}
+                </span>
+                <span
+                  className={`text-[10px] tracking-wide mt-0.5 ${
+                    darkMode ? 'text-slate-500/80' : 'text-slate-400/90'
+                  }`}
+                >
+                  {eclipseCycle.latinSubtitle}
+                  {eclipseCycleMode === 'manual' ? ' · Pinned' : ''}
+                </span>
+              </span>
+            </button>
+          </div>
           <p
             className={`hidden md:block text-sm mt-1 ${
               darkMode ? 'text-slate-400' : 'text-slate-600'

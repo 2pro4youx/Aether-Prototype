@@ -169,6 +169,7 @@ import {
   setWindowBlurSnapshot,
 } from './components/WindowBlurStage';
 import { ThemeTransitionOverlay, ThemeTransitionRequest } from './components/ThemeTransitionOverlay';
+import { ConnectivityEclipseBanner } from './components/ConnectivityEclipseBanner';
 import { useSmoothScroll, getLenis, resizeLenis } from './hooks/useSmoothScroll';
 import { formatNightcoreSeconds, useNightcoreMouseConfig } from './utils/nightcoreMouse';
 import {
@@ -11203,6 +11204,23 @@ export default function App() {
       <ThemeTransitionOverlay
         transition={themeTransition}
         activePalette={activePalette}
+      />
+
+      {/* Seamless Online <-> Offline Top Eclipse Return / Fadeout Animation */}
+      <ConnectivityEclipseBanner
+        isOnline={isOnline}
+        darkMode={darkMode}
+        activePalette={activePalette}
+        pendingOfflineCount={pendingOfflineCount}
+        isDesktopHeaderVisible={
+          isAuthenticated &&
+          !isWorkspaceSelectorOpen &&
+          !isCreateModalOpen &&
+          !isOneNoteOpen &&
+          !isGeminiWorkspaceOpen &&
+          activeTab !== 'notebooklm' &&
+          !isMetaverseEdit
+        }
       />
 
       {/* Top-to-Bottom Glowing Blur Morph Animation on Color Theme Change (Disabled on lander page) */}

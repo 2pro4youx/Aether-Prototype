@@ -108,8 +108,16 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-dec25-v243-pwa-offline-sync-guards',
+    id: 'chg-dec26-v244-eclipse-connectivity-cycles',
     tag: 'Latest',
+    title: 'Seamless Online/Offline Eclipse Animation & Virtual Eclipse Cycles',
+    summary:
+      'Switching online or offline now happens instantaneously with zero loading screens—only a long, fluid top-centered Eclipse animation glides across the top edge (re-aligning back into Totality when internet returns with explicit "Online" status, or drifting apart and dimming when disconnected with explicit "Offline" status), paired with an always-clean top-left Online/Offline readout. Also added a live 12-stage Virtual Eclipse & Lunar Cycle Engine (Total Solar Eclipse, Annular Eclipse, Partial Eclipse, Penumbral Eclipse, Lunar Totality, and all lunar phases) synced between the Eclipse Agent icon and an interactive Moon on the Dashboard displaying each cycle’s name in a greyed-out editorial serif font.',
+    dateLabel: 'Dec 26, 2026',
+  },
+  {
+    id: 'chg-dec25-v243-pwa-offline-sync-guards',
+    tag: 'PWA',
     title: 'Offline-First PWA, IndexedDB Auto-Sync, Offline Badge & AI/Cloud Guards',
     summary:
       'Added full Progressive Web App support via vite-plugin-pwa (autoUpdate service worker caching JS, CSS, HTML, icons, SVGs, and fonts with a pitch-black #000000 standalone manifest and Settings install prompt); built a local IndexedDB snapshot store and sync queue so notes, notebooks, workspaces, and dashboard edits work offline and automatically flush to Firestore when connectivity returns; and added navigator.onLine tracking with a subtle Offline header badge and graceful disabled tooltips on AI/RAG chat, Eclipse, AI photo decoders, Google Sign-In, and Google Calendar sync.',
