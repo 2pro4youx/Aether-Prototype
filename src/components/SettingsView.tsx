@@ -1702,7 +1702,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   : {}
               }
               className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
-                !darkMode ? 'shadow-xs' : 'text-slate-500 hover:text-slate-900'
+                !darkMode
+                  ? 'shadow-xs'
+                  : 'text-slate-400 hover:text-slate-100'
               }`}
             >
               <Sun className="w-3 h-3 shrink-0" />
@@ -1720,7 +1722,9 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   : {}
               }
               className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap ${
-                darkMode ? 'shadow-xs' : 'text-slate-500 hover:text-slate-900'
+                darkMode
+                  ? 'shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
               }`}
             >
               <Moon className="w-3 h-3 shrink-0" />
@@ -5771,7 +5775,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           darkMode ? 'text-slate-500/80' : 'text-slate-400'
         }`}
       >
-        Aether v2.48
+        Aether v2.49
       </div>
     </div>
   );

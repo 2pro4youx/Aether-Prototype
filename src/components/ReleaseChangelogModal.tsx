@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v249-minor-fixes-aisort-eclipse-prompts',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 26, 2026 · v2.49',
+    tag: 'Bug Fixes & Revisions',
+    title: 'Dashboard AI Sort, Icon Toolbar, Eclipse Prompt Card Fix, Recap & Theme Switch Restore',
+    summary:
+      'A minor bug-fix, feature-addition, and UX-revision release bringing intelligent Dashboard sorting, animated icon-only toolbar controls, Monthly Recap polish, restored Light/Dark blur choreography, and reliable Eclipse confirmation cards.',
+    bullets: [
+      'Dashboard AI Sort (Feature Addition) — Added a context-aware AI Sort control that ranks and packs Dashboard modules into balanced 12-column rows (using Gemini with a fast local heuristic fallback) while preserving pinned layout structure.',
+      'Reordered Icon-Only Dashboard Toolbar (Feature Revision) — Reordered controls to Lock -> AI Sort -> Presets -> Metaverse, converted every control to uniform icon-only square buttons with frosted hover tooltips, and added matching SVG spring micro-animations.',
+      'Monthly Recap Consistency & Seamless Exit (Feature Revision & Fix) — Moved Consistency directly below Focus Logged inside Eclipse Wrapped, replaced the abrupt portal exit with a coordinated fade-and-scale envelope, and restored the optical 0px -> 32px -> 0px Light/Dark Mode switch blur medallion.',
+      'Eclipse Confirmation Card Reliability (Minor Bug Fix) — Kept live workspace action directives active across follow-up turns, hardened directive/JSON extraction, and added deterministic fallback card synthesis so Confirm & Apply / Open Now cards never go missing.',
+    ],
+  },
+  {
     id: 'rel-metaverse-boot-short-cards',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -451,7 +467,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 26 · v2.48 · Metaverse, Live Moon & Speed
+                        Dec 26 · v2.49 · Minor Fixes & Revisions
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

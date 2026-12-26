@@ -121,6 +121,7 @@ import {
   buildLiveAppControlContextPrompt,
   detectExplicitWorkspaceActionIntent,
   extractEclipseActionDirectives,
+  synthesizeFallbackEclipseProposals,
 } from '../utils/eclipseActions';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
 
@@ -2572,11 +2573,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       const liveAppControlSection =
         hasLiveWorkspaceControl && eclipseControlContextRef.current
-          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${
-              wantsWorkspaceAction
-                ? ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL
-                : '[Eclipse App Guide & Analytics Mode]: You have full visibility into the Aether App Guide, live Settings, Personalization, and Study Analytics above. Answer any navigation, shortcut, settings, or analytics question accurately and concisely.'
-            }\n\n`
+          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL}\n\n`
           : '';
 
       if (hasNoteWriter) {
@@ -2620,10 +2617,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
       const { cleanedText: replyWithoutNoteTags, notes: directiveSpecs } =
         extractOneNoteDirectives(workingReply);
-      const { cleanedText: replyWithoutActionTags, proposals: actionProposals } =
+      const { cleanedText: replyWithoutActionTags, proposals: extractedActionProposals } =
         hasLiveWorkspaceControl
           ? extractEclipseActionDirectives(replyWithoutNoteTags)
           : { cleanedText: replyWithoutNoteTags, proposals: [] as EclipseProposedAction[] };
+
+      const actionProposals: EclipseProposedAction[] =
+        extractedActionProposals.length > 0
+          ? extractedActionProposals
+          : hasLiveWorkspaceControl &&
+            eclipseControlContextRef.current &&
+            !replyWithoutActionTags.trim().startsWith('⚠️')
+          ? synthesizeFallbackEclipseProposals(
+              userText,
+              replyWithoutActionTags,
+              eclipseControlContextRef.current
+            )
+          : [];
 
       // 2. Process chat-level image/PDF media directives
       const mediaResult = await processAiMediaDirectives(replyWithoutActionTags, effectiveAttachments, {
@@ -2724,10 +2734,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
 
       if (!workingReply.trim() && actionProposals.length > 0) {
+        const isNavOnly = actionProposals.every(
+          (p) =>
+            p.type === 'navigate_app' ||
+            p.type === 'open_workspace' ||
+            p.type === 'switch_studio_surface'
+        );
         workingReply =
           actionProposals.length === 1
-            ? `Review the proposed change below and click **Confirm & Save** when ready.`
-            : `Review the **${actionProposals.length} proposed changes** below and confirm the ones you'd like to save.`;
+            ? `Review the proposed change below and click **${
+                isNavOnly ? 'Open Now' : 'Confirm & Apply'
+              }** when ready.`
+            : `Review the **${actionProposals.length} proposed changes** below and confirm the ones you'd like to apply.`;
       }
 
       const botMsg: Message = {

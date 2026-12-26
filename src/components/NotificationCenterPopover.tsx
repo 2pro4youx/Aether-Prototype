@@ -110,6 +110,14 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec26-v249-minor-features-fixes',
+    tag: 'Fixes & Features',
+    title: 'Dashboard AI Sort, Icon Toolbar, Eclipse Prompt Fix, Recap & Theme Morph Restore',
+    summary:
+      'Minor bug fixes, feature additions, and UI revisions: added intelligent Dashboard AI Sort (with 12-column row packing), reordered the toolbar to Lock -> AI Sort -> Presets -> Metaverse as icon-only animated controls with hover tooltips, moved Monthly Recap Consistency beneath Focus Logged with a seamless Eclipse Wrapped exit animation, restored the optical fullscreen blur transition on Light/Dark Mode switches, and fixed missing Eclipse Confirm & Apply action cards across casual follow-ups.',
+    dateLabel: 'Dec 26, 2026',
+  },
+  {
     id: 'chg-dec26-v248-metaverse-boot-titles',
     tag: 'UX & UI',
     title: 'Smooth Metaverse Spatial Transition, Zero Dashboard Boot Flicker & Short Card Names',

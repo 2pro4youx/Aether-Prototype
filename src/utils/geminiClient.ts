@@ -448,11 +448,23 @@ export function cleanGeminiReply(reply: string): string {
   if (!reply) return '';
   const trimmed = reply.trim();
 
+  // Never hijack Eclipse workspace action directives or Aether-Note page directives
+  if (
+    /\[\[?\/?ECLIPSE_ACTION\]?\]/i.test(trimmed) ||
+    /\[\[\/?ONENOTE_/i.test(trimmed) ||
+    /"payload"\s*:\s*\{[\s\S]*?"type"\s*:/i.test(trimmed)
+  ) {
+    return reply;
+  }
+
   // 1. Try balanced JSON extraction for action / tool calls
   const extracted = extractOutermostJson(trimmed);
   if (extracted && (extracted.raw.includes('"action"') || extracted.raw.includes('"dalle') || extracted.raw.includes('"thought"'))) {
     try {
       const parsed = JSON.parse(extracted.raw);
+      if (parsed.type && parsed.payload) {
+        return reply;
+      }
       if (parsed.action || parsed.action_input || parsed.thought) {
         let prompt = '';
         if (typeof parsed.action_input === 'string') {

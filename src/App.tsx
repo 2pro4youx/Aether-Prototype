@@ -2819,26 +2819,24 @@ export default function App() {
       const reqId = Date.now();
       setThemeTransition({ id: reqId, fromDark: darkMode, toDark: newDark });
 
-      // Flip light/dark theme at crest while suppressing hundreds of simultaneous DOM color transitions
+      // Flip light/dark theme at exact optical blur & Sun <-> Moon morph peak
       themeSwapTimerRef.current = setTimeout(() => {
         document.documentElement.dataset.themeSwitching = 'true';
-        React.startTransition(() => {
-          setDarkMode(newDark);
-        });
+        setDarkMode(newDark);
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
             delete document.documentElement.dataset.themeSwitching;
           });
         });
         themeSwapTimerRef.current = null;
-      }, prefersReducedMotion ? 50 : 175);
+      }, prefersReducedMotion ? 70 : 270);
 
-      // Unmount overlay cleanly after optical exit finishes
+      // Unmount overlay cleanly after optical 32px -> 0px reveal finishes
       themeClearTimerRef.current = setTimeout(() => {
         delete document.documentElement.dataset.themeSwitching;
         setThemeTransition((cur) => (cur?.id === reqId ? null : cur));
         themeClearTimerRef.current = null;
-      }, prefersReducedMotion ? 260 : 660);
+      }, prefersReducedMotion ? 320 : 1060);
     },
     [darkMode]
   );

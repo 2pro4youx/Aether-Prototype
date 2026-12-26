@@ -66,8 +66,10 @@ import { extractFirstName } from '../utils/personalization';
 import { setStoredTimetablePauseState } from '../utils/scheduleStatus';
 import { useLowEndMode } from '../utils/lowEndMode';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
+import { LiquidGlassTooltip } from './LiquidGlassTooltip';
 import { useEclipseCycle } from '../utils/eclipseCycles';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { aiSortDashboardCards } from '../utils/dashboardAiSort';
 import {
   DEFAULT_STUDY_MATRIX_CARD,
   DEFAULT_DASHBOARD_CARDS,
@@ -1321,6 +1323,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       return false;
     }
   });
+  const [isAiSorting, setIsAiSorting] = useState(false);
+  const [aiSortPulseCount, setAiSortPulseCount] = useState(0);
+  const [isAiSortHovered, setIsAiSortHovered] = useState(false);
+  const [isPresetsHovered, setIsPresetsHovered] = useState(false);
+  const [isMetaverseHovered, setIsMetaverseHovered] = useState(false);
   const [freeLayoutMap, setFreeLayoutMap] = useState<Record<string, FreeCardRect>>({});
   const [freeZOrder, setFreeZOrder] = useState<Record<string, number>>({});
   const [activeFreeDragId, setActiveFreeDragId] = useState<string | null>(null);
@@ -1758,6 +1765,36 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       }
       return next;
     });
+  };
+
+  const handleAiSortDashboard = async () => {
+    if (isCardsLocked || isMetaverseEdit || isAiSorting || cardsRef.current.length === 0) {
+      return;
+    }
+    setIsAiSorting(true);
+    setNormalDragVisual(null);
+    setDraggingCardId(null);
+    try {
+      const result = await aiSortDashboardCards({
+        cards: cardsRef.current,
+        tasks,
+        examSchedules,
+        timetableSlots,
+        planners,
+        syllabusCourses,
+        calendarEvents: localCalendarEvents,
+        scratchpadNotes,
+        isOnline,
+        isCardPinnedFn: isCardPinned,
+      });
+      setCards(result.cards);
+      setAiSortPulseCount((c) => c + 1);
+      window.setTimeout(() => {
+        resizeLenis();
+      }, 420);
+    } finally {
+      setIsAiSorting(false);
+    }
   };
 
   useEffect(() => {
@@ -3173,201 +3210,471 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           </div>
         </div>
 
-        {/* Layout Presets, Lock & METAVERSE Freeform Edit Controls */}
+        {/* Icon-Only Toolbar Controls: Lock -> AI Sort -> Presets -> Metaverse (hover reveals name) */}
         <div className="flex items-center gap-2 shrink-0 self-start md:self-auto">
-          <button
-            type="button"
-            disabled={isCardsLocked || isMetaverseEdit}
-            onClick={() => {
-              setAddCardModalTab('presets');
-              setShowAddCardModal(true);
-            }}
-            title={
-              isCardsLocked
-                ? 'Unlock cards to switch dashboard presets'
-                : 'Choose a curated Dashboard card preset layout'
-            }
-            className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-3.5 md:py-2 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-semibold inline-flex items-center justify-center gap-1.5 border shrink-0 transition duration-200 focus:outline-none ${
-              isCardsLocked || isMetaverseEdit
-                ? 'opacity-45 cursor-not-allowed liquid-glass'
-                : `liquid-glass shadow-inner cursor-pointer ${
-                    darkMode
-                      ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
-                      : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
-                  }`
-            }`}
-            style={{
-              borderColor: `${activePalette.primary}45`,
-              boxShadow: `0 6px 20px -8px ${activePalette.primary}30`,
-            }}
+          {/* 1. Lock Cards */}
+          <LiquidGlassTooltip
+            title={isCardsLocked ? 'Unlock' : 'Lock'}
+            meta={isCardsLocked ? 'Locked' : undefined}
+            darkMode={darkMode}
+            accentColor={activePalette.primary}
+            isActive={isCardsLocked}
+            side="bottom"
           >
-            <LayoutGrid className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="adaptive-icon-label">Presets</span>
-          </button>
-
-          <motion.button
-            type="button"
-            onClick={toggleCardsLocked}
-            aria-pressed={isCardsLocked}
-            aria-label={isCardsLocked ? 'Unlock dashboard cards' : 'Lock dashboard cards'}
-            title={
-              isCardsLocked
-                ? 'Cards are locked — click to allow dragging and resizing'
-                : 'Lock all cards in place (disable dragging and resizing)'
-            }
-            whileHover={{ scale: 1.07, y: -1 }}
-            whileTap={{ scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 520, damping: 24 }}
-            className={`relative w-[34px] h-[34px] md:w-[42px] md:h-[42px] rounded-xl inline-flex items-center justify-center overflow-hidden border shrink-0 transition-[background,border-color,box-shadow] duration-300 cursor-pointer focus:outline-none ${
-              isCardsLocked
-                ? 'text-white'
-                : `liquid-glass shadow-inner ${
-                    darkMode
-                      ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
-                      : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
-                  }`
-            }`}
-            style={
-              isCardsLocked
-                ? {
-                    background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
-                    borderColor: activePalette.primary,
-                    boxShadow: `0 0 22px ${activePalette.primary}55, inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
-                  }
-                : {
-                    borderColor: `${activePalette.primary}45`,
-                    boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
-                  }
-            }
-          >
-            {/* Kinetic pulse ring on state toggle */}
-            <motion.span
-              key={isCardsLocked ? 'pulse-locked' : 'pulse-unlocked'}
-              aria-hidden="true"
-              initial={{ scale: 0.4, opacity: 0.85 }}
-              animate={{ scale: 1.75, opacity: 0 }}
-              transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-none absolute inset-1 rounded-lg border"
-              style={{ borderColor: activePalette.primary }}
-            />
-
-            {/* Diagonal light sweep when locking */}
-            <motion.span
-              key={isCardsLocked ? 'sweep-locked' : 'sweep-unlocked'}
-              aria-hidden="true"
-              initial={{ x: '-130%', opacity: 0.7 }}
-              animate={{ x: '150%', opacity: 0 }}
-              transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12"
-              style={{
-                background: `linear-gradient(90deg, transparent, ${activePalette.primary}55, transparent)`,
-              }}
-            />
-
-            {/* Mechanical Animated Padlock SVG (shackle physically snaps shut & swings open) */}
-            <motion.svg
-              data-ui-icon="true"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.15"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              overflow="visible"
-              className="relative z-10 w-4 h-4 md:w-[18px] md:h-[18px]"
-              animate={
+            <motion.button
+              type="button"
+              onClick={toggleCardsLocked}
+              aria-pressed={isCardsLocked}
+              aria-label={isCardsLocked ? 'Unlock dashboard cards' : 'Lock dashboard cards'}
+              whileHover={{ scale: 1.07, y: -1 }}
+              whileTap={{ scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              className={`relative w-[34px] h-[34px] md:w-[42px] md:h-[42px] rounded-xl inline-flex items-center justify-center overflow-hidden border shrink-0 transition-[background,border-color,box-shadow] duration-300 cursor-pointer focus:outline-none ${
+                isCardsLocked
+                  ? 'text-white'
+                  : `liquid-glass shadow-inner ${
+                      darkMode
+                        ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                        : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                    }`
+              }`}
+              style={
                 isCardsLocked
                   ? {
-                      y: [0, -1.5, 1.5, 0],
-                      rotate: [0, -9, 5, 0],
-                      scale: [1, 1.15, 0.94, 1],
+                      background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
+                      borderColor: activePalette.primary,
+                      boxShadow: `0 0 22px ${activePalette.primary}55, inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
                     }
                   : {
-                      y: 0,
-                      rotate: [0, 8, -4, 0],
-                      scale: [1, 1.08, 1],
+                      borderColor: `${activePalette.primary}45`,
+                      boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
                     }
               }
-              transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
-              style={{
-                color: isCardsLocked ? '#ffffff' : activePalette.primary,
-                filter: isCardsLocked ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
-              }}
             >
-              <motion.path
-                d="M7.5 11V7.5a4.5 4.5 0 0 1 9 0V11"
-                initial={false}
+              {/* Kinetic pulse ring on state toggle */}
+              <motion.span
+                key={isCardsLocked ? 'pulse-locked' : 'pulse-unlocked'}
+                aria-hidden="true"
+                initial={{ scale: 0.4, opacity: 0.85 }}
+                animate={{ scale: 1.75, opacity: 0 }}
+                transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-1 rounded-lg border"
+                style={{ borderColor: activePalette.primary }}
+              />
+
+              {/* Diagonal light sweep when locking */}
+              <motion.span
+                key={isCardsLocked ? 'sweep-locked' : 'sweep-unlocked'}
+                aria-hidden="true"
+                initial={{ x: '-130%', opacity: 0.7 }}
+                animate={{ x: '150%', opacity: 0 }}
+                transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
+                className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12"
+                style={{
+                  background: `linear-gradient(90deg, transparent, ${activePalette.primary}55, transparent)`,
+                }}
+              />
+
+              {/* Mechanical Animated Padlock SVG */}
+              <motion.svg
+                data-ui-icon="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.15"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                overflow="visible"
+                className="relative z-10 w-4 h-4 md:w-[18px] md:h-[18px]"
                 animate={
                   isCardsLocked
-                    ? { rotate: 0, y: 0 }
-                    : { rotate: 26, y: -1.6 }
+                    ? {
+                        y: [0, -1.5, 1.5, 0],
+                        rotate: [0, -9, 5, 0],
+                        scale: [1, 1.15, 0.94, 1],
+                      }
+                    : {
+                        y: 0,
+                        rotate: [0, 8, -4, 0],
+                        scale: [1, 1.08, 1],
+                      }
                 }
-                transition={{ type: 'spring', stiffness: 480, damping: 20 }}
-                style={{ transformOrigin: '16.5px 11px' }}
-              />
-              <rect x="4" y="11" width="16" height="10" rx="2.5" />
-              <motion.circle
-                cx="12"
-                cy="16"
-                r="1.15"
-                fill="currentColor"
-                stroke="none"
-                animate={{
-                  scale: isCardsLocked ? 1.2 : 0.75,
-                  opacity: isCardsLocked ? 1 : 0.55,
+                transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                style={{
+                  color: isCardsLocked ? '#ffffff' : activePalette.primary,
+                  filter: isCardsLocked ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
                 }}
-                transition={{ duration: 0.2 }}
-              />
-            </motion.svg>
-          </motion.button>
+              >
+                <motion.path
+                  d="M7.5 11V7.5a4.5 4.5 0 0 1 9 0V11"
+                  initial={false}
+                  animate={
+                    isCardsLocked
+                      ? { rotate: 0, y: 0 }
+                      : { rotate: 26, y: -1.6 }
+                  }
+                  transition={{ type: 'spring', stiffness: 480, damping: 20 }}
+                  style={{ transformOrigin: '16.5px 11px' }}
+                />
+                <rect x="4" y="11" width="16" height="10" rx="2.5" />
+                <motion.circle
+                  cx="12"
+                  cy="16"
+                  r="1.15"
+                  fill="currentColor"
+                  stroke="none"
+                  animate={{
+                    scale: isCardsLocked ? 1.2 : 0.75,
+                    opacity: isCardsLocked ? 1 : 0.55,
+                  }}
+                  transition={{ duration: 0.2 }}
+                />
+              </motion.svg>
+            </motion.button>
+          </LiquidGlassTooltip>
 
-          {/* METAVERSE Freeform Edit Button */}
-          <button
-            type="button"
-            disabled={isCardsLocked}
-            onClick={toggleMetaverseEdit}
-            aria-pressed={isMetaverseEdit}
-            title={
-              isCardsLocked
-                ? 'Unlock cards to enter Metaverse freeform layout mode'
-                : isMetaverseEdit
-                ? 'Exit Metaverse mode and fit cards to closest ratio'
-                : 'Enter Metaverse freeform layout mode'
-            }
-            className={`adaptive-icon-btn relative px-3 py-1.5 min-h-[34px] md:px-4 md:py-2.5 md:min-h-[42px] rounded-xl text-[11px] md:text-xs font-extrabold tracking-wider uppercase hidden md:inline-flex items-center justify-center gap-1.5 md:gap-2 border shrink-0 transition-all duration-300 focus:outline-none ${
-              isCardsLocked
-                ? 'opacity-45 cursor-not-allowed liquid-glass'
-                : isMetaverseEdit
-                ? 'z-[220] text-white cursor-pointer'
-                : `liquid-glass shadow-inner cursor-pointer ${
-                    darkMode
-                      ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
-                      : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
-                  }`
-            }`}
-            style={
-              isMetaverseEdit
-                ? {
-                    background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
-                    borderColor: activePalette.primary,
-                    boxShadow: `0 0 26px ${activePalette.primary}80, 0 0 60px ${activePalette.accent}42, 0 18px 36px -6px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
-                  }
-                : {
-                    borderColor: `${activePalette.primary}45`,
-                    boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
-                  }
-            }
+          {/* 2. AI Sort */}
+          <LiquidGlassTooltip
+            title="AI Sort"
+            meta={isCardsLocked ? 'Unlock to sort' : isAiSorting ? 'Sorting...' : undefined}
+            darkMode={darkMode}
+            accentColor={activePalette.primary}
+            isActive={isAiSorting}
+            side="bottom"
           >
-            <Box
-              className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 transition-transform duration-300"
-              style={{
-                color: isMetaverseEdit ? '#ffffff' : activePalette.primary,
-                filter: isMetaverseEdit ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
-                transform: isMetaverseEdit ? 'scale(1.12) rotate(12deg)' : 'scale(1)',
+            <motion.button
+              type="button"
+              disabled={isCardsLocked || isMetaverseEdit || isAiSorting}
+              onClick={() => void handleAiSortDashboard()}
+              onMouseEnter={() => setIsAiSortHovered(true)}
+              onMouseLeave={() => setIsAiSortHovered(false)}
+              aria-label="AI Sort Dashboard"
+              whileHover={isCardsLocked || isMetaverseEdit ? undefined : { scale: 1.07, y: -1 }}
+              whileTap={isCardsLocked || isMetaverseEdit ? undefined : { scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              className={`relative w-[34px] h-[34px] md:w-[42px] md:h-[42px] rounded-xl inline-flex items-center justify-center overflow-hidden border shrink-0 transition-[background,border-color,box-shadow] duration-300 focus:outline-none ${
+                isCardsLocked || isMetaverseEdit
+                  ? 'opacity-45 cursor-not-allowed liquid-glass'
+                  : isAiSorting
+                  ? 'text-white cursor-wait'
+                  : `liquid-glass shadow-inner cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                        : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                    }`
+              }`}
+              style={
+                isAiSorting
+                  ? {
+                      background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 32%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
+                      borderColor: activePalette.primary,
+                      boxShadow: `0 0 22px ${activePalette.primary}55, inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
+                    }
+                  : {
+                      borderColor: `${activePalette.primary}45`,
+                      boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
+                    }
+              }
+            >
+              {/* Completion pulse ring & sweep after sorting */}
+              {aiSortPulseCount > 0 && (
+                <>
+                  <motion.span
+                    key={`aisort-ring-${aiSortPulseCount}`}
+                    aria-hidden="true"
+                    initial={{ scale: 0.45, opacity: 0.85 }}
+                    animate={{ scale: 1.8, opacity: 0 }}
+                    transition={{ duration: 0.52, ease: [0.22, 1, 0.36, 1] }}
+                    className="pointer-events-none absolute inset-1 rounded-lg border"
+                    style={{ borderColor: activePalette.primary }}
+                  />
+                  <motion.span
+                    key={`aisort-sweep-${aiSortPulseCount}`}
+                    aria-hidden="true"
+                    initial={{ x: '-130%', opacity: 0.75 }}
+                    animate={{ x: '150%', opacity: 0 }}
+                    transition={{ duration: 0.56, ease: [0.16, 1, 0.3, 1] }}
+                    className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12"
+                    style={{
+                      background: `linear-gradient(90deg, transparent, ${activePalette.primary}60, transparent)`,
+                    }}
+                  />
+                </>
+              )}
+
+              {/* Animated Staggered-Bars + Celestial Sparkle SVG */}
+              <motion.svg
+                data-ui-icon="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                overflow="visible"
+                className="relative z-10 w-4 h-4 md:w-[18px] md:h-[18px]"
+                animate={
+                  isAiSorting
+                    ? { scale: [1, 1.12, 0.96, 1], rotate: [0, -8, 8, 0] }
+                    : isAiSortHovered
+                    ? { scale: 1.05 }
+                    : { scale: 1, rotate: 0 }
+                }
+                transition={
+                  isAiSorting
+                    ? { duration: 0.85, repeat: Infinity, ease: 'easeInOut' }
+                    : { type: 'spring', stiffness: 460, damping: 24 }
+                }
+                style={{
+                  color: isAiSorting ? '#ffffff' : activePalette.primary,
+                  filter: isAiSorting ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
+                }}
+              >
+                <motion.line
+                  x1="3"
+                  y1="7"
+                  x2="13"
+                  y2="7"
+                  animate={isAiSortHovered || isAiSorting ? { x2: 11, y1: 6.5, y2: 6.5 } : { x2: 13, y1: 7, y2: 7 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                />
+                <motion.line
+                  x1="3"
+                  y1="12"
+                  x2="10"
+                  y2="12"
+                  animate={isAiSortHovered || isAiSorting ? { x2: 14 } : { x2: 10 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                />
+                <motion.line
+                  x1="3"
+                  y1="17"
+                  x2="14"
+                  y2="17"
+                  animate={isAiSortHovered || isAiSorting ? { x2: 9, y1: 17.5, y2: 17.5 } : { x2: 14, y1: 17, y2: 17 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                />
+                {/* Celestial 4-point Sparkle */}
+                <motion.path
+                  d="M18 5L19.1 8.4L22.5 9.5L19.1 10.6L18 14L16.9 10.6L13.5 9.5L16.9 8.4Z"
+                  fill="currentColor"
+                  stroke="none"
+                  style={{ transformOrigin: '18px 9.5px' }}
+                  animate={
+                    isAiSorting
+                      ? { rotate: 360, scale: [1, 1.22, 1] }
+                      : isAiSortHovered
+                      ? { rotate: 45, scale: 1.15 }
+                      : { rotate: 0, scale: 1 }
+                  }
+                  transition={
+                    isAiSorting
+                      ? { rotate: { duration: 1.1, repeat: Infinity, ease: 'linear' }, scale: { duration: 0.7, repeat: Infinity } }
+                      : { type: 'spring', stiffness: 360, damping: 20 }
+                  }
+                />
+              </motion.svg>
+            </motion.button>
+          </LiquidGlassTooltip>
+
+          {/* 3. Presets */}
+          <LiquidGlassTooltip
+            title="Presets"
+            meta={isCardsLocked ? 'Unlock to switch' : undefined}
+            darkMode={darkMode}
+            accentColor={activePalette.primary}
+            isActive={showAddCardModal && addCardModalTab === 'presets'}
+            side="bottom"
+          >
+            <motion.button
+              type="button"
+              disabled={isCardsLocked || isMetaverseEdit}
+              onClick={() => {
+                setAddCardModalTab('presets');
+                setShowAddCardModal(true);
               }}
-            />
-            <span className="mobile-hide-icon-text">METAVERSE</span>
-          </button>
+              onMouseEnter={() => setIsPresetsHovered(true)}
+              onMouseLeave={() => setIsPresetsHovered(false)}
+              aria-label="Dashboard Presets"
+              whileHover={isCardsLocked || isMetaverseEdit ? undefined : { scale: 1.07, y: -1 }}
+              whileTap={isCardsLocked || isMetaverseEdit ? undefined : { scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              className={`relative w-[34px] h-[34px] md:w-[42px] md:h-[42px] rounded-xl inline-flex items-center justify-center overflow-hidden border shrink-0 transition-[background,border-color,box-shadow] duration-300 focus:outline-none ${
+                isCardsLocked || isMetaverseEdit
+                  ? 'opacity-45 cursor-not-allowed liquid-glass'
+                  : `liquid-glass shadow-inner cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                        : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                    }`
+              }`}
+              style={{
+                borderColor: `${activePalette.primary}45`,
+                boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
+              }}
+            >
+              {/* Subtle shimmer sweep on hover */}
+              {isPresetsHovered && !isCardsLocked && !isMetaverseEdit && (
+                <motion.span
+                  aria-hidden="true"
+                  initial={{ x: '-130%', opacity: 0.55 }}
+                  animate={{ x: '150%', opacity: 0 }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                  className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12"
+                  style={{
+                    background: `linear-gradient(90deg, transparent, ${activePalette.primary}45, transparent)`,
+                  }}
+                />
+              )}
+
+              {/* Morphing Bento 4-Tile SVG */}
+              <svg
+                data-ui-icon="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="relative z-10 w-4 h-4 md:w-[18px] md:h-[18px]"
+                style={{ color: activePalette.primary }}
+              >
+                <motion.rect
+                  x="3"
+                  y="3"
+                  rx="2"
+                  initial={false}
+                  animate={{
+                    width: isPresetsHovered ? 10 : 7,
+                    height: isPresetsHovered ? 7 : 8,
+                  }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                />
+                <motion.rect
+                  y="3"
+                  rx="2"
+                  initial={false}
+                  animate={{
+                    x: isPresetsHovered ? 16 : 14,
+                    width: isPresetsHovered ? 5 : 7,
+                    height: isPresetsHovered ? 10 : 7,
+                  }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                />
+                <motion.rect
+                  x="3"
+                  rx="2"
+                  initial={false}
+                  animate={{
+                    y: isPresetsHovered ? 13 : 14,
+                    width: isPresetsHovered ? 6 : 7,
+                    height: isPresetsHovered ? 8 : 7,
+                  }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                />
+                <motion.rect
+                  rx="2"
+                  initial={false}
+                  animate={{
+                    x: isPresetsHovered ? 12 : 14,
+                    y: isPresetsHovered ? 16 : 14,
+                    width: isPresetsHovered ? 9 : 7,
+                    height: isPresetsHovered ? 5 : 7,
+                  }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                />
+              </svg>
+            </motion.button>
+          </LiquidGlassTooltip>
+
+          {/* 4. Metaverse Freeform Edit Button */}
+          <LiquidGlassTooltip
+            title={isMetaverseEdit ? 'Exit Metaverse' : 'Metaverse'}
+            meta={isCardsLocked ? 'Unlock to edit' : undefined}
+            darkMode={darkMode}
+            accentColor={activePalette.primary}
+            isActive={isMetaverseEdit}
+            side="bottom"
+            className="relative hidden md:inline-flex items-center justify-center shrink-0"
+          >
+            <motion.button
+              type="button"
+              disabled={isCardsLocked}
+              onClick={toggleMetaverseEdit}
+              onMouseEnter={() => setIsMetaverseHovered(true)}
+              onMouseLeave={() => setIsMetaverseHovered(false)}
+              aria-pressed={isMetaverseEdit}
+              aria-label={isMetaverseEdit ? 'Exit Metaverse mode' : 'Enter Metaverse mode'}
+              whileHover={isCardsLocked ? undefined : { scale: 1.07, y: -1 }}
+              whileTap={isCardsLocked ? undefined : { scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+              className={`relative w-[34px] h-[34px] md:w-[42px] md:h-[42px] rounded-xl inline-flex items-center justify-center overflow-hidden border shrink-0 transition-[background,border-color,box-shadow] duration-300 focus:outline-none ${
+                isCardsLocked
+                  ? 'opacity-45 cursor-not-allowed liquid-glass'
+                  : isMetaverseEdit
+                  ? 'z-[220] text-white cursor-pointer'
+                  : `liquid-glass shadow-inner cursor-pointer ${
+                      darkMode
+                        ? 'bg-slate-950/20 border-white/10 text-slate-100 hover:bg-slate-900/40'
+                        : 'bg-white/90 border-slate-300 text-slate-900 hover:bg-white'
+                    }`
+              }`}
+              style={
+                isMetaverseEdit
+                  ? {
+                      background: `linear-gradient(135deg, color-mix(in srgb, ${activePalette.primary} 34%, rgba(8, 12, 24, 0.94)), color-mix(in srgb, ${activePalette.accent} 28%, rgba(8, 12, 24, 0.96)))`,
+                      borderColor: activePalette.primary,
+                      boxShadow: `0 0 26px ${activePalette.primary}80, 0 0 60px ${activePalette.accent}42, 0 18px 36px -6px rgba(0, 0, 0, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.35)`,
+                    }
+                  : {
+                      borderColor: `${activePalette.primary}45`,
+                      boxShadow: `0 6px 20px -8px ${activePalette.primary}35`,
+                    }
+              }
+            >
+              {/* Kinetic pulse & light sweep on Metaverse state switch */}
+              <motion.span
+                key={isMetaverseEdit ? 'meta-pulse-on' : 'meta-pulse-off'}
+                aria-hidden="true"
+                initial={{ scale: 0.4, opacity: 0.85 }}
+                animate={{ scale: 1.75, opacity: 0 }}
+                transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-1 rounded-lg border"
+                style={{ borderColor: activePalette.primary }}
+              />
+              <motion.span
+                key={isMetaverseEdit ? 'meta-sweep-on' : 'meta-sweep-off'}
+                aria-hidden="true"
+                initial={{ x: '-130%', opacity: 0.7 }}
+                animate={{ x: '150%', opacity: 0 }}
+                transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
+                className="pointer-events-none absolute inset-y-0 w-1/2 -skew-x-12"
+                style={{
+                  background: `linear-gradient(90deg, transparent, ${activePalette.primary}55, transparent)`,
+                }}
+              />
+
+              <motion.div
+                className="relative z-10 flex items-center justify-center"
+                animate={
+                  isMetaverseEdit
+                    ? { scale: 1.12, rotate: 14 }
+                    : isMetaverseHovered
+                    ? { scale: 1.08, rotate: -10 }
+                    : { scale: 1, rotate: 0 }
+                }
+                transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+              >
+                <Box
+                  className="w-4 h-4 md:w-[18px] md:h-[18px] shrink-0"
+                  style={{
+                    color: isMetaverseEdit ? '#ffffff' : activePalette.primary,
+                    filter: isMetaverseEdit ? `drop-shadow(0 0 8px ${activePalette.primary})` : undefined,
+                  }}
+                />
+              </motion.div>
+            </motion.button>
+          </LiquidGlassTooltip>
         </div>
       </div>
 

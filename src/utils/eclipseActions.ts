@@ -58,8 +58,34 @@ export interface EclipseAppControlContext {
   };
 }
 
-const ACTION_TAG_RE = /\[\[ECLIPSE_ACTION\]\]([\s\S]*?)\[\[\/ECLIPSE_ACTION\]\]/gi;
-const STRAY_ACTION_TAG_RE = /\[\[\/?ECLIPSE_ACTION\]\]/gi;
+const ACTION_TAG_RE = /\[\[?ECLIPSE_ACTION\]?\]([\s\S]*?)\[\[?\/ECLIPSE_ACTION\]?\]/gi;
+const UNCLOSED_ACTION_TAG_RE = /\[\[?ECLIPSE_ACTION\]?\]([\s\S]+)$/i;
+const STRAY_ACTION_TAG_RE = /\[\[?\/?ECLIPSE_ACTION\]?\]/gi;
+const FENCED_JSON_BLOCK_RE = /```(?:json)?\s*([\s\S]*?)```/gi;
+
+const KNOWN_ECLIPSE_ACTION_TYPES = new Set<string>([
+  'create_task',
+  'update_task',
+  'delete_task',
+  'create_timetable_slot',
+  'update_timetable_slot',
+  'delete_timetable_slot',
+  'create_dashboard_card',
+  'update_dashboard_card',
+  'delete_dashboard_card',
+  'create_workspace',
+  'update_workspace',
+  'open_workspace',
+  'close_workspace',
+  'switch_studio_surface',
+  'create_folder',
+  'update_folder',
+  'navigate_app',
+  'update_appearance_settings',
+  'update_ai_settings',
+  'update_personalization',
+  'update_nightcore_mouse',
+]);
 
 function formatSecondsCompact(totalSecs: number): string {
   const s = Math.max(0, Math.round(totalSecs));
@@ -84,19 +110,21 @@ export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean 
   if (!q) return false;
 
   const hasVerb =
-    /\b(add|create|make|new|schedule|book|plan|set\s*up|set|put|insert|edit|update|change|modify|rename|move|assign|star|unstar|reschedule|resize|pin|unpin|mark|complete|finish|toggle|enable|disable|turn\s+on|turn\s+off|switch|apply|adjust|tune|remember|forget|delete|remove|drop|clear|sync|open|close|exit|leave|launch|enter|go\s+to|navigate|take\s+me|bring\s+me|show|visit|check)\b/i.test(
+    /\b(add|create|make|new|schedule|book|plan|set\s*up|set|put|insert|edit|update|change|modify|rename|move|assign|star|unstar|reschedule|resize|pin|unpin|mark|complete|finish|toggle|enable|disable|turn\s+on|turn\s+off|switch|flip|revert|undo|restore|apply|adjust|tune|remember|forget|delete|remove|drop|clear|sync|open|close|exit|leave|launch|enter|go\s+to|navigate|take\s+me|bring\s+me|show|visit|check|sort|organize|reorganize|rearrange|tidy)\b/i.test(
       q
     );
   const hasTarget =
-    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|dark\s*mode|light\s*mode|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell)\b/i.test(
+    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|appearance|dark\s*mode|light\s*mode|dark|light|back|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell|recap|wrapped)\b/i.test(
       q
     );
 
-  // Also catch standalone direct commands like "dark mode on", "light mode", "open settings", "close workspace"
+  // Also catch standalone direct commands or casual follow-ups like "dark mode on", "switch it back", "make it dark", "light mode flashbanged me"
   const hasDirectPhrase =
-    /\b(dark\s*mode|light\s*mode|low[\s-]*end\s*mode|nightcore\s*mouse|high\s*thinking)\b/i.test(
+    (/\b(dark\s*mode|light\s*mode|low[\s-]*end\s*mode|nightcore\s*mouse|high\s*thinking)\b/i.test(q) &&
+      /\b(on|off|enable|disable|toggle|turn|use|switch|set|try|back|make|put|keep)\b/i.test(q)) ||
+    /\b(back\s+to\s+(?:dark|light)|switch\s+(?:it\s+|me\s+)?back|change\s+(?:it\s+)?back|turn\s+(?:it\s+)?back|put\s+(?:it\s+)?back|bring\s+(?:it\s+)?back|make\s+(?:it\s+)?(?:dark|light)|flashbang(?:ed)?|too\s+bright|undo\s+(?:that|it|this)?)\b/i.test(
       q
-    ) && /\b(on|off|enable|disable|toggle|turn|use|switch|set|try)\b/i.test(q);
+    );
 
   return (hasVerb && hasTarget) || hasDirectPhrase;
 }
@@ -278,8 +306,9 @@ export const ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL = `[ECLIPSE FULL-APP CONTRO
 You can inspect and answer questions about EVERYTHING in Aether (Dashboard, Tasks, Timetable, Workspaces, Folders, Analytics, Settings, Theme Palettes, Personalization, Nightcore Mouse) AND propose real live changes across the entire app.
 
 CRITICAL SAFETY & CONFIRMATION RULE:
-- NEVER claim changes have already been saved or navigation has already occurred. Every action emits an interactive Confirmation Card that the user clicks **Confirm & Apply** (or **Confirm All**) to execute!
-- In your conversational text, clearly explain what you are proposing and invite the user to click **Confirm & Apply** below.
+- NEVER claim changes have already been saved or navigation has already occurred. Every action emits an interactive Confirmation Card that the user clicks **Confirm & Apply** (or **Open Now** for navigation/workspace switches, or **Confirm All** for multiple) to execute!
+- Whenever the user asks to perform ANY change, toggle, revert, undo, or navigation—even in a brief follow-up like "switch it back"—you MUST include the \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` block below so the Confirmation Card renders cleanly. Never say "Click Confirm & Apply below" without emitting the \`[[ECLIPSE_ACTION]]\` JSON block.
+- In your conversational text, clearly explain what you are proposing and invite the user to click **Confirm & Apply** (or **Open Now**) below.
 - Emit ONE \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` block containing valid JSON per distinct action you propose.
 - Always use exact IDs from the Live Snapshot above when targeting existing items.
 
@@ -334,6 +363,126 @@ Supported \`type\` values and exact JSON schemas:
 Never emit fake or placeholder IDs for updates/deletes; only propose actions you intend the user to confirm. Keep JSON strictly valid inside each \`[[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]]\` block.
 `;
 
+function stripTrailingJsonCommas(input: string): string {
+  return input.replace(/,\s*([}\]])/g, '$1');
+}
+
+function extractFirstBalancedJsonSegment(input: string): string | null {
+  let start = -1;
+  let openChar: '{' | '[' | null = null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (start === -1) {
+      if (ch === '{' || ch === '[') {
+        start = i;
+        openChar = ch;
+        depth = 1;
+      }
+      continue;
+    }
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if ((openChar === '{' && ch === '{') || (openChar === '[' && ch === '[')) {
+      depth++;
+    } else if ((openChar === '{' && ch === '}') || (openChar === '[' && ch === ']')) {
+      depth--;
+      if (depth === 0) {
+        return input.slice(start, i + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseEclipseActionJsonPayload(rawInner: string): unknown[] {
+  const cleaned = (rawInner || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (!cleaned) return [];
+
+  const candidates = [cleaned, stripTrailingJsonCommas(cleaned)];
+  const balanced = extractFirstBalancedJsonSegment(cleaned);
+  if (balanced && balanced !== cleaned) {
+    candidates.push(balanced, stripTrailingJsonCommas(balanced));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      return Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      // Try next cleanup candidate
+    }
+  }
+
+  return [];
+}
+
+function toProposalObject(
+  item: unknown,
+  idx: number,
+  seenSignatures: Set<string>,
+  requireKnownType = false
+): EclipseProposedAction | null {
+  if (!item || typeof item !== 'object') return null;
+  const record = item as Record<string, unknown>;
+  if (typeof record.type !== 'string' || !record.type.trim()) return null;
+  const normalizedType = record.type.trim();
+  if (requireKnownType && !KNOWN_ECLIPSE_ACTION_TYPES.has(normalizedType)) {
+    return null;
+  }
+
+  const payload =
+    record.payload && typeof record.payload === 'object'
+      ? (record.payload as Record<string, unknown>)
+      : {};
+  const signature = `${normalizedType}:${JSON.stringify(payload)}`;
+  if (seenSignatures.has(signature)) return null;
+  seenSignatures.add(signature);
+
+  const title =
+    typeof record.title === 'string' && record.title.trim()
+      ? record.title.trim()
+      : normalizedType.replace(/_/g, ' ');
+  const summary =
+    typeof record.summary === 'string' && record.summary.trim()
+      ? record.summary.trim()
+      : 'Review details and confirm to apply change.';
+  const details = Array.isArray(record.details)
+    ? record.details.filter((d: unknown): d is string => typeof d === 'string' && d.trim().length > 0)
+    : undefined;
+
+  return {
+    id: `act-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    type: normalizedType as EclipseProposedAction['type'],
+    title,
+    summary,
+    ...(details && details.length > 0 ? { details } : {}),
+    status: 'pending',
+    payload,
+  };
+}
+
 export function extractEclipseActionDirectives(rawReply: string): {
   cleanedText: string;
   proposals: EclipseProposedAction[];
@@ -343,54 +492,282 @@ export function extractEclipseActionDirectives(rawReply: string): {
   }
 
   const proposals: EclipseProposedAction[] = [];
+  const seenSignatures = new Set<string>();
   let idx = 0;
 
-  const withoutBlocks = rawReply.replace(ACTION_TAG_RE, (_full, innerRaw: string) => {
-    const trimmed = (innerRaw || '')
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-
-    if (!trimmed) return '';
-    try {
-      const parsed = JSON.parse(trimmed);
-      const list = Array.isArray(parsed) ? parsed : [parsed];
-      for (const item of list) {
-        if (!item || typeof item !== 'object' || typeof item.type !== 'string') continue;
-        const payload =
-          item.payload && typeof item.payload === 'object' ? item.payload : {};
-        const title =
-          typeof item.title === 'string' && item.title.trim()
-            ? item.title.trim()
-            : item.type.replace(/_/g, ' ');
-        const summary =
-          typeof item.summary === 'string' && item.summary.trim()
-            ? item.summary.trim()
-            : 'Review details and confirm to apply change.';
-        const details = Array.isArray(item.details)
-          ? item.details.filter((d: unknown): d is string => typeof d === 'string' && d.trim().length > 0)
-          : undefined;
-        proposals.push({
-          id: `act-${Date.now()}-${idx++}-${Math.random().toString(36).slice(2, 6)}`,
-          type: item.type,
-          title,
-          summary,
-          ...(details && details.length > 0 ? { details } : {}),
-          status: 'pending',
-          payload,
-        });
-      }
-    } catch (err) {
-      console.warn('Skipped malformed ECLIPSE_ACTION JSON block:', err);
+  // 1. Standard paired [[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]] or [ECLIPSE_ACTION] ... [/ECLIPSE_ACTION]
+  let working = rawReply.replace(ACTION_TAG_RE, (_full, innerRaw: string) => {
+    const items = parseEclipseActionJsonPayload(innerRaw);
+    for (const item of items) {
+      const proposal = toProposalObject(item, idx++, seenSignatures, false);
+      if (proposal) proposals.push(proposal);
     }
     return '';
   });
 
-  const cleanedText = withoutBlocks
+  // 2. Unclosed trailing [[ECLIPSE_ACTION]] { ... } at the end of a response
+  working = working.replace(UNCLOSED_ACTION_TAG_RE, (full, innerRaw: string) => {
+    const items = parseEclipseActionJsonPayload(innerRaw);
+    if (items.length === 0) return full;
+    let added = false;
+    for (const item of items) {
+      const proposal = toProposalObject(item, idx++, seenSignatures, true);
+      if (proposal) {
+        proposals.push(proposal);
+        added = true;
+      }
+    }
+    return added ? '' : full;
+  });
+
+  // 3. Fallback for bare ```json { "type": "<known_eclipse_action>" } ``` blocks when tags were omitted
+  working = working.replace(FENCED_JSON_BLOCK_RE, (full, innerRaw: string) => {
+    const items = parseEclipseActionJsonPayload(innerRaw);
+    if (items.length === 0) return full;
+    const validForBlock: EclipseProposedAction[] = [];
+    for (const item of items) {
+      const proposal = toProposalObject(item, idx++, seenSignatures, true);
+      if (proposal) validForBlock.push(proposal);
+    }
+    if (validForBlock.length === 0) return full;
+    proposals.push(...validForBlock);
+    return '';
+  });
+
+  const cleanedText = working
     .replace(STRAY_ACTION_TAG_RE, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   return { cleanedText, proposals };
 }
+
+/**
+ * Safety-net fallback used ONLY when Eclipse omitted `[[ECLIPSE_ACTION]]` blocks
+ * even though the user issued a clear workspace/settings/navigation command and/or
+ * Eclipse explicitly promised a confirmation prompt ("Click Confirm & Apply below", etc.).
+ */
+export function synthesizeFallbackEclipseProposals(
+  userQuery: string,
+  assistantReply: string,
+  ctx: EclipseAppControlContext
+): EclipseProposedAction[] {
+  const q = (userQuery || '').trim();
+  const r = (assistantReply || '').trim();
+  if (!q || !r) return [];
+
+  // Never synthesize an action if the model explicitly refused or reported an error/offline limitation.
+  if (/\b(unable to|cannot|can't|couldn't|not available offline|require an internet|doesn't exist|not found)\b/i.test(r)) {
+    return [];
+  }
+
+  const replyPromisesAction =
+    /\b(confirm\s*&\s*apply|confirm\s*&\s*save|confirm\s+all|open\s+now|queued\s+up|proposed\s+change|click\s+\*{0,2}(?:confirm|open\s+now)|below\s+to\s+(?:apply|save|confirm|bring\s+back|switch|open|enable|disable))\b/i.test(
+      r
+    );
+  const replyIndicatesWillApply =
+    /\b(switching\s+(?:you\s+)?(?:right\s+)?back|i(?:'ve| have)\s+(?:queued|prepared|set\s+up)|ready\s+to\s+(?:switch|toggle|enable|disable|open|apply))\b/i.test(
+      r
+    );
+
+  if (!replyPromisesAction && !replyIndicatesWillApply && !detectExplicitWorkspaceActionIntent(q)) {
+    return [];
+  }
+
+  const qLower = q.toLowerCase();
+  const rLower = r.toLowerCase();
+  const makeId = () => `act-fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  // 1. Dark / Light mode synthesis (handles explicit toggles + casual follow-ups like "switch it back", "flashbanged me")
+  if (ctx.settings) {
+    const currentlyDark = ctx.settings.darkMode;
+    const mentionsDark =
+      /\bdark(?:\s*mode|\s*theme|\s*side)?\b/i.test(qLower) ||
+      /darkmode`?\s*(?:back\s*)?to\s*`?true|back\s+to\s+dark\s*mode|back\s+the\s+dark\s+side/i.test(rLower);
+    const mentionsLight =
+      /\blight(?:\s*mode|\s*theme)?\b/i.test(qLower) ||
+      /darkmode`?\s*(?:back\s*)?to\s*`?false|switch(?:ing)?\s+(?:you\s+)?(?:to\s+)?light\s*mode/i.test(rLower);
+    const asksRevertTheme =
+      /\b(switch\s+(?:it\s+|me\s+)?back|change\s+(?:it\s+)?back|turn\s+(?:it\s+)?back|put\s+(?:it\s+)?back|bring\s+(?:it\s+)?back|undo|revert|flashbang(?:ed)?)\b/i.test(
+        qLower
+      ) &&
+      (mentionsDark || mentionsLight || /\b(theme|mode|darkmode|light|dark|oled|bright)\b/i.test(`${qLower} ${rLower}`));
+
+    let desiredDark: boolean | null = null;
+    if (/darkmode`?\s*(?:back\s*)?to\s*`?true/i.test(rLower) || /switch(?:ing)?\s+(?:you\s+)?(?:right\s+)?back\s+to\s+dark/i.test(rLower)) {
+      desiredDark = true;
+    } else if (/darkmode`?\s*(?:back\s*)?to\s*`?false/i.test(rLower) || /switch(?:ing)?\s+(?:you\s+)?(?:to\s+)?light\s*mode/i.test(rLower)) {
+      desiredDark = false;
+    } else if (mentionsDark && /\b(light\s*mode\s+flashbang|back\s+to\s+dark|make\s+it\s+dark|turn\s+on\s+dark|enable\s+dark|switch.*dark)\b/i.test(qLower)) {
+      desiredDark = true;
+    } else if (mentionsLight && !mentionsDark) {
+      desiredDark = false;
+    } else if (mentionsDark && !mentionsLight) {
+      desiredDark = true;
+    } else if (asksRevertTheme) {
+      desiredDark = !currentlyDark;
+    }
+
+    if (desiredDark !== null && (desiredDark !== currentlyDark || replyPromisesAction || replyIndicatesWillApply)) {
+      return [
+        {
+          id: makeId(),
+          type: 'update_appearance_settings',
+          title: desiredDark ? 'Switch to Dark Mode' : 'Switch to Light Mode',
+          summary: desiredDark
+            ? 'Switch Aether appearance back to Dark Mode.'
+            : 'Switch Aether appearance to Light Mode.',
+          details: [`Theme Mode: ${desiredDark ? 'Dark Mode' : 'Light Mode'}`],
+          status: 'pending',
+          payload: { darkMode: desiredDark },
+        },
+      ];
+    }
+
+    // 2. Low-End Mode / Smooth Scroll / High Thinking / Nightcore Mouse
+    if (/\blow[\s-]*end(?:\s*mode)?\b/i.test(qLower) && (replyPromisesAction || replyIndicatesWillApply)) {
+      const enable = /\b(enable|on|activate|turn\s+on)\b/i.test(`${qLower} ${rLower}`)
+        ? true
+        : /\b(disable|off|turn\s+off)\b/i.test(`${qLower} ${rLower}`)
+        ? false
+        : !ctx.settings.lowEndMode;
+      return [
+        {
+          id: makeId(),
+          type: 'update_appearance_settings',
+          title: `${enable ? 'Enable' : 'Disable'} Low-End Mode`,
+          summary: `${enable ? 'Enable' : 'Disable'} GPU-light Low-End Mode in Appearance settings.`,
+          details: [`Low-End Mode: ${enable ? 'On' : 'Off'}`],
+          status: 'pending',
+          payload: { lowEndMode: enable },
+        },
+      ];
+    }
+
+    if (/\bsmooth\s*scroll\b/i.test(qLower) && (replyPromisesAction || replyIndicatesWillApply)) {
+      const enable = /\b(disable|off|turn\s+off)\b/i.test(qLower) ? false : /\b(enable|on|turn\s+on)\b/i.test(qLower) ? true : !ctx.settings.smoothScroll;
+      return [
+        {
+          id: makeId(),
+          type: 'update_appearance_settings',
+          title: `${enable ? 'Enable' : 'Disable'} Smooth Scroll`,
+          summary: `${enable ? 'Enable' : 'Disable'} Lenis smooth scrolling across Aether.`,
+          details: [`Smooth Scroll: ${enable ? 'On' : 'Off'}`],
+          status: 'pending',
+          payload: { smoothScroll: enable },
+        },
+      ];
+    }
+
+    if (/\bnightcore(?:\s*mouse)?\b/i.test(qLower) && (replyPromisesAction || replyIndicatesWillApply)) {
+      const enable = /\b(disable|off|turn\s+off)\b/i.test(qLower) ? false : /\b(enable|on|turn\s+on)\b/i.test(qLower) ? true : !ctx.settings.nightcoreMouse.enabled;
+      return [
+        {
+          id: makeId(),
+          type: 'update_nightcore_mouse',
+          title: `${enable ? 'Enable' : 'Disable'} Nightcore Mouse`,
+          summary: `${enable ? 'Enable' : 'Disable'} Nightcore Mouse dwell auto-clicking.`,
+          details: [`Nightcore Mouse: ${enable ? 'Enabled' : 'Disabled'}`],
+          status: 'pending',
+          payload: { enabled: enable },
+        },
+      ];
+    }
+
+    if (/\bhigh\s*thinking\b/i.test(qLower) && (replyPromisesAction || replyIndicatesWillApply)) {
+      const enable = /\b(disable|off|turn\s+off)\b/i.test(qLower) ? false : /\b(enable|on|turn\s+on)\b/i.test(qLower) ? true : !ctx.settings.enableThinking;
+      return [
+        {
+          id: makeId(),
+          type: 'update_ai_settings',
+          title: `${enable ? 'Enable' : 'Disable'} High Thinking`,
+          summary: `${enable ? 'Enable' : 'Disable'} extended High Thinking reasoning mode.`,
+          details: [`High Thinking: ${enable ? 'On' : 'Off'}`],
+          status: 'pending',
+          payload: { enableThinking: enable },
+        },
+      ];
+    }
+  }
+
+  // 3. Navigation / Exit Workspace when promised
+  if (replyPromisesAction || replyIndicatesWillApply) {
+    if (
+      ctx.activeTab === 'notebooklm' &&
+      /\b(exit|leave|close)\b.*\bworkspace\b|\bback\s+to\s+dashboard\b/i.test(qLower)
+    ) {
+      return [
+        {
+          id: makeId(),
+          type: 'close_workspace',
+          title: 'Exit Workspace',
+          summary: 'Exit the active workspace and return outside.',
+          details: ['Mode: Exit to Dashboard'],
+          status: 'pending',
+          payload: { mode: 'exit_to_dashboard', workspaceId: ctx.activeWorkspaceId },
+        },
+      ];
+    }
+
+    if (/\b(open|go\s+to|navigate|show|take\s+me)\b/i.test(qLower)) {
+      if (/\bsettings|preferences\b/i.test(qLower)) {
+        const settingsTab = /\bnightcore\b/i.test(qLower)
+          ? 'nightcore-mouse'
+          : /\bpersonalization|personalisation|memory|custom\s*instructions\b/i.test(qLower)
+          ? 'gemini-personalization'
+          : /\bmodel|api\s*key|thinking\b/i.test(qLower)
+          ? 'gemini-model'
+          : 'general';
+        return [
+          {
+            id: makeId(),
+            type: 'navigate_app',
+            title: 'Open Settings',
+            summary: `Navigate to Settings (${settingsTab}).`,
+            status: 'pending',
+            payload: { target: 'settings', settingsTab },
+          },
+        ];
+      }
+      if (/\banalytics\b/i.test(qLower)) {
+        return [
+          {
+            id: makeId(),
+            type: 'navigate_app',
+            title: 'Open Analytics',
+            summary: 'Navigate to Study Analytics & Eclipse Wrapped.',
+            status: 'pending',
+            payload: { target: 'analytics' },
+          },
+        ];
+      }
+      if (/\blibrary|folders\b/i.test(qLower)) {
+        return [
+          {
+            id: makeId(),
+            type: 'navigate_app',
+            title: 'Open My Library',
+            summary: 'Navigate to your Workspaces & Folders Library.',
+            status: 'pending',
+            payload: { target: 'library' },
+          },
+        ];
+      }
+      if (/\bdashboard\b/i.test(qLower)) {
+        return [
+          {
+            id: makeId(),
+            type: 'navigate_app',
+            title: 'Open Dashboard',
+            summary: 'Navigate to the Study Dashboard.',
+            status: 'pending',
+            payload: { target: 'dashboard' },
+          },
+        ];
+      }
+    }
+  }
+
+  return [];
+}
+

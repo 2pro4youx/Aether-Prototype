@@ -206,37 +206,65 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
     return createPortal(
       <AnimatePresence>
         {isOpen && (
-          <div className="fixed inset-0 z-[445] flex items-center justify-center p-2.5 sm:p-5 pointer-events-auto">
+          <motion.div
+            key="monthly-recap-portal-root"
+            initial={{ opacity: 0 }}
+            animate={{
+              opacity: 1,
+              transition: { duration: lowEndMode ? 0.16 : 0.3, ease: [0.22, 1, 0.36, 1] },
+            }}
+            exit={{
+              opacity: 0,
+              transition: { duration: lowEndMode ? 0.16 : 0.28, ease: [0.22, 1, 0.36, 1] },
+            }}
+            className="fixed inset-0 z-[445] flex items-center justify-center p-2.5 sm:p-5 pointer-events-auto"
+          >
             {/* Cosmic Backdrop */}
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1, transition: { duration: lowEndMode ? 0.16 : 0.35 } }}
-              exit={{ opacity: 0, transition: { duration: lowEndMode ? 0.12 : 0.22 } }}
+            <div
               onClick={onClose}
+              aria-hidden="true"
               className={`fixed inset-0 ${lowEndMode ? '' : 'backdrop-blur-xl'} ${
                 darkMode ? 'bg-slate-950/88' : 'bg-slate-900/55'
               }`}
             />
 
-            {/* STAGE A: Ultra-Cooked Multi-Stage Eclipse Reveal Sequence */}
-            <AnimatePresence mode="wait">
-              {revealStage !== 'revealed' ? (
-                <motion.div
-                  key="eclipse-reveal-stage"
-                  initial={{ opacity: 0, scale: 0.94 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{
-                    opacity: 0,
-                    scale: 1.08,
-                    transition: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
-                  }}
-                  className="relative z-10 w-full max-w-2xl aspect-[4/3] sm:aspect-[16/10] rounded-3xl overflow-hidden border flex flex-col items-center justify-center select-none shadow-2xl"
-                  style={{
-                    backgroundColor: '#04060b',
-                    borderColor: `${coronaColor}45`,
-                    boxShadow: `0 32px 96px -16px rgba(0,0,0,0.9), 0 0 80px -24px ${coronaColor}45`,
-                  }}
-                >
+            {/* Modal Exit Envelope — ensures either reveal stage or wrapped sheet exits seamlessly in unison with the backdrop */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{
+                opacity: 1,
+                scale: 1,
+                y: 0,
+                transition: { duration: lowEndMode ? 0.16 : 0.32, ease: [0.22, 1, 0.36, 1] },
+              }}
+              exit={{
+                opacity: 0,
+                scale: 0.955,
+                y: 12,
+                transition: { duration: lowEndMode ? 0.14 : 0.24, ease: [0.22, 1, 0.36, 1] },
+              }}
+              style={{ willChange: 'transform, opacity' }}
+              className="relative z-10 w-full flex items-center justify-center pointer-events-none"
+            >
+              {/* STAGE A: Ultra-Cooked Multi-Stage Eclipse Reveal Sequence */}
+              <AnimatePresence mode="wait" initial={false}>
+                {revealStage !== 'revealed' ? (
+                  <motion.div
+                    key="eclipse-reveal-stage"
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{
+                      opacity: 0,
+                      scale: 1.06,
+                      transition: { duration: lowEndMode ? 0.16 : 0.36, ease: [0.22, 1, 0.36, 1] },
+                    }}
+                    className="pointer-events-auto relative w-full max-w-2xl aspect-[4/3] sm:aspect-[16/10] rounded-3xl overflow-hidden border flex flex-col items-center justify-center select-none shadow-2xl"
+                    style={{
+                      backgroundColor: '#04060b',
+                      borderColor: `${coronaColor}45`,
+                      boxShadow: `0 32px 96px -16px rgba(0,0,0,0.9), 0 0 80px -24px ${coronaColor}45`,
+                    }}
+                  >
                   {/* Orbital Starfield / Subtle Coordinate Grid */}
                   <div
                     className="absolute inset-0 pointer-events-none opacity-30"
@@ -432,7 +460,6 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
                   </button>
                 </motion.div>
               ) : (
-                /* STAGE B: Single-Page Compact Wrapped Sheet */
                 <motion.div
                   key="eclipse-wrapped-sheet"
                   role="dialog"
@@ -443,21 +470,27 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
                     opacity: 1,
                     scale: 1,
                     y: 0,
-                    transition: { duration: lowEndMode ? 0.16 : 0.45, ease: [0.22, 1, 0.36, 1] },
+                    transition: { duration: lowEndMode ? 0.16 : 0.4, ease: [0.22, 1, 0.36, 1] },
                   }}
-                  exit={{ opacity: 0, scale: 0.97, y: 8, transition: { duration: 0.18 } }}
+                  exit={{
+                    opacity: 0,
+                    scale: 0.96,
+                    y: 10,
+                    transition: { duration: lowEndMode ? 0.14 : 0.24, ease: [0.22, 1, 0.36, 1] },
+                  }}
                   style={{
                     borderColor: `${activePalette.primary}48`,
                     boxShadow: darkMode
                       ? `0 28px 80px -16px rgba(0,0,0,0.88), 0 0 42px -12px ${activePalette.primary}28`
                       : `0 28px 80px -16px rgba(15,23,42,0.22), 0 0 36px -12px ${activePalette.primary}20`,
                   }}
-                  className={`relative z-10 w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-3xl border shadow-2xl liquid-glass no-lift ${
+                  className={`pointer-events-auto relative w-full max-w-4xl max-h-[92dvh] overflow-y-auto rounded-3xl border shadow-2xl ${
                     darkMode
-                      ? 'bg-slate-950/95 text-slate-100'
-                      : 'bg-white/95 text-slate-900'
+                      ? 'bg-slate-950/96 text-slate-100'
+                      : 'bg-white/96 text-slate-900'
                   }`}
                 >
+                  {/* STAGE B: Single-Page Compact Wrapped Sheet */}
                   {/* Subtle Ambient Top Halo */}
                   <div
                     className="pointer-events-none absolute inset-x-0 top-0 h-36 opacity-25"
@@ -629,6 +662,12 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
                                 </span>
                               )}
                             </div>
+                            <p
+                              className="text-[11.5px] font-mono font-bold tabular-nums mt-1"
+                              style={{ color: accentText }}
+                            >
+                              {stats.consistencyPct}% consistency
+                            </p>
                           </div>
                           <Clock className="w-4 h-4 shrink-0 opacity-75" style={{ color: accentText }} />
                         </div>
@@ -738,7 +777,9 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
                             >
                               {hoveredBar
                                 ? formatRecapDurationCompact(hoveredBar.seconds)
-                                : `${stats.consistencyPct}% consistency`}
+                                : stats.peakDay
+                                ? `Peak ${formatRecapDurationCompact(stats.peakDay.seconds)}`
+                                : '31d Window'}
                             </span>
                           </div>
                         </div>
@@ -1038,7 +1079,8 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
                 </motion.div>
               )}
             </AnimatePresence>
-          </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>,
       document.body
