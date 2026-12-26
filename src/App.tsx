@@ -224,6 +224,14 @@ import {
   SOURCE_TOUCH_DEBOUNCE_MS,
   useSourceArchivingDisabled,
 } from './utils/sourceRetention';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import {
+  countPendingOfflineChanges,
+  loadAllOfflineSnapshots,
+  loadOfflineSyncQueue,
+  persistOfflineSyncQueue,
+  saveOfflineSnapshot,
+} from './utils/offlineWorkspaceStore';
 
 const EMPTY_SOURCES: NotebookSource[] = [];
 const EMPTY_NOTEBOOKS: OneNoteNotebook[] = [];
@@ -846,6 +854,19 @@ export default function App() {
   isAuthModalOpenRef.current = isAuthModalOpen;
   const [isReleaseChangelogOpen, setIsReleaseChangelogOpen] = useState(false);
   const [isGpuPromptOpen, setIsGpuPromptOpen] = useState(false);
+  const isOnline = useOnlineStatus();
+  const isOnlineRef = useRef(isOnline);
+  isOnlineRef.current = isOnline;
+  const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('aether_durable_sync_ledger_v1');
+      if (!raw) return 0;
+      const parsed = JSON.parse(raw);
+      return countPendingOfflineChanges(parsed);
+    } catch {
+      return 0;
+    }
+  });
 
   type SyncSliceKey = 'workspaces' | AppStateKey;
   const TAB_DIRTY_SLICES_KEY = 'aether_tab_dirty_slices_v1';
@@ -912,6 +933,13 @@ export default function App() {
     } catch {
       // ignore storage quota errors
     }
+    setPendingOfflineCount(countPendingOfflineChanges(ledger));
+    void persistOfflineSyncQueue({
+      uid: ledger.uid,
+      dirtySlices: ledger.dirtySlices,
+      dirtyWorkspaces: ledger.dirtyWorkspaces,
+      deletedWorkspaces: ledger.deletedWorkspaces,
+    });
   }, []);
 
   const getCurrentLedgerUid = useCallback((): string => {
@@ -1774,6 +1802,27 @@ export default function App() {
         PERSONALIZATION_STORAGE_KEY,
       ].forEach((k) => localStorage.removeItem(k));
       clearAllWorkspaceViewMemory();
+      void Promise.all([
+        saveOfflineSnapshot('workspaces', []),
+        saveOfflineSnapshot('libraryItems', []),
+        saveOfflineSnapshot('folders', ['Assorted Workspaces']),
+        saveOfflineSnapshot('dashboard', {
+          cards: DEFAULT_DASHBOARD_CARDS,
+          tasks: [],
+          planners: [],
+          scratchpadNotes: [],
+          syllabusCourses: [],
+          examSchedules: [],
+          timetableSlots: [],
+          localCalendarEvents: [],
+        }),
+        persistOfflineSyncQueue({
+          uid: '',
+          dirtySlices: {},
+          dirtyWorkspaces: {},
+          deletedWorkspaces: {},
+        }),
+      ]);
 
       setActiveGeminiApiKey('');
       setSyncedGeminiKey('');
@@ -2170,6 +2219,7 @@ export default function App() {
 
   const persistWorkspacesToLocalStorage = useCallback((wsList: Workspace[]) => {
     void persistAllUploadedBinaries(wsList);
+    void saveOfflineSnapshot('workspaces', wsList);
     try {
       localStorage.setItem('aether_workspaces_v2', JSON.stringify(wsList));
       return;
@@ -2417,6 +2467,93 @@ export default function App() {
     });
   }, []);
 
+  // Rehydrate fuller IndexedDB snapshots & queued offline sync ledger on cold boot if localStorage was empty or compacted
+  const hydratedOfflineSnapshotRef = useRef(false);
+  useEffect(() => {
+    if (hydratedOfflineSnapshotRef.current) return;
+    hydratedOfflineSnapshotRef.current = true;
+    void (async () => {
+      try {
+        const [snapshots, queued] = await Promise.all([
+          loadAllOfflineSnapshots(),
+          loadOfflineSyncQueue(),
+        ]);
+
+        if (queued) {
+          const ledger = readDurableSyncLedger();
+          let mergedLedger = false;
+          for (const [slice, ts] of Object.entries(queued.dirtySlices || {})) {
+            if (typeof ts === 'number' && ts > (ledger.dirtySlices[slice as SyncSliceKey] || 0)) {
+              ledger.dirtySlices[slice as SyncSliceKey] = ts;
+              localDirtySlicesRef.current.add(slice as SyncSliceKey);
+              mergedLedger = true;
+            }
+          }
+          for (const [wsId, ts] of Object.entries(queued.dirtyWorkspaces || {})) {
+            if (typeof ts === 'number' && ts > (ledger.dirtyWorkspaces[wsId] || 0)) {
+              ledger.dirtyWorkspaces[wsId] = ts;
+              dirtyWorkspaceIdsRef.current.add(wsId);
+              mergedLedger = true;
+            }
+          }
+          for (const [delId, ts] of Object.entries(queued.deletedWorkspaces || {})) {
+            if (typeof ts === 'number' && ts > (ledger.deletedWorkspaces[delId] || 0)) {
+              ledger.deletedWorkspaces[delId] = ts;
+              pendingDeletedWorkspaceIdsRef.current.add(delId);
+              mergedLedger = true;
+            }
+          }
+          if (mergedLedger) {
+            persistDirtySlices();
+            writeDurableSyncLedger(ledger);
+          }
+        }
+
+        if (
+          snapshots.workspaces &&
+          snapshots.workspaces.length > 0 &&
+          workspacesRef.current.length === 0
+        ) {
+          suppressNextSyncRef.current.workspaces = true;
+          setWorkspaces(snapshots.workspaces);
+        }
+        if (
+          snapshots.libraryItems &&
+          snapshots.libraryItems.length > 0 &&
+          libraryItemsRef.current.length === 0
+        ) {
+          suppressNextSyncRef.current.analytics = true;
+          setLibraryItems(snapshots.libraryItems);
+        }
+        if (
+          snapshots.folders &&
+          snapshots.folders.length > 1 &&
+          foldersRef.current.length <= 1
+        ) {
+          suppressNextSyncRef.current.analytics = true;
+          setFolders(snapshots.folders);
+        }
+        if (snapshots.dashboard) {
+          const curDash = latestSlicesRef.current.dashboard;
+          const snapDash = snapshots.dashboard;
+          const localHasContent =
+            curDash.tasks.length > 0 ||
+            curDash.planners.length > 0 ||
+            (curDash.scratchpadNotes || []).some((n) => Boolean(n.content?.trim()));
+          const snapHasContent =
+            (snapDash.tasks?.length || 0) > 0 ||
+            (snapDash.planners?.length || 0) > 0 ||
+            (snapDash.scratchpadNotes || []).some((n) => Boolean(n.content?.trim()));
+          if (!localHasContent && snapHasContent) {
+            applyDashboardRemote(snapDash);
+          }
+        }
+      } catch {
+        // Ignore IndexedDB snapshot hydration errors
+      }
+    })();
+  }, [persistDirtySlices, readDurableSyncLedger, writeDurableSyncLedger]);
+
   useEffect(() => {
     if (!activeWorkspaceId && activeTab === 'notebooklm' && workspaces.length > 0) {
       const firstOpen = workspaces.find((w) => !w.isClosed);
@@ -2512,6 +2649,7 @@ export default function App() {
 
   useEffect(() => {
     safeSetLocalStorage('aether_folders_v3', JSON.stringify(folders));
+    void saveOfflineSnapshot('folders', folders);
   }, [folders]);
 
   // One-time clean slate migration: remove obsolete v1 duplicate keys without wiping existing v2 user workspaces
@@ -2636,17 +2774,26 @@ export default function App() {
       const reqId = Date.now();
       setThemeTransition({ id: reqId, fromDark: darkMode, toDark: newDark });
 
-      // Flip actual light/dark theme invisibly right at the frosted blur crest while Sun <-> Moon morphs
+      // Flip light/dark theme at crest while suppressing hundreds of simultaneous DOM color transitions
       themeSwapTimerRef.current = setTimeout(() => {
-        setDarkMode(newDark);
+        document.documentElement.dataset.themeSwitching = 'true';
+        React.startTransition(() => {
+          setDarkMode(newDark);
+        });
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            delete document.documentElement.dataset.themeSwitching;
+          });
+        });
         themeSwapTimerRef.current = null;
-      }, prefersReducedMotion ? 70 : 270);
+      }, prefersReducedMotion ? 50 : 175);
 
-      // Unmount overlay cleanly after the blur finishes fading out
+      // Unmount overlay cleanly after optical exit finishes
       themeClearTimerRef.current = setTimeout(() => {
+        delete document.documentElement.dataset.themeSwitching;
         setThemeTransition((cur) => (cur?.id === reqId ? null : cur));
         themeClearTimerRef.current = null;
-      }, prefersReducedMotion ? 440 : 1040);
+      }, prefersReducedMotion ? 260 : 660);
     },
     [darkMode]
   );
@@ -3194,25 +3341,40 @@ export default function App() {
     [glowMultiplierRef, setGlowMultiplier, updateGlowMultiplier]
   );
 
-  // Dismiss initial pre-paint #aether-boot-loader cleanly once React has committed first frame
+  // Dismiss initial pre-paint #aether-boot-loader smoothly after first layout/WebGL frames settle
   useEffect(() => {
     const loader = document.getElementById('aether-boot-loader');
     if (!loader) return;
     let raf1 = 0;
     let raf2 = 0;
+    let settleTimer: number | null = null;
     let removeTimer: number | null = null;
+    let removed = false;
+    const finishRemove = () => {
+      if (removed) return;
+      removed = true;
+      loader.remove();
+    };
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.target === loader && e.propertyName === 'opacity') {
+        finishRemove();
+      }
+    };
     raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
-        loader.classList.add('aether-boot-exit');
-        removeTimer = window.setTimeout(() => {
-          loader.remove();
-        }, 420);
+        settleTimer = window.setTimeout(() => {
+          loader.addEventListener('transitionend', onTransitionEnd);
+          loader.classList.add('aether-boot-exit');
+          removeTimer = window.setTimeout(finishRemove, 560);
+        }, 140);
       });
     });
     return () => {
       if (raf1) window.cancelAnimationFrame(raf1);
       if (raf2) window.cancelAnimationFrame(raf2);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
       if (removeTimer !== null) window.clearTimeout(removeTimer);
+      loader.removeEventListener('transitionend', onTransitionEnd);
     };
   }, []);
 
@@ -3355,6 +3517,7 @@ export default function App() {
 
   // Persist library items (sources, notebooks, and conversations live canonically inside aether_workspaces_v2)
   useEffect(() => {
+    void saveOfflineSnapshot('libraryItems', libraryItems);
     try {
       localStorage.setItem('aether_library_v2', JSON.stringify(libraryItems));
     } catch (err) {
@@ -4233,6 +4396,12 @@ export default function App() {
       user: User,
       options?: { force?: boolean; preserveLocal?: boolean; authoritativeLocal?: boolean }
     ): Promise<{ syncedGeminiKey?: string; error?: string } | void> => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsCloudSyncReady(false);
+        setCloudSyncStatus('idle');
+        setCloudSyncError(null);
+        return {};
+      }
       if (options?.force) {
         clearSyncQuotaPause();
       } else if (isSyncQuotaPaused()) {
@@ -4940,10 +5109,15 @@ export default function App() {
         // forcibly kicking them out to the Lander page after reload or idle browser suspension.
         const saved = getSavedAuthProfile();
         if (!saved.isGuest && saved.email) {
-          setCloudSyncStatus('error');
-          setCloudSyncError(
-            'Cloud session paused after reload or idle. Your work is saved locally — click Retry Sync in Settings to reconnect Google.'
-          );
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setCloudSyncStatus('idle');
+            setCloudSyncError(null);
+          } else {
+            setCloudSyncStatus('error');
+            setCloudSyncError(
+              'Cloud session paused after reload or idle. Your work is saved locally — click Retry Sync in Settings to reconnect Google.'
+            );
+          }
         } else {
           setCloudSyncStatus('idle');
           setCloudSyncError(null);
@@ -5048,6 +5222,11 @@ export default function App() {
   }, [hydrateAndSubscribeUser]);
 
   const handleForceCloudSync = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCloudSyncStatus('idle');
+      setCloudSyncError(null);
+      return;
+    }
     const activeFbUser = firebaseUserRef.current || auth.currentUser;
     if (!activeFbUser) {
       if (!authProfileRef.current.isGuest) {
@@ -5145,6 +5324,7 @@ export default function App() {
     };
 
     const maybeRetryAutoSync = async (forceOnReconnect: boolean) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const user = firebaseUserRef.current || auth.currentUser;
       if (!user || isSigningOutRef.current) return;
       await refreshAuthTokenIfStale(forceOnReconnect ? 0 : 20 * 60 * 1000);
@@ -5168,6 +5348,17 @@ export default function App() {
       }
     };
 
+    const handleOffline = () => {
+      clearPendingSyncTimers();
+      setIsCloudSyncReady(false);
+      if (cloudUnsubRef.current) {
+        cloudUnsubRef.current();
+        cloudUnsubRef.current = null;
+      }
+      setCloudSyncStatus('idle');
+      setCloudSyncError(null);
+    };
+
     // Proactively refresh the 1-hour Firebase ID token every 40 minutes while the tab stays open/idle
     const keepAliveTimer = window.setInterval(() => {
       void refreshAuthTokenIfStale(35 * 60 * 1000);
@@ -5188,16 +5379,18 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeunload', handlePageHide);
     return () => {
       window.clearInterval(keepAliveTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
     };
-  }, [flushAllCloudSync, getPendingBackupImport, hydrateAndSubscribeUser]);
+  }, [clearPendingSyncTimers, flushAllCloudSync, getPendingBackupImport, hydrateAndSubscribeUser]);
 
   // Track previous state values per slice so auth/readiness toggles alone never trigger false dirty flags
   const prevWorkspacesSyncRef = useRef(workspaces);
@@ -5293,6 +5486,7 @@ export default function App() {
       dirtyWorkspaceIdsRef.current.size > 0 || pendingDeletedWorkspaceIdsRef.current.size > 0;
 
     if (
+      !isOnline ||
       !firebaseUser ||
       !isCloudSyncReady ||
       isSigningOutRef.current ||
@@ -5434,6 +5628,7 @@ export default function App() {
     workspaces,
     firebaseUser,
     isCloudSyncReady,
+    isOnline,
     clearSliceDirty,
     markSliceDirty,
     markWorkspaceDirty,
@@ -5477,7 +5672,19 @@ export default function App() {
       }
     }
 
+    void saveOfflineSnapshot('dashboard', {
+      cards: dashboardCards,
+      tasks,
+      planners,
+      scratchpadNotes,
+      syllabusCourses,
+      examSchedules,
+      timetableSlots,
+      localCalendarEvents,
+    });
+
     if (
+      !isOnline ||
       !firebaseUser ||
       !isCloudSyncReady ||
       isSigningOutRef.current ||
@@ -5543,6 +5750,7 @@ export default function App() {
     localCalendarEvents,
     firebaseUser,
     isCloudSyncReady,
+    isOnline,
     clearSliceDirty,
     markSliceDirty,
     markCloudSyncError,
@@ -5575,6 +5783,7 @@ export default function App() {
     }
 
     if (
+      !isOnline ||
       !firebaseUser ||
       !isCloudSyncReady ||
       isSigningOutRef.current ||
@@ -5632,6 +5841,7 @@ export default function App() {
     activeWorkspaceId,
     firebaseUser,
     isCloudSyncReady,
+    isOnline,
     clearSliceDirty,
     markSliceDirty,
     markCloudSyncError,
@@ -5731,6 +5941,7 @@ export default function App() {
     }
 
     if (
+      !isOnline ||
       !firebaseUser ||
       !isCloudSyncReady ||
       isSigningOutRef.current ||
@@ -5798,6 +6009,7 @@ export default function App() {
     geminiPersonalization,
     firebaseUser,
     isCloudSyncReady,
+    isOnline,
     clearSliceDirty,
     markSliceDirty,
     markCloudSyncError,
@@ -5825,6 +6037,7 @@ export default function App() {
     }
 
     if (
+      !isOnline ||
       !firebaseUser ||
       !isCloudSyncReady ||
       isSigningOutRef.current ||
@@ -5877,6 +6090,7 @@ export default function App() {
     floatingChatByWorkspace,
     firebaseUser,
     isCloudSyncReady,
+    isOnline,
     clearSliceDirty,
     markSliceDirty,
     markCloudSyncError,
@@ -11120,6 +11334,8 @@ export default function App() {
           smoothScroll={effectiveSmoothScroll}
           onOpenCommandPalette={handleOpenCommandPalette}
           isCommandPaletteOpen={commandPaletteState.open}
+          isOnline={isOnline}
+          pendingOfflineCount={pendingOfflineCount}
         />
 
         {/* Main Tab View Switcher — Unified Aether-Note smooth blur-out -> hold -> blur-in stage (strictly below Workspaces Studio tile) */}
@@ -11407,6 +11623,8 @@ export default function App() {
                       lastCloudSyncAt={lastCloudSyncAt}
                       onForceCloudSync={handleForceCloudSync}
                       onConnectGoogleAccount={handleConnectGoogleFromSettings}
+                      isOnline={isOnline}
+                      pendingOfflineCount={pendingOfflineCount}
                       isSigningOut={isSigningOut}
                       workspaceCount={workspaces.length}
                       nightcoreMouseConfig={nightcoreMouseConfig}

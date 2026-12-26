@@ -4464,4 +4464,8 @@ html[data-low-end-mode="true"] .settings-tab-reveal {
   animation-duration: 75ms !important;
 }
 
-
+/* Freeze DOM transition cascades during instantaneous theme flips behind the overlay */
+html[data-theme-switching="true"] body,
+html[data-theme-switching="true"] :not([data-theme-overlay="true"]):not([data-theme-overlay="true"] *) {
+  transition-property: none !important;
+}

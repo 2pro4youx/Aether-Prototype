@@ -47,18 +47,33 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
-    id: 'rel-aet-encrypted-format',
+    id: 'rel-pwa-offline-sync',
     category: 'workspace',
     releaseGroup: 'dec25-late',
-    dateLabel: 'Dec 25, 2026 · v2.40',
-    tag: 'New · AES-256 .aet',
-    title: 'Native Encrypted .aet Archive Format for Every Export',
+    dateLabel: 'Dec 25, 2026 · v2.43',
+    tag: 'Latest · Offline PWA',
+    title: 'Offline-First Progressive Web App, IndexedDB Auto-Sync & Graceful Offline Guards',
     summary:
-      'Aether now exports all full backups, Library folders, selective workspaces, and standalone assets exclusively as native binary .aet archives sealed with AES-256-GCM encryption and gzip compression—never plaintext JSON.',
+      'Aether now installs cleanly as an offline-ready standalone PWA (#000000 pitch-black manifest, autoUpdate service worker, and IndexedDB sync queue) so you can create and edit notes offline and sync automatically when connectivity returns.',
     bullets: [
-      'Uses Web Crypto AES-256-GCM with AAD-authenticated binary headers, PBKDF2-HMAC-SHA256 key derivation, and gzip payload compression for compact, tamper-evident archives.',
-      'Add an optional custom passphrase when exporting backups or individual workspaces, with instant passphrase unlock prompts during import and automatic legacy .json import support.',
-      'Featured inside the Notification Center with one-tap access to Encrypted Backup & Restore in Settings.',
+      'Configured vite-plugin-pwa with registerType: "autoUpdate", static asset precaching (JS, CSS, HTML, ICO, PNG, SVG, fonts), pitch-black #000000 standalone manifest, and an in-app Install button inside Settings -> Session.',
+      'Mirrored uncompacted workspaces, folders, Aether-Note notebooks, library assets, dashboard state, and pending sync queues into IndexedDB with automatic Firestore reconciliation upon reconnect.',
+      'Added live navigator.onLine / online / offline tracking with a subtle top-left Offline badge and clear disabled tooltips on AI/RAG chat, Gemini Workspace, Eclipse, AI image scans, Google Sign-In, and Google Calendar sync.',
+    ],
+  },
+  {
+    id: 'rel-boot-loader-simplified-gfx-note-blur',
+    category: 'performance',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.42',
+    tag: 'Speed & Polish',
+    title: 'Theme-Matched Boot Loader, Simplified Graphics Setup & Lighter Aether-Note Drag Blur',
+    summary:
+      'Faster startup feedback matched cleanly to your palette, stripped-back Graphics & Low-End Mode settings without walls of text, and lighter translucent drag cards in Aether-Note.',
+    bullets: [
+      'Added a sleek GPU-composited boot loading animation synced immediately to your saved dark/light theme and active color palette while modules hydrate.',
+      'Abstracted Graphics, Low-End Mode, and NASA PC tuning into a clean, scan-friendly control card inside Settings.',
+      'Lightened the frosted blur behind dragged Aether-Note blocks back to crisp, subtle translucency.',
     ],
   },
   {
@@ -76,6 +91,22 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
       'Added a toggleable FPS & frame-time HUD overlay in Settings -> General, minimal matte Eclipse moon emblem, and top header reveal animation whenever switching workspaces or windows (Aether Studio, Aether-Note, Gemini Workspace).',
     ],
   },
+  {
+    id: 'rel-aet-encrypted-format',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 25, 2026 · v2.40',
+    tag: 'AES-256 .aet',
+    title: 'Native Encrypted .aet Archive Format for Every Export',
+    summary:
+      'Aether now exports all full backups, Library folders, selective workspaces, and standalone assets exclusively as native binary .aet archives sealed with AES-256-GCM encryption and gzip compression—never plaintext JSON.',
+    bullets: [
+      'Uses Web Crypto AES-256-GCM with AAD-authenticated binary headers, PBKDF2-HMAC-SHA256 key derivation, and gzip payload compression for compact, tamper-evident archives.',
+      'Add an optional custom passphrase when exporting backups or individual workspaces, with instant passphrase unlock prompts during import and automatic legacy .json import support.',
+      'Featured inside the Notification Center with one-tap access to Encrypted Backup & Restore in Settings.',
+    ],
+  },
+
   {
     id: 'rel-hw-auto-low-end',
     category: 'performance',
@@ -317,7 +348,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 25 Release
+                        Dec 25 · v2.43
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

@@ -63,6 +63,7 @@ import {
 import { callGeminiChat } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   extractFirstName,
   getGeminiPersonalization,
@@ -829,6 +830,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   eclipseControlContext,
   onExecuteEclipseAction,
 }) => {
+  const isOnline = useOnlineStatus();
+  const canUseAi = hasGeminiApiKey && isOnline;
   const isGlobalSyncMode = eclipseSyncMode === 'global';
   const effectiveContextWsId =
     contextWorkspaceId !== undefined
@@ -2314,7 +2317,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const handleSend = async (e?: React.FormEvent, overridePrompt?: string) => {
     if (e) e.preventDefault();
-    if (!hasGeminiApiKey) return;
+    if (!canUseAi) return;
     const rawTyped = typeof overridePrompt === 'string' ? overridePrompt.trim() : input.trim();
     if ((!rawTyped && attachments.length === 0) || isLoading || isProcessingFiles) return;
 
@@ -3684,8 +3687,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       : 'bg-white/84 text-slate-900'
                   }`}
                 >
-                  {/* Integrated No API Key Notice */}
-                  {!hasGeminiApiKey && (
+                  {/* Integrated No API Key / Offline Notice */}
+                  {(!hasGeminiApiKey || !isOnline) && (
                     <div
                       className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[10.5px] rounded-t-2xl ${
                         darkMode
@@ -3694,9 +3697,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       }`}
                     >
                       <span className="leading-snug truncate">
-                        Add a Gemini API key in Settings to use {eclipseName}.
+                        {!isOnline
+                          ? `Offline — ${eclipseName} AI requires an internet connection.`
+                          : `Add a Gemini API key in Settings to use ${eclipseName}.`}
                       </span>
-                      {onOpenSettings && (
+                      {isOnline && !hasGeminiApiKey && onOpenSettings && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3829,7 +3834,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       ref={inputRef}
                       rows={1}
                       data-lenis-prevent
-                      disabled={!hasGeminiApiKey}
+                      disabled={!canUseAi}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onPaste={handleInputPaste}
@@ -3841,7 +3846,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         }
                       }}
                       placeholder={
-                        !hasGeminiApiKey
+                        !isOnline
+                          ? `Offline — ${eclipseName} AI requires an internet connection...`
+                          : !hasGeminiApiKey
                           ? `Add a Gemini API key in Settings to enable ${eclipseName}...`
                           : replyingTo
                           ? 'Ask a follow-up about the selected message...'
@@ -3850,6 +3857,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           : isWideLayout
                           ? `Ask ${eclipseName} anything, paste screenshots, or attach PDF / DOCX...`
                           : `Ask ${eclipseName} or attach files...`
+                      }
+                      title={
+                        !isOnline
+                          ? 'Offline — AI chat requires an internet connection'
+                          : !hasGeminiApiKey
+                          ? 'Add a Gemini API key in Settings'
+                          : undefined
                       }
                       className={`w-full bg-transparent border-0 text-[12.5px] leading-relaxed resize-none min-h-[28px] max-h-[132px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
                         darkMode
@@ -3869,10 +3883,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     <div className="flex items-center gap-1 min-w-0">
                       <div ref={attachMenuRef} className="relative shrink-0">
                         <motion.button
-                          whileHover={hasGeminiApiKey ? { scale: 1.04 } : undefined}
-                          whileTap={hasGeminiApiKey ? { scale: 0.95 } : undefined}
+                          whileHover={canUseAi ? { scale: 1.04 } : undefined}
+                          whileTap={canUseAi ? { scale: 0.95 } : undefined}
                           type="button"
-                          disabled={!hasGeminiApiKey}
+                          disabled={!canUseAi}
                           onClick={() => setShowAttachMenu((v) => !v)}
                           className={`h-7 rounded-xl border transition flex items-center justify-center gap-1 text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                             isWideLayout ? 'px-2.5' : 'px-2'
@@ -3890,7 +3904,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               ? { borderColor: `${activePalette.primary}66` }
                               : undefined
                           }
-                          title="Attach Image, PDF, DOCX, PPTX or Document"
+                          title={
+                            !isOnline
+                              ? 'Offline — AI attachment analysis requires an internet connection'
+                              : !hasGeminiApiKey
+                              ? 'Add a Gemini API key in Settings to attach files'
+                              : 'Attach Image, PDF, DOCX, PPTX or Document'
+                          }
                           aria-label={`Attach files to ${eclipseName}`}
                         >
                           <Plus
@@ -3993,17 +4013,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
                       {/* Quick 1-Click Image Upload Shortcut */}
                       <motion.button
-                        whileHover={hasGeminiApiKey ? { scale: 1.05 } : undefined}
-                        whileTap={hasGeminiApiKey ? { scale: 0.94 } : undefined}
+                        whileHover={canUseAi ? { scale: 1.05 } : undefined}
+                        whileTap={canUseAi ? { scale: 0.94 } : undefined}
                         type="button"
-                        disabled={!hasGeminiApiKey}
+                        disabled={!canUseAi}
                         onClick={() => imageInputRef.current?.click()}
                         className={`h-7 px-2 rounded-xl border transition flex items-center justify-center gap-1 text-[10.5px] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 ${
                           darkMode
                             ? 'bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-white/[0.08] hover:border-white/10'
                             : 'bg-transparent border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100 hover:border-slate-200'
                         }`}
-                        title="Quick upload image or screenshot"
+                        title={
+                          !isOnline
+                            ? 'Offline — image analysis requires an internet connection'
+                            : 'Quick upload image or screenshot'
+                        }
                         aria-label="Quick upload image"
                       >
                         <ImageIcon className="w-3.5 h-3.5" />
@@ -4018,15 +4042,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           whileHover={{ scale: 1.04 }}
                           whileTap={{ scale: 0.95 }}
                           type="button"
-                          disabled={!hasGeminiApiKey || isProcessingFiles}
+                          disabled={!canUseAi || isProcessingFiles}
                           onClick={() => handleSend(undefined, 'annote')}
-                          className="h-7 px-2 rounded-xl border text-[10.5px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 disabled:opacity-40"
+                          className="h-7 px-2 rounded-xl border text-[10.5px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                           style={{
                             backgroundColor: `${activePalette.primary}1f`,
                             borderColor: `${activePalette.primary}60`,
                             color: activePalette.primary,
                           }}
-                          title="Extract & add attached content straight to the open Aether-Note page"
+                          title={
+                            !isOnline
+                              ? 'Offline — AI Annote extraction requires an internet connection'
+                              : 'Extract & add attached content straight to the open Aether-Note page'
+                          }
                         >
                           <NotebookPen className="w-3 h-3 shrink-0" />
                           <span>Annote</span>
@@ -4063,32 +4091,32 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       ) : (
                         <motion.button
                           whileHover={
-                            hasGeminiApiKey && (input.trim() || attachments.length > 0)
+                            canUseAi && (input.trim() || attachments.length > 0)
                               ? { scale: 1.06 }
                               : undefined
                           }
                           whileTap={
-                            hasGeminiApiKey && (input.trim() || attachments.length > 0)
+                            canUseAi && (input.trim() || attachments.length > 0)
                               ? { scale: 0.94 }
                               : undefined
                           }
                           type="submit"
                           disabled={
-                            !hasGeminiApiKey ||
+                            !canUseAi ||
                             (!input.trim() && attachments.length === 0) ||
                             isProcessingFiles
                           }
                           className={`${
                             isWideLayout ? 'w-8 h-8' : 'w-7 h-7'
                           } rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 ${
-                            hasGeminiApiKey && (input.trim() || attachments.length > 0) && !isProcessingFiles
+                            canUseAi && (input.trim() || attachments.length > 0) && !isProcessingFiles
                               ? 'text-slate-950 opacity-100 cursor-pointer shadow-md'
                               : darkMode
                               ? 'bg-white/[0.06] border-white/12 text-slate-500 opacity-55 cursor-not-allowed'
                               : 'bg-slate-100 border-slate-200 text-slate-400 opacity-65 cursor-not-allowed'
                           }`}
                           style={
-                            hasGeminiApiKey && (input.trim() || attachments.length > 0) && !isProcessingFiles
+                            canUseAi && (input.trim() || attachments.length > 0) && !isProcessingFiles
                               ? {
                                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                                   borderColor: `${activePalette.primary}99`,
@@ -4096,7 +4124,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                                 }
                               : undefined
                           }
-                          title="Send Prompt"
+                          title={
+                            !isOnline
+                              ? 'Offline — AI chat requires an internet connection'
+                              : hasGeminiApiKey
+                              ? 'Send Prompt'
+                              : 'Add a Gemini API key in Settings to send'
+                          }
                           aria-label="Send Prompt"
                         >
                           <ArrowUp className="w-4 h-4 stroke-[2.6]" />

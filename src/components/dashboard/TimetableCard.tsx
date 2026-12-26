@@ -47,6 +47,7 @@ import {
 } from '../../types';
 import { DashboardModal } from './DashboardModal';
 import { decodeTimetableImage, getActiveGeminiApiKey } from '../../utils/geminiClient';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   extractTimedTasksForCalendar,
   getGoogleCalendarAccessToken,
@@ -451,6 +452,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   // Google Calendar & Tasks sync menu state
   // Unimported Google Calendar sessions stay hidden by default until explicitly enabled
+  const isOnline = useOnlineStatus();
   const [showCalendarSyncModal, setShowCalendarSyncModal] = useState(false);
   const [syncTab, setSyncTab] = useState<'all' | 'events' | 'tasks'>('all');
   const [showSyncedInTimetable, setShowSyncedInTimetable] = useState<boolean>(false);
@@ -767,6 +769,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
     setDecodeError(null);
     setDecodeInfo(null);
+    if (!isOnline) {
+      setDecodeError('Offline — AI timetable photo scanning requires an internet connection.');
+      return;
+    }
     if (!getActiveGeminiApiKey().trim()) {
       setDecodeError('AI timetable scanning is disabled because no Gemini API key is configured. Add your key in Settings to enable AI scan.');
       return;
@@ -1123,6 +1129,10 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
   const handleRefreshGoogleInModal = async () => {
     if (!onChangeCalendarEvents) return;
+    if (!isOnline) {
+      setDecodeError('Offline — syncing Google Calendar requires an internet connection.');
+      return;
+    }
     setDecodeError(null);
     setDecodeInfo(null);
     setIsRefreshingGoogle(true);
@@ -1424,17 +1434,21 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
 
           <motion.button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isDecoding}
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.94 }}
+            onClick={() => isOnline && fileInputRef.current?.click()}
+            disabled={isDecoding || !isOnline}
+            whileHover={isOnline ? { y: -1 } : undefined}
+            whileTap={isOnline ? { scale: 0.94 } : undefined}
             transition={{ type: 'spring', stiffness: 480, damping: 30 }}
-            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            className={`adaptive-icon-btn-wide h-8 px-2 sm:px-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               darkMode
                 ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                 : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
             }`}
-            title="Upload timetable photo to decode automatically"
+            title={
+              !isOnline
+                ? 'Offline — AI photo decoding requires an internet connection'
+                : 'Upload timetable photo to decode automatically'
+            }
             aria-label="Upload Timetable Photo"
           >
             {isDecoding ? (
@@ -2948,8 +2962,13 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
               <button
                 type="button"
                 onClick={handleRefreshGoogleInModal}
-                disabled={isRefreshingGoogle}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition ${
+                disabled={isRefreshingGoogle || !isOnline}
+                title={
+                  !isOnline
+                    ? 'Offline — refreshing Google Calendar requires an internet connection'
+                    : 'Refresh Google Calendar events'
+                }
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'border-white/15 text-slate-200 hover:bg-white/10'
                     : 'border-slate-300 text-slate-800 hover:bg-white'

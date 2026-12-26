@@ -38,6 +38,7 @@ import { streamSyllabusFromImage, getActiveGeminiApiKey } from '../../utils/gemi
 import { isDashboardPageScrolling } from '../../hooks/useSmoothScroll';
 import { applySubsetOrder } from './useCardListDrag';
 import { SubCardReorderItem } from './SubCardReorderItem';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 
 interface SyllabusCardProps {
   courses: SyllabusCourse[];
@@ -333,6 +334,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   timetableSlots = [],
   onChangeCalendarEvents,
 }) => {
+  const isOnline = useOnlineStatus();
   const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.id || '');
   const [showAddCourse, setShowAddCourse] = useState(false);
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
@@ -501,6 +503,13 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
 
   const handleSyncGoogleCalendar = async () => {
     if (!onChangeCalendarEvents || calendarSyncing) return;
+    if (!isOnline) {
+      setCalendarSyncMessage({
+        kind: 'error',
+        text: 'Offline — syncing with Google Calendar requires an internet connection.',
+      });
+      return;
+    }
     setCalendarSyncing(true);
     setCalendarSyncMessage(null);
     try {
@@ -616,6 +625,25 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           queueTotal: 1,
           mode: modeOverride || 'auto',
           error: 'Only image and PDF files can be scanned into syllabus cards.',
+        });
+        return;
+      }
+
+      if (!isOnline) {
+        setLiveFeed({
+          status: 'error',
+          fileName: validFiles[0]?.name || 'Syllabus scan',
+          isPdf: Boolean(
+            validFiles[0]?.type === 'application/pdf' ||
+              validFiles[0]?.name.toLowerCase().endsWith('.pdf')
+          ),
+          statusMessage: 'Offline — AI syllabus scanning paused',
+          coursesAdded: 0,
+          topicsAdded: 0,
+          queueIndex: 1,
+          queueTotal: validFiles.length,
+          mode: modeOverride || 'auto',
+          error: 'Offline — AI syllabus scanning requires an internet connection. Manual courses & topics remain editable offline.',
         });
         return;
       }
@@ -914,6 +942,7 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
   );
 
   const triggerFilePicker = (mode?: LiveFeedMode) => {
+    if (!isOnline) return;
     scanModeOverrideRef.current = mode ?? null;
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -1296,8 +1325,9 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
           {/* Live Image-to-Card Scan button */}
           <button
             type="button"
+            disabled={!isOnline}
             onClick={() => triggerFilePicker('auto')}
-            className={`adaptive-icon-btn h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 ${
+            className={`adaptive-icon-btn h-8 px-2.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition hover:scale-[1.03] active:scale-95 shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               liveFeed?.status === 'streaming'
                 ? 'border-transparent text-slate-950'
                 : darkMode
@@ -1311,7 +1341,11 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                   }
                 : undefined
             }
-            title="Live image/PDF to card feed (or drag & drop / Ctrl+V a syllabus screenshot)"
+            title={
+              !isOnline
+                ? 'Offline — AI syllabus scanning requires an internet connection'
+                : 'Live image/PDF to card feed (or drag & drop / Ctrl+V a syllabus screenshot)'
+            }
             aria-label={liveFeed?.status === 'streaming' ? 'Live scan streaming' : 'Scan syllabus photo or PDF'}
           >
             {liveFeed?.status === 'streaming' ? (
@@ -1477,13 +1511,18 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 <>
                   <button
                     type="button"
+                    disabled={!isOnline}
                     onClick={() => triggerFilePicker()}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                       darkMode
                         ? 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
                         : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                     }`}
-                    title="Scan another syllabus image or PDF"
+                    title={
+                      !isOnline
+                        ? 'Offline — AI syllabus scanning requires an internet connection'
+                        : 'Scan another syllabus image or PDF'
+                    }
                   >
                     Scan more
                   </button>
@@ -1576,8 +1615,13 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
               <button
                 type="button"
                 onClick={handleSyncGoogleCalendar}
-                disabled={calendarSyncing}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition disabled:opacity-60 ${
+                disabled={calendarSyncing || !isOnline}
+                title={
+                  !isOnline
+                    ? 'Offline — syncing Google Calendar requires an internet connection'
+                    : 'Sync courses from Google Calendar'
+                }
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-slate-900/70 border-white/15 text-slate-100 hover:bg-slate-800'
                     : 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
@@ -2250,13 +2294,18 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                 />
                 <button
                   type="button"
+                  disabled={!isOnline}
                   onClick={() => triggerFilePicker('active')}
-                  className={`p-1.5 rounded-xl border transition shrink-0 ${
+                  className={`p-1.5 rounded-xl border transition shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-900/60 border-white/10 text-slate-300 hover:text-white hover:border-white/25'
                       : 'bg-white/80 border-slate-300 text-slate-600 hover:text-slate-900'
                   }`}
-                  title={`Stream topics from an image directly into ${activeCourse.code || activeCourse.name}`}
+                  title={
+                    !isOnline
+                      ? 'Offline — AI syllabus scanning requires an internet connection'
+                      : `Stream topics from an image directly into ${activeCourse.code || activeCourse.name}`
+                  }
                   aria-label={`Scan syllabus image into ${activeCourse.name}`}
                 >
                   <ImagePlus className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
@@ -2435,8 +2484,14 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
                     </p>
                     <button
                       type="button"
+                      disabled={!isOnline}
                       onClick={() => triggerFilePicker('active')}
-                      className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition ${
+                      title={
+                        !isOnline
+                          ? 'Offline — AI syllabus scanning requires an internet connection'
+                          : `Scan syllabus image into ${activeCourse.code || activeCourse.name}`
+                      }
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                         darkMode
                           ? 'bg-slate-900/50 border-white/10 text-slate-200 hover:border-white/25'
                           : 'bg-white/70 border-slate-200 text-slate-700 hover:bg-white'
@@ -2483,8 +2538,14 @@ export const SyllabusCard: React.FC<SyllabusCardProps> = React.memo(({
             </button>
             <button
               type="button"
+              disabled={!isOnline}
               onClick={() => triggerFilePicker('auto')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition ${
+              title={
+                !isOnline
+                  ? 'Offline — AI syllabus scanning requires an internet connection'
+                  : 'Scan a syllabus photo or PDF with AI'
+              }
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-900/60 border-white/15 text-slate-100 hover:bg-slate-800'
                   : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'

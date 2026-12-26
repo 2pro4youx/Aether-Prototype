@@ -987,6 +987,9 @@ export async function verifyGeminiApiKey(rawKey: string): Promise<VerifyKeyResul
   if (apiKey.length < 16 || /\s/.test(apiKey)) {
     return { valid: false, error: 'Invalid API key format. Keys should not contain spaces.' };
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { valid: false, error: 'You are offline. Connect to the internet to verify your Gemini API key.' };
+  }
 
   // 1. Try Express backend verify endpoint if available (fast 5.5s timeout)
   const backendCheck = await postBackendJson<VerifyKeyResult>(
@@ -1216,6 +1219,13 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       success: false,
       reply: '⚠️ **Gemini Disconnected**: Please enter a valid Gemini API key in Settings or Login to enable AI responses.',
       error: 'Gemini is disconnected. Please enter a valid Gemini API key in Settings or Login to enable AI features.',
+    };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      success: false,
+      reply: 'You are currently offline. AI chat is unavailable until your internet connection returns.',
+      error: 'Offline: AI chat requires an active internet connection.',
     };
   }
 
@@ -1648,6 +1658,9 @@ export async function generateGeminiImage(options: {
   if (!apiKey) {
     return { success: false, error: 'Gemini API key is missing. Please add a valid key in Settings.' };
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { success: false, error: 'Offline: AI image generation requires an internet connection.' };
+  }
 
   const normalizedRefs = referenceImages.slice(0, 3).map((r) => ({
     dataUrl: r.dataUrl,
@@ -1853,6 +1866,9 @@ export async function streamGeminiChat(
   if (!apiKey) {
     return { success: false, fullText: '', error: 'Gemini API key is missing.' };
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { success: false, fullText: '', error: 'Offline: AI streaming requires an internet connection.' };
+  }
 
   const streamSurface = agentContext?.surface || 'gemini-workspace';
   const personalization = buildActiveGeminiPersonalizationPayload(undefined, streamSurface);
@@ -1980,6 +1996,9 @@ export async function synthesizeStudyDocument(options: {
   model?: string;
 }): Promise<{ title: string; content: string; modelUsed?: string }> {
   const { type, sources, title = 'Research Synthesis', model } = options;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Studio AI synthesis requires an internet connection.');
+  }
   const apiKey = getActiveGeminiApiKey();
 
   const backendRes = await postBackendJson<{ title: string; content: string; modelUsed?: string }>(
@@ -2039,6 +2058,9 @@ export async function decodeExamScheduleImage(options: {
   mimeType?: string;
 }): Promise<{ exams: Array<Record<string, string>>; modelUsed?: string }> {
   const { imageDataUrl, mimeType: explicitMime } = options;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Exam schedule AI scan requires an internet connection.');
+  }
   const apiKey = getActiveGeminiApiKey();
 
   const backendRes = await postBackendJson<{ exams: Array<Record<string, string>>; modelUsed?: string }>(
@@ -2107,6 +2129,9 @@ export async function decodeTimetableImage(options: {
   mimeType?: string;
 }): Promise<{ slots: DecodedTimetableSlot[]; modelUsed?: string }> {
   const { imageDataUrl, mimeType: explicitMime } = options;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Timetable AI scan requires an internet connection.');
+  }
   const apiKey = getActiveGeminiApiKey();
 
   const prepped = await prepareTimetableImagesForDecoding(imageDataUrl, explicitMime || 'image/png');
@@ -2234,6 +2259,9 @@ export async function streamSyllabusFromImage(options: {
     onTopic,
   } = options;
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Syllabus AI scan requires an internet connection.');
+  }
   const apiKey = getActiveGeminiApiKey();
   let coursesCount = 0;
   let topicsCount = 0;

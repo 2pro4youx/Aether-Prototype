@@ -21,6 +21,7 @@ import {
   CARD_ITEM_TRANSITION,
 } from './cardItemMotion';
 import { evaluateExamScheduleStatus } from '../../utils/scheduleStatus';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 
 interface ExamScheduleCardProps {
   exams: ExamScheduleEntry[];
@@ -85,6 +86,7 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
   const [venue, setVenue] = useState('');
   const [notes, setNotes] = useState('');
 
+  const isOnline = useOnlineStatus();
   const [isDecoding, setIsDecoding] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [decodeInfo, setDecodeInfo] = useState<string | null>(null);
@@ -164,6 +166,10 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
 
     setDecodeError(null);
     setDecodeInfo(null);
+    if (!isOnline) {
+      setDecodeError('Offline — AI exam schedule photo scanning requires an internet connection.');
+      return;
+    }
     if (!getActiveGeminiApiKey().trim()) {
       setDecodeError('AI exam photo scanning is disabled because no Gemini API key is configured. Add your key in Settings to enable AI scan.');
       return;
@@ -358,14 +364,18 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isDecoding}
-            className={`adaptive-icon-btn-wide px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition whitespace-nowrap ${
+            onClick={() => isOnline && fileInputRef.current?.click()}
+            disabled={isDecoding || !isOnline}
+            className={`adaptive-icon-btn-wide px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               darkMode
                 ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                 : 'bg-white/70 border-slate-300 text-slate-800 hover:bg-white'
             }`}
-            title="Upload schedule photo to decode automatically"
+            title={
+              !isOnline
+                ? 'Offline — AI schedule photo decoding requires an internet connection'
+                : 'Upload schedule photo to decode automatically'
+            }
             aria-label="Upload exam schedule photo"
           >
             {isDecoding ? (

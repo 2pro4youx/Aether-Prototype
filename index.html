@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#0a0a0c" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Aether" />
+    <meta name="theme-color" content="#000000" />
     <title>Aether App</title>
     <script>
       (function () {
@@ -122,6 +124,7 @@
     <meta name="twitter:title" content="Aether App" />
     <meta name="twitter:description" content="A fluid, flexible and capable knowledge studio, uniting note taking with artificial intelligence and topographic study tracking with fully customizable liquid glass aesthetics and dashboards" />
     <meta name="twitter:image" content="/app-icon.jpg" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
     <link rel="icon" type="image/jpeg" href="/app-icon.jpg" />
@@ -137,29 +140,37 @@
         z-index: 99999;
         display: grid;
         place-items: center;
+        contain: strict;
         background-color: var(--palette-bg, #0a0a0c);
         color: var(--text-main, #f8fafc);
         font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         overflow: hidden;
         opacity: 1;
-        transform: scale(1);
-        transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+        transform: translate3d(0, 0, 0) scale(1);
+        backface-visibility: hidden;
+        transition:
+          opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
         will-change: opacity, transform;
       }
       #aether-boot-loader.aether-boot-exit {
         opacity: 0;
-        transform: scale(1.035);
+        transform: translate3d(0, -4px, 0) scale(1.016);
         pointer-events: none;
       }
       .aether-boot-aura {
         position: absolute;
-        width: min(76vw, 440px);
-        height: min(76vw, 440px);
+        width: min(72vw, 420px);
+        height: min(72vw, 420px);
         border-radius: 9999px;
-        background: radial-gradient(circle, var(--palette-primary, #94a3b8) 0%, var(--palette-accent, #e2e8f0) 35%, transparent 70%);
-        opacity: 0.14;
-        transform: translate3d(0, 0, 0) scale(0.95);
-        animation: aetherBootBreathe 3.2s ease-in-out infinite;
+        background: radial-gradient(
+          circle,
+          var(--palette-primary, #94a3b8) 0%,
+          var(--palette-accent, #e2e8f0) 32%,
+          transparent 68%
+        );
+        opacity: 0.12;
+        transform: translate3d(0, 0, 0);
         pointer-events: none;
       }
       .aether-boot-stack {
@@ -167,14 +178,27 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 20px;
+        gap: 18px;
+        transform: translate3d(0, 0, 0) scale(1);
+        opacity: 1;
+        backface-visibility: hidden;
+        animation: aetherBootStackIn 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+        transition:
+          opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: opacity, transform;
+      }
+      #aether-boot-loader.aether-boot-exit .aether-boot-stack {
+        opacity: 0;
+        transform: translate3d(0, 0, 0) scale(0.95);
       }
       .aether-boot-emblem {
         position: relative;
-        width: 88px;
-        height: 88px;
+        width: 80px;
+        height: 80px;
         display: grid;
         place-items: center;
+        transform: translate3d(0, 0, 0);
       }
       .aether-boot-ring-outer,
       .aether-boot-ring-inner {
@@ -182,78 +206,74 @@
         inset: 0;
         width: 100%;
         height: 100%;
+        transform: translate3d(0, 0, 0);
+        backface-visibility: hidden;
         will-change: transform;
       }
       .aether-boot-ring-outer {
-        animation: aetherBootSpinCW 1.75s cubic-bezier(0.55, 0.18, 0.45, 0.82) infinite;
+        animation: aetherBootSpinCW 1.35s linear infinite;
       }
       .aether-boot-ring-inner {
-        animation: aetherBootSpinCCW 1.35s linear infinite;
+        animation: aetherBootSpinCCW 2.2s linear infinite;
       }
       .aether-boot-core {
         position: relative;
-        width: 30px;
-        height: 30px;
+        width: 28px;
+        height: 28px;
         display: grid;
         place-items: center;
-        animation: aetherBootCorePulse 2.4s ease-in-out infinite;
-        will-change: transform, opacity;
+        transform: translate3d(0, 0, 0);
       }
       .aether-boot-wordmark {
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 700;
-        letter-spacing: 0.42em;
-        padding-left: 0.42em;
+        letter-spacing: 0.44em;
+        padding-left: 0.44em;
         text-transform: uppercase;
-        opacity: 0.86;
+        opacity: 0.84;
         user-select: none;
       }
       .aether-boot-track {
         position: relative;
-        width: 132px;
+        width: 116px;
         height: 2px;
         border-radius: 999px;
-        background: rgba(148, 163, 184, 0.16);
+        background: rgba(148, 163, 184, 0.14);
         overflow: hidden;
+        transform: translate3d(0, 0, 0);
       }
       .aether-boot-beam {
         position: absolute;
         inset: 0 auto 0 0;
-        width: 56px;
+        width: 52px;
         border-radius: 999px;
         background: linear-gradient(90deg, transparent, var(--palette-primary, #94a3b8), var(--palette-accent, #e2e8f0), transparent);
-        transform: translate3d(-120%, 0, 0);
-        animation: aetherBootBeam 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        transform: translate3d(-60px, 0, 0);
+        animation: aetherBootBeam 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+        backface-visibility: hidden;
         will-change: transform;
       }
+      @keyframes aetherBootStackIn {
+        from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.97); }
+        to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      }
       @keyframes aetherBootSpinCW {
-        to { transform: rotate(360deg); }
+        from { transform: translate3d(0, 0, 0) rotate(0deg); }
+        to { transform: translate3d(0, 0, 0) rotate(360deg); }
       }
       @keyframes aetherBootSpinCCW {
-        to { transform: rotate(-360deg); }
-      }
-      @keyframes aetherBootCorePulse {
-        0%, 100% { transform: scale(0.94); opacity: 0.86; }
-        50% { transform: scale(1.05); opacity: 1; }
-      }
-      @keyframes aetherBootBreathe {
-        0%, 100% { transform: translate3d(0, 0, 0) scale(0.94); opacity: 0.11; }
-        50% { transform: translate3d(0, 0, 0) scale(1.04); opacity: 0.17; }
+        from { transform: translate3d(0, 0, 0) rotate(0deg); }
+        to { transform: translate3d(0, 0, 0) rotate(-360deg); }
       }
       @keyframes aetherBootBeam {
-        0% { transform: translate3d(-64px, 0, 0); }
-        100% { transform: translate3d(140px, 0, 0); }
-      }
-      html[data-low-end-mode="true"] .aether-boot-aura {
-        animation: none;
+        0% { transform: translate3d(-60px, 0, 0); }
+        100% { transform: translate3d(124px, 0, 0); }
       }
       @media (prefers-reduced-motion: reduce) {
         .aether-boot-ring-outer,
         .aether-boot-ring-inner,
-        .aether-boot-core,
-        .aether-boot-aura,
         .aether-boot-beam {
-          animation-duration: 3.2s;
+          animation-duration: 3s;
         }
       }
     </style>
@@ -266,15 +286,16 @@
           <svg class="aether-boot-ring-outer" viewBox="0 0 96 96" fill="none">
             <defs>
               <linearGradient id="aether-boot-grad-1" x1="8" y1="8" x2="88" y2="88" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="var(--palette-primary, #94a3b8)" />
-                <stop offset="100%" stop-color="var(--palette-accent, #e2e8f0)" stop-opacity="0.1" />
+                <stop offset="0%" stop-color="var(--palette-primary, #94a3b8)" stop-opacity="0.95" />
+                <stop offset="65%" stop-color="var(--palette-accent, #e2e8f0)" stop-opacity="0.4" />
+                <stop offset="100%" stop-color="var(--palette-accent, #e2e8f0)" stop-opacity="0" />
               </linearGradient>
             </defs>
-            <circle cx="48" cy="48" r="41" stroke="currentColor" stroke-opacity="0.08" stroke-width="1.2" />
-            <circle cx="48" cy="48" r="41" stroke="url(#aether-boot-grad-1)" stroke-width="2" stroke-linecap="round" stroke-dasharray="155 110" />
+            <circle cx="48" cy="48" r="41" stroke="currentColor" stroke-opacity="0.08" stroke-width="1.1" />
+            <circle cx="48" cy="48" r="41" stroke="url(#aether-boot-grad-1)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="145 120" />
           </svg>
           <svg class="aether-boot-ring-inner" viewBox="0 0 96 96" fill="none">
-            <circle cx="48" cy="48" r="30" stroke="var(--palette-accent, #e2e8f0)" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="72 124" />
+            <circle cx="48" cy="48" r="30.5" stroke="var(--palette-accent, #e2e8f0)" stroke-opacity="0.3" stroke-width="1.15" stroke-linecap="round" stroke-dasharray="62 134" />
           </svg>
           <svg class="aether-boot-core" viewBox="0 0 24 24" fill="none">
             <mask id="aether-boot-crescent">

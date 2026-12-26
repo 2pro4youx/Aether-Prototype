@@ -108,8 +108,32 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
-    id: 'chg-dec25-v240-hw-flicker-shortcuts-glow-archive',
+    id: 'chg-dec25-v243-pwa-offline-sync-guards',
     tag: 'Latest',
+    title: 'Offline-First PWA, IndexedDB Auto-Sync, Offline Badge & AI/Cloud Guards',
+    summary:
+      'Added full Progressive Web App support via vite-plugin-pwa (autoUpdate service worker caching JS, CSS, HTML, icons, SVGs, and fonts with a pitch-black #000000 standalone manifest and Settings install prompt); built a local IndexedDB snapshot store and sync queue so notes, notebooks, workspaces, and dashboard edits work offline and automatically flush to Firestore when connectivity returns; and added navigator.onLine tracking with a subtle Offline header badge and graceful disabled tooltips on AI/RAG chat, Eclipse, AI photo decoders, Google Sign-In, and Google Calendar sync.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
+    id: 'chg-dec25-v242-boot-loader-gfx-drag-blur',
+    tag: 'Perf',
+    title: 'Theme-Matched Boot Loader, Simplified Graphics Setup & Lighter Note Drag Blur',
+    summary:
+      'Introduced a sleek GPU-composited startup loading animation matching your active theme & palette while workspace bundles hydrate cleanly; streamlined Graphics & Low-End Mode controls into an uncluttered one-glance card; and toned down the frosted backdrop blur on dragged Aether-Note blocks for lighter, crisper translucency.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
+    id: 'chg-dec25-v241-nasa-pc-fps-minimal-eclipse-header',
+    tag: 'Release',
+    title: 'NASA PC GPU Prompt, Deep Low-End Mode Optimization, FPS Overlay & Minimal Eclipse Icon',
+    summary:
+      'Added a dedicated "NASA PC (GPU) or nah?" hardware prompt on first launch (re-openable in Settings); deeply optimized Low-End Mode by detaching spotlight pointer listeners, scaling down PolygonCanvas WebGL meshes, unmounting offscreen tabs, enforcing reduced-motion transitions, and removing heavy blur/SVG passes; added a toggleable FPS overlay HUD in Settings; simplified Eclipse into a minimal crescent icon; and animated the top header reveal whenever switching workspaces or studio windows.',
+    dateLabel: 'Dec 25, 2026',
+  },
+  {
+    id: 'chg-dec25-v240-hw-flicker-shortcuts-glow-archive',
+    tag: 'Release',
     title: 'Native Encrypted .aet Format, Auto Low-End Mode, Zero-Flicker Engine & Studio Nav',
     summary:
       'Every backup, folder, workspace, and library asset export now compiles into a native binary .aet container encrypted with Web Crypto AES-256-GCM + gzip compression and optional passphrase protection (with seamless legacy .json import support); added automatic hardware detection on first launch for Low-End Mode (Beta); eliminated initial load and workspace-entry flickers; added Alt+1..i and Alt+Arrow Workspaces Studio navigation with dynamic border glow; rebound Alt+3 to Analytics and Alt+4 to Settings; added Settings blur transitions, a Pointer Glow Opacity slider, Disable Source Archiving with storage warning, and a first-launch changelog modal.',

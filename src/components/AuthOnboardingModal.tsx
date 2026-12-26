@@ -27,6 +27,7 @@ import {
 } from '../utils/geminiClient';
 import { setGoogleCalendarAccessToken } from '../utils/googleCalendarSync';
 import { extractFirstName } from '../utils/personalization';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 
 interface AuthOnboardingModalProps {
   isOpen: boolean;
@@ -67,6 +68,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
   activePalette,
   darkMode,
 }) => {
+  const isOnline = useOnlineStatus();
   const [step, setStep] = useState<'google-auth' | 'guest-name' | 'gemini-key'>('google-auth');
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
@@ -148,6 +150,10 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
 
   // Handle Real Firebase Google Sign-In flow
   const handleGoogleSignIn = async () => {
+    if (!isOnline) {
+      setGoogleAuthError('You are currently offline. Continue as Guest to access and edit local notes & workspaces offline.');
+      return;
+    }
     setIsGoogleSigningIn(true);
     setGoogleAuthError(null);
     try {
@@ -277,6 +283,15 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
         displayName: signedInUser.displayName,
         photoURL: signedInUser.photoURL,
         isGuest: false,
+      });
+      return;
+    }
+
+    if (!isOnline) {
+      setKeyStatus({
+        tested: true,
+        success: false,
+        message: 'Offline — connect to the internet to verify your Gemini API key, or choose Continue without API Key for offline use.',
       });
       return;
     }
@@ -439,14 +454,24 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               <button
                 type="button"
                 onClick={handleGoogleSignIn}
-                disabled={isGoogleSigningIn}
-                className={`w-full py-3.5 px-4 rounded-2xl border font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-200 shadow-md cursor-pointer hover:scale-[1.01] active:scale-[0.99] disabled:opacity-60 ${
+                disabled={isGoogleSigningIn || !isOnline}
+                title={
+                  !isOnline
+                    ? 'Offline — Google Sign-In requires an internet connection. Continue as Guest below for offline access.'
+                    : 'Sign in with your Google account'
+                }
+                className={`w-full py-3.5 px-4 rounded-2xl border font-semibold text-sm flex items-center justify-center gap-3 transition-all duration-200 shadow-md cursor-pointer hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-white text-slate-900 border-white/20 hover:bg-slate-100'
                     : 'bg-white text-slate-900 border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                {isGoogleSigningIn ? (
+                {!isOnline ? (
+                  <>
+                    <GoogleGLogo className="w-5 h-5 opacity-60" />
+                    <span>Offline — Google Sign-In Unavailable</span>
+                  </>
+                ) : isGoogleSigningIn ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin text-slate-600" />
                     <span>Signing in with Google...</span>
@@ -839,14 +864,25 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               <button
                 type="button"
                 onClick={handleSaveAndTestKey}
-                disabled={isTestingKey || !apiKeyInput.trim()}
+                disabled={
+                  isTestingKey ||
+                  !apiKeyInput.trim() ||
+                  (!isOnline && !(cloudRestoredKey && apiKeyInput.trim() === cloudRestoredKey && signedInUser))
+                }
+                title={
+                  !isOnline
+                    ? 'Offline — verifying an API key requires an internet connection. Continue without API Key to work offline.'
+                    : 'Verify Gemini API key and launch Aether Studio'
+                }
                 className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                   color: '#0f172a',
                 }}
               >
-                {isTestingKey ? (
+                {!isOnline && !(cloudRestoredKey && apiKeyInput.trim() === cloudRestoredKey && signedInUser) ? (
+                  <span>Offline — Verification Unavailable</span>
+                ) : isTestingKey ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Verifying Gemini API Key...</span>

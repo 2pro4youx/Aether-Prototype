@@ -16,7 +16,9 @@ import {
   AppWindow,
   Bell,
   Search,
+  WifiOff,
 } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { AnimatePresence, motion } from 'motion/react';
 import { ActiveTab, ColorPalette } from '../types';
 import {
@@ -62,6 +64,8 @@ interface HeaderProps {
   smoothScroll?: boolean;
   onOpenCommandPalette?: (mode?: 'search' | 'shortcuts') => void;
   isCommandPaletteOpen?: boolean;
+  isOnline?: boolean;
+  pendingOfflineCount?: number;
 }
 
 const NOTIF_READ_STORAGE_KEY = 'aether_header_notifications_read_v1';
@@ -105,7 +109,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   smoothScroll = true,
   onOpenCommandPalette,
   isCommandPaletteOpen = false,
+  isOnline: isOnlineProp,
+  pendingOfflineCount = 0,
 }) => {
+  const hookOnline = useOnlineStatus();
+  const isOnline = isOnlineProp ?? hookOnline;
   const isInitialMount = useRef(true);
   const [spinCount, setSpinCount] = useState(0);
   const [isEdgeRevealed, setIsEdgeRevealed] = useState(false);
@@ -819,6 +827,27 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         !isStageHidden &&
         createPortal(
           <>
+            {/* Mobile subtle Offline badge (top-left, opposite settings & search) */}
+            {!isOnline && (
+              <div
+                className={`md:hidden fixed top-[calc(0.95rem+env(safe-area-inset-top,0px))] left-3 z-40 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border backdrop-blur-xl shadow-lg pointer-events-auto select-none ${
+                  darkMode
+                    ? 'bg-slate-950/88 border-amber-500/35 text-amber-300 shadow-black/50'
+                    : 'bg-white/92 border-amber-400/50 text-amber-700 shadow-slate-400/20'
+                }`}
+                title={
+                  pendingOfflineCount > 0
+                    ? `Offline — ${pendingOfflineCount} pending local ${
+                        pendingOfflineCount === 1 ? 'change' : 'changes'
+                      } will auto-sync when connected`
+                    : 'Offline — notes & notebooks save locally and sync when reconnected'
+                }
+              >
+                <WifiOff className="w-3 h-3 shrink-0" />
+                <span>Offline</span>
+              </div>
+            )}
+
             {/* Mobile Command Palette Button (left of floating Settings) */}
             {onOpenCommandPalette && (
               <motion.button
@@ -1154,6 +1183,32 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       {typeof document !== 'undefined' &&
         createPortal(
           <>
+            {/* Desktop subtle Offline badge (top-left floating pill, keeps nav pill width untouched) */}
+            {!isOnline && (
+              <div
+                className={`hidden md:inline-flex fixed top-5 left-5 z-[355] items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold border backdrop-blur-xl shadow-lg pointer-events-auto select-none ${
+                  darkMode
+                    ? 'bg-slate-950/88 border-amber-500/35 text-amber-300 shadow-black/50'
+                    : 'bg-white/92 border-amber-400/50 text-amber-700 shadow-slate-400/20'
+                }`}
+                title={
+                  pendingOfflineCount > 0
+                    ? `Offline — ${pendingOfflineCount} pending local ${
+                        pendingOfflineCount === 1 ? 'change' : 'changes'
+                      } will auto-sync when connected`
+                    : 'Offline — notes & notebooks save locally and sync when reconnected'
+                }
+              >
+                <WifiOff className="w-3 h-3 shrink-0" />
+                <span>Offline</span>
+                {pendingOfflineCount > 0 && (
+                  <span className="opacity-80 font-mono text-[10px]">
+                    · {pendingOfflineCount}
+                  </span>
+                )}
+              </div>
+            )}
+
             {autoHideOnTopEdge && !isWorkspaceSelectorOpen && !isCreateStudioOpen && (
               <div
                 onPointerEnter={() => setIsEdgeRevealed(true)}

@@ -61,6 +61,7 @@ import {
 } from '../utils/geminiClient';
 import { getThemeBubbleDimStyle } from '../utils/contrastUtils';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   extractFirstName,
   getGeminiPersonalization,
@@ -198,6 +199,8 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   onOpenOneNoteNotes,
   workspaceSources,
 }) => {
+  const isOnline = useOnlineStatus();
+  const canUseAi = hasGeminiApiKey && isOnline;
   const initialGeminiMem = getWorkspaceViewMemory(workspaceId).gemini;
   const [selectedConvId, setSelectedConvId] = useState<string>(() => {
     if (
@@ -1159,7 +1162,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
   // Send message (supports text query, attachments, or both, auto-creating conversation if needed)
   const handleSendMessage = async (textToSend?: string) => {
-    if (!hasGeminiApiKey) return;
+    if (!canUseAi) return;
     const query = (textToSend ?? inputMessage).trim();
     if ((!query && attachments.length === 0) || isLoading) return;
 
@@ -2782,10 +2785,19 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     {SUGGESTED_PROMPTS.map((item, idx) => {
                       const Icon = item.icon;
                       return (
-                        <div
+                        <button
                           key={idx}
-                          onClick={() => handleSendMessage(item.prompt)}
-                          className={`group p-3 sm:p-4 rounded-xl sm:rounded-2xl border cursor-pointer transition-all select-none liquid-glass-tile gemini-button-tile ${
+                          type="button"
+                          disabled={!canUseAi}
+                          title={
+                            !isOnline
+                              ? 'Offline — AI chat requires an internet connection'
+                              : !hasGeminiApiKey
+                              ? 'Add a Gemini API key in Settings to enable AI chat'
+                              : item.prompt
+                          }
+                          onClick={() => canUseAi && handleSendMessage(item.prompt)}
+                          className={`group w-full text-left p-3 sm:p-4 rounded-xl sm:rounded-2xl border transition-all select-none liquid-glass-tile gemini-button-tile cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                             darkMode
                               ? 'bg-slate-900/50 hover:bg-slate-800/80 border-white/10 hover:border-white/25'
                               : 'bg-white/85 hover:bg-white border-slate-300/80 shadow-xs'
@@ -2823,7 +2835,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                           >
                             {item.subtitle}
                           </p>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -3009,7 +3021,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   </div>
                 )}
 
-                {!hasGeminiApiKey && (
+                {(!hasGeminiApiKey || !isOnline) && (
                   <div
                     className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
                       darkMode
@@ -3018,9 +3030,11 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }`}
                   >
                     <span>
-                      AI chat is disabled because no Gemini API key is configured.
+                      {!isOnline
+                        ? `Offline — ${geminiName} AI chat requires an internet connection. Your notes and conversations remain readable offline.`
+                        : 'AI chat is disabled because no Gemini API key is configured.'}
                     </span>
-                    {onOpenSettings && (
+                    {isOnline && !hasGeminiApiKey && onOpenSettings && (
                       <button
                         type="button"
                         onClick={onOpenSettings}
@@ -3040,7 +3054,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <textarea
                   ref={textareaRef}
                   rows={1}
-                  disabled={!hasGeminiApiKey}
+                  disabled={!canUseAi}
                   value={inputMessage}
                   onChange={(e) => {
                     setInputMessage(e.target.value);
@@ -3048,7 +3062,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     e.target.style.height = `${Math.min(140, Math.max(36, e.target.scrollHeight))}px`;
                   }}
                   onPaste={(e) => {
-                    if (!hasGeminiApiKey) return;
+                    if (!canUseAi) return;
                     const items = e.clipboardData?.items;
                     if (!items) return;
                     const pastedFiles: File[] = [];
@@ -3071,13 +3085,22 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     }
                   }}
                   placeholder={
-                    !hasGeminiApiKey
+                    !isOnline
+                      ? `Offline — ${geminiName} AI chat requires an internet connection...`
+                      : !hasGeminiApiKey
                       ? `Add a Gemini API key in Settings to enable ${geminiName} Workspace...`
                       : replyingTo
                       ? 'Ask a follow-up about the selected message...'
                       : attachments.length > 0
                       ? `Ask about ${attachments.length} file${attachments.length > 1 ? 's' : ''}...`
                       : `Ask ${geminiName} anything...`
+                  }
+                  title={
+                    !isOnline
+                      ? 'Offline — AI chat requires an internet connection'
+                      : !hasGeminiApiKey
+                      ? 'Add a Gemini API key in Settings to enable AI chat'
+                      : undefined
                   }
                   className="w-full bg-transparent text-[15px] md:text-sm focus:outline-none resize-none px-1 py-1 leading-relaxed min-h-[36px] disabled:opacity-50 disabled:cursor-not-allowed"
                 />
@@ -3087,7 +3110,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     {/* + Option on left side of chat input */}
                     <button
                       type="button"
-                      disabled={!hasGeminiApiKey}
+                      disabled={!canUseAi}
                       onClick={() => fileInputRef.current?.click()}
                       className={`adaptive-icon-btn h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                         attachments.length > 0
@@ -3101,7 +3124,13 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         borderColor: attachments.length > 0 ? `${activePalette.primary}60` : undefined,
                         color: attachments.length > 0 ? activePalette.primary : undefined,
                       }}
-                      title="Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)"
+                      title={
+                        !isOnline
+                          ? 'Offline — attachment analysis requires an internet connection'
+                          : !hasGeminiApiKey
+                          ? 'Add a Gemini API key in Settings to upload for AI analysis'
+                          : 'Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)'
+                      }
                       aria-label="Upload attachments"
                     >
                       <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
@@ -3201,21 +3230,27 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleSendMessage()}
-                        disabled={!hasGeminiApiKey || (!inputMessage.trim() && attachments.length === 0)}
+                        disabled={!canUseAi || (!inputMessage.trim() && attachments.length === 0)}
                         className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
-                          hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0)
+                          canUseAi && (inputMessage.trim() || attachments.length > 0)
                             ? 'opacity-100 cursor-pointer scale-100 hover:scale-105 active:scale-95'
                             : 'opacity-40 cursor-not-allowed'
                         }`}
                         style={{
-                          background: hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0)
+                          background: canUseAi && (inputMessage.trim() || attachments.length > 0)
                             ? `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`
                             : undefined,
                           borderColor: `${activePalette.primary}80`,
-                          color: hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
-                          boxShadow: hasGeminiApiKey && (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
+                          color: canUseAi && (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
+                          boxShadow: canUseAi && (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
                         }}
-                        title={hasGeminiApiKey ? `Send to ${geminiName}` : 'Add a Gemini API key in Settings to send'}
+                        title={
+                          !isOnline
+                            ? 'Offline — AI chat requires an internet connection'
+                            : hasGeminiApiKey
+                            ? `Send to ${geminiName}`
+                            : 'Add a Gemini API key in Settings to send'
+                        }
                       >
                         <ArrowUp className="w-4 h-4 stroke-[2.5] text-slate-200" />
                       </button>

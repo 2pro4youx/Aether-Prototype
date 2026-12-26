@@ -29,6 +29,9 @@ export function subscribeGoogleCalendarToken(
 }
 
 export async function reauthorizeGoogleCalendar(): Promise<string> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Google Calendar authentication requires an internet connection.');
+  }
   const provider = new GoogleAuthProvider();
   provider.addScope('https://www.googleapis.com/auth/calendar.events');
   provider.setCustomParameters({
@@ -152,6 +155,9 @@ function mapGoogleEventToEntry(ev: GoogleCalendarApiEvent): CalendarEventEntry |
 }
 
 export async function pullGoogleCalendarEvents(accessToken: string): Promise<CalendarEventEntry[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Syncing with Google Calendar requires an internet connection.');
+  }
   const now = new Date();
   const minDate = new Date(now.getFullYear(), now.getMonth() - 2, 1);
   const maxDate = new Date(now.getFullYear(), now.getMonth() + 6, 0, 23, 59, 59);
@@ -278,6 +284,9 @@ export async function pushDashboardItemsToGoogleCalendar(options: {
   localEvents: CalendarEventEntry[];
   tasks: TaskItem[];
 }): Promise<{ created: number; updated: number; mappedGoogleIds: Map<string, string> }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Pushing items to Google Calendar requires an internet connection.');
+  }
   const { accessToken, localEvents, tasks } = options;
 
   // First read existing upcoming events so we can update matched aetherKeys cleanly
@@ -383,6 +392,9 @@ export async function deleteGoogleCalendarEventById(
   accessToken: string,
   googleEventId: string
 ): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Offline: Deleting events from Google Calendar requires an internet connection.');
+  }
   const resp = await fetch(`${CALENDAR_API_BASE}/${encodeURIComponent(googleEventId)}`, {
     method: 'DELETE',
     headers: {

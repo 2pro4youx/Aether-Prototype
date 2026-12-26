@@ -41,6 +41,7 @@ import {
   subscribeGoogleCalendarToken,
 } from '../../utils/googleCalendarSync';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../../utils/blurTransitionSpeed';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   evaluateCalendarEventStatus,
   evaluateTimedTaskForCalendarStatus,
@@ -102,6 +103,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
   notificationsEnabled = true,
   onToggleNotifications,
 }) => {
+  const isOnline = useOnlineStatus();
   const [now, setNow] = useState<Date>(() => new Date());
   const todayKey = toScheduleDateKey(now);
 
@@ -339,6 +341,10 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
   };
 
   const handlePullFromGoogle = async () => {
+    if (!isOnline) {
+      setSyncError('Offline — syncing with Google Calendar requires an internet connection.');
+      return;
+    }
     setSyncError(null);
     setSyncMessage(null);
     setIsSyncingCalendar(true);
@@ -367,6 +373,11 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
   );
 
   const handleConfirmPushToGoogle = async () => {
+    if (!isOnline) {
+      setShowPushConfirm(false);
+      setSyncError('Offline — pushing events to Google Calendar requires an internet connection.');
+      return;
+    }
     setShowPushConfirm(false);
     setSyncError(null);
     setSyncMessage(null);
@@ -578,13 +589,17 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
               <button
                 type="button"
                 onClick={handlePullFromGoogle}
-                disabled={isSyncingCalendar}
-                className={`adaptive-icon-btn-wide px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition ${
+                disabled={isSyncingCalendar || !isOnline}
+                className={`adaptive-icon-btn-wide px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                     : 'bg-white/75 border-slate-300 text-slate-800 hover:bg-white'
                 }`}
-                title="Refresh events from Google Calendar"
+                title={
+                  !isOnline
+                    ? 'Offline — Google Calendar sync requires an internet connection'
+                    : 'Refresh events from Google Calendar'
+                }
                 aria-label="Refresh events from Google Calendar"
               >
                 {isSyncingCalendar ? (
@@ -598,14 +613,18 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
               {(localDraftEvents.length > 0 || timedTasksForSync.length > 0) && (
                 <button
                   type="button"
-                  onClick={() => setShowPushConfirm(true)}
-                  disabled={isSyncingCalendar}
-                  className={`adaptive-icon-btn-wide px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 transition ${
+                  onClick={() => isOnline && setShowPushConfirm(true)}
+                  disabled={isSyncingCalendar || !isOnline}
+                  className={`adaptive-icon-btn-wide px-2 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'bg-slate-900/40 border-white/15 text-slate-200 hover:bg-white/10'
                       : 'bg-white/75 border-slate-300 text-slate-800 hover:bg-white'
                   }`}
-                  title="Push dashboard events and timed tasks to Google Calendar"
+                  title={
+                    !isOnline
+                      ? 'Offline — pushing to Google Calendar requires an internet connection'
+                      : 'Push dashboard events and timed tasks to Google Calendar'
+                  }
                   aria-label="Push to Google Calendar"
                 >
                   <UploadCloud className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />

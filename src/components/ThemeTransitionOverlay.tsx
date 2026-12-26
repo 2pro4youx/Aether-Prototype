@@ -28,31 +28,19 @@ type TransitionStage = 'enter' | 'morph' | 'exit';
 export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = React.memo(
   ({ transition, activePalette }) => {
     const [stage, setStage] = useState<TransitionStage>('enter');
-    const [isBlurActive, setIsBlurActive] = useState(false);
     const [lowEndMode] = useLowEndMode();
 
     useEffect(() => {
-      if (!transition) {
-        setIsBlurActive(false);
-        return;
-      }
+      if (!transition) return;
 
       const prefersReducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
       setStage('enter');
-      setIsBlurActive(false);
 
-      let enterRaf2 = 0;
-      const enterRaf1 = window.requestAnimationFrame(() => {
-        enterRaf2 = window.requestAnimationFrame(() => {
-          setIsBlurActive(true);
-        });
-      });
-
-      const morphDelay = prefersReducedMotion ? 70 : 270;
-      const exitDelay = prefersReducedMotion ? 220 : 650;
+      const morphDelay = prefersReducedMotion ? 50 : 175;
+      const exitDelay = prefersReducedMotion ? 160 : 350;
 
       const morphTimer = window.setTimeout(() => {
         setStage('morph');
@@ -60,22 +48,15 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
 
       const exitTimer = window.setTimeout(() => {
         setStage('exit');
-        setIsBlurActive(false);
       }, exitDelay);
 
       return () => {
-        window.cancelAnimationFrame(enterRaf1);
-        if (enterRaf2) window.cancelAnimationFrame(enterRaf2);
         window.clearTimeout(morphTimer);
         window.clearTimeout(exitTimer);
       };
     }, [transition?.id]);
 
     if (typeof document === 'undefined') return null;
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     const isRevealing = stage === 'exit';
     const isMorphed = stage === 'morph' || stage === 'exit';
@@ -90,39 +71,35 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
     const moonGlow = activePalette.primary || '#818cf8';
     const moonCore = '#e0e7ff';
 
-    const activeBackdrop =
-      lowEndMode || prefersReducedMotion || !isBlurActive
-        ? 'blur(0px) saturate(1)'
-        : 'blur(32px) saturate(1.45)';
-    const blurDurationMs = isRevealing ? 380 : 270;
-
     return createPortal(
       <>
         <AnimatePresence>
           {transition && (
-            /* Top-level full-viewport optical background blur veil (NO parent backdrop-root!) */
+            /* Pure GPU compositor veil (static backdrop-filter never animates radius per frame) */
             <motion.div
               key={`theme-backdrop-${transition.id}`}
+              data-theme-overlay="true"
               aria-hidden="true"
               className="fixed inset-0 z-[120] pointer-events-none select-none"
               initial={{ opacity: 0 }}
               animate={{ opacity: isRevealing ? 0 : 1 }}
               exit={{ opacity: 0 }}
               transition={{
-                duration: lowEndMode ? 0.14 : isRevealing ? 0.38 : 0.27,
+                duration: lowEndMode ? 0.14 : isRevealing ? 0.28 : 0.17,
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{
+                transform: 'translateZ(0)',
+                willChange: 'opacity',
                 ...(lowEndMode
                   ? {}
                   : {
-                      backdropFilter: activeBackdrop,
-                      WebkitBackdropFilter: activeBackdrop,
-                      transition: `backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter ${blurDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), background 320ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                      backdropFilter: 'blur(14px) saturate(1.25)',
+                      WebkitBackdropFilter: 'blur(14px) saturate(1.25)',
                     }),
                 background: visualDark
-                  ? `radial-gradient(circle at 50% 48%, ${activePalette.primary}20 0%, rgba(6, 10, 22, ${lowEndMode ? '0.68' : '0.40'}) 56%, rgba(4, 7, 16, ${lowEndMode ? '0.82' : '0.56'}) 100%)`
-                  : `radial-gradient(circle at 50% 48%, ${activePalette.primary}1a 0%, rgba(248, 250, 252, ${lowEndMode ? '0.72' : '0.42'}) 56%, rgba(241, 245, 249, ${lowEndMode ? '0.84' : '0.56'}) 100%)`,
+                  ? `radial-gradient(circle at 50% 48%, ${activePalette.primary}1a 0%, rgba(6, 10, 22, ${lowEndMode ? '0.78' : '0.62'}) 54%, rgba(4, 7, 16, ${lowEndMode ? '0.90' : '0.78'}) 100%)`
+                  : `radial-gradient(circle at 50% 48%, ${activePalette.primary}14 0%, rgba(248, 250, 252, ${lowEndMode ? '0.82' : '0.66'}) 54%, rgba(241, 245, 249, ${lowEndMode ? '0.92' : '0.80'}) 100%)`,
               }}
             />
           )}
@@ -130,54 +107,52 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
 
         <AnimatePresence>
           {transition && (
-            /* Crisp foreground celestial medallion layer floating cleanly above the blurred background */
+            /* Crisp foreground celestial medallion floating cleanly on GPU transform/opacity layers */
             <motion.div
               key={`theme-medallion-stage-${transition.id}`}
+              data-theme-overlay="true"
               aria-hidden="true"
               initial={{ opacity: 0 }}
               animate={{ opacity: isRevealing ? 0 : 1 }}
               exit={{ opacity: 0 }}
               transition={{
-                duration: isRevealing ? 0.32 : 0.24,
+                duration: isRevealing ? 0.26 : 0.16,
                 ease: [0.22, 1, 0.36, 1],
               }}
               className="fixed inset-0 z-[121] pointer-events-none flex items-center justify-center select-none overflow-hidden"
               style={{
+                transform: 'translateZ(0)',
                 willChange: 'opacity',
               }}
             >
-              {/* Soft atmospheric halo behind center medallion */}
+              {/* Soft atmospheric radial halo behind center medallion (pure gradient, zero blur filter) */}
               <motion.div
                 className="absolute w-72 h-72 rounded-full pointer-events-none"
                 animate={{
-                  scale: stage === 'enter' ? 0.82 : stage === 'morph' ? 1.12 : 1.24,
-                  opacity: isRevealing ? 0 : 0.85,
+                  scale: stage === 'enter' ? 0.85 : stage === 'morph' ? 1.12 : 1.24,
+                  opacity: isRevealing ? 0 : 0.72,
                 }}
-                transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
                 style={{
                   background: visualDark
-                    ? `radial-gradient(circle, ${moonGlow}45 0%, ${activePalette.accent}1f 42%, transparent 72%)`
-                    : `radial-gradient(circle, ${sunGlow}45 0%, ${activePalette.primary}22 44%, transparent 72%)`,
-                  filter: 'blur(28px)',
+                    ? `radial-gradient(circle, ${moonGlow}38 0%, ${activePalette.accent}18 38%, transparent 68%)`
+                    : `radial-gradient(circle, ${sunGlow}38 0%, ${activePalette.primary}1a 38%, transparent 68%)`,
                   willChange: 'transform, opacity',
                 }}
               />
 
-              {/* Expanding liquid-glass ripple pulse at the exact Sun <-> Moon morph moment */}
+              {/* Expanding ripple pulse at exact Sun <-> Moon morph moment */}
               {isMorphed && (
                 <motion.div
                   key={`theme-pulse-${transition.id}`}
-                  initial={{ scale: 0.72, opacity: 0.65 }}
-                  animate={{ scale: 1.95, opacity: 0 }}
-                  transition={{ duration: 0.56, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute w-28 h-28 rounded-[34px] border pointer-events-none"
+                  initial={{ scale: 0.75, opacity: 0.6 }}
+                  animate={{ scale: 1.85, opacity: 0 }}
+                  transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                  className="absolute w-24 h-24 rounded-[28px] border pointer-events-none"
                   style={{
                     borderColor: transition.toDark
                       ? `${activePalette.primary}75`
                       : 'rgba(245, 158, 11, 0.65)',
-                    boxShadow: transition.toDark
-                      ? `0 0 28px ${activePalette.primary}45`
-                      : '0 0 28px rgba(245, 158, 11, 0.38)',
                     willChange: 'transform, opacity',
                   }}
                 />
@@ -185,38 +160,38 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
 
               {/* Centered Liquid Glass Celestial Medallion */}
               <motion.div
-                initial={{ scale: 0.78, opacity: 0, y: 8 }}
+                initial={{ scale: 0.82, opacity: 0, y: 6 }}
                 animate={
                   isRevealing
-                    ? { scale: 0.9, opacity: 0, y: -6 }
+                    ? { scale: 0.92, opacity: 0, y: -4 }
                     : { scale: 1, opacity: 1, y: 0 }
                 }
                 transition={{
                   type: 'spring',
-                  stiffness: 380,
-                  damping: 28,
-                  mass: 0.78,
+                  stiffness: 440,
+                  damping: 30,
+                  mass: 0.7,
                 }}
-                className="relative flex flex-col items-center gap-3.5"
+                className="relative flex flex-col items-center gap-3"
                 style={{ willChange: 'transform, opacity' }}
               >
                 <div
-                  className="relative w-24 h-24 rounded-[28px] flex items-center justify-center border transition-all duration-300 overflow-hidden"
+                  className="relative w-22 h-22 rounded-[26px] flex items-center justify-center border overflow-hidden"
                   style={{
                     background: visualDark
-                      ? 'linear-gradient(145deg, rgba(18, 25, 43, 0.78), rgba(9, 13, 25, 0.64))'
-                      : 'linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(241, 245, 249, 0.72))',
+                      ? 'linear-gradient(145deg, rgba(18, 25, 43, 0.86), rgba(9, 13, 25, 0.78))'
+                      : 'linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(241, 245, 249, 0.86))',
                     borderColor: visualDark
                       ? `${activePalette.primary}55`
                       : 'rgba(245, 158, 11, 0.42)',
                     boxShadow: visualDark
-                      ? `0 22px 48px -12px rgba(0, 0, 0, 0.65), 0 0 32px -4px ${activePalette.primary}40, inset 0 1px 0 rgba(255, 255, 255, 0.22)`
-                      : `0 22px 48px -12px rgba(15, 23, 42, 0.16), 0 0 32px -4px rgba(245, 158, 11, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.95)`,
+                      ? `0 18px 40px -12px rgba(0, 0, 0, 0.65), 0 0 26px -4px ${activePalette.primary}38, inset 0 1px 0 rgba(255, 255, 255, 0.2)`
+                      : `0 18px 40px -12px rgba(15, 23, 42, 0.16), 0 0 26px -4px rgba(245, 158, 11, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.95)`,
                   }}
                 >
                   {/* Specular glass top sheen */}
                   <div
-                    className="absolute inset-x-2 top-1 h-9 rounded-t-[22px] pointer-events-none"
+                    className="absolute inset-x-2 top-1 h-8 rounded-t-[20px] pointer-events-none"
                     style={{
                       background: visualDark
                         ? 'linear-gradient(180deg, rgba(255,255,255,0.16) 0%, transparent 100%)'
@@ -229,29 +204,28 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
                     className="absolute inset-0 flex items-center justify-center"
                     initial={
                       transition.fromDark
-                        ? { opacity: 0, scale: 0.38, rotate: -85 }
+                        ? { opacity: 0, scale: 0.45, rotate: -75 }
                         : { opacity: 1, scale: 1, rotate: 0 }
                     }
                     animate={
                       visualDark
-                        ? { opacity: 0, scale: 0.35, rotate: 85 }
+                        ? { opacity: 0, scale: 0.42, rotate: 75 }
                         : { opacity: 1, scale: 1, rotate: 0 }
                     }
                     transition={{
                       type: 'spring',
-                      stiffness: 320,
-                      damping: 22,
-                      mass: 0.82,
+                      stiffness: 380,
+                      damping: 24,
+                      mass: 0.72,
                     }}
                     style={{ willChange: 'transform, opacity' }}
                   >
                     <Sun
-                      className="w-11 h-11"
+                      className="w-10 h-10"
                       strokeWidth={1.85}
                       style={{
                         color: sunGlow,
                         fill: `${sunCore}30`,
-                        filter: 'drop-shadow(0 0 12px rgba(245, 158, 11, 0.52))',
                       }}
                     />
                   </motion.div>
@@ -262,28 +236,27 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
                     initial={
                       transition.fromDark
                         ? { opacity: 1, scale: 1, rotate: 0 }
-                        : { opacity: 0, scale: 0.38, rotate: -85 }
+                        : { opacity: 0, scale: 0.45, rotate: -75 }
                     }
                     animate={
                       visualDark
                         ? { opacity: 1, scale: 1, rotate: 0 }
-                        : { opacity: 0, scale: 0.35, rotate: 85 }
+                        : { opacity: 0, scale: 0.42, rotate: 75 }
                     }
                     transition={{
                       type: 'spring',
-                      stiffness: 320,
-                      damping: 22,
-                      mass: 0.82,
+                      stiffness: 380,
+                      damping: 24,
+                      mass: 0.72,
                     }}
                     style={{ willChange: 'transform, opacity' }}
                   >
                     <Moon
-                      className="w-10 h-10"
+                      className="w-9 h-9"
                       strokeWidth={1.85}
                       style={{
                         color: moonCore,
                         fill: `${moonGlow}35`,
-                        filter: `drop-shadow(0 0 12px ${moonGlow}80)`,
                       }}
                     />
                   </motion.div>
@@ -291,11 +264,11 @@ export const ThemeTransitionOverlay: React.FC<ThemeTransitionOverlayProps> = Rea
 
                 {/* Minimal liquid-glass mode pill caption */}
                 <div
-                  className="px-3.5 py-1 rounded-full border text-[11px] font-semibold tracking-[0.14em] uppercase transition-colors duration-300"
+                  className="px-3.5 py-1 rounded-full border text-[11px] font-semibold tracking-[0.14em] uppercase"
                   style={{
                     background: visualDark
-                      ? 'rgba(15, 23, 42, 0.68)'
-                      : 'rgba(255, 255, 255, 0.82)',
+                      ? 'rgba(15, 23, 42, 0.76)'
+                      : 'rgba(255, 255, 255, 0.88)',
                     borderColor: visualDark
                       ? 'rgba(255, 255, 255, 0.14)'
                       : 'rgba(15, 23, 42, 0.1)',

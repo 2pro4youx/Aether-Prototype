@@ -82,6 +82,7 @@ export interface FloatingChatMessage {
 }
 
 export type AppStateKey = 'dashboard' | 'analytics' | 'preferences' | 'floatingChat';
+export type SyncSliceKey = 'workspaces' | AppStateKey;
 
 export interface DashboardStatePayload {
   cards: DashboardCardInstance[];

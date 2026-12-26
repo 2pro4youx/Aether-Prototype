@@ -66,6 +66,7 @@ import {
 import { OneNoteScopeBar } from './OneNoteScopeBar';
 import { LiquidGlassTooltip } from './LiquidGlassTooltip';
 import { getBlurTransitionTimings } from '../utils/blurTransitionSpeed';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -826,8 +827,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const buildWelcomeText = (name: string) =>
     `Welcome${name ? `, ${name}` : ''} to your grounded Aether Studio workspace. Add sources on the left to ground neural synthesis, ask research questions, or click the **Aether-Note Canvas** arrow on the right sidebar to open your companion workspace.`;
 
+  const isOnline = useOnlineStatus();
   const activeModelObj = AVAILABLE_GEMINI_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_GEMINI_MODELS[0];
   const effectiveHasApiKey = hasGeminiApiKey || Boolean(getActiveGeminiApiKey().trim());
+  const canUseAi = effectiveHasApiKey && isOnline;
   const [responseLength, setResponseLength] = useAiResponseLength();
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     return chatMessages && chatMessages.length > 0
@@ -1808,7 +1811,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   );
 
   const handleSendMessage = async (customPrompt?: string) => {
-    if (!effectiveHasApiKey) return;
+    if (!canUseAi) return;
     const textToSend = (customPrompt || inputQuery).trim();
     if ((!textToSend && attachments.length === 0) || isLoading) return;
 
@@ -2272,6 +2275,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   const handleStudioAction = async (type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered') => {
     setSavedStudioToSources(false);
     setSavedStudioToOneNote(null);
+    if (!isOnline) {
+      setStudioOutput({
+        title: 'Offline · Studio Synthesis Paused',
+        content: 'You are currently offline. Connect to the internet to run AI Studio Generators — your saved sources and **Aether-Note** notebooks remain readable and editable offline.',
+      });
+      return;
+    }
     if (!effectiveHasApiKey) {
       setStudioOutput({
         title: 'AI Studio Disabled · No API Key',
@@ -3274,7 +3284,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           <div className="flex items-center gap-1.5 md:gap-2 py-1.5 md:py-2 overflow-x-auto no-scrollbar shrink-0 text-[11px] md:text-xs">
             {onUpdateOneNoteNotebooks && (
               <button
-                disabled={!effectiveHasApiKey}
+                disabled={!canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — AI note generation requires an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate notes with AI'
+                    : 'Generate structured Aether-Note study notes from active sources'
+                }
                 onClick={() =>
                   handleSendMessage(
                     'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to Aether-Note.'
@@ -3291,9 +3308,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
             )}
             <button
-              disabled={!effectiveHasApiKey}
+              disabled={!canUseAi}
+              title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -3302,9 +3320,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               Summarize sources
             </button>
             <button
-              disabled={!effectiveHasApiKey}
+              disabled={!canUseAi}
+              title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Create a structured, bulleted list of all the key topics and subtopics covered across all active sources.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -3313,9 +3332,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               List all topics covered
             </button>
             <button
-              disabled={!effectiveHasApiKey}
+              disabled={!canUseAi}
+              title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Generate a 3-question conceptual quiz on these documents.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
@@ -3426,7 +3446,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
             )}
 
-            {!effectiveHasApiKey && (
+            {(!effectiveHasApiKey || !isOnline) && (
               <div
                 className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
                   darkMode
@@ -3435,9 +3455,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }`}
               >
                 <span>
-                  Aether Studio AI is disabled because no Gemini API key is configured. Your sources &amp; notes still work normally.
+                  {!isOnline
+                    ? 'Offline — Aether Studio AI & RAG synthesis require an internet connection. Your sources & Aether-Note pages still work normally offline.'
+                    : 'Aether Studio AI is disabled because no Gemini API key is configured. Your sources & notes still work normally.'}
                 </span>
-                {onOpenSettings && (
+                {isOnline && !effectiveHasApiKey && onOpenSettings && (
                   <button
                     type="button"
                     onClick={onOpenSettings}
@@ -3463,7 +3485,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               {/* + Option on left side of chat input */}
               <button
                 type="button"
-                disabled={!effectiveHasApiKey}
+                disabled={!canUseAi}
                 onClick={() => fileInputRef.current?.click()}
                 className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                   attachments.length > 0
@@ -3472,7 +3494,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     ? 'bg-slate-900/60 border-white/15 text-slate-300 hover:text-white hover:bg-slate-800'
                     : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900 shadow-xs'
                 }`}
-                title="Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)"
+                title={
+                  !isOnline
+                    ? 'Offline — AI attachment analysis requires an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to attach files for AI chat'
+                    : 'Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)'
+                }
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </button>
@@ -3482,7 +3510,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   ref={chatInputRef}
                   rows={1}
                   data-lenis-prevent
-                  disabled={!effectiveHasApiKey}
+                  disabled={!canUseAi}
                   value={inputQuery}
                   onChange={(e) => setInputQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -3493,7 +3521,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }
                   }}
                   onPaste={(e) => {
-                    if (!effectiveHasApiKey) return;
+                    if (!canUseAi) return;
                     const items = e.clipboardData?.items;
                     if (!items) return;
                     const pastedFiles: File[] = [];
@@ -3509,7 +3537,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }
                   }}
                   placeholder={
-                    !effectiveHasApiKey
+                    !isOnline
+                      ? 'Offline — Aether Studio RAG chat requires an internet connection...'
+                      : !effectiveHasApiKey
                       ? 'Add a Gemini API key in Settings to enable Aether Studio AI...'
                       : unhingedMode
                       ? 'Unhinged Mode — ask anything...'
@@ -3520,6 +3550,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           activeOneNoteSources.length > 0 ? ` & ${activeOneNoteSources.length} notes` : ''
                         }...`
                       : 'Ask or upload with +...'
+                  }
+                  title={
+                    !isOnline
+                      ? 'Offline — AI RAG chat requires an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to enable Aether Studio AI'
+                      : undefined
                   }
                   className={`w-full pl-3.5 ${
                     messages.length > 1 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
@@ -3565,12 +3602,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   ) : (
                     <button
                       type="submit"
-                      disabled={!effectiveHasApiKey || (!inputQuery.trim() && attachments.length === 0)}
+                      disabled={!canUseAi || (!inputQuery.trim() && attachments.length === 0)}
                       style={{
                         background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                       }}
                       className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
-                      title={effectiveHasApiKey ? 'Send message' : 'Add a Gemini API key in Settings to send'}
+                      title={
+                        !isOnline
+                          ? 'Offline — AI RAG chat requires an internet connection'
+                          : effectiveHasApiKey
+                          ? 'Send message'
+                          : 'Add a Gemini API key in Settings to send'
+                      }
                       aria-label="Send message"
                     >
                       <Send className="w-4 h-4 stroke-[2.5]" />
@@ -3713,9 +3756,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             {/* 5 Studio Generators — 2-column touch grid on mobile, vertical stack on desktop */}
             <div ref={studioScrollRef} className="grid grid-cols-2 md:flex md:flex-col gap-2.5 md:gap-3 pt-3 pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar content-start">
               <button
-                disabled={isSynthesizing}
+                disabled={isSynthesizing || !canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — Studio Generators require an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate Audio Overview'
+                    : 'Generate a dual-host Audio Overview script'
+                }
                 onClick={() => handleStudioAction('audio_overview')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-amber-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
+                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-amber-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-amber-500/15 text-amber-500 group-hover:scale-105 transition-transform shrink-0">
                   <Headphones className="w-4 h-4" />
@@ -3735,9 +3785,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
 
               <button
-                disabled={isSynthesizing}
+                disabled={isSynthesizing || !canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — Studio Generators require an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate Study Guide'
+                    : 'Generate Study Guide from active sources'
+                }
                 onClick={() => handleStudioAction('study_guide')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-red-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
+                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-red-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-red-500/15 text-red-500 group-hover:scale-105 transition-transform shrink-0">
                   <FileText className="w-4 h-4" />
@@ -3757,9 +3814,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
 
               <button
-                disabled={isSynthesizing}
+                disabled={isSynthesizing || !canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — Studio Generators require an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate Briefing Doc'
+                    : 'Generate Briefing Doc from active sources'
+                }
                 onClick={() => handleStudioAction('briefing_doc')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-blue-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
+                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-blue-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-blue-500/15 text-blue-500 group-hover:scale-105 transition-transform shrink-0">
                   <FileSpreadsheet className="w-4 h-4" />
@@ -3779,9 +3843,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
 
               <button
-                disabled={isSynthesizing}
+                disabled={isSynthesizing || !canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — Studio Generators require an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate Source FAQ'
+                    : 'Generate Source FAQ from active sources'
+                }
                 onClick={() => handleStudioAction('faq')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-purple-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
+                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-purple-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-purple-500/15 text-purple-500 group-hover:scale-105 transition-transform shrink-0">
                   <HelpCircle className="w-4 h-4" />
@@ -3801,9 +3872,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
 
               <button
-                disabled={isSynthesizing}
+                disabled={isSynthesizing || !canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — Studio Generators require an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate Topics Covered'
+                    : 'Generate Topics Covered breakdown from active sources'
+                }
                 onClick={() => handleStudioAction('topics_covered')}
-                className="col-span-2 md:col-span-1 w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-emerald-400/50 flex flex-row items-center gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98]"
+                className="col-span-2 md:col-span-1 w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-emerald-400/50 flex flex-row items-center gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-emerald-500/15 text-emerald-500 group-hover:scale-105 transition-transform shrink-0">
                   <ListChecks className="w-4 h-4" />

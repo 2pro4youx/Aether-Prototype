@@ -42,6 +42,7 @@ import {
   Eye,
   EyeOff,
   Activity,
+  WifiOff,
 } from 'lucide-react';
 import {
   PALETTES,
@@ -110,6 +111,8 @@ import {
   GLOW_MULTIPLIER_CHANGE_EVENT,
   GLOW_MULTIPLIER_STORAGE_KEY,
 } from '../hooks/usePointerSpotlightEngine';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type SettingsTabId = 'general' | 'gemini-model' | 'gemini-personalization' | 'nightcore-mouse';
 
@@ -181,6 +184,8 @@ interface SettingsViewProps {
   glowMultiplier?: number;
   onChangeGlowMultiplier?: (val: number) => void;
   isActive?: boolean;
+  isOnline?: boolean;
+  pendingOfflineCount?: number;
 }
 
 interface PrecisionCursorSectionProps {
@@ -968,6 +973,8 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
   glowMultiplier: glowMultiplierProp,
   onChangeGlowMultiplier,
   isActive = true,
+  isOnline: isOnlineProp,
+  pendingOfflineCount = 0,
 }) => {
   const [lowEndMode, setLowEndMode] = useLowEndMode();
   const [fpsOverlayEnabled, setFpsOverlayEnabled] = useFpsOverlayEnabled();
@@ -1489,7 +1496,18 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
     return () => window.removeEventListener('aether-gemini-key-updated', syncKeyInput);
   }, []);
 
+  const browserOnline = useOnlineStatus();
+  const effectiveOnline = isOnlineProp ?? browserOnline;
+
   const handleSaveAndTestKey = async () => {
+    if (!effectiveOnline) {
+      setKeyStatus({
+        tested: true,
+        success: false,
+        message: 'Offline — connect to the internet to verify your Gemini API key.',
+      });
+      return;
+    }
     const trimmedKey = apiKeyInput.trim();
     setIsTestingKey(true);
     setKeyStatus(null);
@@ -4016,14 +4034,24 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={handleSaveAndTestKey}
-                disabled={isTestingKey}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                disabled={isTestingKey || !effectiveOnline}
+                title={
+                  !effectiveOnline
+                    ? 'Offline — API key verification requires an internet connection'
+                    : 'Save and verify your Gemini API key'
+                }
+                className="px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                   color: '#0f172a',
                 }}
               >
-                {isTestingKey ? (
+                {!effectiveOnline ? (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span>Offline</span>
+                  </>
+                ) : isTestingKey ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span>Testing...</span>
@@ -5129,7 +5157,17 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                 Authenticated Studio Session
               </p>
 
-              {!isGuestSession ? (
+              {!effectiveOnline ? (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border bg-amber-500/10 text-amber-300 border-amber-500/30"
+                  title="You are offline. Changes are saved locally in IndexedDB and will sync automatically when reconnected."
+                >
+                  <WifiOff className="w-2.5 h-2.5" />
+                  <span>
+                    Offline · Saved Locally{pendingOfflineCount > 0 ? ` (${pendingOfflineCount} pending)` : ''}
+                  </span>
+                </span>
+              ) : !isGuestSession ? (
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border ${
                     cloudSyncStatus === 'error'
@@ -5188,7 +5226,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
               </p>
             )}
 
-            {!isGuestSession && cloudSyncStatus === 'error' && cloudSyncError && (
+            {!isGuestSession && effectiveOnline && cloudSyncStatus === 'error' && cloudSyncError && (
               <div className="space-y-1.5">
                 <p className="text-[11px] font-mono text-rose-400 leading-relaxed">
                   {cloudSyncError}
@@ -5222,11 +5260,19 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <PWAInstallButton activePalette={activePalette} darkMode={darkMode} />
+
             {isGuestSession && onConnectGoogleAccount && (
               <button
                 type="button"
-                disabled={isConnectingGoogle}
+                disabled={isConnectingGoogle || !effectiveOnline}
+                title={
+                  !effectiveOnline
+                    ? 'Offline — connecting Google Sign-In requires an internet connection'
+                    : 'Connect Google account to sync across devices'
+                }
                 onClick={async () => {
+                  if (!effectiveOnline) return;
                   setIsConnectingGoogle(true);
                   setGoogleConnectError(null);
                   const res = await onConnectGoogleAccount();
@@ -5239,7 +5285,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                   color: '#0f172a',
                 }}
-                className="px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-[11px] md:text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer hover:brightness-105 disabled:opacity-50"
+                className="px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-[11px] md:text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isConnectingGoogle ? (
                   <>
@@ -5258,16 +5304,26 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
             {!isGuestSession && onForceCloudSync && (
               <button
                 type="button"
-                disabled={cloudSyncStatus === 'syncing'}
-                onClick={() => void onForceCloudSync()}
-                className={`px-3 py-1.5 md:px-3.5 md:py-2 rounded-xl text-[11px] md:text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                disabled={cloudSyncStatus === 'syncing' || !effectiveOnline}
+                title={
+                  !effectiveOnline
+                    ? 'Offline — cloud sync will resume automatically when your connection returns'
+                    : cloudSyncStatus === 'error'
+                    ? 'Retry syncing changes to cloud'
+                    : 'Sync changes to cloud now'
+                }
+                onClick={() => {
+                  if (!effectiveOnline) return;
+                  void onForceCloudSync();
+                }}
+                className={`px-3 py-1.5 md:px-3.5 md:py-2 rounded-xl text-[11px] md:text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-slate-900/70 hover:bg-white/10 text-slate-200 border-white/15'
                     : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
                 }`}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${cloudSyncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                <span>{cloudSyncStatus === 'error' ? 'Retry Sync' : 'Sync Now'}</span>
+                <span>{!effectiveOnline ? 'Sync Queued' : cloudSyncStatus === 'error' ? 'Retry Sync' : 'Sync Now'}</span>
               </button>
             )}
 
@@ -5670,7 +5726,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           darkMode ? 'text-slate-500/80' : 'text-slate-400'
         }`}
       >
-        Aether v2.30
+        Aether v2.43
       </div>
     </div>
   );
