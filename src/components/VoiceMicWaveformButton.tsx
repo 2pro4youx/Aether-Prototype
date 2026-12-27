@@ -1,5 +1,4 @@
 import React from 'react';
-import { Mic } from 'lucide-react';
 import { motion } from 'motion/react';
 
 interface VoiceMicWaveformButtonProps {
@@ -22,8 +21,8 @@ export const VoiceMicWaveformButton: React.FC<VoiceMicWaveformButtonProps> = ({
   size = 'xs',
   className = '',
 }) => {
-  const shapeClass = shape === 'pill' ? 'rounded-full' : 'rounded-lg';
-  const sizeClass = size === 'sm' ? 'h-7 px-2 gap-1' : 'h-6 px-1.5 gap-1';
+  const shapeClass = shape === 'pill' ? 'rounded-full' : 'rounded-lg md:rounded-xl';
+  const sizeClass = size === 'sm' ? 'w-7 h-7' : 'w-6 h-6';
 
   return (
     <button
@@ -38,8 +37,7 @@ export const VoiceMicWaveformButton: React.FC<VoiceMicWaveformButtonProps> = ({
           : 'bg-slate-200/60 border-slate-300/75 text-slate-400 opacity-65'
       } ${className}`}
     >
-      <Mic className="w-3 h-3 shrink-0" />
-      <span className="inline-flex items-center gap-[1.5px] h-2.5" aria-hidden="true">
+      <span className="inline-flex items-center justify-center gap-[1.5px] h-2.5" aria-hidden="true">
         {WAVEFORM_BARS.map((bar, index) => (
           <motion.span
             key={index}

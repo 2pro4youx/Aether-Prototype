@@ -3603,7 +3603,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
               {/* Row 2: Single-row AI Controls Strip (Model, Length, Web & Notes aligned on one row) */}
               <div
-                className={`flex items-center gap-1 flex-nowrap min-w-0 text-[10px] ${
+                className={`flex items-center gap-1 flex-nowrap overflow-x-auto no-scrollbar min-w-0 text-[10px] ${
                   darkMode ? 'text-slate-300' : 'text-slate-600'
                 }`}
               >
@@ -3632,14 +3632,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 />
                 <ModeToggleButton
                   mode="web"
-                  iconOnly
+                  iconOnly={!isDesktop}
                   enabled={enableWebSearch}
                   onClick={(e) => {
                     e.stopPropagation();
                     setEnableWebSearch((prev) => !prev);
                   }}
                   darkMode={darkMode}
-                  label="Live Web Search"
+                  label={isDesktop ? 'Web' : 'Live Web Search'}
                   size="xs"
                   title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
                 />
@@ -3659,7 +3659,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
                 {enableThinking && (
                   <span
-                    className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                    className={`rounded-lg border flex items-center justify-center shrink-0 ${
+                      isDesktop ? 'px-1.5 py-0.5 gap-1 text-[10px] font-bold' : 'w-6 h-6'
+                    }`}
                     style={{
                       background: darkMode
                         ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
@@ -3672,6 +3674,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     aria-label="High Thinking Mode ON"
                   >
                     <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3 h-3" />
+                    {isDesktop && <span>Thinking</span>}
                   </span>
                 )}
               </div>
@@ -4072,7 +4075,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   )}
 
                   {/* Clean Borderless Multi-Line Composer */}
-                  <div className={isWideLayout ? 'px-3 py-1.5 flex items-center' : 'px-2.5 py-1.5 flex items-center'}>
+                  <div className={isDesktop ? 'px-3 py-2 flex items-center' : isWideLayout ? 'px-3 py-1.5 flex items-center' : 'px-2.5 py-1.5 flex items-center'}>
                     <textarea
                       ref={inputRef}
                       rows={1}
@@ -4096,7 +4099,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           : replyingTo
                           ? 'Follow up...'
                           : isDesktop
-                          ? 'Prompt...'
+                          ? `Ask ${eclipseName} anything, edit your workspace, or attach files...`
                           : `Ask ${eclipseName}...`
                       }
                       title={
@@ -4106,7 +4109,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           ? 'Add a Gemini API key in Settings'
                           : undefined
                       }
-                      className={`w-full bg-transparent border-0 py-[5px] leading-[16px] text-[12px] placeholder:text-[10.5px] placeholder:leading-[16px] resize-none min-h-[26px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                      className={`w-full bg-transparent border-0 resize-none max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                        isDesktop
+                          ? 'py-1 leading-relaxed text-[13px] placeholder:text-xs min-h-[34px]'
+                          : 'py-[5px] leading-[16px] text-[12px] placeholder:text-[10.5px] placeholder:leading-[16px] min-h-[26px]'
+                      } ${
                         darkMode
                           ? 'text-slate-100 placeholder-slate-400/75'
                           : 'text-slate-900 placeholder-slate-500/80'
@@ -4116,7 +4123,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
                   {/* Integrated Bottom Action Toolbar */}
                   <div
-                    className={`flex items-center justify-between gap-1.5 border-t px-2 py-1 ${
+                    className={`flex items-center justify-between gap-1.5 border-t ${
+                      isDesktop ? 'px-2.5 py-1.5' : 'px-2 py-1'
+                    } ${
                       darkMode ? 'border-white/[0.07]' : 'border-slate-200/70'
                     }`}
                   >
@@ -4129,7 +4138,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           type="button"
                           disabled={!canUseAi}
                           onClick={() => setShowAttachMenu((v) => !v)}
-                          className={`h-6 rounded-lg border transition flex items-center justify-center gap-1 text-[10.5px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                          className={`${isDesktop ? 'h-7' : 'h-6'} rounded-lg border transition flex items-center justify-center gap-1 text-[10.5px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                             isWideLayout ? 'px-2' : 'px-1.5'
                           } ${
                             showAttachMenu

@@ -3186,15 +3186,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             <div className="hidden md:flex items-center gap-1.5 shrink-0">
-              {/* Live Web Search Toggle (Icon Only) */}
+              {/* Live Web Search Toggle (labeled pill on PC) */}
               <ModeToggleButton
                 mode="web"
-                iconOnly
                 enabled={enableWebSearch}
                 onClick={() => setEnableWebSearch((prev) => !prev)}
                 darkMode={darkMode}
-                label="Live Web Search"
-                size="sm"
+                label="Web"
+                size="xs"
                 title={
                   enableWebSearch
                     ? 'Live Google Search & URL browsing ON — click to disable'
@@ -3202,15 +3201,14 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }
               />
 
-              {/* Grounded / Unhinged Toggle (Icon Only) */}
+              {/* Grounded / Unhinged Toggle (labeled pill on PC) */}
               <ModeToggleButton
                 mode="grounded"
-                iconOnly
                 enabled={!unhingedMode}
                 onClick={() => setUnhingedMode((prev) => !prev)}
                 darkMode={darkMode}
-                label={unhingedMode ? 'Grounded OFF (Unhinged)' : 'Grounded ON'}
-                size="sm"
+                label={unhingedMode ? 'Unhinged' : 'Grounded'}
+                size="xs"
                 title={
                   unhingedMode
                     ? 'Unhinged Mode ON — click to return to Grounded mode'
@@ -3220,7 +3218,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
               {enableThinking && (
                 <span
-                  className="w-7 h-7 rounded-lg border flex items-center justify-center shrink-0"
+                  className="px-1.5 py-0.5 rounded-lg border inline-flex items-center gap-1 text-[10px] font-bold shrink-0"
                   style={{
                     background: darkMode
                       ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
@@ -3232,7 +3230,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   title="High Thinking Mode is enabled in Settings"
                   aria-label="High Thinking Mode ON"
                 >
-                  <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3.5 h-3.5" />
+                  <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-2.5 h-2.5" />
+                  <span>Thinking</span>
                 </span>
               )}
 
@@ -3242,7 +3241,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 onChange={setResponseLength}
                 activePalette={activePalette}
                 darkMode={darkMode}
-                compact
+                compact={false}
                 align="right"
                 direction="down"
               />
@@ -3542,19 +3541,19 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
+              className={`flex items-center gap-1.5 md:gap-2 px-2 py-1.5 md:px-3 md:py-2 rounded-xl md:rounded-2xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
                 darkMode
                   ? 'bg-slate-950/45 border-white/12 text-slate-100'
                   : 'bg-white/95 border-slate-300 text-slate-900 shadow-xs'
               }`}
               style={{ borderColor: `${activePalette.primary}45` }}
             >
-              {/* Compact + Attach */}
+              {/* Compact + Attach (small on mobile, full on PC) */}
               <button
                 type="button"
                 disabled={!canUseAi}
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`w-6 h-6 md:w-8 md:h-8 rounded-lg md:rounded-xl border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                   attachments.length > 0
                     ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
                     : darkMode
@@ -3570,7 +3569,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }
                 aria-label="Attach files"
               >
-                <Plus className="w-3 h-3 stroke-[2.5]" />
+                <Plus className="w-3 h-3 md:w-4 md:h-4 stroke-[2.5]" />
               </button>
 
               <div className="relative flex-1 flex items-center min-w-0">
@@ -3611,8 +3610,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? 'API key required'
                       : !isMobileViewport
                       ? unhingedMode
-                        ? 'Ask anything...'
-                        : 'Prompt...'
+                        ? 'Ask anything across your notes & general knowledge...'
+                        : 'Ask anything grounded in your selected sources & notes...'
                       : unhingedMode
                       ? 'Ask freely...'
                       : 'Ask Studio...'
@@ -3624,7 +3623,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? 'Add a Gemini API key in Settings to enable Aether Studio AI'
                       : undefined
                   }
-                  className={`w-full bg-transparent border-0 px-1 py-[5px] text-[13px] md:text-[12.5px] placeholder:text-[10.5px] placeholder:leading-[16px] leading-[16px] resize-none min-h-[26px] max-h-[104px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`w-full bg-transparent border-0 px-1 md:px-1.5 py-[5px] md:py-1.5 text-[13px] md:text-sm placeholder:text-[10.5px] md:placeholder:text-xs placeholder:leading-[16px] md:placeholder:leading-[20px] leading-[16px] md:leading-[20px] resize-none min-h-[26px] md:min-h-[32px] max-h-[104px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'text-slate-100 placeholder-slate-500'
                       : 'text-slate-900 placeholder-slate-400'
@@ -3632,17 +3631,17 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 />
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
-                <VoiceMicWaveformButton darkMode={darkMode} shape="rounded" size="xs" />
+              <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
+                <VoiceMicWaveformButton darkMode={darkMode} shape="rounded" size={isMobileViewport ? 'xs' : 'sm'} />
                 {isLoading ? (
                   <button
                     type="button"
                     onClick={handleStopResponse}
-                    className="w-6 h-6 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
+                    className="w-6 h-6 md:w-8 md:h-8 rounded-lg md:rounded-xl bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
                     title="Stop response"
                     aria-label="Stop response"
                   >
-                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <Square className="w-2.5 h-2.5 md:w-3 md:h-3 fill-current" />
                   </button>
                 ) : (
                   <button
@@ -3651,7 +3650,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                     }}
-                    className="w-6 h-6 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
+                    className="w-6 h-6 md:w-8 md:h-8 rounded-lg md:rounded-xl text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
                     title={
                       !isOnline
                         ? 'Offline — AI RAG chat requires an internet connection'
@@ -3661,7 +3660,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }
                     aria-label="Send message"
                   >
-                    <Send className="w-3 h-3 stroke-[2.5]" />
+                    <Send className="w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5]" />
                   </button>
                 )}
               </div>
