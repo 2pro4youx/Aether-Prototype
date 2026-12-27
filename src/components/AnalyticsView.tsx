@@ -542,9 +542,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
           >
             Analytics and Audits
           </h1>
-          <p className={`hidden md:block text-sm mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Real-time session tracking across your workspaces, folders, and verified interaction logs.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

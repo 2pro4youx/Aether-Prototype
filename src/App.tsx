@@ -171,6 +171,7 @@ const FloatingGeminiChat = lazy(loadFloatingGeminiChat);
 import { SmoothCursor } from './components/SmoothCursor';
 import { NightcoreMouseController } from './components/NightcoreMouseController';
 import { WorkspaceHoldEscExitHud } from './components/WorkspaceHoldEscExitHud';
+import { MobileWorkspaceSwipeController } from './components/MobileWorkspaceSwipeController';
 import { WindowTransitionOverlay } from './components/WindowTransitionOverlay';
 import { GpuHardwarePromptModal } from './components/GpuHardwarePromptModal';
 import { FpsOverlayHud } from './components/FpsOverlayHud';
@@ -11774,6 +11775,7 @@ export default function App() {
                         userName={activeUserName}
                         hasGeminiApiKey={hasGeminiApiKey}
                         onOpenSettings={handleOpenSettingsFromAi}
+                        onSelectStudioSurface={handleSelectStudioSurface}
                       />
                     </Suspense>
                   </LazySectionBoundary>
@@ -12006,6 +12008,7 @@ export default function App() {
               activePalette={activePalette}
               darkMode={darkMode}
               smoothScroll={effectiveSmoothScroll}
+              onSelectStudioSurface={handleSelectStudioSurface}
             />
           </Suspense>
         </LazySectionBoundary>
@@ -12036,6 +12039,7 @@ export default function App() {
               onUpdateOneNoteNotebooks={handleUpdateActiveNotebooks}
               onOpenOneNoteNotes={handleOpenOneNoteModal}
               workspaceSources={activeWorkspace?.sources}
+              onSelectStudioSurface={handleSelectStudioSurface}
             />
           </Suspense>
         </LazySectionBoundary>
@@ -12255,6 +12259,40 @@ export default function App() {
         activePalette={activePalette}
         workspaceName={activeWorkspace?.name}
         onExitWorkspace={handleHoldEscExitWorkspace}
+      />
+
+      {/* Mobile Swipe Mode Toggle, Bottom Swipe-Up Exit & Narrative Onboarding Guide */}
+      <MobileWorkspaceSwipeController
+        isActive={
+          isAuthenticated &&
+          isInsideWorkspaceView &&
+          Boolean(activeWorkspace && !activeWorkspace.isClosed)
+        }
+        blocked={
+          isWorkspaceSelectorOpen ||
+          isCreateModalOpen ||
+          isAuthModalOpen ||
+          isMetaverseEdit ||
+          commandPaletteState.open ||
+          isMonthlyRecapOpen ||
+          isReleaseChangelogOpen
+        }
+        darkMode={darkMode}
+        activePalette={activePalette}
+        workspaceMode={activeWorkspace?.mode === 'onenote-only' ? 'onenote-only' : 'full'}
+        activeSurface={
+          pendingStudioSurface ??
+          (activeWorkspace?.mode === 'onenote-only'
+            ? 'onenote'
+            : isGeminiWorkspaceOpen
+            ? 'gemini'
+            : isOneNoteOpen
+            ? 'onenote'
+            : 'notebooklm')
+        }
+        geminiName={geminiPersonalization.geminiName?.trim() || 'Gemini'}
+        onSelectSurface={handleSelectStudioSurface}
+        onExitWorkspace={handleSlideExitWorkspace}
       />
 
       {/* Floating Dynamic Glow Opacity HUD & Slider */}

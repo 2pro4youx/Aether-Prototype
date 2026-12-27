@@ -1585,9 +1585,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           >
             Library
           </h1>
-          <p className={`hidden md:block text-sm mt-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-            Categorized research repositories, nested branch folders, starred projects, and exportable workspaces.
-          </p>
         </div>
 
         {/* Search & New Folder / Branch Button */}

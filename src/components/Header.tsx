@@ -123,6 +123,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const [isDraggingExit, setIsDraggingExit] = useState(false);
   const [isDragExitReady, setIsDragExitReady] = useState(false);
   const [isMobileNotesDockRevealed, setIsMobileNotesDockRevealed] = useState(false);
+  const [isMobileMoonVisible, setIsMobileMoonVisible] = useState(false);
+  const mobileMoonTimerRef = useRef<number | null>(null);
   const [geminiAgentName, setGeminiAgentName] = useState<string>(
     () => getAgentDisplayNames(getGeminiPersonalization()).geminiName
   );
@@ -392,10 +394,29 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
   const prevOnlineStatusRef = useRef<boolean>(isOnline);
 
-  // When online/offline status changes, pop open the top header bar so the moon phase animation is clearly visible
+  useEffect(() => {
+    return () => {
+      if (mobileMoonTimerRef.current !== null) {
+        window.clearTimeout(mobileMoonTimerRef.current);
+      }
+    };
+  }, []);
+
+  // When online/offline status changes, reveal the mobile connectivity Moon briefly
+  // and pop open the docked desktop top header bar so the moon phase animation is clearly visible
   useEffect(() => {
     if (prevOnlineStatusRef.current === isOnline) return;
     prevOnlineStatusRef.current = isOnline;
+
+    if (mobileMoonTimerRef.current !== null) {
+      window.clearTimeout(mobileMoonTimerRef.current);
+      mobileMoonTimerRef.current = null;
+    }
+    setIsMobileMoonVisible(true);
+    mobileMoonTimerRef.current = window.setTimeout(() => {
+      mobileMoonTimerRef.current = null;
+      setIsMobileMoonVisible(false);
+    }, 2500);
 
     if (!autoHideOnTopEdge) return;
     if (isWorkspaceSelectorOpen || isCreateStudioOpen) return;
@@ -856,17 +877,28 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         !isStageHidden &&
         createPortal(
           <>
-            {/* Mobile icon-only connectivity Moon (Full Moon online / Crescent Moon offline, hover reveals tooltip) */}
-            <div className="md:hidden fixed top-[calc(0.95rem+env(safe-area-inset-top,0px))] left-3 z-40 pointer-events-auto">
-              <HeaderConnectivityMoon
-                isOnline={isOnline}
-                darkMode={darkMode}
-                accentColor={activePalette.primary}
-                pendingOfflineCount={pendingOfflineCount}
-                size={16}
-                tooltipSide="bottom"
-              />
-            </div>
+            {/* Mobile icon-only connectivity Moon (hidden at rest; reveals briefly when connectivity changes) */}
+            <AnimatePresence>
+              {isMobileMoonVisible && (
+                <motion.div
+                  key="mobile-connectivity-moon"
+                  initial={{ opacity: 0, scale: 0.72, y: -10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.76, y: -8 }}
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  className="md:hidden fixed top-[calc(0.95rem+env(safe-area-inset-top,0px))] left-3 z-40 pointer-events-auto"
+                >
+                  <HeaderConnectivityMoon
+                    isOnline={isOnline}
+                    darkMode={darkMode}
+                    accentColor={activePalette.primary}
+                    pendingOfflineCount={pendingOfflineCount}
+                    size={16}
+                    tooltipSide="bottom"
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Mobile Command Palette Button (left of floating Settings) */}
             {onOpenCommandPalette && (

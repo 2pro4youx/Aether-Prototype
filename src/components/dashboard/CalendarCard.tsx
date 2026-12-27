@@ -530,18 +530,6 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
               </h3>
             )}
           </div>
-          <p className={`text-xs truncate tabular-nums ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {selectedDayEvents.length}{' '}
-            {selectedDate === todayKey ? 'today' : 'on day'}
-            {localEvents.length !== selectedDayEvents.length
-              ? ` · ${localEvents.length} synced`
-              : ''}
-            {visibleTimedTasks.length > 0
-              ? ` · ${visibleTimedTasks.length} timed ${
-                  visibleTimedTasks.length === 1 ? 'task' : 'tasks'
-                }`
-              : ''}
-          </p>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
@@ -1235,7 +1223,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
 
               {selectedDayEvents.length === 0 && selectedDayTasks.length === 0 && (
                 <div className="text-center py-4 text-xs text-slate-500">
-                  No events or timed tasks on {selectedDate}.
+                  No events
                 </div>
               )}
             </div>

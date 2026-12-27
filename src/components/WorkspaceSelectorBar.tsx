@@ -366,9 +366,6 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                     Independent Workspaces
                   </span>
                 </div>
-                <p className={`hidden md:block text-xs relative z-20 font-medium ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                  Select a workspace context. Use <span className="font-mono font-semibold">Alt+1..N</span> or <span className="font-mono font-semibold">Alt+←/→</span> to navigate · <span className="font-mono font-semibold">Enter</span> to open.
-                </p>
               </div>
             </div>
 

@@ -3220,8 +3220,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   style={{ borderColor: activePalette.primary }}
                 >
                   <Paperclip className="w-7 h-7" style={{ color: activePalette.primary }} />
-                  <p className="text-xs font-bold">Drop images, PDF, DOCX, PPTX or files</p>
-                  <p className="text-[10px] text-slate-300">{eclipseName} will analyze and respond to your files</p>
+                  <p className="text-xs font-bold">Drop files</p>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -3863,16 +3862,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   {/* Integrated No API Key / Offline Notice */}
                   {(!hasGeminiApiKey || !isOnline) && (
                     <div
-                      className={`px-3 py-1.5 border-b flex items-center justify-between gap-2 text-[10.5px] rounded-t-2xl ${
+                      className={`px-2.5 py-1 border-b flex items-center justify-between gap-2 text-[10.5px] rounded-t-2xl ${
                         darkMode
                           ? 'bg-amber-500/12 border-amber-400/25 text-amber-200'
                           : 'bg-amber-50/90 border-amber-200 text-amber-900'
                       }`}
                     >
                       <span className="leading-snug truncate">
-                        {!isOnline
-                          ? `Offline — ${eclipseName} AI requires an internet connection.`
-                          : `Add a Gemini API key in Settings to use ${eclipseName}.`}
+                        {!isOnline ? 'Offline' : 'No Gemini API key'}
                       </span>
                       {isOnline && !hasGeminiApiKey && onOpenSettings && (
                         <button
@@ -4002,7 +3999,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   )}
 
                   {/* Clean Borderless Multi-Line Composer */}
-                  <div className={isWideLayout ? 'px-3.5 pt-2.5 pb-1' : 'px-3 pt-2 pb-1'}>
+                  <div className={isWideLayout ? 'px-3 pt-1.5 pb-0.5' : 'px-2.5 pt-1.5 pb-0.5'}>
                     <textarea
                       ref={inputRef}
                       rows={1}
@@ -4020,16 +4017,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       }}
                       placeholder={
                         !isOnline
-                          ? `Offline — ${eclipseName} AI requires an internet connection...`
+                          ? 'Offline'
                           : !hasGeminiApiKey
-                          ? `Add a Gemini API key in Settings to enable ${eclipseName}...`
+                          ? 'API key required'
                           : replyingTo
-                          ? 'Ask a follow-up about the selected message...'
-                          : attachments.length > 0
-                          ? 'Ask about attached files, or type "annote" to add to notes...'
-                          : isWideLayout
-                          ? `Ask ${eclipseName} anything, paste screenshots, or attach PDF / DOCX...`
-                          : `Ask ${eclipseName} or attach files...`
+                          ? 'Follow up...'
+                          : isDesktop
+                          ? 'Prompt...'
+                          : `Ask ${eclipseName}...`
                       }
                       title={
                         !isOnline
@@ -4038,7 +4033,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           ? 'Add a Gemini API key in Settings'
                           : undefined
                       }
-                      className={`w-full bg-transparent border-0 text-[12.5px] leading-relaxed resize-none min-h-[28px] max-h-[132px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                      className={`w-full bg-transparent border-0 text-[12.5px] leading-snug resize-none min-h-[24px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
                         darkMode
                           ? 'text-slate-100 placeholder-slate-400/75'
                           : 'text-slate-900 placeholder-slate-500/80'
@@ -4048,9 +4043,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
                   {/* Integrated Bottom Action Toolbar */}
                   <div
-                    className={`flex items-center justify-between gap-1.5 border-t ${
-                      isWideLayout ? 'px-2.5 py-1.5' : 'px-2 py-1.5'
-                    } ${darkMode ? 'border-white/[0.07]' : 'border-slate-200/70'}`}
+                    className={`flex items-center justify-between gap-1.5 border-t px-2 py-1 ${
+                      darkMode ? 'border-white/[0.07]' : 'border-slate-200/70'
+                    }`}
                   >
                     {/* Left Action Cluster: Attach Menu + Quick Image Upload + Contextual Annote */}
                     <div className="flex items-center gap-1 min-w-0">
@@ -4061,8 +4056,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           type="button"
                           disabled={!canUseAi}
                           onClick={() => setShowAttachMenu((v) => !v)}
-                          className={`h-7 rounded-xl border transition flex items-center justify-center gap-1 text-[11px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
-                            isWideLayout ? 'px-2.5' : 'px-2'
+                          className={`h-6 rounded-lg border transition flex items-center justify-center gap-1 text-[10.5px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                            isWideLayout ? 'px-2' : 'px-1.5'
                           } ${
                             showAttachMenu
                               ? 'text-slate-950 border-transparent shadow-sm'
@@ -4191,7 +4186,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         type="button"
                         disabled={!canUseAi}
                         onClick={() => imageInputRef.current?.click()}
-                        className={`h-7 px-2 rounded-xl border transition flex items-center justify-center gap-1 text-[10.5px] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 ${
+                        className={`h-6 px-1.5 rounded-lg border transition flex items-center justify-center gap-1 text-[10.5px] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 ${
                           darkMode
                             ? 'bg-transparent border-transparent text-slate-400 hover:text-slate-100 hover:bg-white/[0.08] hover:border-white/10'
                             : 'bg-transparent border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100 hover:border-slate-200'
@@ -4217,7 +4212,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           type="button"
                           disabled={!canUseAi || isProcessingFiles}
                           onClick={() => handleSend(undefined, 'annote')}
-                          className="h-7 px-2 rounded-xl border text-[10.5px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                          className="h-6 px-2 rounded-lg border text-[10.5px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                           style={{
                             backgroundColor: `${activePalette.primary}1f`,
                             borderColor: `${activePalette.primary}60`,
@@ -4235,31 +4230,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       )}
                     </div>
 
-                    {/* Right Action Cluster: Keyboard Hint (wide) + Circular Send / Stop */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isWideLayout && !isLoading && (
-                        <span
-                          className={`text-[9.5px] font-mono select-none ${
-                            darkMode ? 'text-slate-400/55' : 'text-slate-500/65'
-                          }`}
-                        >
-                          ↵ Send · ⇧↵ Line
-                        </span>
-                      )}
-
+                    {/* Right Action Cluster: Circular Send / Stop */}
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {isLoading ? (
                         <motion.button
                           whileHover={{ scale: 1.06 }}
                           whileTap={{ scale: 0.94 }}
                           type="button"
                           onClick={handleStop}
-                          className={`${
-                            isWideLayout ? 'w-8 h-8' : 'w-7 h-7'
-                          } rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white transition shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0`}
+                          className="w-7 h-7 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white transition shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0"
                           title="Stop response"
                           aria-label="Stop response"
                         >
-                          <Square className="w-3 h-3 fill-current" />
+                          <Square className="w-2.5 h-2.5 fill-current" />
                         </motion.button>
                       ) : (
                         <motion.button
@@ -4279,9 +4262,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             (!input.trim() && attachments.length === 0) ||
                             isProcessingFiles
                           }
-                          className={`${
-                            isWideLayout ? 'w-8 h-8' : 'w-7 h-7'
-                          } rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 ${
+                          className={`w-7 h-7 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 ${
                             canUseAi && (input.trim() || attachments.length > 0) && !isProcessingFiles
                               ? 'text-slate-950 opacity-100 cursor-pointer shadow-md'
                               : darkMode
@@ -4306,7 +4287,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           }
                           aria-label="Send Prompt"
                         >
-                          <ArrowUp className="w-4 h-4 stroke-[2.6]" />
+                          <ArrowUp className="w-3.5 h-3.5 stroke-[2.6]" />
                         </motion.button>
                       )}
                     </div>

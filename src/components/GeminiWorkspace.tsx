@@ -144,6 +144,7 @@ interface GeminiWorkspaceProps {
   onOpenOneNoteNotes?: () => void;
   workspaceSources?: NotebookSource[];
   windowBlurPhase?: 'idle' | 'out' | 'hold' | 'in';
+  onSelectStudioSurface?: (surface: 'gemini' | 'notebooklm' | 'onenote') => void;
 }
 
 const SUPPORTED_MODELS: GeminiModelInfo[] = AVAILABLE_GEMINI_MODELS;
@@ -198,6 +199,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   onUpdateOneNoteNotebooks,
   onOpenOneNoteNotes,
   workspaceSources,
+  onSelectStudioSurface,
 }) => {
   const isOnline = useOnlineStatus();
   const canUseAi = hasGeminiApiKey && isOnline;
@@ -2576,90 +2578,116 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           >
             {/* Zero-recalc leaf GPU spotlight orb */}
             <div ref={stageGlowRef} className="gemini-stage-glow-orb" aria-hidden="true" />
-            {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
+            {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
             <header
-              className={`md:hidden px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b flex items-center justify-between gap-2 shrink-0 relative z-50 ${
+              data-workspace-swipe-header="true"
+              className={`md:hidden mx-2 mt-[calc(0.35rem+env(safe-area-inset-top,0px))] mb-1 rounded-2xl liquid-glass no-lift border px-2 py-1 shadow-lg flex items-center justify-between gap-1.5 shrink-0 relative z-50 ${
                 darkMode
-                  ? 'border-white/10 bg-slate-950/94 text-slate-100'
-                  : 'border-slate-200/90 bg-white/95 text-slate-900 shadow-xs'
+                  ? 'border-white/12 bg-slate-950/75 text-slate-100'
+                  : 'border-slate-200/90 bg-white/85 text-slate-900'
               }`}
             >
               <button
                 type="button"
                 onClick={() => setIsMobileDrawerOpen(true)}
-                className={`w-10 h-10 rounded-xl border shrink-0 flex items-center justify-center active:scale-95 transition ${
-                  darkMode ? 'border-white/12 bg-white/[0.06] text-slate-100' : 'border-slate-200 bg-slate-100/90 text-slate-800'
+                className={`w-8 h-8 rounded-xl border shrink-0 flex items-center justify-center active:scale-95 transition ${
+                  darkMode ? 'border-white/10 bg-white/[0.05] text-slate-100' : 'border-slate-200 bg-white/80 text-slate-800 shadow-xs'
                 }`}
                 aria-label="Open conversations drawer"
               >
-                <PanelLeftOpen className="w-4 h-4" style={{ color: activePalette.primary }} />
+                <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
               </button>
 
-              {/* Center Tappable Title + Model/Reasoning Trigger */}
+              {/* Center Tappable Compact Title + Model Trigger */}
               <button
                 type="button"
                 onClick={() => setIsMobileModelSheetOpen(true)}
-                className="flex-1 min-w-0 flex flex-col items-center justify-center px-2 py-1 rounded-xl active:bg-white/10 transition text-center"
+                className="flex-1 min-w-0 h-8 flex items-center justify-center gap-1.5 px-2 rounded-xl active:bg-white/10 transition text-center"
                 aria-label={`Switch ${geminiName} model and reasoning settings`}
               >
-                <span className="text-[13.5px] font-extrabold tracking-tight truncate max-w-full leading-tight">
-                  {currentConversation?.title || `${geminiName} Workspace`}
+                <Bot className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <span className="text-[12.5px] font-bold tracking-tight truncate">
+                  {currentConversation?.title || activeModelObj.name}
                 </span>
-                <span className={`inline-flex items-center gap-1 text-[11px] font-mono leading-tight mt-0.5 max-w-full ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: activePalette.primary }}
-                  />
-                  <span className="truncate">{activeModelObj.name}</span>
-                  {enableThinking && <Brain className="w-3 h-3 text-purple-400 shrink-0" />}
-                  {enableWebSearch && <Globe className="w-3 h-3 text-sky-400 shrink-0" />}
-                  <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
-                </span>
+                {enableThinking && <Brain className="w-3 h-3 text-purple-400 shrink-0" />}
+                {enableWebSearch && <Globe className="w-3 h-3 text-sky-400 shrink-0" />}
+                <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
               </button>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {onSelectStudioSurface && (
+                  <div
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
+                      darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
+                    }`}
+                    role="group"
+                    aria-label="Workspace mode"
+                  >
+                    {(['gemini', 'notebooklm', 'onenote'] as const).map((surf) => {
+                      const isCur = surf === 'gemini';
+                      return (
+                        <button
+                          key={surf}
+                          type="button"
+                          onClick={() => onSelectStudioSurface(surf)}
+                          aria-label={surf === 'gemini' ? geminiName : surf === 'notebooklm' ? 'Chat' : 'Notes'}
+                          className="p-0.5 rounded-full transition cursor-pointer"
+                        >
+                          <span
+                            className={`block rounded-full transition-all ${
+                              isCur ? 'w-3.5 h-1.5' : 'w-1.5 h-1.5 opacity-40'
+                            }`}
+                            style={{
+                              backgroundColor: isCur
+                                ? activePalette.primary
+                                : darkMode
+                                ? '#cbd5e1'
+                                : '#475569',
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={handleCreateNewChat}
-                  className={`w-10 h-10 rounded-xl border flex items-center justify-center active:scale-95 transition ${
-                    darkMode ? 'border-white/12 bg-white/[0.06] text-slate-100' : 'border-slate-200 bg-white text-slate-800 shadow-xs'
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center active:scale-95 transition ${
+                    darkMode ? 'border-white/10 bg-white/[0.05] text-slate-100' : 'border-slate-200 bg-white/80 text-slate-800 shadow-xs'
                   }`}
                   aria-label="New conversation"
                   title="New chat"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" style={{ color: activePalette.primary }} />
                 </button>
-                <button
-                  type="button"
-                  onClick={onCloseBack}
-                  className={`w-10 h-10 rounded-xl border flex items-center justify-center active:scale-95 transition ${
-                    darkMode ? 'border-white/12 bg-white/[0.06] text-slate-300' : 'border-slate-200 bg-slate-100/90 text-slate-700'
-                  }`}
-                  aria-label={`Exit ${geminiName} Workspace`}
-                >
-                  <X className="w-4 h-4" />
-                </button>
               </div>
             </header>
 
-            {/* ================= DESKTOP TOP WORKSPACE BAR (>= 768px ONLY) ================= */}
+            {/* ================= DESKTOP COMPACT LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}
             <header
-              className={`hidden md:flex px-6 py-2.5 border-b items-center justify-between gap-3 shrink-0 relative z-50 ${
-                darkMode ? 'border-white/10 bg-slate-950/88' : 'border-slate-200/80 bg-white/92'
+              className={`hidden md:flex mx-3 mt-2.5 mb-0 rounded-2xl liquid-glass no-lift border px-3 py-1.5 min-h-[42px] items-center justify-between gap-3 shrink-0 shadow-xl relative z-50 ${
+                darkMode ? 'border-white/10' : 'border-slate-200/90'
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <div
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: activePalette.primary }}
-                />
-                <h1 className="text-base font-bold truncate">
+                  className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: `${activePalette.primary}20`,
+                    color: activePalette.primary,
+                  }}
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                </div>
+                <h1 className="text-xs font-bold tracking-tight truncate">
                   {currentConversation?.title || `${geminiName} Workspace`}
                 </h1>
               </div>
 
-              {/* Top Controls: Bespoke Frosted Dropdown, Thinking Mode & Close Button */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Top Controls */}
+              <div className="flex items-center gap-1.5 shrink-0">
                 {/* Portal-Backed Liquid Frosted Glass Model Selector Dropdown */}
                 <ModelSelectorDropdown
                   selectedModel={selectedModel}
@@ -2672,9 +2700,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   models={SUPPORTED_MODELS}
                   align="right"
                   title="Select Google Gemini Model"
-                  triggerClassName={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
+                  triggerClassName={`px-2.5 py-1 rounded-xl text-[11px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer ${
                     darkMode
-                      ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
+                      ? 'bg-slate-900/80 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
                       : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
                   }`}
                 />
@@ -2687,7 +2715,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   darkMode={darkMode}
                   label="Thinking"
                   size="sm"
-                  className="py-1.5"
+                  className="py-1"
                   title={enableThinking ? 'Deep Thinking ON — chain-of-thought reasoning active' : 'Deep Thinking OFF — click to enable'}
                 />
 
@@ -2703,7 +2731,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   title={`Exit ${geminiName} Workspace (Esc)`}
                   aria-label={`Exit ${geminiName} Workspace`}
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </header>
@@ -2775,9 +2803,6 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         return `What can I help you explore today${firstName ? `, ${firstName}` : ''}?`;
                       })()}
                     </h3>
-                    <p className={`text-[11px] sm:text-sm max-w-md mx-auto mt-1 leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                      {geminiName} Workspace provides fast multimodal intelligence, LaTeX mathematical formatting, and code synthesis.
-                    </p>
                   </div>
 
                   {/* Reworked 4 Starter Options */}
@@ -2881,7 +2906,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
             {/* Bottom Floating Prompt Dock Overlay — Messages smoothly glide & fade beneath */}
             <div
               ref={promptDockContainerRef}
-              className="absolute inset-x-0 bottom-0 z-30 pointer-events-none px-3 sm:px-6 pb-[calc(0.6rem+env(safe-area-inset-bottom,0px))] md:pb-3 pt-7"
+              className="absolute inset-x-0 bottom-0 z-30 pointer-events-none px-3 sm:px-6 pb-[calc(0.55rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 pt-3"
               style={{
                 background: darkMode
                   ? 'linear-gradient(to top, rgba(2, 6, 23, 0.72) 0%, rgba(2, 6, 23, 0.34) 44%, transparent 100%)'
@@ -2916,7 +2941,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     handleFiles(e.dataTransfer.files);
                   }
                 }}
-                className={`pointer-events-auto max-w-3xl mx-auto rounded-2xl border px-3 sm:px-3.5 py-2 sm:py-2.5 shadow-2xl relative transition-all duration-300 transform-gpu gemini-prompt-dock ${
+                className={`pointer-events-auto max-w-2xl mx-auto rounded-xl md:rounded-2xl border px-2.5 py-1.5 shadow-xl relative transition-all duration-300 transform-gpu gemini-prompt-dock ${
                   isDraggingOver
                     ? 'scale-[1.008]'
                     : darkMode
@@ -3023,34 +3048,32 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
                 {(!hasGeminiApiKey || !isOnline) && (
                   <div
-                    className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    className={`mb-1.5 px-2.5 py-1 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
                       darkMode
                         ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
                         : 'bg-amber-50 border-amber-300 text-amber-900'
                     }`}
                   >
-                    <span>
-                      {!isOnline
-                        ? `Offline — ${geminiName} AI chat requires an internet connection. Your notes and conversations remain readable offline.`
-                        : 'AI chat is disabled because no Gemini API key is configured.'}
+                    <span className="truncate">
+                      {!isOnline ? 'Offline' : 'No Gemini API key'}
                     </span>
                     {isOnline && !hasGeminiApiKey && onOpenSettings && (
                       <button
                         type="button"
                         onClick={onOpenSettings}
-                        className="px-3 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
+                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
                         style={{
                           background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                           color: '#0f172a',
                         }}
                       >
-                        Add Key in Settings
+                        Add Key
                       </button>
                     )}
                   </div>
                 )}
 
-                {/* Clean, low-profile autosizing textarea with clipboard paste support (15px on mobile prevents iOS Safari zoom) */}
+                {/* Compact autosizing textarea */}
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -3059,7 +3082,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   onChange={(e) => {
                     setInputMessage(e.target.value);
                     e.target.style.height = 'auto';
-                    e.target.style.height = `${Math.min(140, Math.max(36, e.target.scrollHeight))}px`;
+                    e.target.style.height = `${Math.min(104, Math.max(30, e.target.scrollHeight))}px`;
                   }}
                   onPaste={(e) => {
                     if (!canUseAi) return;
@@ -3086,14 +3109,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   }}
                   placeholder={
                     !isOnline
-                      ? `Offline — ${geminiName} AI chat requires an internet connection...`
+                      ? 'Offline'
                       : !hasGeminiApiKey
-                      ? `Add a Gemini API key in Settings to enable ${geminiName} Workspace...`
+                      ? 'API key required'
                       : replyingTo
-                      ? 'Ask a follow-up about the selected message...'
-                      : attachments.length > 0
-                      ? `Ask about ${attachments.length} file${attachments.length > 1 ? 's' : ''}...`
-                      : `Ask ${geminiName} anything...`
+                      ? 'Follow up...'
+                      : !isMobileViewport
+                      ? 'Prompt...'
+                      : `Ask ${geminiName}...`
                   }
                   title={
                     !isOnline
@@ -3102,17 +3125,17 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                       ? 'Add a Gemini API key in Settings to enable AI chat'
                       : undefined
                   }
-                  className="w-full bg-transparent text-[15px] md:text-sm focus:outline-none resize-none px-1 py-1 leading-relaxed min-h-[36px] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full bg-transparent text-[14px] md:text-[13px] focus:outline-none resize-none px-1 py-0.5 leading-snug min-h-[30px] max-h-[104px] disabled:opacity-50 disabled:cursor-not-allowed"
                 />
 
-                <div className="flex items-center justify-between gap-2 pt-1.5">
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                     {/* + Option on left side of chat input */}
                     <button
                       type="button"
                       disabled={!canUseAi}
                       onClick={() => fileInputRef.current?.click()}
-                      className={`adaptive-icon-btn h-9 md:h-auto px-2.5 py-1.5 md:py-1 rounded-xl md:rounded-lg text-[11px] md:text-[10px] font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`adaptive-icon-btn h-7 md:h-auto px-2 py-1 rounded-lg text-[10.5px] md:text-[10px] font-semibold flex items-center gap-1 border transition select-none liquid-glass-tile gemini-button-tile cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                         attachments.length > 0
                           ? 'border-transparent shadow-xs'
                           : darkMode
@@ -3129,15 +3152,15 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                           ? 'Offline — attachment analysis requires an internet connection'
                           : !hasGeminiApiKey
                           ? 'Add a Gemini API key in Settings to upload for AI analysis'
-                          : 'Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)'
+                          : 'Upload attachments'
                       }
                       aria-label="Upload attachments"
                     >
-                      <Plus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
+                      <Plus className="w-3 h-3 stroke-[2.5] shrink-0" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
                       <span className="mobile-hide-icon-text">Upload</span>
                       {attachments.length > 0 && (
                         <span
-                          className="w-4 h-4 rounded-full text-slate-950 font-bold text-[9px] flex items-center justify-center"
+                          className="w-3.5 h-3.5 rounded-full text-slate-950 font-bold text-[9px] flex items-center justify-center"
                           style={{ backgroundColor: activePalette.primary }}
                         >
                           {attachments.length}
@@ -3190,7 +3213,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     {currentConversation && currentConversation.messages.length > 0 && (
                       <button
                         type="button"
@@ -3198,7 +3221,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                           isRestoringScrollRef.current = false;
                           scrollToBottom(false);
                         }}
-                        className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
+                        className={`w-7 h-7 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
                           isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
                         }`}
                         style={{
@@ -3207,12 +3230,12 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                             : `${activePalette.primary}16`,
                           borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
                           color: activePalette.primary,
-                          boxShadow: isAwayFromBottom ? `0 0 14px ${activePalette.primary}45` : undefined,
+                          boxShadow: isAwayFromBottom ? `0 0 12px ${activePalette.primary}45` : undefined,
                         }}
                         title="Scroll to bottom of conversation"
                         aria-label="Scroll to bottom of conversation"
                       >
-                        <ArrowDown className="w-4 h-4 stroke-[2.5]" />
+                        <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
                       </button>
                     )}
 
@@ -3220,18 +3243,18 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                       <button
                         type="button"
                         onClick={handleStopResponse}
-                        className="w-10 h-10 md:w-8 md:h-8 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white flex items-center justify-center transition shadow-md shrink-0 cursor-pointer animate-pulse"
+                        className="w-7 h-7 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white flex items-center justify-center transition shadow-md shrink-0 cursor-pointer animate-pulse"
                         title="Stop response"
                         aria-label="Stop response"
                       >
-                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <Square className="w-3 h-3 fill-current" />
                       </button>
                     ) : (
                       <button
                         type="button"
                         onClick={() => handleSendMessage()}
                         disabled={!canUseAi || (!inputMessage.trim() && attachments.length === 0)}
-                        className={`w-10 h-10 md:w-8 md:h-8 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
+                        className={`w-7 h-7 rounded-full border flex items-center justify-center transition shadow-md shrink-0 ${
                           canUseAi && (inputMessage.trim() || attachments.length > 0)
                             ? 'opacity-100 cursor-pointer scale-100 hover:scale-105 active:scale-95'
                             : 'opacity-40 cursor-not-allowed'
@@ -3242,7 +3265,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                             : undefined,
                           borderColor: `${activePalette.primary}80`,
                           color: canUseAi && (inputMessage.trim() || attachments.length > 0) ? '#ffffff' : undefined,
-                          boxShadow: canUseAi && (inputMessage.trim() || attachments.length > 0) ? `0 0 16px ${activePalette.primary}40` : undefined,
+                          boxShadow: canUseAi && (inputMessage.trim() || attachments.length > 0) ? `0 0 14px ${activePalette.primary}40` : undefined,
                         }}
                         title={
                           !isOnline
@@ -3252,16 +3275,12 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                             : 'Add a Gemini API key in Settings to send'
                         }
                       >
-                        <ArrowUp className="w-4 h-4 stroke-[2.5] text-slate-200" />
+                        <ArrowUp className="w-3.5 h-3.5 stroke-[2.5] text-slate-200" />
                       </button>
                     )}
                   </div>
                 </div>
               </div>
-
-              <p className="hidden sm:block text-[10px] text-center text-slate-400 mt-1.5 font-mono">
-                {geminiName} Workspace may display inaccurate info, including about people, so double-check its responses.
-              </p>
             </div>
           </main>
         </div>

@@ -137,6 +137,7 @@ interface NotebookLMViewProps {
   userName?: string;
   hasGeminiApiKey?: boolean;
   onOpenSettings?: () => void;
+  onSelectStudioSurface?: (surface: 'gemini' | 'notebooklm' | 'onenote') => void;
 }
 
 export interface ChatMessage {
@@ -582,6 +583,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   userName,
   hasGeminiApiKey = true,
   onOpenSettings,
+  onSelectStudioSurface,
 }) => {
   const [sourceArchivingDisabled] = useSourceArchivingDisabled();
   const initialWsMem = getWorkspaceViewMemory(workspaceId).notebookLM;
@@ -969,10 +971,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const el = chatInputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const minH = isMobileViewport ? 44 : 48;
-    const nextHeight = Math.min(160, Math.max(minH, el.scrollHeight));
+    const minH = 34;
+    const nextHeight = Math.min(112, Math.max(minH, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
+    el.style.overflowY = el.scrollHeight > 112 ? 'auto' : 'hidden';
   }, [inputQuery, isMobileViewport]);
 
   const notebookPromptHistory = useMemo(
@@ -2361,57 +2363,67 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   };
 
   return (
-    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-5 md:pb-6 px-0 md:px-6 lg:px-8 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-3.5 select-none overflow-hidden">
-      {/* ================= MOBILE SINGLE-ROW APP BAR (< 768px ONLY) ================= */}
+    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-2.5 md:pb-5 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2.5 select-none overflow-hidden">
+      {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
       <header
-        className={`md:hidden shrink-0 flex items-center justify-between gap-2 px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 border-b backdrop-blur-md relative z-30 ${
+        data-workspace-swipe-header="true"
+        className={`md:hidden shrink-0 mx-2 mt-[calc(0.35rem+env(safe-area-inset-top,0px))] mb-1 rounded-2xl liquid-glass no-lift border flex items-center justify-between gap-1.5 px-2 py-1 shadow-lg relative z-30 ${
           darkMode
-            ? 'bg-slate-950/85 border-white/10 text-slate-100'
-            : 'bg-white/90 border-slate-200/90 text-slate-900 shadow-xs'
+            ? 'bg-slate-950/75 border-white/12 text-slate-100'
+            : 'bg-white/85 border-slate-200/90 text-slate-900'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className={`w-10 h-10 rounded-xl border transition shrink-0 flex items-center justify-center active:scale-95 ${
-                darkMode
-                  ? 'bg-white/[0.06] border-white/12 text-slate-100 active:bg-white/15'
-                  : 'bg-slate-100/90 border-slate-200/90 text-slate-800 active:bg-slate-200'
-              }`}
-              aria-label="Back from workspace"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
           <div
-            className="w-8 h-8 rounded-xl flex items-center justify-center shadow-md text-slate-950 font-bold shrink-0"
+            className="w-7 h-7 rounded-lg flex items-center justify-center shadow-sm text-slate-950 font-bold shrink-0"
             style={{
               background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
           >
-            <BookOpen className="w-4 h-4 stroke-[2.2]" />
+            <BookOpen className="w-3.5 h-3.5 stroke-[2.2]" />
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h1 className="text-[14px] font-extrabold tracking-tight truncate">
-                Aether Studio
-              </h1>
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: unhingedMode ? '#f43f5e' : activePalette.primary }}
-                title={unhingedMode ? 'Unhinged Mode' : 'Grounded Mode'}
-              />
+          <h1 className="text-[12.5px] font-bold tracking-tight truncate min-w-0">
+            {workspaceName?.trim() || 'Studio'}
+          </h1>
+          {onSelectStudioSurface && (
+            <div
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
+                darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
+              }`}
+              role="group"
+              aria-label="Workspace mode"
+            >
+              {(['gemini', 'notebooklm', 'onenote'] as const).map((surf) => {
+                const isCur = surf === 'notebooklm';
+                return (
+                  <button
+                    key={surf}
+                    type="button"
+                    onClick={() => onSelectStudioSurface(surf)}
+                    aria-label={surf === 'gemini' ? 'Gemini' : surf === 'notebooklm' ? 'Chat' : 'Notes'}
+                    className="p-0.5 rounded-full transition cursor-pointer"
+                  >
+                    <span
+                      className={`block rounded-full transition-all ${
+                        isCur ? 'w-3.5 h-1.5' : 'w-1.5 h-1.5 opacity-40'
+                      }`}
+                      style={{
+                        backgroundColor: isCur
+                          ? activePalette.primary
+                          : darkMode
+                          ? '#cbd5e1'
+                          : '#475569',
+                      }}
+                    />
+                  </button>
+                );
+              })}
             </div>
-            <p className={`text-[11px] font-mono truncate leading-tight ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {selectedSources.length}/{sources.length} sources · {unhingedMode ? 'Unhinged' : 'Grounded'}
-            </p>
-          </div>
+          )}
         </div>
 
-        {/* Right Quick Pane Toggles (Sources & Studio moved from bottom bar to top bar) */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Right Quick Pane Toggles (Sources & Studio) */}
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() =>
@@ -2426,12 +2438,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }
                 : undefined
             }
-            className={`adaptive-icon-btn relative h-10 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition active:scale-95 ${
+            className={`adaptive-icon-btn relative h-8 px-2 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
               mobileActivePane === 'sources'
                 ? ''
                 : darkMode
-                ? 'bg-white/[0.06] border-white/12 text-slate-100'
-                : 'bg-white border-slate-200 text-slate-800 shadow-xs'
+                ? 'bg-white/[0.05] border-white/10 text-slate-100'
+                : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
             }`}
             aria-label="Toggle Sources Deck"
             title="Sources Deck"
@@ -2440,7 +2452,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             <span className="mobile-hide-icon-text">Sources</span>
             {sources.length > 0 && (
               <span
-                className="min-w-[16px] h-4 px-1 rounded-full text-[9px] font-mono font-bold flex items-center justify-center shrink-0"
+                className="min-w-[15px] h-3.5 px-1 rounded-full text-[9px] font-mono font-bold flex items-center justify-center shrink-0"
                 style={{
                   backgroundColor: activePalette.primary,
                   color: '#0f172a',
@@ -2464,12 +2476,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }
                 : undefined
             }
-            className={`adaptive-icon-btn h-10 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition active:scale-95 ${
+            className={`adaptive-icon-btn h-8 px-2 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
               mobileActivePane === 'studio'
                 ? ''
                 : darkMode
-                ? 'bg-white/[0.06] border-white/12 text-slate-100'
-                : 'bg-white border-slate-200 text-slate-800 shadow-xs'
+                ? 'bg-white/[0.05] border-white/10 text-slate-100'
+                : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
             }`}
             aria-label="Toggle Studio Generators"
             title="Studio"
@@ -2480,83 +2492,75 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         </div>
       </header>
 
-      {/* ================= DESKTOP TOP TITLE BAR (>= 768px ONLY) ================= */}
+      {/* ================= DESKTOP COMPACT LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}
       <div
-        className={`hidden md:flex flex-row items-center justify-between gap-3 pb-3 border-b shrink-0 ${
+        className={`hidden md:flex flex-row items-center justify-between gap-3 rounded-2xl liquid-glass no-lift border px-3 py-1.5 min-h-[42px] shadow-xl shrink-0 relative z-30 ${
           darkMode ? 'border-white/10' : 'border-slate-200/90'
         }`}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div
-            className="w-10 h-10 rounded-2xl flex items-center justify-center shadow-lg text-slate-950 font-bold shrink-0"
+            className="w-6 h-6 rounded-lg flex items-center justify-center shadow-sm text-slate-950 font-bold shrink-0"
             style={{
               background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
           >
-            <BookOpen className="w-5 h-5 font-bold" />
+            <BookOpen className="w-3.5 h-3.5 stroke-[2.2]" />
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <h1
-                className={`text-2xl font-extrabold tracking-tight truncate min-w-0 ${
-                  darkMode ? 'text-slate-100' : 'text-slate-900'
-                }`}
-              >
-                {workspaceName?.trim()
-                  ? `${workspaceName.trim()} · Aether Studio`
-                  : 'Aether Studio'}
-              </h1>
-              <span
-                className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border shrink-0 transition-colors"
-                style={
-                  unhingedMode
-                    ? {
-                        backgroundColor: 'rgba(244, 63, 94, 0.18)',
-                        borderColor: 'rgba(244, 63, 94, 0.55)',
-                        color: darkMode ? '#fda4af' : '#be123c',
-                      }
-                    : {
-                        backgroundColor: `${activePalette.primary}20`,
-                        borderColor: `${activePalette.primary}50`,
-                        color: darkMode ? '#ffffff' : activePalette.primary,
-                      }
-                }
-              >
-                {unhingedMode ? 'Unhinged' : 'Grounded'}
-              </span>
-            </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1
+              className={`text-xs font-bold tracking-tight truncate min-w-0 ${
+                darkMode ? 'text-slate-100' : 'text-slate-900'
+              }`}
+            >
+              {workspaceName?.trim()
+                ? `${workspaceName.trim()} · Studio`
+                : 'Aether Studio'}
+            </h1>
+            <span
+              className="text-[10px] font-mono font-semibold uppercase tracking-wider shrink-0 transition-colors"
+              style={{
+                color: unhingedMode
+                  ? darkMode
+                    ? '#fda4af'
+                    : '#be123c'
+                  : activePalette.primary,
+              }}
+            >
+              {unhingedMode ? 'Unhinged' : 'Grounded'}
+            </span>
           </div>
         </div>
 
         {/* Top Deck Quick Toggles (Desktop >= 768px) */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {isSourcesMinimized && (
             <button
               onClick={() => setIsSourcesMinimized(false)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+              className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
                 darkMode
                   ? 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white hover:bg-slate-900'
-                  : 'bg-white/90 border-slate-200 text-slate-700 hover:text-slate-950 shadow-sm'
+                  : 'bg-white/90 border-slate-200 text-slate-700 hover:text-slate-950 shadow-xs'
               }`}
               title="Expand Sources Deck"
             >
               <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              <span>Show Sources ({sources.length})</span>
+              <span>Sources ({sources.length})</span>
             </button>
           )}
 
           {isStudioMinimized && (
             <button
               onClick={() => setIsStudioMinimized(false)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition ${
+              className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
                 darkMode
                   ? 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white hover:bg-slate-900'
-                  : 'bg-white/90 border-slate-200 text-slate-700 hover:text-slate-950 shadow-sm'
+                  : 'bg-white/90 border-slate-200 text-slate-700 hover:text-slate-950 shadow-xs'
               }`}
               title="Expand Studio Generators Deck"
             >
               <PanelRightOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              <span>Show Generators (4)</span>
+              <span>Studio</span>
             </button>
           )}
         </div>
@@ -3110,15 +3114,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </h3>
             </div>
 
-            {/* Mobile Slim Chat Controls Row: Unhinged Toggle + Web Toggle + Model Bottom-Sheet Trigger */}
-            <div className="flex md:hidden items-center justify-between gap-2 w-full">
+            {/* Mobile Slim Chat Controls Row */}
+            <div className="flex md:hidden items-center justify-between gap-1.5 w-full">
               <ModeToggleButton
                 mode="unhinged"
                 enabled={unhingedMode}
                 onClick={() => setUnhingedMode((prev) => !prev)}
                 darkMode={darkMode}
                 label={unhingedMode ? 'Unhinged' : 'Grounded'}
-                size="md"
+                size="sm"
                 title={unhingedMode ? 'Unhinged Mode ON — click to return to Grounded mode' : 'Unhinged Mode OFF — click to talk freely outside sources'}
               />
 
@@ -3128,8 +3132,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 onClick={() => setEnableWebSearch((prev) => !prev)}
                 darkMode={darkMode}
                 label="Web"
-                size="md"
-                className="px-2.5"
+                size="sm"
+                className="px-2"
                 title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
               />
 
@@ -3146,15 +3150,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => setIsMobileModelSheetOpen(true)}
-                className={`h-9 px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition active:scale-95 min-w-0 max-w-[40%] ${
+                className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 border transition active:scale-95 min-w-0 max-w-[40%] ${
                   darkMode
                     ? 'bg-white/[0.06] border-white/12 text-slate-100'
                     : 'bg-white border-slate-200 text-slate-800 shadow-xs'
                 }`}
               >
-                <Bot className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                <Bot className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
                 <span className="truncate">{activeModelObj.name}</span>
-                <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
               </button>
             </div>
 
@@ -3281,7 +3285,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           </div>
 
           {/* Quick Prompt Starters */}
-          <div className="flex items-center gap-1.5 md:gap-2 py-1.5 md:py-2 overflow-x-auto no-scrollbar shrink-0 text-[11px] md:text-xs">
+          <div className="flex items-center gap-1.5 py-1 overflow-x-auto no-scrollbar shrink-0 text-[11px]">
             {onUpdateOneNoteNotebooks && (
               <button
                 disabled={!canUseAi}
@@ -3297,10 +3301,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to Aether-Note.'
                   )
                 }
-                className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`px-2.5 py-1 rounded-full border transition shrink-0 font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-sm'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-xs'
                 }`}
               >
                 <NotebookPen className="w-3 h-3" />
@@ -3311,10 +3315,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               disabled={!canUseAi}
               title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2.5 py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
-                  : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
+                  : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-xs'
               }`}
             >
               Summarize sources
@@ -3323,10 +3327,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               disabled={!canUseAi}
               title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Create a structured, bulleted list of all the key topics and subtopics covered across all active sources.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2.5 py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
-                  : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
+                  : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-xs'
               }`}
             >
               List all topics covered
@@ -3335,10 +3339,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               disabled={!canUseAi}
               title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Generate a 3-question conceptual quiz on these documents.')}
-              className={`px-2.5 md:px-3 py-1 md:py-1.5 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2.5 py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
-                  : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-sm'
+                  : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-xs'
               }`}
             >
               Quiz me
@@ -3448,28 +3452,26 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
             {(!effectiveHasApiKey || !isOnline) && (
               <div
-                className={`mb-2 px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                className={`mb-1.5 px-2.5 py-1 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
                   darkMode
                     ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
                     : 'bg-amber-50 border-amber-300 text-amber-900'
                 }`}
               >
-                <span>
-                  {!isOnline
-                    ? 'Offline — Aether Studio AI & RAG synthesis require an internet connection. Your sources & Aether-Note pages still work normally offline.'
-                    : 'Aether Studio AI is disabled because no Gemini API key is configured. Your sources & notes still work normally.'}
+                <span className="truncate">
+                  {!isOnline ? 'Offline' : 'No Gemini API key'}
                 </span>
                 {isOnline && !effectiveHasApiKey && onOpenSettings && (
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="px-3 py-1 rounded-lg text-[11px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
+                    className="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 cursor-pointer transition hover:brightness-110"
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                       color: '#0f172a',
                     }}
                   >
-                    Add Key in Settings
+                    Add Key
                   </button>
                 )}
               </div>
@@ -3480,29 +3482,35 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className="flex items-end gap-2"
+              className={`flex items-end gap-1.5 px-2 py-1 rounded-xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
+                darkMode
+                  ? 'bg-slate-950/45 border-white/12 text-slate-100'
+                  : 'bg-white/95 border-slate-300 text-slate-900 shadow-xs'
+              }`}
+              style={{ borderColor: `${activePalette.primary}45` }}
             >
-              {/* + Option on left side of chat input */}
+              {/* Compact + Attach */}
               <button
                 type="button"
                 disabled={!canUseAi}
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 transition select-none liquid-glass-tile onenote-section-tile cursor-pointer shadow-sm active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed mb-0.5 ${
                   attachments.length > 0
-                    ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-xs'
+                    ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
                     : darkMode
-                    ? 'bg-slate-900/60 border-white/15 text-slate-300 hover:text-white hover:bg-slate-800'
-                    : 'bg-white border-slate-300 text-slate-700 hover:text-slate-900 shadow-xs'
+                    ? 'bg-white/[0.05] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                    : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
                 }`}
                 title={
                   !isOnline
                     ? 'Offline — AI attachment analysis requires an internet connection'
                     : !effectiveHasApiKey
                     ? 'Add a Gemini API key in Settings to attach files for AI chat'
-                    : 'Upload images or documents (PDF, TXT, MD, CSV, Code, Docx)'
+                    : 'Attach files'
                 }
+                aria-label="Attach files"
               >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
               </button>
 
               <div className="relative flex-1 flex items-end min-w-0">
@@ -3538,18 +3546,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }}
                   placeholder={
                     !isOnline
-                      ? 'Offline — Aether Studio RAG chat requires an internet connection...'
+                      ? 'Offline'
                       : !effectiveHasApiKey
-                      ? 'Add a Gemini API key in Settings to enable Aether Studio AI...'
+                      ? 'API key required'
+                      : !isMobileViewport
+                      ? unhingedMode
+                        ? 'Ask anything...'
+                        : 'Prompt...'
                       : unhingedMode
-                      ? 'Unhinged Mode — ask anything...'
-                      : attachments.length > 0
-                      ? `Ask about ${attachments.length} attached file${attachments.length > 1 ? 's' : ''}...`
-                      : effectiveGroundingSources.length > 0
-                      ? `Ask about ${selectedSources.length} sources${
-                          activeOneNoteSources.length > 0 ? ` & ${activeOneNoteSources.length} notes` : ''
-                        }...`
-                      : 'Ask or upload with +...'
+                      ? 'Ask freely...'
+                      : 'Ask Studio...'
                   }
                   title={
                     !isOnline
@@ -3558,68 +3564,66 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? 'Add a Gemini API key in Settings to enable Aether Studio AI'
                       : undefined
                   }
-                  className={`w-full pl-3.5 ${
-                    messages.length > 1 ? 'pr-24 md:pr-24' : 'pr-12 md:pr-12'
-                  } py-2.5 md:pl-4 md:py-3 rounded-xl border text-[15px] md:text-sm leading-relaxed resize-none min-h-[44px] md:min-h-[48px] max-h-[160px] shadow-inner transition-[border-color,box-shadow,background-color] focus:outline-none focus:ring-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`w-full bg-transparent border-0 px-1 py-1.5 text-[14px] md:text-[13px] leading-snug resize-none min-h-[34px] max-h-[112px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
-                      ? 'bg-slate-950/35 md:bg-slate-950/25 border-white/12 text-slate-100 placeholder-slate-500'
-                      : 'bg-white/95 border-slate-300 text-slate-900 placeholder-slate-400 focus:bg-white'
+                      ? 'text-slate-100 placeholder-slate-500'
+                      : 'text-slate-900 placeholder-slate-400'
                   }`}
-                  style={{ borderColor: `${activePalette.primary}40` }}
                 />
-                <div className="absolute right-1.5 md:right-2 bottom-1.5 md:bottom-2 flex items-center gap-1.5">
-                  {messages.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => scrollToBottom(false)}
-                      className={`w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95 ${
-                        isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
-                      }`}
-                      style={{
-                        background: isAwayFromBottom
-                          ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
-                          : `${activePalette.primary}16`,
-                        borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
-                        color: activePalette.primary,
-                        boxShadow: isAwayFromBottom ? `0 0 12px ${activePalette.primary}45` : undefined,
-                      }}
-                      title="Scroll to bottom of conversation"
-                      aria-label="Scroll to bottom of conversation"
-                    >
-                      <ArrowDown className="w-4 h-4 stroke-[2.5]" />
-                    </button>
-                  )}
-                  {isLoading ? (
-                    <button
-                      type="button"
-                      onClick={handleStopResponse}
-                      className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
-                      title="Stop response"
-                      aria-label="Stop response"
-                    >
-                      <Square className="w-3.5 h-3.5 md:w-4 md:h-4 fill-current" />
-                    </button>
-                  ) : (
-                    <button
-                      type="submit"
-                      disabled={!canUseAi || (!inputQuery.trim() && attachments.length === 0)}
-                      style={{
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                      }}
-                      className="w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
-                      title={
-                        !isOnline
-                          ? 'Offline — AI RAG chat requires an internet connection'
-                          : effectiveHasApiKey
-                          ? 'Send message'
-                          : 'Add a Gemini API key in Settings to send'
-                      }
-                      aria-label="Send message"
-                    >
-                      <Send className="w-4 h-4 stroke-[2.5]" />
-                    </button>
-                  )}
-                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0 mb-0.5">
+                {messages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToBottom(false)}
+                    className={`w-7 h-7 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95 ${
+                      isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={{
+                      background: isAwayFromBottom
+                        ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
+                        : `${activePalette.primary}16`,
+                      borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
+                      color: activePalette.primary,
+                      boxShadow: isAwayFromBottom ? `0 0 10px ${activePalette.primary}45` : undefined,
+                    }}
+                    title="Scroll to bottom of conversation"
+                    aria-label="Scroll to bottom of conversation"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                  </button>
+                )}
+                {isLoading ? (
+                  <button
+                    type="button"
+                    onClick={handleStopResponse}
+                    className="w-7 h-7 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
+                    title="Stop response"
+                    aria-label="Stop response"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!canUseAi || (!inputQuery.trim() && attachments.length === 0)}
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                    className="w-7 h-7 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
+                    title={
+                      !isOnline
+                        ? 'Offline — AI RAG chat requires an internet connection'
+                        : effectiveHasApiKey
+                        ? 'Send message'
+                        : 'Add a Gemini API key in Settings to send'
+                    }
+                    aria-label="Send message"
+                  >
+                    <Send className="w-3.5 h-3.5 stroke-[2.5]" />
+                  </button>
+                )}
               </div>
             </form>
           </div>

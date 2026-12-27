@@ -701,15 +701,6 @@ const MemoizedDashboardCardContent = React.memo<MemoizedDashboardCardContentProp
                   </AnimatePresence>
                 </div>
               </div>
-              <p
-                className={`hidden sm:block text-xs truncate ${
-                  darkMode ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                {matrixYear === currentYear
-                  ? 'Live 365-day learning ledger recording real workspace and study activity.'
-                  : `Archived ${matrixYear} study activity ledger (Jan–Dec ${matrixYear}).`}
-              </p>
             </div>
 
             <div className="flex items-center gap-1.5 md:gap-2.5 text-[11px] md:text-xs font-mono shrink-0">
