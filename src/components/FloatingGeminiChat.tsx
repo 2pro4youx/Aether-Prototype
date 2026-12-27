@@ -1858,7 +1858,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const maxScroll = lenis
         ? Math.max(0, lenis.limit)
         : Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
-      const away = maxScroll > 24 && maxScroll - top > 48;
+      const away = maxScroll > 48 && maxScroll - top > 96;
       setIsAwayFromBottom((prev) => (prev === away ? prev : away));
 
       const now = performance.now();

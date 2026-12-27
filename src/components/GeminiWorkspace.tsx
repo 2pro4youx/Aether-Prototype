@@ -825,7 +825,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       const maxScroll = chatLenisRef.current
         ? Math.max(domMax, chatLenisRef.current.limit)
         : domMax;
-      setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
+      setIsAwayFromBottom(maxScroll > 48 && maxScroll - top > 96);
     };
 
     const onChatScroll = () => {
@@ -3233,23 +3233,19 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
                   {/* Send & Scroll-to-Bottom Actions */}
                   <div className="order-3 sm:order-4 flex items-center gap-1 shrink-0">
-                    {currentConversation && currentConversation.messages.length > 0 && (
+                    {currentConversation && currentConversation.messages.length >= 2 && isAwayFromBottom && (
                       <button
                         type="button"
                         onClick={() => {
                           isRestoringScrollRef.current = false;
                           scrollToBottom(false);
                         }}
-                        className={`w-6 h-6 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
-                          isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
-                        }`}
+                        className="w-6 h-6 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95"
                         style={{
-                          background: isAwayFromBottom
-                            ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
-                            : `${activePalette.primary}16`,
-                          borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
+                          background: `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`,
+                          borderColor: `${activePalette.primary}cc`,
                           color: activePalette.primary,
-                          boxShadow: isAwayFromBottom ? `0 0 10px ${activePalette.primary}45` : undefined,
+                          boxShadow: `0 0 10px ${activePalette.primary}45`,
                         }}
                         title="Scroll to bottom of conversation"
                         aria-label="Scroll to bottom of conversation"

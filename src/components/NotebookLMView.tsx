@@ -1225,7 +1225,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       const maxScroll = chatLenisRef.current
         ? Math.max(domMax, chatLenisRef.current.limit)
         : domMax;
-      setIsAwayFromBottom(maxScroll > 24 && maxScroll - top > 48);
+      setIsAwayFromBottom(maxScroll > 48 && maxScroll - top > 96);
     };
 
     const onChatScroll = () => {
@@ -3599,20 +3599,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {messages.length > 1 && (
+                {messages.length >= 2 && isAwayFromBottom && (
                   <button
                     type="button"
                     onClick={() => scrollToBottom(false)}
-                    className={`w-6 h-6 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95 ${
-                      isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
-                    }`}
+                    className="w-6 h-6 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95"
                     style={{
-                      background: isAwayFromBottom
-                        ? `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`
-                        : `${activePalette.primary}16`,
-                      borderColor: isAwayFromBottom ? `${activePalette.primary}cc` : `${activePalette.primary}66`,
+                      background: `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`,
+                      borderColor: `${activePalette.primary}cc`,
                       color: activePalette.primary,
-                      boxShadow: isAwayFromBottom ? `0 0 10px ${activePalette.primary}45` : undefined,
+                      boxShadow: `0 0 10px ${activePalette.primary}45`,
                     }}
                     title="Scroll to bottom of conversation"
                     aria-label="Scroll to bottom of conversation"
