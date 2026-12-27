@@ -325,6 +325,7 @@ export interface GeminiRequestOptions {
   sources?: Array<{ title: string; content: string } | NotebookSource>;
   attachments?: ChatAttachment[];
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  systemInstructionExtra?: string;
   apiKey?: string;
   agentContext?: AgentContextInfo;
   clientTimeContext?: ClientTimeContext;
@@ -1219,6 +1220,7 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     sources = [],
     attachments = [],
     history = [],
+    systemInstructionExtra,
     apiKey: explicitKey,
     agentContext,
     clientTimeContext,
@@ -1323,6 +1325,9 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       sources: formattedSources,
       attachments,
       history,
+      ...(typeof systemInstructionExtra === 'string' && systemInstructionExtra.trim()
+        ? { systemInstructionExtra: systemInstructionExtra.trim() }
+        : {}),
       personalization,
       clientTimeContext: effectiveTimeContext,
       agentContext: effectiveAgentContext,
@@ -1432,8 +1437,13 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       '[[/SEND_PDF]]\n' +
       'Only emit [[SEND_IMAGE:...]] or [[SEND_PDF:...]] when the user asks you to generate/create/send/export an image or PDF (or clearly requests visual/PDF output).';
 
+    const extraSys =
+      typeof systemInstructionExtra === 'string' && systemInstructionExtra.trim()
+        ? `\n\n${systemInstructionExtra.trim().slice(0, 60000)}`
+        : '';
+
     const systemInstruction = appendPersonalizationToSystemInstruction(
-      `${baseSystemInstruction}${temporalAndSelfBlock}${mediaOutputDirective}`,
+      `${baseSystemInstruction}${temporalAndSelfBlock}${mediaOutputDirective}${extraSys}`,
       personalization
     );
 

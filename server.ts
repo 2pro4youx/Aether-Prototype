@@ -967,6 +967,7 @@ app.post('/api/gemini/chat', async (req, res) => {
       sources = [],
       attachments = [],
       history = [],
+      systemInstructionExtra,
       personalization,
       clientTimeContext,
       agentContext,
@@ -1060,8 +1061,13 @@ app.post('/api/gemini/chat', async (req, res) => {
       enableWebSearch: webSearchActive,
     });
 
+    const extraSys =
+      typeof systemInstructionExtra === 'string' && systemInstructionExtra.trim()
+        ? `\n\n${systemInstructionExtra.trim().slice(0, 60000)}`
+        : '';
+
     const systemInstruction = appendServerPersonalization(
-      `${baseSystemInstruction}${temporalAndSelfBlock}${AI_MEDIA_OUTPUT_DIRECTIVE}`,
+      `${baseSystemInstruction}${temporalAndSelfBlock}${AI_MEDIA_OUTPUT_DIRECTIVE}${extraSys}`,
       personalization
     );
 

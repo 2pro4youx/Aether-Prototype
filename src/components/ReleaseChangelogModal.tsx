@@ -73,7 +73,8 @@ export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
       'Fixed Eclipse losing generated or transcribed content when adding Dashboard blocks, eliminated phantom leftover info on newly added cards, and dropped forced factory silos on primary blocks.',
     bullets: [
       'Eclipse Card Content Preservation — Adding a Scratchpad (or Tasks, Planner, Syllabus, Exams, Timetable, Calendar) block via Eclipse now writes full transcribed/generated notes and items straight into the card on creation—including automatic extraction if placed inside the reply body.',
-      'Live Eclipse Updates Inside Dashboard Cards — Eclipse can now append notes or replace Scratchpad tabs inside existing Dashboard blocks cleanly.',
+      'Live Eclipse Updates & Smart Card Targeting — Eclipse now inspects existing Dashboard card contents and prioritizes updating pre-existing cards instead of creating duplicates unless explicitly asked, while supporting multi-step card removal and updates together.',
+      'Improved Eclipse Context, Memory & Empty Code Block Fix — Preserved emitted actions and attachments in Eclipse turn history, moved static protocols out of user messages to stop hallucinations, and stripped empty JSON code block artifacts from replies.',
       'Clean Primary Cards & Orphan Cleanup on Delete — Removed forced isolated factory flags on new primary cards and ensured deleting a primary card completely clears its underlying stored items, lunch windows, pause states, and hidden event IDs so newly created blocks start clean.',
     ],
   },

@@ -119,6 +119,7 @@ import {
   buildOneNoteScopeContextHeader,
 } from '../utils/onenoteContext';
 import {
+  ECLIPSE_APP_NAVIGATION_GUIDE,
   ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL,
   EclipseAppControlContext,
   buildLiveAppControlContextPrompt,
@@ -2054,7 +2055,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const proposal = targetMsg?.actionProposals?.find((p) => p.id === proposalId);
       if (!proposal || proposal.status !== 'pending') return;
 
-      const [enrichedProposal] = enrichEclipseDashboardProposals([proposal], targetMsg?.text || '');
+      const [enrichedProposal] = enrichEclipseDashboardProposals(
+        [proposal],
+        targetMsg?.text || '',
+        undefined,
+        eclipseControlContextRef.current?.dashboardCards
+      );
       const finalProposal = enrichedProposal || proposal;
       const res = await exec(finalProposal);
       setMessages((prev) =>
@@ -2087,7 +2093,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const pending = targetMsg?.actionProposals?.filter((p) => p.status === 'pending') || [];
       if (pending.length === 0) return;
 
-      const enrichedPending = enrichEclipseDashboardProposals(pending, targetMsg?.text || '');
+      const enrichedPending = enrichEclipseDashboardProposals(
+        pending,
+        targetMsg?.text || '',
+        undefined,
+        eclipseControlContextRef.current?.dashboardCards
+      );
       const outcomes = new Map<string, { proposal: EclipseProposedAction; ok: boolean; summary: string }>();
       for (const proposal of enrichedPending) {
         const res = await exec(proposal);
@@ -2383,19 +2394,54 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
 
     // Snapshot recent Eclipse conversation history strictly for this workspace before appending current turn
+    // Include emitted actions, saved note pages, and attached filenames so Eclipse retains full continuity across follow-ups
     const recentHistory = messagesRef.current
       .filter(
         (m) =>
           m.id !== 'm-0' &&
-          m.text.trim() &&
+          (m.text.trim() ||
+            (m.attachments && m.attachments.length > 0) ||
+            (m.actionProposals && m.actionProposals.length > 0)) &&
           !m.text.startsWith('⏹️') &&
           !m.text.startsWith('⚠️')
       )
       .slice(-24)
-      .map((m) => ({
-        role: m.role as 'user' | 'assistant',
-        content: m.text,
-      }));
+      .map((m) => {
+        const metaParts: string[] = [];
+        if (m.attachments && m.attachments.length > 0) {
+          metaParts.push(`[Attached files: ${m.attachments.map((a) => a.name).join(', ')}]`);
+        }
+        if (m.actionProposals && m.actionProposals.length > 0) {
+          const actionSummary = m.actionProposals
+            .map((a) => {
+              const p = a.payload || {};
+              const refs = [
+                `status=${a.status}`,
+                p.cardId ? `cardId="${p.cardId}"` : '',
+                p.cardType ? `cardType="${p.cardType}"` : '',
+                p.title ? `title="${p.title}"` : '',
+                p.taskId ? `taskId="${p.taskId}"` : '',
+              ]
+                .filter(Boolean)
+                .join(', ');
+              return `${a.type}(${refs})`;
+            })
+            .join('; ');
+          metaParts.push(`[Eclipse Actions Emitted: ${actionSummary}]`);
+        }
+        if (m.savedOneNotePages && m.savedOneNotePages.length > 0) {
+          metaParts.push(
+            `[Aether-Note Saved: ${m.savedOneNotePages
+              .map((p) => `"${p.pageTitle}" (${p.action || 'created'})`)
+              .join(', ')}]`
+          );
+        }
+        const combined = [m.text.trim(), ...metaParts].filter(Boolean).join('\n');
+        return {
+          role: m.role as 'user' | 'assistant',
+          content: combined,
+        };
+      });
 
     const originWorkspaceId = workspaceId;
     const originWsKey = activeWsKey;
@@ -2515,8 +2561,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const mentionsPriorMedia =
         isAnnoteAction ||
         (!explicitlyRequestsWorkspaceSource &&
-          wantsNoteAction &&
-          /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|that|this|above|it)\b/i.test(
+          (wantsNoteAction || wantsWorkspaceAction) &&
+          /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|tracklist|songs?|list|items?|content|that|this|above|earlier|previous|from\s+before)\b/i.test(
             userText
           ));
       if (effectiveAttachments.length === 0) {
@@ -2525,7 +2571,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         } else if (mentionsPriorMedia) {
           const priorMsgs = messagesRef.current
             .filter((m) => m.id !== userMsg.id)
-            .slice(-3)
+            .slice(-6)
             .reverse();
           const recentWithAttachment = priorMsgs.find(
             (m) => Array.isArray(m.attachments) && m.attachments.length > 0
@@ -2667,25 +2713,38 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             })
           : '';
 
-      const liveAppControlSection =
+      const liveSnapshotSection =
         hasLiveWorkspaceControl && eclipseControlContextRef.current
-          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current)}\n\n${ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL}${
-              autoConfirmThisTurn
-                ? '\n[AUTO-CONFIRM MODE ACTIVE FOR THIS TURN]: Emit exact [[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]] JSON blocks as normal, and write your response as actively applying the changes directly (do NOT tell the user to click Confirm & Apply).\n'
-                : ''
-            }\n\n`
+          ? `${buildLiveAppControlContextPrompt(eclipseControlContextRef.current, {
+              includeNavGuide: false,
+            })}\n\n`
           : '';
+
+      const systemProtocolParts: string[] = [];
+      if (hasLiveWorkspaceControl && eclipseControlContextRef.current) {
+        systemProtocolParts.push(ECLIPSE_APP_NAVIGATION_GUIDE);
+        systemProtocolParts.push(ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL);
+        if (autoConfirmThisTurn) {
+          systemProtocolParts.push(
+            '[AUTO-CONFIRM MODE ACTIVE FOR THIS TURN]: Emit exact [[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]] JSON blocks as normal, and write your response as actively applying the changes directly (do NOT tell the user to click Confirm & Apply).'
+          );
+        }
+      }
 
       if (hasNoteWriter) {
         const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, effectiveWsId);
         const activeNoteProtocol = wantsNoteAction
           ? `${ONENOTE_AUTO_GENERATION_PROTOCOL}${annoteProtocol}`
           : ONENOTE_PROPOSAL_PROTOCOL;
+        systemProtocolParts.push(activeNoteProtocol);
 
-        promptToSend = `${liveAppControlSection}${activeNoteProtocol}${availableVisualsPrompt}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
-      } else if (scopeContextHeader || liveAppControlSection) {
-        promptToSend = `${liveAppControlSection}${scopeContextHeader}\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
+        promptToSend = `${liveSnapshotSection}${availableVisualsPrompt}${scopeContextHeader}${directoryHint}\n\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
+      } else if (scopeContextHeader || liveSnapshotSection) {
+        promptToSend = `${liveSnapshotSection}${scopeContextHeader}\n${continuityHeader}${replyContextPrefix}User Message:\n${userText}`;
       }
+
+      const systemInstructionExtra =
+        systemProtocolParts.length > 0 ? systemProtocolParts.join('\n\n') : undefined;
 
       const result = await callGeminiChat({
         message: promptToSend,
@@ -2698,6 +2757,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         sources: combinedGroundingSources.length > 0 ? combinedGroundingSources : undefined,
         attachments: modelAttachments.length > 0 ? modelAttachments : undefined,
         history: recentHistory,
+        systemInstructionExtra,
         agentContext: {
           agentName: eclipseName,
           surface: 'eclipse',
@@ -2738,7 +2798,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       let actionProposals: EclipseProposedAction[] = enrichEclipseDashboardProposals(
         rawActionProposals,
         replyWithoutActionTags,
-        userText
+        userText,
+        eclipseControlContextRef.current?.dashboardCards
       );
 
       if (

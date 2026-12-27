@@ -2,12 +2,16 @@ import {
   ActiveTab,
   AuditLog,
   BackgroundTextureId,
+  CalendarEventEntry,
   ColorPaletteId,
   CursorStyleId,
   DashboardCardInstance,
   EclipseProposedAction,
+  ExamScheduleEntry,
   IconPackId,
+  PlannerEntry,
   ScratchpadNote,
+  SyllabusCourse,
   TaskItem,
   TimetableSlot,
   Workspace,
@@ -21,6 +25,10 @@ export interface EclipseAppControlContext {
   timetableSlots: TimetableSlot[];
   dashboardCards: DashboardCardInstance[];
   scratchpadNotes?: ScratchpadNote[];
+  planners?: PlannerEntry[];
+  syllabusCourses?: SyllabusCourse[];
+  examSchedules?: ExamScheduleEntry[];
+  localCalendarEvents?: CalendarEventEntry[];
   workspaces: Workspace[];
   folders: string[];
   settings?: {
@@ -215,7 +223,11 @@ export const ECLIPSE_APP_NAVIGATION_GUIDE = `[AETHER APP NAVIGATION, FEATURES & 
   - Inside a focused Workspace: \`Alt + 1\` = Gemini Workspace, \`Alt + 2\` = Aether Studio, \`Alt + 3\` = Aether Note, \`Hold Esc\` = Exit Workspace.
 - What you (Eclipse) can do for the user: Guide them clearly on any screen/feature, check live Analytics/Settings/Schedule/Notes directly from the snapshot, AND propose instant action confirmation cards for navigation, opening/closing/switching workspaces, Settings/Theme/Palette/Glow/Archiving/Personalization/Nightcore tweaks, Tasks, Timetable, Dashboard cards, Library folders, and Aether-Note pages.`;
 
-export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext): string {
+export function buildLiveAppControlContextPrompt(
+  ctx: EclipseAppControlContext,
+  options: { includeNavGuide?: boolean } = {}
+): string {
+  const { includeNavGuide = true } = options;
   const tasksLines =
     ctx.tasks.length > 0
       ? ctx.tasks.slice(0, 45).map((t) => {
@@ -240,25 +252,65 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
         )
       : ['  (no timetable slots yet)'];
 
+  const typeTotalCounts = new Map<string, number>();
+  for (const c of ctx.dashboardCards) {
+    typeTotalCounts.set(c.type, (typeTotalCounts.get(c.type) || 0) + 1);
+  }
+  const typeSeenCounts = new Map<string, number>();
+
   const cardLines =
     ctx.dashboardCards.length > 0
       ? ctx.dashboardCards.map((c, i) => {
+          const seenIdx = (typeSeenCounts.get(c.type) || 0) + 1;
+          typeSeenCounts.set(c.type, seenIdx);
+          const totalOfType = typeTotalCounts.get(c.type) || 1;
+          const dupNote =
+            totalOfType > 1
+              ? seenIdx === 1
+                ? ' [PRE-EXISTING/FIRST]'
+                : seenIdx === totalOfType
+                ? ' [MOST_RECENTLY_ADDED]'
+                : ` [CARD_${seenIdx}_OF_${totalOfType}]`
+              : '';
+
           let extra = '';
           if (c.type === 'scratchpad') {
             const notesList = c.isolated ? c.scratchpadNotes || [] : ctx.scratchpadNotes || [];
             if (notesList.length > 0) {
               const tabsPreview = notesList
-                .slice(0, 4)
-                .map((n) => `"${n.title}" (${(n.content || '').length}c)`)
-                .join(', ');
+                .slice(0, 6)
+                .map((n) => {
+                  const raw = (n.content || '').replace(/\s+/g, ' ').trim();
+                  const snippet = raw ? `: "${raw.slice(0, 140)}${raw.length > 140 ? '…' : ''}"` : ' (empty)';
+                  return `"${n.title}" (${(n.content || '').length}c)${snippet}`;
+                })
+                .join(' | ');
               extra = ` | pads: [${tabsPreview}]`;
             } else {
               extra = ' | pads: (empty)';
             }
+          } else if (c.type === 'tasks') {
+            const list = c.isolated ? c.tasks || [] : ctx.tasks;
+            extra = ` | items: ${list.length}`;
+          } else if (c.type === 'planner') {
+            const list = c.isolated ? c.planners || [] : ctx.planners || [];
+            extra = ` | entries: ${list.length}`;
+          } else if (c.type === 'syllabus') {
+            const list = c.isolated ? c.syllabusCourses || [] : ctx.syllabusCourses || [];
+            extra = ` | courses: ${list.length}`;
+          } else if (c.type === 'exam_schedule') {
+            const list = c.isolated ? c.examSchedules || [] : ctx.examSchedules || [];
+            extra = ` | exams: ${list.length}`;
+          } else if (c.type === 'timetable') {
+            const list = c.isolated ? c.timetableSlots || [] : ctx.timetableSlots;
+            extra = ` | slots: ${list.length}`;
+          } else if (c.type === 'calendar') {
+            const list = c.isolated ? c.calendarEvents || [] : ctx.localCalendarEvents || [];
+            extra = ` | localEvents: ${list.length}`;
           }
-          return `  - [${i}] id: "${c.id}" | type: "${c.type}" | title: "${c.title || c.type}" | colSpan: ${c.colSpan}/12 | height: ${c.height}px | pinned: ${Boolean(
+          return `  - [${i}] id: "${c.id}" | type: "${c.type}" | title: "${c.title || c.type}"${dupNote} | colSpan: ${c.colSpan}/12 | height: ${c.height}px | pinned: ${Boolean(
             c.pinned
-          )} | isolated: ${Boolean(c.isolated)}${extra}`;
+          )} | ${c.isolated ? 'isolated' : 'primary'}${extra}`;
         })
       : ['  (no dashboard cards)'];
 
@@ -283,7 +335,7 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
       : `Main Tab: ${ctx.activeTab || 'dashboard'}`;
 
   const sections: string[] = [
-    ECLIPSE_APP_NAVIGATION_GUIDE,
+    ...(includeNavGuide ? [ECLIPSE_APP_NAVIGATION_GUIDE] : []),
     `[LIVE AETHER APP SNAPSHOT — Use EXACT IDs below when updating, opening, or deleting items]:`,
     `Current Screen: ${locationSummary}`,
   ];
@@ -381,12 +433,21 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
 export const ECLIPSE_LIVE_WORKSPACE_ACTIONS_PROTOCOL = `[ECLIPSE FULL-APP CONTROL & CONFIRMATION ACTION PROTOCOL]:
 You can inspect and answer questions about EVERYTHING in Aether (Dashboard, Tasks, Timetable, Workspaces, Folders, Analytics, Settings, Theme Palettes, Personalization, Nightcore Mouse) AND propose real live changes across the entire app.
 
-CRITICAL SAFETY & CONFIRMATION RULE:
+CRITICAL SAFETY, GROUNDING & CONFIRMATION RULES:
 - NEVER claim changes have already been saved or navigation has already occurred. Every action emits an interactive Confirmation Card that the user clicks **Confirm & Apply** (or **Open Now** for navigation/workspace switches, or **Confirm All** for multiple) to execute!
-- Whenever the user asks to perform ANY change, toggle, revert, undo, or navigation—even in a brief follow-up like "switch it back"—you MUST include the \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` block below so the Confirmation Card renders cleanly. Never say "Click Confirm & Apply below" without emitting the \`[[ECLIPSE_ACTION]]\` JSON block.
+- Whenever the user asks to perform ANY change, toggle, revert, undo, or navigation—even in a brief follow-up like "switch it back" or "add it to the pre-existing one"—you MUST include the \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` block below so the Confirmation Card renders cleanly. Never say "Click Confirm & Apply below" without emitting the \`[[ECLIPSE_ACTION]]\` JSON block.
+- NEVER wrap \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` inside markdown \`\`\`json code blocks or empty \`\`\` fences! Emit \`[[ECLIPSE_ACTION]]{...}[[/ECLIPSE_ACTION]]\` directly as plain text outside code fences.
+- NEVER hallucinate or invent IDs, tasks, cards, or side actions. Only target exact IDs from \`[LIVE AETHER APP SNAPSHOT]\` or verified turns in chat history, and ONLY propose actions the user actually requested.
+
+CRITICAL DASHBOARD CARD DECISION RULE (EDIT EXISTING vs. CREATE NEW):
+- ALWAYS inspect \`Dashboard Blocks\` in \`[LIVE AETHER APP SNAPSHOT]\` BEFORE choosing between \`create_dashboard_card\`, \`update_dashboard_card\`, and \`create_task\`!
+- **PREFER EDITING AN EXISTING CARD:** If a card of the requested type (especially \`scratchpad\`) ALREADY EXISTS in \`Dashboard Blocks\`, you MUST use \`update_dashboard_card\` with that existing card's exact \`cardId\`! Do NOT call \`create_dashboard_card\` to spawn a duplicate card unless NO card of that type exists OR the user explicitly asks to **"create a new card"**, **"add another scratchpad"**, **"new block"**, or **"separate scratchpad"**!
+- **"Add a task to scratchpad" vs "Add a task":**
+  - If the user says \`"add a task"\` (without mentioning Scratchpad) -> use \`create_task\` to add to the Tasks block.
+  - If the user explicitly names **Scratchpad** (e.g., \`"add a task to scratchpad"\`, \`"put this in my scratchpad"\`, \`"add this to the pre-existing one"\`) -> use \`update_dashboard_card\` on the existing \`scratchpad\` card (\`appendScratchpadNote\`) instead of creating a new card or modifying \`Tasks\`!
+- **Multiple Cards / Cleanup:** When multiple cards of the same type exist and the user says \`"remove the added one and add content to the pre-existing one"\`, emit BOTH \`delete_dashboard_card\` for the \`[MOST_RECENTLY_ADDED]\` unwanted card's \`cardId\` AND \`update_dashboard_card\` for the \`[PRE-EXISTING/FIRST]\` card's \`cardId\`!
 - In your conversational text, clearly explain what you are proposing and invite the user to click **Confirm & Apply** (or **Open Now**) below.
 - Emit ONE \`[[ECLIPSE_ACTION]]...[[/ECLIPSE_ACTION]]\` block containing valid JSON per distinct action you propose.
-- Always use exact IDs from the Live Snapshot above when targeting existing items.
 
 Supported \`type\` values and exact JSON schemas:
 1. \`create_task\`:
@@ -404,9 +465,10 @@ Supported \`type\` values and exact JSON schemas:
    { "type": "delete_timetable_slot", "title": "Delete Timetable Slot: ...", "summary": "...", "details": ["..."], "payload": { "slotId": string } }
 7. \`create_dashboard_card\`:
    { "type": "create_dashboard_card", "title": "Add Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardType": "study_matrix"|"tasks"|"planner"|"syllabus"|"exam_schedule"|"timetable"|"study_graph"|"scratchpad"|"calendar", "title"?: string, "colSpan"?: number (3-12), "height"?: number (200-820), "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "content"?: string, "padTitle"?: string, "tasks"?: [{ "title": string, "category"?: string, "priority"?: "low"|"medium"|"high", "dueAt"?: string|null, "highlighted"?: boolean, "repeatDays"?: string[], "repeatTimes"?: Record<string,string> }], "planners"?: [{ "title": string, "subject"?: string, "timeSlot"?: string, "date"?: string, "milestone"?: string, "progress"?: number }], "syllabusCourses"?: [{ "name": string, "code"?: string, "topics"?: string[] }], "examSchedules"?: [{ "course": string, "title": string, "date"?: string, "time"?: string, "venue"?: string, "notes"?: string }], "timetableSlots"?: [{ "day": string, "startTime": "HH:MM", "endTime": "HH:MM", "subject": string, "room"?: string, "kind"?: string }], "calendarEvents"?: [{ "title": string, "date": "YYYY-MM-DD", "time"?: string, "endTime"?: string, "allDay"?: boolean, "location"?: string, "description"?: string }] } }
-   IMPORTANT: Whenever the user asks to add, save, transcribe, or prefill content (e.g., "add this to a scratchpad", pasting notes, lists, or schedules into a new card), you MUST include the FULL verbatim content inside \`payload\` (\`scratchpadNotes\` or \`content\` + \`padTitle\` for scratchpads, or \`tasks\`/\`planners\`/\`syllabusCourses\`/\`examSchedules\`/\`timetableSlots\`/\`calendarEvents\`) — NEVER leave \`payload\` without content when content was requested! Only omit content fields if the user wants a blank block.
+   IMPORTANT: ONLY use \`create_dashboard_card\` when NO card of that \`cardType\` exists yet OR the user explicitly requests a brand-new/duplicate card. When used with content, include FULL verbatim content inside \`payload\`.
 8. \`update_dashboard_card\`:
    { "type": "update_dashboard_card", "title": "Update Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string, "updates": { "title"?: string, "colSpan"?: number, "widthPct"?: number, "height"?: number, "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "appendScratchpadNote"?: { "title"?: string, "content": string, "targetPadTitle"?: string }, "content"?: string, "padTitle"?: string, "addTasks"?: any[], "addPlanners"?: any[], "addSyllabusCourses"?: any[], "addExamSchedules"?: any[], "addTimetableSlots"?: any[], "addCalendarEvents"?: any[] } } }
+   NOTE: Use \`update_dashboard_card\` with \`appendScratchpadNote\` (or \`scratchpadNotes\`) whenever adding/appending items to a pre-existing Scratchpad card!
 9. \`delete_dashboard_card\`:
    { "type": "delete_dashboard_card", "title": "Remove Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string } }
 10. \`create_workspace\`:
@@ -571,8 +633,14 @@ export function extractEclipseActionDirectives(rawReply: string): {
   const seenSignatures = new Set<string>();
   let idx = 0;
 
+  // 0. Strip fenced wrappers around [[ECLIPSE_ACTION]] blocks so empty ```json ``` containers are never left behind
+  let working = rawReply.replace(
+    /```(?:json|javascript|text)?\s*\n?(\[\[?ECLIPSE_ACTION\]?[\s\S]*?\[\[?\/ECLIPSE_ACTION\]?\])\s*\n?```/gi,
+    (_full, innerTagBlock: string) => innerTagBlock
+  );
+
   // 1. Standard paired [[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]] or [ECLIPSE_ACTION] ... [/ECLIPSE_ACTION]
-  let working = rawReply.replace(ACTION_TAG_RE, (_full, innerRaw: string) => {
+  working = working.replace(ACTION_TAG_RE, (_full, innerRaw: string) => {
     const items = parseEclipseActionJsonPayload(innerRaw);
     for (const item of items) {
       const proposal = toProposalObject(item, idx++, seenSignatures, false);
@@ -612,6 +680,9 @@ export function extractEclipseActionDirectives(rawReply: string): {
 
   const cleanedText = working
     .replace(STRAY_ACTION_TAG_RE, '')
+    // Strip any empty/whitespace-only fenced code blocks left after action directive extraction
+    .replace(/(?:^|\n)[ \t]*(?:`{3,}|~{3,})[a-zA-Z0-9_-]*[ \t]*\n[ \t]*(?:`{3,}|~{3,})[ \t]*(?=\n|$)/g, '')
+    .replace(/(?:`{3,}|~{3,})(?:json|javascript|js|ts|text)?\s*(?:`{3,}|~{3,})/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
@@ -843,24 +914,50 @@ export function synthesizeFallbackEclipseProposals(
       }
     }
 
-    // 4. Scratchpad Dashboard block fallback if user asked to add/create a scratchpad and model omitted tags
+    // 4. Scratchpad Dashboard fallback: prefer updating an existing Scratchpad card unless the user explicitly wants a new one
     if (
       /\bscratchpad\b/i.test(qLower) &&
-      /\b(add|create|make|new|put|save|drop|write|transcribe|store)\b/i.test(qLower)
+      /\b(add|create|make|new|put|save|drop|write|transcribe|store|update|append|edit)\b/i.test(qLower) &&
+      !/\b(remove|delete)\b/i.test(qLower)
     ) {
-      const cardProposal: EclipseProposedAction = {
-        id: makeId(),
-        type: 'create_dashboard_card',
-        title: 'Add Dashboard Block: Scratchpad',
-        summary: 'Create a Scratchpad card on your Dashboard with this content.',
-        status: 'pending',
-        payload: {
-          cardType: 'scratchpad',
-        },
-      };
-      const [enriched] = enrichEclipseDashboardProposals([cardProposal], r, q);
-      if (enriched) {
-        return [enriched];
+      const existingScratchpads = ctx.dashboardCards.filter((c) => c.type === 'scratchpad');
+      const explicitlyWantsNewCard =
+        /\b(new|another|second|separate|extra|fresh)\s+(?:scratchpad|card|block|widget)\b/i.test(
+          qLower
+        ) && !/\b(existing|pre[\s-]*existing|current|old|older|first|previous)\b/i.test(qLower);
+
+      if (existingScratchpads.length > 0 && !explicitlyWantsNewCard) {
+        const targetCard = existingScratchpads[0];
+        const cardProposal: EclipseProposedAction = {
+          id: makeId(),
+          type: 'update_dashboard_card',
+          title: `Update Scratchpad: ${targetCard.title || 'Scratchpad'}`,
+          summary: `Add this content into your existing Scratchpad card "${targetCard.title || 'Scratchpad'}".`,
+          status: 'pending',
+          payload: {
+            cardId: targetCard.id,
+            cardType: 'scratchpad',
+          },
+        };
+        const [enriched] = enrichEclipseDashboardProposals([cardProposal], r, q);
+        if (enriched) {
+          return [enriched];
+        }
+      } else {
+        const cardProposal: EclipseProposedAction = {
+          id: makeId(),
+          type: 'create_dashboard_card',
+          title: 'Add Dashboard Block: Scratchpad',
+          summary: 'Create a Scratchpad card on your Dashboard with this content.',
+          status: 'pending',
+          payload: {
+            cardType: 'scratchpad',
+          },
+        };
+        const [enriched] = enrichEclipseDashboardProposals([cardProposal], r, q);
+        if (enriched) {
+          return [enriched];
+        }
       }
     }
   }
@@ -1001,7 +1098,8 @@ function hasExplicitScratchpadPayloadContent(payload: Record<string, any>): bool
 export function enrichEclipseDashboardProposals(
   proposals: EclipseProposedAction[],
   replyText: string,
-  _userQuery?: string
+  _userQuery?: string,
+  existingCards?: DashboardCardInstance[]
 ): EclipseProposedAction[] {
   if (!Array.isArray(proposals) || proposals.length === 0) return proposals;
 
@@ -1014,7 +1112,14 @@ export function enrichEclipseDashboardProposals(
     }
 
     const payload = proposal.payload && typeof proposal.payload === 'object' ? proposal.payload : {};
-    const rawCardType = String(payload.cardType || payload.type || '').trim().toLowerCase();
+    const targetCardId = typeof payload.cardId === 'string' ? payload.cardId.trim() : '';
+    const matchedExistingCard =
+      targetCardId && Array.isArray(existingCards)
+        ? existingCards.find((c) => c.id === targetCardId)
+        : undefined;
+    const rawCardType = String(payload.cardType || payload.type || matchedExistingCard?.type || '')
+      .trim()
+      .toLowerCase();
     const isScratchpadProposal =
       rawCardType === 'scratchpad' ||
       (!rawCardType && /\bscratchpad\b/i.test(`${proposal.title} ${proposal.summary}`));
@@ -1022,12 +1127,22 @@ export function enrichEclipseDashboardProposals(
     if (!isScratchpadProposal) return proposal;
     if (hasExplicitScratchpadPayloadContent(payload)) return proposal;
 
+    const targetUpdates =
+      payload.updates && typeof payload.updates === 'object' ? payload.updates : payload;
+    const isPureLayoutResizeUpdate =
+      proposal.type === 'update_dashboard_card' &&
+      (typeof targetUpdates.colSpan === 'number' ||
+        typeof targetUpdates.height === 'number' ||
+        typeof targetUpdates.widthPct === 'number' ||
+        typeof targetUpdates.pinned === 'boolean');
+
     // If update_dashboard_card is only changing dimensions/title/pin without intending content, skip reply injection
     if (
       proposal.type === 'update_dashboard_card' &&
-      !/\b(add|append|insert|save|put|update\s+(?:note|pad|content|list|scratchpad)|transcribe)\b/i.test(
-        `${proposal.title} ${proposal.summary}`
-      )
+      (isPureLayoutResizeUpdate ||
+        !/\b(add|append|insert|save|put|write|edit|update|transcribe|populate|fill)\b/i.test(
+          `${proposal.title} ${proposal.summary}`
+        ))
     ) {
       return proposal;
     }

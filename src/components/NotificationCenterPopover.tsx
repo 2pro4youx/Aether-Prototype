@@ -132,7 +132,8 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
       'Fixed Eclipse-created Dashboard cards dropping transcribed or generated content, added direct Eclipse content updates inside cards, removed forced isolated silos on primary cards, and wiped orphaned card data cleanly on delete.',
     changes: [
       'Fixed Eclipse Dashboard card creation losing transcribed lists or notes (such as image-to-scratchpad additions) and added content extraction fallback when model details or reply text carry the items',
-      'Added Eclipse update support to populate or append scratchpad tabs inside existing Dashboard blocks',
+      'Added Eclipse update support to populate or append scratchpad tabs inside existing Dashboard blocks and prioritize editing pre-existing cards over creating duplicates',
+      'Preserved past actions and attachments in Eclipse conversation history, separated system protocols from user prompts to prevent hallucinations, and removed empty JSON code blocks from replies',
       'Stopped forcing primary Eclipse/Dashboard blocks into isolated factory containers; deleting any primary card now cleanly clears its stored items and settings so re-adding creates a clean card',
     ],
     dateLabel: 'Dec 27, 2026',

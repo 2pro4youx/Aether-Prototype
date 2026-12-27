@@ -384,6 +384,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({
 
       // Custom code block renderer with auto language identification, Run + Copy buttons, and VS Code syntax highlighting
       renderer.code = function ({ text, lang }: { text: string; lang?: string }) {
+        if (!text || !text.trim()) {
+          return '';
+        }
         const escapedCode = escapeHtml(encodeURIComponent(text));
         const meta = resolveCodeBlockMeta(text, lang);
         const languageLabel = escapeHtml(meta.displayName);

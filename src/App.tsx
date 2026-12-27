@@ -10084,6 +10084,10 @@ export default function App() {
       tasks,
       timetableSlots,
       scratchpadNotes,
+      planners,
+      syllabusCourses,
+      examSchedules,
+      localCalendarEvents,
       dashboardCards,
       workspaces,
       folders,
@@ -10137,6 +10141,10 @@ export default function App() {
       tasks,
       timetableSlots,
       scratchpadNotes,
+      planners,
+      syllabusCourses,
+      examSchedules,
+      localCalendarEvents,
       dashboardCards,
       workspaces,
       folders,
@@ -10936,11 +10944,12 @@ export default function App() {
 
           case 'update_dashboard_card': {
             const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
-            const updatesObj =
-              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const updatesOnly =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : null;
+            const updatesObj: Record<string, any> = updatesOnly ? { ...p, ...updatesOnly } : p;
             const requestedTitle =
-              typeof (p.cardTitle || p.title || updatesObj.title) === 'string'
-                ? String(p.cardTitle || p.title || updatesObj.title)
+              typeof (p.cardTitle || updatesOnly?.title || p.title) === 'string'
+                ? String(p.cardTitle || updatesOnly?.title || p.title)
                     .trim()
                     .toLowerCase()
                 : '';
@@ -10959,7 +10968,9 @@ export default function App() {
               (requestedType
                 ? dashboardCardsRef.current.find((c) => c.type === requestedType)
                 : undefined) ||
-              (updatesObj.appendScratchpadNote || updatesObj.scratchpadNotes
+              (updatesObj.appendScratchpadNote ||
+              updatesObj.scratchpadNotes ||
+              typeof updatesObj.content === 'string'
                 ? dashboardCardsRef.current.find((c) => c.type === 'scratchpad')
                 : undefined);
             if (!match) {
@@ -10969,6 +10980,87 @@ export default function App() {
             const nowMs = Date.now();
             const nowIso = new Date(nowMs).toISOString();
             let didUpdateContent = false;
+
+            const appendTextIntoScratchpad = (
+              current: ScratchpadNote[],
+              appendContent: string,
+              newPadTitle: string,
+              targetPadTitle = ''
+            ): ScratchpadNote[] => {
+              const targetKey = (targetPadTitle || '').trim().toLowerCase();
+              if (targetKey) {
+                const idx = current.findIndex((n) => n.title.trim().toLowerCase() === targetKey);
+                if (idx >= 0) {
+                  return current.map((n, i) =>
+                    i === idx
+                      ? {
+                          ...n,
+                          content: n.content.trim()
+                            ? `${n.content.trim()}\n\n${appendContent}`
+                            : appendContent,
+                          updatedAt: nowIso,
+                        }
+                      : n
+                  );
+                }
+              }
+
+              const newTitleKey = newPadTitle.trim().toLowerCase();
+              const sameTitleIdx = current.findIndex(
+                (n) => n.title.trim().toLowerCase() === newTitleKey
+              );
+              if (sameTitleIdx >= 0) {
+                return current.map((n, i) =>
+                  i === sameTitleIdx
+                    ? {
+                        ...n,
+                        content: n.content.trim()
+                          ? `${n.content.trim()}\n\n${appendContent}`
+                          : appendContent,
+                        updatedAt: nowIso,
+                      }
+                    : n
+                );
+              }
+
+              if (current.length === 1 && !current[0].content.trim()) {
+                return [
+                  {
+                    ...current[0],
+                    title: newPadTitle !== 'Quick Pad' ? newPadTitle : current[0].title,
+                    content: appendContent,
+                    updatedAt: nowIso,
+                  },
+                ];
+              }
+
+              if (
+                current.length === 1 &&
+                (newTitleKey === 'quick pad' ||
+                  newTitleKey === 'scratchpad' ||
+                  newTitleKey === (match.title || '').trim().toLowerCase())
+              ) {
+                return [
+                  {
+                    ...current[0],
+                    content: current[0].content.trim()
+                      ? `${current[0].content.trim()}\n\n${appendContent}`
+                      : appendContent,
+                    updatedAt: nowIso,
+                  },
+                ];
+              }
+
+              return [
+                ...current,
+                {
+                  id: `pad-eclipse-${nowMs}`,
+                  title: newPadTitle,
+                  content: appendContent,
+                  updatedAt: nowIso,
+                },
+              ];
+            };
 
             const buildNextScratchpadNotes = (current: ScratchpadNote[]): ScratchpadNote[] | null => {
               const rawList =
@@ -11022,44 +11114,7 @@ export default function App() {
                   (typeof app.title === 'string' && app.title.trim()) ||
                   (typeof updatesObj.padTitle === 'string' && updatesObj.padTitle.trim()) ||
                   'Quick Pad';
-
-                if (targetPadTitle) {
-                  const idx = current.findIndex(
-                    (n) => n.title.trim().toLowerCase() === targetPadTitle.toLowerCase()
-                  );
-                  if (idx >= 0) {
-                    return current.map((n, i) =>
-                      i === idx
-                        ? {
-                            ...n,
-                            content: n.content.trim()
-                              ? `${n.content.trim()}\n\n${appendContent}`
-                              : appendContent,
-                            updatedAt: nowIso,
-                          }
-                        : n
-                    );
-                  }
-                }
-                if (current.length === 1 && !current[0].content.trim()) {
-                  return [
-                    {
-                      ...current[0],
-                      title: newPadTitle !== 'Quick Pad' ? newPadTitle : current[0].title,
-                      content: appendContent,
-                      updatedAt: nowIso,
-                    },
-                  ];
-                }
-                return [
-                  ...current,
-                  {
-                    id: `pad-eclipse-${nowMs}`,
-                    title: newPadTitle,
-                    content: appendContent,
-                    updatedAt: nowIso,
-                  },
-                ];
+                return appendTextIntoScratchpad(current, appendContent, newPadTitle, targetPadTitle);
               }
               const rawContent =
                 updatesObj.content ??
@@ -11072,25 +11127,7 @@ export default function App() {
                   (typeof updatesObj.padTitle === 'string' && updatesObj.padTitle.trim()) ||
                   match.title ||
                   'Quick Pad';
-                if (current.length === 0 || (current.length === 1 && !current[0].content.trim())) {
-                  return [
-                    {
-                      id: current[0]?.id || `pad-eclipse-${nowMs}`,
-                      title: padTitle,
-                      content: rawContent.trim(),
-                      updatedAt: nowIso,
-                    },
-                  ];
-                }
-                return [
-                  ...current,
-                  {
-                    id: `pad-eclipse-${nowMs}`,
-                    title: padTitle,
-                    content: rawContent.trim(),
-                    updatedAt: nowIso,
-                  },
-                ];
+                return appendTextIntoScratchpad(current, rawContent.trim(), padTitle);
               }
               return null;
             };
@@ -11111,6 +11148,7 @@ export default function App() {
               }
             }
 
+            const explicitCardTitleUpdate = updatesOnly ? updatesOnly.title : p.title;
             const nextCards = dashboardCardsRef.current.map((c) => {
               if (c.id !== match.id) return c;
               const nextColSpan =
@@ -11123,8 +11161,8 @@ export default function App() {
                   : c.height;
               return {
                 ...c,
-                ...(typeof updatesObj.title === 'string'
-                  ? { title: updatesObj.title.trim() || undefined }
+                ...(typeof explicitCardTitleUpdate === 'string' && explicitCardTitleUpdate.trim()
+                  ? { title: explicitCardTitleUpdate.trim() }
                   : {}),
                 colSpan: nextColSpan,
                 widthPct:
