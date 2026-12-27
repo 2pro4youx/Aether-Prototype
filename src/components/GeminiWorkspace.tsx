@@ -3219,6 +3219,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         activePalette={activePalette}
                         darkMode={darkMode}
                         compact={isMobileViewport}
+                        ultraCompactMobile
                         align="left"
                         direction="up"
                       />
@@ -3233,6 +3234,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                           activePalette={activePalette}
                           darkMode={darkMode}
                           compact={isMobileViewport}
+                          ultraCompactMobile
                           align="left"
                           direction="up"
                         />

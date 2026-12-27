@@ -1502,17 +1502,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       timestamp: 'Just now',
     },
   ]);
+  const fallbackMessages = useMemo<Message[]>(
+    () => [
+      {
+        id: 'm-0',
+        role: 'assistant',
+        text: welcomeGreetingText,
+        timestamp: 'Just now',
+      },
+    ],
+    [welcomeGreetingText]
+  );
   const rawMessages: Message[] = onUpdateMessages
     ? controlledMessages && controlledMessages.length > 0
       ? controlledMessages
-      : [
-          {
-            id: 'm-0',
-            role: 'assistant',
-            text: welcomeGreetingText,
-            timestamp: 'Just now',
-          },
-        ]
+      : fallbackMessages
     : controlledMessages && controlledMessages.length > 0
     ? controlledMessages
     : internalMessages;
@@ -1528,18 +1532,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const activeWsKey = workspaceId || '__general__';
-  const setMessages = (
-    updater: Message[] | ((prev: Message[]) => Message[]),
-    targetWorkspaceId?: string
-  ) => {
-    if (onUpdateMessages) {
-      onUpdateMessages(updater, targetWorkspaceId ?? workspaceId);
-    } else {
-      setInternalMessages((prev) =>
-        typeof updater === 'function' ? updater(prev) : updater
-      );
-    }
-  };
+  const onUpdateMessagesRef = useRef(onUpdateMessages);
+  onUpdateMessagesRef.current = onUpdateMessages;
+  const workspaceIdRef = useRef(workspaceId);
+  workspaceIdRef.current = workspaceId;
+  const setMessages = useCallback(
+    (
+      updater: Message[] | ((prev: Message[]) => Message[]),
+      targetWorkspaceId?: string
+    ) => {
+      if (onUpdateMessagesRef.current) {
+        onUpdateMessagesRef.current(updater, targetWorkspaceId ?? workspaceIdRef.current);
+      } else {
+        setInternalMessages((prev) =>
+          typeof updater === 'function' ? updater(prev) : updater
+        );
+      }
+    },
+    []
+  );
   const [input, setInput] = useState('');
 
   useEffect(() => {
@@ -1587,7 +1598,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     scrollToElementTop,
     scrollToPosition,
   } = useChatSmoothScroll<HTMLDivElement, HTMLDivElement>({
-    enabled: smoothScroll && isOpen && !hidden && Boolean(chatScrollNode),
+    enabled: smoothScroll && isOpen && !hidden && isDesktop && Boolean(chatScrollNode),
     deps: [messages.length, isLoading, activeWsKey],
     resetKey: activeWsKey,
   });
@@ -1837,58 +1848,51 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
-  // Passively record Eclipse scroll position per workspace without double-firing or forcing layout reads per wheel tick
+  // Passively record Eclipse scroll position per workspace without double-queuing RAFs or rebinding on message changes
   useEffect(() => {
     if (!isOpen || hidden || !chatScrollNode) return;
     const wsKeySnapshot = activeWsKey;
     let rafId: number | null = null;
-    let pendingTop: number | null = null;
     let lastFlushTs = 0;
 
-    const flushScroll = (force: boolean) => {
-      rafId = null;
-      const top =
-        pendingTop !== null
-          ? pendingTop
-          : chatLenisRef.current
-          ? chatLenisRef.current.scroll
-          : chatScrollNode.scrollTop;
-      pendingTop = null;
-
+    const recordScroll = (scrollTopVal: number, forcePersist: boolean) => {
       const lenis = chatLenisRef.current;
       const maxScroll = lenis
         ? Math.max(0, lenis.limit)
         : Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
-      const away = maxScroll > 48 && maxScroll - top > 96;
+      const away = maxScroll > 48 && maxScroll - scrollTopVal > 96;
       setIsAwayFromBottom((prev) => (prev === away ? prev : away));
 
       const now = performance.now();
-      if (!isRestoringScrollRef.current && !viewModeScrollAnchorRef.current && (force || now - lastFlushTs >= 140)) {
+      if (!isRestoringScrollRef.current && !viewModeScrollAnchorRef.current && (forcePersist || now - lastFlushTs >= 180)) {
         lastFlushTs = now;
-        patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(top)) });
+        patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(scrollTopVal)) });
       }
     };
 
-    const scheduleScrollRead = (scrollTopVal?: number) => {
-      if (typeof scrollTopVal === 'number') {
-        pendingTop = scrollTopVal;
-      }
-      if (rafId === null) {
-        rafId = requestAnimationFrame(() => flushScroll(false));
-      }
+    const onNativeScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        recordScroll(chatScrollNode.scrollTop, false);
+      });
     };
 
     const lenis = chatLenisRef.current;
-    const onNativeScroll = () => scheduleScrollRead();
+    // Lenis emits 'scroll' inside its own RAF tick, so read directly without nesting another requestAnimationFrame
     const unsubLenis = lenis
-      ? lenis.on('scroll', (e: { scroll: number }) => scheduleScrollRead(e.scroll))
+      ? lenis.on('scroll', (e: { scroll: number }) => recordScroll(e.scroll, false))
       : undefined;
 
     if (!lenis) {
       chatScrollNode.addEventListener('scroll', onNativeScroll, { passive: true });
     }
 
-    rafId = requestAnimationFrame(() => flushScroll(true));
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
+      recordScroll(top, true);
+    });
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -1902,7 +1906,22 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
       if (typeof unsubLenis === 'function') unsubLenis();
     };
-  }, [isOpen, hidden, chatScrollNode, activeWsKey, chatLenisRef, smoothScroll, messages.length]);
+  }, [isOpen, hidden, chatScrollNode, activeWsKey, chatLenisRef, smoothScroll, isDesktop]);
+
+  // Lightweight re-evaluation of the Latest pill whenever message count changes
+  useEffect(() => {
+    if (!isOpen || hidden || !chatScrollNode) return;
+    const raf = requestAnimationFrame(() => {
+      const lenis = chatLenisRef.current;
+      const top = lenis ? lenis.scroll : chatScrollNode.scrollTop;
+      const maxScroll = lenis
+        ? Math.max(0, lenis.limit)
+        : Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight);
+      const away = maxScroll > 48 && maxScroll - top > 96;
+      setIsAwayFromBottom((prev) => (prev === away ? prev : away));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [messages.length, isOpen, hidden, chatScrollNode, chatLenisRef]);
 
   // Auto-scroll: glide to bottom while waiting on prompt, then align top of answered prompt when response completes
   useEffect(() => {
@@ -2988,6 +3007,71 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
+  const hasOneNoteUpdater = Boolean(onUpdateOneNoteNotebooks);
+  const renderedEclipseMessages = useMemo(
+    () => (
+      <AnimatePresence initial={false}>
+        {messages.map((m) => {
+          const canManualSave =
+            hasOneNoteUpdater &&
+            m.role === 'assistant' &&
+            m.id !== 'm-0' &&
+            !m.text.startsWith('⚠️') &&
+            !m.text.startsWith('⏹️') &&
+            m.text.trim().length > 16;
+
+          return (
+            <EclipseMessageItem
+              key={`${activeWsKey}:${m.id}`}
+              message={m}
+              eclipseName={eclipseName}
+              darkMode={darkMode}
+              isWideLayout={isWideLayout}
+              activePalette={activePalette}
+              canManualSave={canManualSave}
+              isSavedManually={Boolean(savedManualIds[m.id])}
+              isCopied={copiedId === m.id}
+              hasOneNoteUpdater={hasOneNoteUpdater}
+              onViewAttachment={handleViewAttachment}
+              onOpenSavedNote={handleOpenSavedNote}
+              onApprovePendingNotes={handleApprovePendingNotes}
+              onDismissPendingNotes={handleDismissPendingNotes}
+              onApproveActionProposal={handleApproveActionProposal}
+              onApproveAllActionProposals={handleApproveAllActionProposals}
+              onDismissActionProposal={handleDismissActionProposal}
+              onManualSaveToOneNote={handleManualSaveToOneNote}
+              onReplyToMessage={handleReplyToMessage}
+              onCopyMessage={handleCopyMessage}
+              onDeleteMessage={handleDeleteMessage}
+            />
+          );
+        })}
+      </AnimatePresence>
+    ),
+    [
+      messages,
+      hasOneNoteUpdater,
+      activeWsKey,
+      eclipseName,
+      darkMode,
+      isWideLayout,
+      activePalette,
+      savedManualIds,
+      copiedId,
+      handleViewAttachment,
+      handleOpenSavedNote,
+      handleApprovePendingNotes,
+      handleDismissPendingNotes,
+      handleApproveActionProposal,
+      handleApproveAllActionProposals,
+      handleDismissActionProposal,
+      handleManualSaveToOneNote,
+      handleReplyToMessage,
+      handleCopyMessage,
+      handleDeleteMessage,
+    ]
+  );
+
   // Track whether the whole widget has ever been hidden so we never stick `filter: blur(0px)`
   // on the outer <aside> at rest (any non-`none` filter establishes a Chromium Backdrop Root and
   // disables live backdrop-filter glass refraction on every child inside Eclipse).
@@ -3790,68 +3874,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   data-eclipse-scroll="true"
                   className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
                 >
-                  <motion.div
+                  <div
                     ref={chatContentRef}
-                    key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}`}
-                    initial={
-                      (chatResetNonceByWs[activeWsKey] || 0) > 0 || syncSwitchNonce > 0
-                        ? { opacity: 0, y: 6, scale: 0.985 }
-                        : false
-                    }
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}:${syncSwitchNonce}`}
                     style={{ paddingBottom: `${dockHeightRef.current + 8}px` }}
                     className="space-y-3"
                   >
-                <AnimatePresence initial={false}>
-                  {messages.map((m) => {
-                    const canManualSave =
-                      Boolean(onUpdateOneNoteNotebooks) &&
-                      m.role === 'assistant' &&
-                      m.id !== 'm-0' &&
-                      !m.text.startsWith('⚠️') &&
-                      !m.text.startsWith('⏹️') &&
-                      m.text.trim().length > 16;
+                    {renderedEclipseMessages}
 
-                    return (
-                      <EclipseMessageItem
-                        key={`${activeWsKey}:${m.id}`}
-                        message={m}
-                        eclipseName={eclipseName}
-                        darkMode={darkMode}
-                        isWideLayout={isWideLayout}
-                        activePalette={activePalette}
-                        canManualSave={canManualSave}
-                        isSavedManually={Boolean(savedManualIds[m.id])}
-                        isCopied={copiedId === m.id}
-                        hasOneNoteUpdater={Boolean(onUpdateOneNoteNotebooks)}
-                        onViewAttachment={handleViewAttachment}
-                        onOpenSavedNote={handleOpenSavedNote}
-                        onApprovePendingNotes={handleApprovePendingNotes}
-                        onDismissPendingNotes={handleDismissPendingNotes}
-                        onApproveActionProposal={handleApproveActionProposal}
-                        onApproveAllActionProposals={handleApproveAllActionProposals}
-                        onDismissActionProposal={handleDismissActionProposal}
-                        onManualSaveToOneNote={handleManualSaveToOneNote}
-                        onReplyToMessage={handleReplyToMessage}
-                        onCopyMessage={handleCopyMessage}
-                        onDeleteMessage={handleDeleteMessage}
-                      />
-                    );
-                  })}
-                </AnimatePresence>
-
-                {isLoading && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
-                  >
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                    <span>{enableWebSearch ? `${eclipseName} is searching & thinking...` : `${eclipseName} is thinking...`}</span>
-                  </motion.div>
-                )}
-                  </motion.div>
+                    {isLoading && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
+                      >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                        <span>{enableWebSearch ? `${eclipseName} is searching & thinking...` : `${eclipseName} is thinking...`}</span>
+                      </motion.div>
+                    )}
+                  </div>
                 </div>
               </div>
 

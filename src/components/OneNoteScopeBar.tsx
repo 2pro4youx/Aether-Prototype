@@ -204,6 +204,7 @@ interface OneNoteScopeDropdownProps {
   align?: 'left' | 'right';
   direction?: 'up' | 'down';
   compact?: boolean;
+  ultraCompactMobile?: boolean;
 }
 
 /**
@@ -222,6 +223,7 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
   align = 'left',
   direction = 'up',
   compact = false,
+  ultraCompactMobile = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const groupRef = useRef<HTMLDivElement | null>(null);
@@ -331,7 +333,11 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
           }}
           className={`${
             compact
-              ? 'px-1.5 py-0.5 text-[10px] font-semibold'
+              ? ultraCompactMobile
+                ? 'px-1.5 py-0.5 text-[10px] max-md:h-5 max-md:px-1.5 max-md:py-0 max-md:gap-0.5 max-md:text-[8.5px] max-md:leading-none font-semibold'
+                : 'px-1.5 py-0.5 text-[10px] font-semibold'
+              : ultraCompactMobile
+              ? 'px-2.5 md:px-2 py-1.5 md:py-1 text-[11px] md:text-[10px] max-md:h-5 max-md:px-1.5 max-md:py-0 max-md:gap-0.5 max-md:text-[8.5px] max-md:leading-none font-semibold md:font-medium'
               : 'px-2.5 md:px-2 py-1.5 md:py-1 text-[11px] md:text-[10px] font-semibold md:font-medium'
           } flex items-center gap-1 transition cursor-pointer active:scale-95 whitespace-nowrap ${
             enabled
@@ -348,13 +354,13 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
           aria-pressed={enabled}
         >
           <NotebookPen
-            className={`${compact ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5 md:w-3 md:h-3'} shrink-0`}
+            className={`${compact ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5 md:w-3 md:h-3'} ${ultraCompactMobile ? 'max-md:w-2 max-md:h-2' : ''} shrink-0`}
             style={{ color: enabled ? activePalette.accent : undefined }}
           />
           <span>Notes</span>
           {enabled && (
             <span
-              className={`${compact ? 'text-[9px]' : 'text-[9.5px] hidden sm:inline'} font-mono opacity-85`}
+              className={`${compact ? 'text-[9px]' : 'text-[9.5px] hidden sm:inline'} ${ultraCompactMobile ? 'max-md:text-[7.5px]' : ''} font-mono opacity-85`}
               style={{ color: activePalette.accent }}
             >
               · {activeOpt.shortLabel}
@@ -384,7 +390,13 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
             setIsOpen((prev) => !prev);
           }}
           className={`${
-            compact ? 'px-1 py-0.5' : 'px-1.5 py-1.5 md:py-1'
+            compact
+              ? ultraCompactMobile
+                ? 'px-1 py-0.5 max-md:h-5 max-md:px-1 max-md:py-0'
+                : 'px-1 py-0.5'
+              : ultraCompactMobile
+              ? 'px-1.5 py-1.5 md:py-1 max-md:h-5 max-md:px-1 max-md:py-0'
+              : 'px-1.5 py-1.5 md:py-1'
           } flex items-center justify-center transition cursor-pointer ${
             darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-200/70'
           }`}
@@ -393,7 +405,7 @@ export const OneNoteScopeDropdown: React.FC<OneNoteScopeDropdownProps> = React.m
           aria-expanded={isOpen}
         >
           <ChevronDown
-            className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} transition-transform duration-200 ${
+            className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} ${ultraCompactMobile ? 'max-md:w-2 max-md:h-2' : ''} transition-transform duration-200 ${
               isOpen ? 'rotate-180' : ''
             }`}
             style={{ color: enabled || isOpen ? activePalette.accent : undefined }}

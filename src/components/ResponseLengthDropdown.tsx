@@ -43,6 +43,7 @@ interface ResponseLengthDropdownProps {
   activePalette: ColorPalette;
   darkMode: boolean;
   compact?: boolean;
+  ultraCompactMobile?: boolean;
   align?: 'left' | 'right';
   direction?: 'up' | 'down';
 }
@@ -53,6 +54,7 @@ export const ResponseLengthDropdown: React.FC<ResponseLengthDropdownProps> = Rea
   activePalette,
   darkMode,
   compact = false,
+  ultraCompactMobile = false,
   align = 'left',
   direction = 'up',
 }) => {
@@ -152,7 +154,11 @@ export const ResponseLengthDropdown: React.FC<ResponseLengthDropdownProps> = Rea
         }}
         className={`inline-flex items-center gap-1 rounded-lg border transition select-none cursor-pointer shrink-0 ${
           compact
-            ? 'px-1.5 py-0.5 text-[10px] font-semibold'
+            ? ultraCompactMobile
+              ? 'px-1.5 py-0.5 text-[10px] max-md:h-5 max-md:px-1.5 max-md:py-0 max-md:gap-0.5 max-md:text-[8.5px] max-md:leading-none font-semibold'
+              : 'px-1.5 py-0.5 text-[10px] font-semibold'
+            : ultraCompactMobile
+            ? 'h-9 md:h-auto max-md:h-5 max-md:px-1.5 max-md:py-0 max-md:gap-0.5 max-md:text-[8.5px] max-md:leading-none px-2.5 py-1.5 md:py-1 text-[11px] md:text-[10px] font-semibold rounded-xl md:rounded-lg'
             : 'h-9 md:h-auto px-2.5 py-1.5 md:py-1 text-[11px] md:text-[10px] font-semibold rounded-xl md:rounded-lg'
         } ${
           darkMode
@@ -173,12 +179,12 @@ export const ResponseLengthDropdown: React.FC<ResponseLengthDropdownProps> = Rea
         aria-expanded={isOpen}
       >
         <AlignLeft
-          className={compact ? 'w-2.5 h-2.5 shrink-0' : 'w-3 h-3 shrink-0'}
+          className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} ${ultraCompactMobile ? 'max-md:w-2 max-md:h-2' : ''} shrink-0`}
           style={{ color: activePalette.primary }}
         />
         <span className="truncate">{activeOpt.shortLabel}</span>
         <ChevronDown
-          className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} opacity-70 transition-transform duration-200 ${
+          className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} ${ultraCompactMobile ? 'max-md:w-2 max-md:h-2' : ''} opacity-70 transition-transform duration-200 ${
             isOpen ? 'rotate-180' : ''
           }`}
         />

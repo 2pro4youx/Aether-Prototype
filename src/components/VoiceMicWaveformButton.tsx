@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'motion/react';
 
 interface VoiceMicWaveformButtonProps {
   darkMode: boolean;
@@ -9,13 +8,13 @@ interface VoiceMicWaveformButtonProps {
 }
 
 const WAVEFORM_BARS = [
-  { keyframes: [0.35, 0.85, 0.4, 0.95, 0.35], duration: 2.4, delay: 0 },
-  { keyframes: [0.6, 1, 0.35, 0.8, 0.6], duration: 2.9, delay: 0.35 },
-  { keyframes: [0.4, 0.9, 0.55, 1, 0.4], duration: 2.6, delay: 0.7 },
-  { keyframes: [0.3, 0.75, 0.45, 0.88, 0.3], duration: 3.1, delay: 0.2 },
+  { duration: '2.4s', delay: '0s' },
+  { duration: '2.9s', delay: '-0.7s' },
+  { duration: '2.6s', delay: '-1.3s' },
+  { duration: '3.1s', delay: '-0.4s' },
 ];
 
-export const VoiceMicWaveformButton: React.FC<VoiceMicWaveformButtonProps> = ({
+export const VoiceMicWaveformButton: React.FC<VoiceMicWaveformButtonProps> = React.memo(({
   darkMode,
   shape = 'pill',
   size = 'xs',
@@ -39,19 +38,18 @@ export const VoiceMicWaveformButton: React.FC<VoiceMicWaveformButtonProps> = ({
     >
       <span className="inline-flex items-center justify-center gap-[1.5px] h-2.5" aria-hidden="true">
         {WAVEFORM_BARS.map((bar, index) => (
-          <motion.span
+          <span
             key={index}
-            className="w-[1.5px] h-full rounded-full bg-current origin-center"
-            animate={{ scaleY: bar.keyframes }}
-            transition={{
-              duration: bar.duration,
-              delay: bar.delay,
-              repeat: Infinity,
-              ease: 'easeInOut',
-            }}
+            className="voice-waveform-bar w-[1.5px] h-full rounded-full bg-current"
+            style={
+              {
+                '--wave-dur': bar.duration,
+                '--wave-delay': bar.delay,
+              } as React.CSSProperties
+            }
           />
         ))}
       </span>
     </button>
   );
-};
+});

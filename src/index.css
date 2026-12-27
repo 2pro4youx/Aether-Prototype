@@ -3205,6 +3205,8 @@ html:not(.lenis) {
     transparent 100%
   );
   transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
+  will-change: transform;
+  contain: strict;
 }
 .eclipse-chat-window:hover {
   box-shadow:
@@ -3233,6 +3235,29 @@ html:not(.lenis) {
   overflow-anchor: none;
   transform: translate3d(0, 0, 0);
   will-change: scroll-position;
+}
+
+/* Pure GPU-composited idle voice waveform bar animation (zero JS RAF ticks) */
+@keyframes voiceWaveformBar {
+  0%,
+  100% {
+    transform: scaleY(0.34);
+  }
+  30% {
+    transform: scaleY(0.88);
+  }
+  58% {
+    transform: scaleY(0.46);
+  }
+  80% {
+    transform: scaleY(0.96);
+  }
+}
+
+.voice-waveform-bar {
+  transform-origin: center center;
+  will-change: transform;
+  animation: voiceWaveformBar var(--wave-dur, 2.6s) ease-in-out var(--wave-delay, 0s) infinite;
 }
 
 /* Ensure all text and interactable content inside liquid-glass and floating-gemini-tile always sits crisp above glass/spotlight layers without overriding Tailwind z-* utilities */
