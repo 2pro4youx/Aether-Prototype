@@ -2779,7 +2779,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               >
                 <div
                   ref={chatContentRef}
-                  style={{ paddingBottom: `${promptDockHeight + 24}px` }}
+                  style={{ paddingBottom: `${isMobileViewport ? promptDockHeight + 4 : promptDockHeight + 16}px` }}
                   className="pt-[calc(3.25rem+env(safe-area-inset-top,0px))] md:pt-12 space-y-2.5 sm:space-y-4"
                 >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
@@ -2901,15 +2901,15 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 </div>
               )}
 
-              <div ref={messagesEndRef} />
                 </div>
+                <div ref={messagesEndRef} />
               </div>
             </motion.div>
 
             {/* Bottom Floating Prompt Dock Overlay — Messages smoothly glide & fade beneath */}
             <div
               ref={promptDockContainerRef}
-              className="absolute inset-x-0 bottom-0 z-30 pointer-events-none px-2.5 sm:px-5 pb-[calc(0.45rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 pt-2"
+              className="absolute inset-x-0 bottom-0 z-30 pointer-events-none px-2.5 sm:px-5 pb-[calc(0.45rem+env(safe-area-inset-bottom,0px))] md:pb-2.5 pt-1 md:pt-2"
               style={{
                 background: darkMode
                   ? 'linear-gradient(to top, rgba(2, 6, 23, 0.72) 0%, rgba(2, 6, 23, 0.28) 46%, transparent 100%)'

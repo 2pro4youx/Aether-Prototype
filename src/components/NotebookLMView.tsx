@@ -3264,54 +3264,87 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
           </div>
 
-          {/* Messages Stream */}
-          <div
-            ref={chatScrollRef}
-            data-chat-scroll-container="true"
-            className="flex-1 min-h-0 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
-          >
-            <div ref={chatContentRef} className="space-y-2 md:space-y-3">
-              <AnimatePresence key={workspaceId || 'ws-default'} initial={false}>
-                {messages.map((m) => (
-                  <NotebookChatMessageRow
-                    key={m.id}
-                    message={m}
-                    darkMode={darkMode}
-                    activePalette={activePalette}
-                    onViewAttachment={setViewingAttachment}
-                    onDeleteMessage={handleDeleteChatMessage}
-                    onReplyMessage={handleReplyToMessage}
-                    onOpenSavedNote={handleOpenSavedOneNotePage}
-                    onSaveMessageToOneNote={onUpdateOneNoteNotebooks ? handleSaveMessageToOneNote : undefined}
-                    onApprovePendingNotes={onUpdateOneNoteNotebooks ? handleApprovePendingNotes : undefined}
-                    onDismissPendingNotes={handleDismissPendingNotes}
-                  />
-                ))}
-              </AnimatePresence>
+          {/* Messages Stream + Floating Scroll-to-Bottom Pill above bottom container */}
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div
+              ref={chatScrollRef}
+              data-chat-scroll-container="true"
+              className="flex-1 min-h-0 overflow-y-auto py-2 md:py-3 pr-0.5 md:pr-1 no-scrollbar overscroll-contain"
+            >
+              <div ref={chatContentRef} className="space-y-2 md:space-y-3">
+                <AnimatePresence key={workspaceId || 'ws-default'} initial={false}>
+                  {messages.map((m) => (
+                    <NotebookChatMessageRow
+                      key={m.id}
+                      message={m}
+                      darkMode={darkMode}
+                      activePalette={activePalette}
+                      onViewAttachment={setViewingAttachment}
+                      onDeleteMessage={handleDeleteChatMessage}
+                      onReplyMessage={handleReplyToMessage}
+                      onOpenSavedNote={handleOpenSavedOneNotePage}
+                      onSaveMessageToOneNote={onUpdateOneNoteNotebooks ? handleSaveMessageToOneNote : undefined}
+                      onApprovePendingNotes={onUpdateOneNoteNotebooks ? handleApprovePendingNotes : undefined}
+                      onDismissPendingNotes={handleDismissPendingNotes}
+                    />
+                  ))}
+                </AnimatePresence>
 
-              {isLoading && (
-                <div
-                  className={`flex items-center gap-2 text-xs font-mono p-3 rounded-xl border ${
-                    darkMode
-                      ? 'bg-slate-900/30 border-white/10 text-amber-300'
-                      : 'bg-amber-50/80 border-amber-200 text-amber-900'
-                  }`}
-                >
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>
-                    {unhingedMode
-                      ? 'Unhinged Mode active — thinking freely across open knowledge & workspace context...'
-                      : enableThinking
-                      ? 'Gemini 4 Argon running High Thinking deliberation across sources & notes...'
-                      : 'Synthesizing response from active sources & Aether-Note notes...'}
-                  </span>
-                </div>
-              )}
+                {isLoading && (
+                  <div
+                    className={`flex items-center gap-2 text-xs font-mono p-3 rounded-xl border ${
+                      darkMode
+                        ? 'bg-slate-900/30 border-white/10 text-amber-300'
+                        : 'bg-amber-50/80 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>
+                      {unhingedMode
+                        ? 'Unhinged Mode active — thinking freely across open knowledge & workspace context...'
+                        : enableThinking
+                        ? 'Gemini 4 Argon running High Thinking deliberation across sources & notes...'
+                        : 'Synthesizing response from active sources & Aether-Note notes...'}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
+
+            <AnimatePresence>
+              {messages.length >= 2 && isAwayFromBottom && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.9 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute bottom-2 inset-x-0 flex justify-center pointer-events-none z-20"
+                >
+                  <motion.button
+                    whileHover={{ scale: 1.06 }}
+                    whileTap={{ scale: 0.94 }}
+                    type="button"
+                    onClick={() => scrollToBottom(false)}
+                    className={`pointer-events-auto inline-flex items-center justify-center w-7 h-7 rounded-full border shadow-lg transition cursor-pointer backdrop-blur-md ${
+                      darkMode ? 'bg-[#090d16]/86 text-slate-100' : 'bg-white/92 text-slate-800'
+                    }`}
+                    style={{
+                      borderColor: `${activePalette.primary}99`,
+                      color: activePalette.primary,
+                      boxShadow: `0 4px 16px -2px ${activePalette.primary}45`,
+                    }}
+                    title="Scroll to bottom of conversation"
+                    aria-label="Scroll to bottom of conversation"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                  </motion.button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Quick Prompt Starters */}
-          <div className="flex items-center gap-1.5 py-1 overflow-x-auto no-scrollbar shrink-0 text-[11px]">
+          <div className="flex items-center gap-1 md:gap-1.5 py-0.5 md:py-1 overflow-x-auto no-scrollbar shrink-0 text-[9.5px] md:text-[11px]">
             {onUpdateOneNoteNotebooks && (
               <button
                 disabled={!canUseAi}
@@ -3327,13 +3360,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     'Make detailed, well-structured study notes from all active PDFs, images, sources, and notes, and save them directly to Aether-Note.'
                   )
                 }
-                className={`px-2.5 py-1 rounded-full border transition shrink-0 font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`px-2 md:px-2.5 py-0.5 md:py-1 rounded-full border transition shrink-0 font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   darkMode
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25'
                     : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 shadow-xs'
                 }`}
               >
-                <NotebookPen className="w-3 h-3" />
+                <NotebookPen className="w-2.5 h-2.5 md:w-3 md:h-3" />
                 <span>Make Aether-Note notes</span>
               </button>
             )}
@@ -3341,7 +3374,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               disabled={!canUseAi}
               title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Summarize the primary thesis across all active sources.')}
-              className={`px-2.5 py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2 md:px-2.5 py-0.5 md:py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-xs'
@@ -3353,7 +3386,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               disabled={!canUseAi}
               title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Create a structured, bulleted list of all the key topics and subtopics covered across all active sources.')}
-              className={`px-2.5 py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2 md:px-2.5 py-0.5 md:py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-xs'
@@ -3365,7 +3398,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               disabled={!canUseAi}
               title={!isOnline ? 'Offline — AI RAG chat requires an internet connection' : undefined}
               onClick={() => handleSendMessage('Generate a 3-question conceptual quiz on these documents.')}
-              className={`px-2.5 py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`px-2 md:px-2.5 py-0.5 md:py-1 rounded-full border transition shrink-0 font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 darkMode
                   ? 'bg-slate-800/30 text-slate-200 border-white/10 hover:bg-slate-800/60'
                   : 'bg-white/95 text-slate-800 border-slate-200/90 hover:bg-white hover:text-slate-950 shadow-xs'
@@ -3503,40 +3536,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
             )}
 
-            <div className="relative">
-              {/* Floating Scroll-to-Bottom Button (centered above textbox when >= 2 messages & away from bottom) */}
-              <AnimatePresence>
-                {messages.length >= 2 && isAwayFromBottom && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8, scale: 0.9 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 6, scale: 0.9 }}
-                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute bottom-full inset-x-0 mb-2 flex justify-center pointer-events-none z-30"
-                  >
-                    <motion.button
-                      whileHover={{ scale: 1.06 }}
-                      whileTap={{ scale: 0.94 }}
-                      type="button"
-                      onClick={() => scrollToBottom(false)}
-                      className={`pointer-events-auto inline-flex items-center justify-center w-7 h-7 rounded-full border shadow-lg transition cursor-pointer backdrop-blur-md ${
-                        darkMode ? 'bg-[#090d16]/86 text-slate-100' : 'bg-white/92 text-slate-800'
-                      }`}
-                      style={{
-                        borderColor: `${activePalette.primary}99`,
-                        color: activePalette.primary,
-                        boxShadow: `0 4px 16px -2px ${activePalette.primary}45`,
-                      }}
-                      title="Scroll to bottom of conversation"
-                      aria-label="Scroll to bottom of conversation"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
-                    </motion.button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              <form
+            <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSendMessage();
@@ -3664,8 +3664,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   </button>
                 )}
               </div>
-              </form>
-            </div>
+            </form>
           </div>
         </div>
 
