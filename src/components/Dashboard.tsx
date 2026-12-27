@@ -3184,11 +3184,22 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 style={{
                   width: `${dashboardMoonSizePx + 10}px`,
                   height: `${dashboardMoonSizePx + 10}px`,
-                  background: darkMode
-                    ? 'radial-gradient(circle at 35% 35%, #161b29, #070910)'
-                    : 'radial-gradient(circle at 35% 35%, #1e2436, #0b0f18)',
-                  borderColor: `${eclipseCycle.rimColor}45`,
-                  boxShadow: isOnline ? `0 0 14px -3px ${eclipseCycle.rimColor}45` : 'none',
+                  background:
+                    festivalTheme === 'weekend'
+                      ? 'radial-gradient(circle at 35% 35%, #0b2e1b, #04120a)'
+                      : darkMode
+                      ? 'radial-gradient(circle at 35% 35%, #161b29, #070910)'
+                      : 'radial-gradient(circle at 35% 35%, #1e2436, #0b0f18)',
+                  borderColor:
+                    festivalTheme === 'weekend'
+                      ? 'rgba(74, 222, 128, 0.72)'
+                      : `${eclipseCycle.rimColor}45`,
+                  boxShadow:
+                    festivalTheme === 'weekend'
+                      ? '0 0 18px -1px rgba(74, 222, 128, 0.72), 0 0 8px rgba(34, 197, 94, 0.45)'
+                      : isOnline
+                      ? `0 0 14px -3px ${eclipseCycle.rimColor}45`
+                      : 'none',
                 }}
               >
                 <EclipseMoonIcon

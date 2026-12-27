@@ -206,12 +206,16 @@ export const MonthlyRecapModal: React.FC<MonthlyRecapModalProps> = React.memo(
         ? '#ef4444'
         : festivalTheme === 'new-year'
         ? '#facc15'
+        : festivalTheme === 'weekend'
+        ? '#22c55e'
         : activePalette.primary;
     const secondaryCoronaColor =
       festivalTheme === 'lunar-new-year'
         ? '#fb7185'
         : festivalTheme === 'new-year'
         ? '#fef08a'
+        : festivalTheme === 'weekend'
+        ? '#86efac'
         : activePalette.accent;
 
     const ringRadius = 24;

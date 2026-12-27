@@ -51,11 +51,20 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
           litColor: '#fde047',
           umbraColor: '#facc15',
         }
+      : festivalTheme === 'weekend'
+      ? {
+          ...baseCycle,
+          rimColor: '#4ade80',
+          litColor: '#4ade80',
+          umbraColor: '#052e16',
+        }
       : baseCycle;
 
+  const isWeekendGlow = festivalTheme === 'weekend';
   const maskId = `eclipse-cycle-${uid}`;
   const clipId = `eclipse-disc-${uid}`;
   const penumbraGradId = `eclipse-penumbra-${uid}`;
+  const weekendHaloGradId = `eclipse-weekend-halo-${uid}`;
   const resolvedId = activeCycle.id;
   const opacity = dimmed ? 0.56 : 1;
 
@@ -95,13 +104,24 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
       fill="none"
       aria-hidden="true"
       data-icon-preserve="true"
-      style={{ opacity }}
-      className={`shrink-0 transition-[opacity,transform,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
+      style={{
+        opacity,
+        filter: isWeekendGlow
+          ? 'drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)) drop-shadow(0 0 11px rgba(34, 197, 94, 0.45))'
+          : undefined,
+      }}
+      className={`shrink-0 overflow-visible transition-[opacity,transform,width,height] duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
     >
       <defs>
         <clipPath id={clipId}>
           <circle cx="12" cy="12" r="8.2" />
         </clipPath>
+        {isWeekendGlow && (
+          <radialGradient id={weekendHaloGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="52%" stopColor="#4ade80" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
+          </radialGradient>
+        )}
 
         {resolvedId === 'total-solar-eclipse' && (
           <mask id={maskId}>
@@ -139,6 +159,10 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
           </linearGradient>
         )}
       </defs>
+
+      {isWeekendGlow && (
+        <circle cx="12" cy="12" r="11.4" fill={`url(#${weekendHaloGradId})`} />
+      )}
 
       {resolvedId === 'total-solar-eclipse' && (
         <>
@@ -364,21 +388,39 @@ export const EclipseMoonIcon: React.FC<EclipseMoonIconProps> = ({
             cx="9.6"
             cy="9.8"
             r="1.7"
-            fill={festivalTheme === 'lunar-new-year' ? '#991b1b' : '#94a3b8'}
+            fill={
+              festivalTheme === 'lunar-new-year'
+                ? '#991b1b'
+                : festivalTheme === 'weekend'
+                ? '#15803d'
+                : '#94a3b8'
+            }
             fillOpacity="0.22"
           />
           <circle
             cx="14.2"
             cy="13.5"
             r="2.1"
-            fill={festivalTheme === 'lunar-new-year' ? '#991b1b' : '#94a3b8'}
+            fill={
+              festivalTheme === 'lunar-new-year'
+                ? '#991b1b'
+                : festivalTheme === 'weekend'
+                ? '#15803d'
+                : '#94a3b8'
+            }
             fillOpacity="0.18"
           />
           <circle
             cx="13.4"
             cy="8.8"
             r="1.1"
-            fill={festivalTheme === 'lunar-new-year' ? '#991b1b' : '#94a3b8'}
+            fill={
+              festivalTheme === 'lunar-new-year'
+                ? '#991b1b'
+                : festivalTheme === 'weekend'
+                ? '#15803d'
+                : '#94a3b8'
+            }
             fillOpacity="0.18"
           />
         </>

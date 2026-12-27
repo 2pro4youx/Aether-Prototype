@@ -15,7 +15,7 @@ export type EclipseCycleId =
   | 'last-quarter'
   | 'waning-crescent';
 
-export type MoonFestivalTheme = 'default' | 'new-year' | 'lunar-new-year';
+export type MoonFestivalTheme = 'default' | 'weekend' | 'new-year' | 'lunar-new-year';
 
 export interface EclipseCycleSpec {
   id: EclipseCycleId;
@@ -221,9 +221,10 @@ function isLunarNewYearDynamicFallback(date: Date): boolean {
 }
 
 /**
- * Determines festival moon coloring by calendar date:
+ * Determines festival & weekend moon coloring by calendar date:
  * - Lunar New Year (Eve through Lantern Festival ~2+ event weeks): 'lunar-new-year' (red moon)
  * - New Year (Dec 31 – Jan 3): 'new-year' (yellow whole moon)
+ * - Weekends (Saturday & Sunday): 'weekend' (glowing green moon)
  */
 export function getMoonFestivalTheme(now: Date = new Date()): MoonFestivalTheme {
   const year = now.getFullYear();
@@ -247,6 +248,12 @@ export function getMoonFestivalTheme(now: Date = new Date()): MoonFestivalTheme 
   // Gregorian New Year (New Year's Eve through Jan 3)
   if ((month === 11 && day === 31) || (month === 0 && day >= 1 && day <= 3)) {
     return 'new-year';
+  }
+
+  // Weekends (Sunday = 0, Saturday = 6) -> glowing green moon
+  const weekday = now.getDay();
+  if (weekday === 0 || weekday === 6) {
+    return 'weekend';
   }
 
   return 'default';
@@ -312,7 +319,7 @@ export function getDailyEclipseMoonState(nowMs: number = Date.now()): {
 
   const baseCycle = getCycleById(cycleId);
 
-  // Override palette colors during Lunar New Year (red for whole event weeks) & New Year (whole moon yellow)
+  // Override palette colors during Lunar New Year (red), New Year (yellow whole moon), & Weekends (glowing green)
   let cycle: EclipseCycleSpec = baseCycle;
   if (festivalTheme === 'lunar-new-year') {
     cycle = {
@@ -327,6 +334,13 @@ export function getDailyEclipseMoonState(nowMs: number = Date.now()): {
       rimColor: '#facc15',
       litColor: '#fde047',
       umbraColor: '#facc15',
+    };
+  } else if (festivalTheme === 'weekend') {
+    cycle = {
+      ...baseCycle,
+      rimColor: '#4ade80',
+      litColor: '#4ade80',
+      umbraColor: '#052e16',
     };
   }
 

@@ -77,12 +77,17 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
     Math.min(19, Math.round(size * (0.9 + (sizeScale - 0.82) * 0.45)))
   );
 
-  // Determine moon palette honoring festival weeks (Lunar New Year crimson, New Year yellow)
+  // Determine moon palette honoring festival weeks (Lunar New Year crimson, New Year yellow) & Weekends (glowing green)
+  const isWeekendGlow = festivalTheme === 'weekend';
+  const weekendHaloGradId = `header-moon-weekend-halo-${uid}`;
+
   const litFill =
     festivalTheme === 'lunar-new-year'
       ? '#ef4444'
       : festivalTheme === 'new-year'
       ? '#fde047'
+      : isWeekendGlow
+      ? '#4ade80'
       : isOnline
       ? darkMode
         ? '#f8fafc'
@@ -98,6 +103,8 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
       ? isOnline
         ? '#fde047'
         : '#1e1b09'
+      : isWeekendGlow
+      ? '#052e16'
       : darkMode
       ? '#0b0f1a'
       : '#1e293b';
@@ -107,6 +114,8 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
       ? '#f87171'
       : festivalTheme === 'new-year'
       ? '#facc15'
+      : isWeekendGlow
+      ? '#86efac'
       : isOnline
       ? darkMode
         ? 'rgba(255,255,255,0.65)'
@@ -120,6 +129,8 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
       ? '#991b1b'
       : festivalTheme === 'new-year'
       ? '#ca8a04'
+      : isWeekendGlow
+      ? '#15803d'
       : '#94a3b8';
 
   const tooltipTitle = isOnline ? 'Online' : 'Offline';
@@ -129,6 +140,8 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
       ? '#ef4444'
       : festivalTheme === 'new-year'
       ? '#facc15'
+      : isWeekendGlow
+      ? '#22c55e'
       : isOnline
       ? accentColor
       : '#f59e0b';
@@ -243,10 +256,11 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
           transition={{ duration: morphDuration, ease: [0.22, 1, 0.36, 1] }}
           className="flex items-center justify-center relative"
           style={{
-            filter:
-              !lowEndMode && isOnline
-                ? `drop-shadow(0 0 5px ${tooltipAccent}45)`
-                : undefined,
+            filter: isWeekendGlow
+              ? 'drop-shadow(0 0 7px rgba(74, 222, 128, 0.85)) drop-shadow(0 0 13px rgba(34, 197, 94, 0.48))'
+              : !lowEndMode && isOnline
+              ? `drop-shadow(0 0 5px ${tooltipAccent}45)`
+              : undefined,
           }}
         >
           <svg
@@ -260,9 +274,15 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
           >
             <defs>
               <radialGradient id={glowGradId} cx="38%" cy="34%" r="68%">
-                <stop offset="0%" stopColor={litFill} stopOpacity="1" />
-                <stop offset="100%" stopColor={litFill} stopOpacity="0.88" />
+                <stop offset="0%" stopColor={isWeekendGlow ? '#86efac' : litFill} stopOpacity="1" />
+                <stop offset="100%" stopColor={litFill} stopOpacity="0.92" />
               </radialGradient>
+              {isWeekendGlow && (
+                <radialGradient id={weekendHaloGradId} cx="50%" cy="50%" r="50%">
+                  <stop offset="50%" stopColor="#4ade80" stopOpacity="0.52" />
+                  <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
+                </radialGradient>
+              )}
               <mask id={maskId}>
                 <rect width="24" height="24" fill="white" />
                 <motion.circle
@@ -280,6 +300,10 @@ export const HeaderConnectivityMoon: React.FC<HeaderConnectivityMoonProps> = ({
                 />
               </mask>
             </defs>
+
+            {isWeekendGlow && (
+              <circle cx="12" cy="12" r="11.6" fill={`url(#${weekendHaloGradId})`} />
+            )}
 
             {/* Dark cosmic lunar backdrop disc so moon silhouette pops cleanly on light & dark chrome */}
             <circle

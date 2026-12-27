@@ -135,6 +135,7 @@ const APP_CHANGELOGS: ChangelogEntry[] = [
       'Added one-shot per-month session guard and newbie activity gate so brand-new accounts never see empty Wrapped popups or alerts',
       'Removed the redundant Daily Rhythm Peak block from the Wrapped equalizer header',
       'Simplified the connectivity Moon hover tooltip cleanly to Online or Offline',
+      'Added glowing emerald-green Moon styling automatically on Saturdays and Sundays',
       'Preserved static background ambient glows and Dots/Topographic texture customizations inside Low-End Mode with translucent tinted cards',
       'Standardized archive copy to secure encrypted .aet across docs and settings',
     ],
