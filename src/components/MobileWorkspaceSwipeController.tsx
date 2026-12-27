@@ -76,6 +76,19 @@ function isInteractiveInputTarget(target: EventTarget | null): boolean {
   );
 }
 
+function detectTouchOrPenCapability(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.innerWidth < 768) return true;
+  if (typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(any-pointer: coarse)').matches) return true;
+    if (window.matchMedia('(pointer: coarse)').matches) return true;
+  }
+  if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0) {
+    return true;
+  }
+  return false;
+}
+
 export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeControllerProps> = ({
   isActive,
   blocked = false,
@@ -87,8 +100,8 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
   onSelectSurface,
   onExitWorkspace,
 }) => {
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  const [gesturesEnabled, setGesturesEnabled] = useState<boolean>(() =>
+    detectTouchOrPenCapability()
   );
   const [dragFeedback, setDragFeedback] = useState<DragFeedbackState | null>(null);
   const [flashModePill, setFlashModePill] = useState<StudioSurface | null>(null);
@@ -104,19 +117,33 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
 
   const activeIndex = Math.max(0, surfaceOrder.indexOf(activeSurface));
 
-  // Track viewport breakpoint (< 768px)
+  // Track viewport size, coarse pointer capability, AND live touch/pen input on tablet/desktop
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(max-width: 767px)');
-    const sync = () => setIsMobileViewport(mq.matches);
+    const sync = () => {
+      setGesturesEnabled((prev) => prev || detectTouchOrPenCapability());
+    };
+    const mqWidth = window.matchMedia('(max-width: 767px)');
+    const mqCoarse = window.matchMedia('(any-pointer: coarse)');
+    const onPointerDetect = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+        setGesturesEnabled(true);
+      }
+    };
     sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+    mqWidth.addEventListener('change', sync);
+    mqCoarse.addEventListener('change', sync);
+    window.addEventListener('pointerdown', onPointerDetect, { passive: true, capture: true });
+    return () => {
+      mqWidth.removeEventListener('change', sync);
+      mqCoarse.removeEventListener('change', sync);
+      window.removeEventListener('pointerdown', onPointerDetect, true);
+    };
   }, []);
 
-  // Show narrative onboarding animation once on mobile workspace entry
+  // Show narrative onboarding animation once on workspace entry for touch/pen devices
   useEffect(() => {
-    if (!isActive || !isMobileViewport || blocked) return;
+    if (!isActive || !gesturesEnabled || blocked) return;
     if (guideOpenedOnceRef.current) return;
     try {
       if (localStorage.getItem(MOBILE_WORKSPACE_GUIDE_STORAGE_KEY) === '1') {
@@ -134,18 +161,18 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     }, 340);
 
     return () => window.clearTimeout(timer);
-  }, [isActive, isMobileViewport, blocked, workspaceMode]);
+  }, [isActive, gesturesEnabled, blocked, workspaceMode]);
 
   // Listen for manual replay trigger
   useEffect(() => {
     const handleReplay = () => {
-      if (!isActive || !isMobileViewport) return;
+      if (!isActive || !gesturesEnabled) return;
       setGuideStep(workspaceMode === 'onenote-only' ? 1 : 0);
       setGuideOpen(true);
     };
     window.addEventListener(REPLAY_MOBILE_WORKSPACE_GUIDE_EVENT, handleReplay);
     return () => window.removeEventListener(REPLAY_MOBILE_WORKSPACE_GUIDE_EVENT, handleReplay);
-  }, [isActive, isMobileViewport, workspaceMode]);
+  }, [isActive, gesturesEnabled, workspaceMode]);
 
   // Narrative choreography beat inside overlay (animates Act 1 showcase cards cleanly)
   useEffect(() => {
@@ -217,12 +244,14 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
   };
 
   // Global mobile touch gesture handler for horizontal mode switch + bottom swipe-up exit
+  // Global non-mouse pointer/touch gesture handler (supports finger touch & drawing pen on mobile/tablet/desktop)
   useEffect(() => {
-    if (!isActive || !isMobileViewport || blocked || guideOpen) {
+    if (!isActive || !gesturesEnabled || blocked || guideOpen) {
       setDragFeedback(null);
       return;
     }
 
+    let activePointerId: number | null = null;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
@@ -231,24 +260,29 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     let allowVerticalExit = false;
 
     const reset = () => {
+      activePointerId = null;
       lock = 'none';
       allowHorizontal = false;
       allowVerticalExit = false;
       setDragFeedback(null);
     };
 
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) {
+    const onPointerDown = (e: PointerEvent) => {
+      // Strictly ignore mouse events so desktop mouse dragging/selection never misfires
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      if (activePointerId !== null && activePointerId !== e.pointerId) {
+        // Multi-touch pinch/zoom -> cancel single-finger/pen swipe
         reset();
         return;
       }
-      const touch = e.touches[0];
+
       const target = e.target as Element | null;
       const onSwipeHeader = Boolean(target?.closest('[data-workspace-swipe-header="true"]'));
       const onExitGrabber = Boolean(target?.closest('[data-workspace-exit-grabber="true"]'));
 
-      startX = touch.clientX;
-      startY = touch.clientY;
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
       startTime = performance.now();
       lock = 'none';
 
@@ -266,11 +300,11 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
           (!interactiveHit && !hasScrollableHorizontalAncestor(target)));
     };
 
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length !== 1 || lock === 'cancelled') return;
-      const touch = e.touches[0];
-      const dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerId !== activePointerId || lock === 'cancelled') return;
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
 
@@ -298,7 +332,6 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
         });
       } else if (lock === 'horizontal') {
         const { activeIndex: curIdx, surfaceOrder: order } = latestRef.current;
-        // Swiping left (dx < 0) advances right in order; swiping right (dx > 0) goes left in order
         const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
         const targetSurface =
           nextIdx >= 0 && nextIdx < order.length ? order[nextIdx] : undefined;
@@ -312,11 +345,11 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       }
     };
 
-    const onTouchEnd = (e: TouchEvent) => {
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId !== activePointerId) return;
       const currentLock = lock;
-      const changed = e.changedTouches[0];
-      const dx = changed ? changed.clientX - startX : 0;
-      const dy = changed ? changed.clientY - startY : 0;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
       const elapsed = Math.max(16, performance.now() - startTime);
       const velX = Math.abs(dx) / elapsed;
       const velY = -dy / elapsed;
@@ -345,20 +378,20 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       }
     };
 
-    window.addEventListener('touchstart', onTouchStart, { passive: true });
-    window.addEventListener('touchmove', onTouchMove, { passive: true });
-    window.addEventListener('touchend', onTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', reset, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', reset, { passive: true });
 
     return () => {
-      window.removeEventListener('touchstart', onTouchStart);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', onTouchEnd);
-      window.removeEventListener('touchcancel', reset);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', reset);
     };
-  }, [isActive, isMobileViewport, blocked, guideOpen]);
+  }, [isActive, gesturesEnabled, blocked, guideOpen]);
 
-  if (!isActive || !isMobileViewport || typeof document === 'undefined') {
+  if (!isActive || !gesturesEnabled || typeof document === 'undefined') {
     return null;
   }
 
@@ -382,7 +415,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.94 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="md:hidden fixed top-[calc(3.9rem+env(safe-area-inset-top,0px))] inset-x-0 z-[225] flex justify-center pointer-events-none px-4"
+            className="fixed top-[calc(3.9rem+env(safe-area-inset-top,0px))] inset-x-0 z-[225] flex justify-center pointer-events-none px-4"
           >
             {dragFeedback?.kind === 'horizontal' ? (
               <div
@@ -466,7 +499,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       {!blocked && (
         <div
           data-workspace-exit-grabber="true"
-          className="md:hidden fixed bottom-0 inset-x-0 h-7 z-[195] flex items-end justify-center pb-[calc(0.28rem+env(safe-area-inset-bottom,0px))] touch-none select-none"
+          className="fixed bottom-0 left-1/4 right-1/4 md:left-[38%] md:right-[38%] h-7 z-[195] flex items-end justify-center pb-[calc(0.28rem+env(safe-area-inset-bottom,0px))] touch-none select-none"
           aria-label="Swipe up to return to main app"
         >
           <div
@@ -537,7 +570,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
             exit={{ opacity: 0 }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             onClick={dismissGuide}
-            className="md:hidden fixed inset-0 z-[380] bg-slate-950/65 backdrop-blur-md flex items-center justify-center p-5 select-none"
+            className="fixed inset-0 z-[380] bg-slate-950/65 backdrop-blur-md flex items-center justify-center p-5 select-none"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.94, y: 14 }}

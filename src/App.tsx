@@ -91,6 +91,7 @@ import {
   WeekdayShort,
   CalendarEventEntry,
   EclipseProposedAction,
+  SyllabusTopic,
 } from './types';
 import {
   syncSingleTaskIntoTimetable,
@@ -100,11 +101,11 @@ import {
   computeDefaultEndTime,
   WEEKDAY_ORDER,
 } from './utils/taskTimetableSync';
+import { setStoredTimetablePauseState } from './utils/scheduleStatus';
 import type { EclipseAppControlContext } from './utils/eclipseActions';
 import { getCursorCss, getCursorGradient } from './utils/cursorUtils';
 import {
   INITIAL_TASKS,
-  INITIAL_PLANNERS,
   INITIAL_SOURCES,
   INITIAL_ONENOTE_NOTEBOOKS,
   INITIAL_GEMINI_CONVERSATIONS,
@@ -1986,7 +1987,7 @@ export default function App() {
   const [planners, setPlanners] = useState<PlannerEntry[]>(() => {
     try {
       const saved = localStorage.getItem('aether_planners_v1');
-      return saved ? JSON.parse(saved) : INITIAL_PLANNERS;
+      return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
     }
@@ -3686,6 +3687,14 @@ export default function App() {
   localCalendarEventsRef.current = localCalendarEvents;
   const dashboardCardsRef = useRef(dashboardCards);
   dashboardCardsRef.current = dashboardCards;
+  const plannersRef = useRef(planners);
+  plannersRef.current = planners;
+  const scratchpadNotesRef = useRef(scratchpadNotes);
+  scratchpadNotesRef.current = scratchpadNotes;
+  const syllabusCoursesRef = useRef(syllabusCourses);
+  syllabusCoursesRef.current = syllabusCourses;
+  const examSchedulesRef = useRef(examSchedules);
+  examSchedulesRef.current = examSchedules;
   const isGeminiOpenRef = useRef(isGeminiWorkspaceOpen);
   isGeminiOpenRef.current = isGeminiWorkspaceOpen;
   const isOneNoteOpenRef = useRef(isOneNoteOpen);
@@ -6685,6 +6694,7 @@ export default function App() {
 
   const handleUpdateScratchpadNotesImmediate = useCallback(
     (nextNotes: ScratchpadNote[]) => {
+      scratchpadNotesRef.current = nextNotes;
       setScratchpadNotes(nextNotes);
       safeSetLocalStorage('aether_scratchpad_notes_v1', JSON.stringify(nextNotes));
       markSliceDirty('dashboard');
@@ -10073,6 +10083,7 @@ export default function App() {
       activeStudioSurface: activeStudioSurfaceForEclipse,
       tasks,
       timetableSlots,
+      scratchpadNotes,
       dashboardCards,
       workspaces,
       folders,
@@ -10125,6 +10136,7 @@ export default function App() {
       activeStudioSurfaceForEclipse,
       tasks,
       timetableSlots,
+      scratchpadNotes,
       dashboardCards,
       workspaces,
       folders,
@@ -10445,10 +10457,398 @@ export default function App() {
                 // ignore
               }
             }
+
+            const clearOrphanedPrimaryStore = (cardType: DashboardCardType) => {
+              if (cardType === 'tasks') {
+                handleReorderTasks([]);
+              } else if (cardType === 'planner') {
+                plannersRef.current = [];
+                setPlanners([]);
+                try {
+                  localStorage.removeItem('aether_planners_v1');
+                } catch {
+                  // ignore
+                }
+              } else if (cardType === 'syllabus') {
+                syllabusCoursesRef.current = [];
+                setSyllabusCourses([]);
+                try {
+                  localStorage.removeItem('aether_syllabus_v1');
+                } catch {
+                  // ignore
+                }
+              } else if (cardType === 'exam_schedule') {
+                examSchedulesRef.current = [];
+                setExamSchedules([]);
+                try {
+                  localStorage.removeItem('aether_exam_schedule_v1');
+                } catch {
+                  // ignore
+                }
+              } else if (cardType === 'timetable') {
+                handleUpdateTimetableSlotsImmediate([]);
+                const defaultLunch = { startTime: '13:10', endTime: '13:15', enabled: true };
+                try {
+                  localStorage.removeItem('aether_timetable_v1');
+                  localStorage.setItem(
+                    'aether_timetable_lunch_window_v1',
+                    JSON.stringify(defaultLunch)
+                  );
+                } catch {
+                  // ignore
+                }
+                window.dispatchEvent(
+                  new CustomEvent('aether-timetable-lunch-window-changed', { detail: defaultLunch })
+                );
+                setStoredTimetablePauseState({});
+              } else if (cardType === 'calendar') {
+                handleUpdateLocalCalendarEventsImmediate([]);
+                clearHiddenGoogleEventIds();
+                try {
+                  localStorage.removeItem('aether_local_calendar_v1');
+                } catch {
+                  // ignore
+                }
+              } else if (cardType === 'scratchpad') {
+                handleUpdateScratchpadNotesImmediate([]);
+                try {
+                  localStorage.removeItem('aether_scratchpad_notes_v1');
+                } catch {
+                  // ignore
+                }
+              }
+            };
+
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
+            const requestedCardTitle =
+              typeof p.title === 'string' && p.title.trim() ? p.title.trim() : undefined;
+
+            const parseScratchpadNotes = (
+              src: Record<string, any>,
+              fallbackTitle?: string
+            ): ScratchpadNote[] => {
+              const rawList = src.scratchpadNotes || src.notes || src.pads || src.tabs;
+              if (Array.isArray(rawList) && rawList.length > 0) {
+                const parsed = rawList
+                  .map((item, idx): ScratchpadNote | null => {
+                    if (typeof item === 'string') {
+                      const text = item.trim();
+                      if (!text) return null;
+                      return {
+                        id: `pad-eclipse-${nowMs}-${idx}`,
+                        title:
+                          (typeof src.padTitle === 'string' && src.padTitle.trim()) ||
+                          fallbackTitle ||
+                          (idx === 0 ? 'Quick Pad' : `Pad ${idx + 1}`),
+                        content: text,
+                        updatedAt: nowIso,
+                      };
+                    }
+                    if (item && typeof item === 'object') {
+                      const rawContent =
+                        item.content ?? item.text ?? item.body ?? item.markdown ?? item.value ?? '';
+                      const contentStr = typeof rawContent === 'string' ? rawContent : String(rawContent || '');
+                      const padName =
+                        (typeof item.title === 'string' && item.title.trim()) ||
+                        (typeof item.name === 'string' && item.name.trim()) ||
+                        fallbackTitle ||
+                        (idx === 0 ? 'Quick Pad' : `Pad ${idx + 1}`);
+                      if (!contentStr.trim() && !padName) return null;
+                      return {
+                        id:
+                          typeof item.id === 'string' && item.id.trim()
+                            ? item.id.trim()
+                            : `pad-eclipse-${nowMs}-${idx}`,
+                        title: padName,
+                        content: contentStr,
+                        updatedAt:
+                          typeof item.updatedAt === 'string' && item.updatedAt.trim()
+                            ? item.updatedAt.trim()
+                            : nowIso,
+                        ...(typeof item.pinned === 'boolean' ? { pinned: item.pinned } : {}),
+                      };
+                    }
+                    return null;
+                  })
+                  .filter((n): n is ScratchpadNote => Boolean(n));
+                if (parsed.length > 0) return parsed;
+              }
+              const singleContent =
+                src.content ?? src.text ?? src.body ?? src.markdown ?? src.padContent ?? src.note ?? src.value;
+              if (typeof singleContent === 'string' && singleContent.trim()) {
+                const padName =
+                  (typeof src.padTitle === 'string' && src.padTitle.trim()) ||
+                  (typeof src.tabTitle === 'string' && src.tabTitle.trim()) ||
+                  fallbackTitle ||
+                  'Quick Pad';
+                return [
+                  {
+                    id: `pad-eclipse-${nowMs}-0`,
+                    title: padName,
+                    content: singleContent.trim(),
+                    updatedAt: nowIso,
+                  },
+                ];
+              }
+              return [];
+            };
+
+            const parseTasks = (rawArr: unknown): TaskItem[] => {
+              if (!Array.isArray(rawArr)) return [];
+              return rawArr
+                .map((item, idx): TaskItem | null => {
+                  if (typeof item === 'string') {
+                    const t = item.trim();
+                    if (!t) return null;
+                    return {
+                      id: `task-eclipse-${nowMs}-${idx}`,
+                      title: t,
+                      category: 'General',
+                      priority: 'medium',
+                      completed: false,
+                      dueDate: 'No time until completion',
+                      dueAt: null,
+                    };
+                  }
+                  if (item && typeof item === 'object') {
+                    const obj = item as Record<string, any>;
+                    const title = String(obj.title || obj.name || '').trim();
+                    if (!title) return null;
+                    const dueAt =
+                      typeof obj.dueAt === 'string' && obj.dueAt.trim() ? obj.dueAt.trim() : null;
+                    const repeatDays = Array.isArray(obj.repeatDays)
+                      ? obj.repeatDays
+                          .map(normalizeDay)
+                          .filter((d): d is WeekdayShort => Boolean(d))
+                      : undefined;
+                    const repeatTimes =
+                      obj.repeatTimes && typeof obj.repeatTimes === 'object'
+                        ? Object.entries(obj.repeatTimes as Record<string, unknown>).reduce<
+                            Partial<Record<WeekdayShort, string>>
+                          >((acc, [k, v]) => {
+                            const dk = normalizeDay(k);
+                            if (dk && typeof v === 'string' && v.trim()) acc[dk] = v.trim();
+                            return acc;
+                          }, {})
+                        : undefined;
+                    return {
+                      id:
+                        typeof obj.id === 'string' && obj.id.trim()
+                          ? obj.id.trim()
+                          : `task-eclipse-${nowMs}-${idx}`,
+                      title,
+                      category: String(obj.category || 'General').trim() || 'General',
+                      priority:
+                        obj.priority === 'high' || obj.priority === 'low' ? obj.priority : 'medium',
+                      completed: Boolean(obj.completed),
+                      dueDate: dueAt ? 'Timed' : 'No time until completion',
+                      dueAt,
+                      ...(obj.highlighted ? { highlighted: true } : {}),
+                      ...(repeatDays && repeatDays.length > 0 ? { repeatDays } : {}),
+                      ...(repeatTimes && Object.keys(repeatTimes).length > 0
+                        ? { repeatTimes }
+                        : {}),
+                    };
+                  }
+                  return null;
+                })
+                .filter((t): t is TaskItem => Boolean(t));
+            };
+
+            const parsePlanners = (rawArr: unknown): PlannerEntry[] => {
+              if (!Array.isArray(rawArr)) return [];
+              return rawArr
+                .map((item, idx): PlannerEntry | null => {
+                  if (!item || typeof item !== 'object') return null;
+                  const obj = item as Record<string, any>;
+                  const title = String(obj.title || obj.milestone || '').trim();
+                  if (!title) return null;
+                  return {
+                    id: `plan-eclipse-${nowMs}-${idx}`,
+                    title,
+                    subject: String(obj.subject || 'General').trim() || 'General',
+                    timeSlot: String(obj.timeSlot || '').trim(),
+                    date: String(obj.date || '').trim(),
+                    milestone: String(obj.milestone || title).trim(),
+                    progress:
+                      typeof obj.progress === 'number'
+                        ? Math.max(0, Math.min(100, Math.round(obj.progress)))
+                        : 0,
+                  };
+                })
+                .filter((entry): entry is PlannerEntry => Boolean(entry));
+            };
+
+            const parseSyllabusCourses = (rawArr: unknown): SyllabusCourse[] => {
+              if (!Array.isArray(rawArr)) return [];
+              return rawArr
+                .map((item, idx): SyllabusCourse | null => {
+                  if (!item || typeof item !== 'object') return null;
+                  const obj = item as Record<string, any>;
+                  const name = String(obj.name || obj.title || '').trim();
+                  if (!name) return null;
+                  const topics: SyllabusTopic[] = Array.isArray(obj.topics)
+                    ? obj.topics
+                        .map((t, tIdx): SyllabusTopic | null => {
+                          if (typeof t === 'string' && t.trim()) {
+                            return {
+                              id: `topic-eclipse-${nowMs}-${idx}-${tIdx}`,
+                              title: t.trim(),
+                              completed: false,
+                            };
+                          }
+                          if (t && typeof t === 'object') {
+                            const tObj = t as Record<string, any>;
+                            const tTitle = String(tObj.title || tObj.name || '').trim();
+                            if (!tTitle) return null;
+                            return {
+                              id: `topic-eclipse-${nowMs}-${idx}-${tIdx}`,
+                              title: tTitle,
+                              completed: Boolean(tObj.completed),
+                            };
+                          }
+                          return null;
+                        })
+                        .filter((t): t is SyllabusTopic => Boolean(t))
+                    : [];
+                  return {
+                    id: `course-eclipse-${nowMs}-${idx}`,
+                    name,
+                    ...(typeof obj.code === 'string' && obj.code.trim()
+                      ? { code: obj.code.trim() }
+                      : {}),
+                    topics,
+                  };
+                })
+                .filter((c): c is SyllabusCourse => Boolean(c));
+            };
+
+            const parseExamSchedules = (rawArr: unknown): ExamScheduleEntry[] => {
+              if (!Array.isArray(rawArr)) return [];
+              return rawArr
+                .map((item, idx): ExamScheduleEntry | null => {
+                  if (!item || typeof item !== 'object') return null;
+                  const obj = item as Record<string, any>;
+                  const title = String(obj.title || obj.course || '').trim();
+                  if (!title) return null;
+                  return {
+                    id: `exam-eclipse-${nowMs}-${idx}`,
+                    course: String(obj.course || title).trim(),
+                    title,
+                    date: String(obj.date || '').trim(),
+                    time: String(obj.time || '').trim(),
+                    venue: String(obj.venue || '').trim(),
+                    ...(typeof obj.notes === 'string' && obj.notes.trim()
+                      ? { notes: obj.notes.trim() }
+                      : {}),
+                  };
+                })
+                .filter((e): e is ExamScheduleEntry => Boolean(e));
+            };
+
+            const parseTimetableSlots = (rawArr: unknown): TimetableSlot[] => {
+              if (!Array.isArray(rawArr)) return [];
+              return rawArr
+                .map((item, idx): TimetableSlot | null => {
+                  if (!item || typeof item !== 'object') return null;
+                  const obj = item as Record<string, any>;
+                  const subject = String(obj.subject || obj.title || '').trim();
+                  if (!subject) return null;
+                  const day = normalizeDay(obj.day) || 'Mon';
+                  const startTime =
+                    typeof obj.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(obj.startTime.trim())
+                      ? obj.startTime.trim().padStart(5, '0')
+                      : '09:00';
+                  const endTime =
+                    typeof obj.endTime === 'string' && /^\d{1,2}:\d{2}$/.test(obj.endTime.trim())
+                      ? obj.endTime.trim().padStart(5, '0')
+                      : computeDefaultEndTime(startTime, 60);
+                  return {
+                    id: `tt-eclipse-${nowMs}-${idx}`,
+                    day,
+                    startTime,
+                    endTime,
+                    subject,
+                    kind: normalizeSlotKind(obj.kind),
+                    ...(typeof obj.room === 'string' && obj.room.trim()
+                      ? { room: obj.room.trim() }
+                      : {}),
+                  };
+                })
+                .filter((s): s is TimetableSlot => Boolean(s));
+            };
+
+            const parseCalendarEvents = (rawArr: unknown): CalendarEventEntry[] => {
+              if (!Array.isArray(rawArr)) return [];
+              return rawArr
+                .map((item, idx): CalendarEventEntry | null => {
+                  if (!item || typeof item !== 'object') return null;
+                  const obj = item as Record<string, any>;
+                  const title = String(obj.title || '').trim();
+                  if (!title) return null;
+                  const date =
+                    typeof obj.date === 'string' && obj.date.trim()
+                      ? obj.date.trim()
+                      : nowIso.slice(0, 10);
+                  return {
+                    id: `cal-eclipse-${nowMs}-${idx}`,
+                    title,
+                    date,
+                    ...(typeof (obj.startTime || obj.time) === 'string' &&
+                    String(obj.startTime || obj.time).trim()
+                      ? { startTime: String(obj.startTime || obj.time).trim() }
+                      : {}),
+                    ...(typeof obj.endTime === 'string' && obj.endTime.trim()
+                      ? { endTime: obj.endTime.trim() }
+                      : {}),
+                    ...(typeof obj.allDay === 'boolean' ? { allDay: obj.allDay } : {}),
+                    ...(typeof obj.location === 'string' && obj.location.trim()
+                      ? { location: obj.location.trim() }
+                      : {}),
+                    ...(typeof obj.description === 'string' && obj.description.trim()
+                      ? { description: obj.description.trim() }
+                      : {}),
+                    source: 'local',
+                  };
+                })
+                .filter((e): e is CalendarEventEntry => Boolean(e));
+            };
+
+            const hasPrimaryCardOfType = dashboardCardsRef.current.some(
+              (c) => c.type === validType && !c.isolated
+            );
+            const shouldIsolateDuplicate = hasPrimaryCardOfType;
+
+            const initialScratchpadNotes =
+              validType === 'scratchpad' ? parseScratchpadNotes(p, requestedCardTitle) : [];
+            const initialTasks = validType === 'tasks' ? parseTasks(p.tasks) : [];
+            const initialPlanners = validType === 'planner' ? parsePlanners(p.planners) : [];
+            const initialCourses =
+              validType === 'syllabus'
+                ? parseSyllabusCourses(p.syllabusCourses || p.courses)
+                : [];
+            const initialExams =
+              validType === 'exam_schedule'
+                ? parseExamSchedules(p.examSchedules || p.exams)
+                : [];
+            const initialSlots =
+              validType === 'timetable'
+                ? sortTimetableSlots(parseTimetableSlots(p.timetableSlots || p.slots))
+                : [];
+            const initialEvents =
+              validType === 'calendar'
+                ? parseCalendarEvents(p.calendarEvents || p.events)
+                : [];
+
+            if (!hasPrimaryCardOfType) {
+              clearOrphanedPrimaryStore(validType);
+            }
+
             const nextCard: DashboardCardInstance = {
-              id: `card-${validType}-${Date.now()}`,
+              id: `card-${validType}-${nowMs}`,
               type: validType,
-              ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title.trim() } : {}),
+              ...(requestedCardTitle ? { title: requestedCardTitle } : {}),
               colSpan,
               widthPct: Math.round((colSpan / 12) * 10000) / 100,
               height,
@@ -10457,16 +10857,61 @@ export default function App() {
                 : validType === 'study_matrix'
                 ? { pinned: true }
                 : {}),
-              isolated: true,
-              ...(validType === 'tasks' ? { tasks: [] } : {}),
-              ...(validType === 'planner' ? { planners: [] } : {}),
-              ...(validType === 'syllabus' ? { syllabusCourses: [] } : {}),
-              ...(validType === 'exam_schedule' ? { examSchedules: [] } : {}),
-              ...(validType === 'timetable' ? { timetableSlots: [] } : {}),
-              ...(validType === 'calendar' ? { calendarEvents: [] } : {}),
-              ...(validType === 'scratchpad' ? { scratchpadNotes: [] } : {}),
+              ...(shouldIsolateDuplicate
+                ? {
+                    isolated: true,
+                    ...(validType === 'tasks' ? { tasks: initialTasks } : {}),
+                    ...(validType === 'planner' ? { planners: initialPlanners } : {}),
+                    ...(validType === 'syllabus' ? { syllabusCourses: initialCourses } : {}),
+                    ...(validType === 'exam_schedule' ? { examSchedules: initialExams } : {}),
+                    ...(validType === 'timetable' ? { timetableSlots: initialSlots } : {}),
+                    ...(validType === 'calendar' ? { calendarEvents: initialEvents } : {}),
+                    ...(validType === 'scratchpad'
+                      ? { scratchpadNotes: initialScratchpadNotes }
+                      : {}),
+                  }
+                : {}),
             };
+
+            if (!shouldIsolateDuplicate) {
+              if (validType === 'scratchpad' && initialScratchpadNotes.length > 0) {
+                handleUpdateScratchpadNotesImmediate(initialScratchpadNotes);
+              } else if (validType === 'tasks' && initialTasks.length > 0) {
+                handleReorderTasks(initialTasks);
+                if (initialTasks.some((t) => t.repeatDays && t.repeatDays.length > 0)) {
+                  const { slots: syncedSlots, changed } = reconcileAllRepeatingTasksToTimetable(
+                    initialTasks,
+                    timetableSlotsRef.current
+                  );
+                  if (changed) {
+                    handleUpdateTimetableSlotsImmediate(syncedSlots);
+                  }
+                }
+              } else if (validType === 'planner' && initialPlanners.length > 0) {
+                plannersRef.current = initialPlanners;
+                setPlanners(initialPlanners);
+              } else if (validType === 'syllabus' && initialCourses.length > 0) {
+                syllabusCoursesRef.current = initialCourses;
+                setSyllabusCourses(initialCourses);
+              } else if (validType === 'exam_schedule' && initialExams.length > 0) {
+                examSchedulesRef.current = initialExams;
+                setExamSchedules(initialExams);
+              } else if (validType === 'timetable' && initialSlots.length > 0) {
+                handleUpdateTimetableSlotsImmediate(initialSlots);
+              } else if (validType === 'calendar' && initialEvents.length > 0) {
+                handleUpdateLocalCalendarEventsImmediate(initialEvents);
+              }
+            }
+
             handleUpdateDashboardCardsImmediate([...dashboardCardsRef.current, nextCard]);
+            const initialItemCount =
+              initialScratchpadNotes.length +
+              initialTasks.length +
+              initialPlanners.length +
+              initialCourses.length +
+              initialExams.length +
+              initialSlots.length +
+              initialEvents.length;
             logAudit(
               'Dashboard Block Added',
               `Eclipse added ${nextCard.title || validType} block`,
@@ -10474,7 +10919,18 @@ export default function App() {
             );
             return {
               ok: true,
-              summary: `Added empty Dashboard block "${nextCard.title || validType}".`,
+              summary:
+                initialItemCount > 0
+                  ? `Added Dashboard block "${nextCard.title || validType}" with ${initialItemCount} ${
+                      validType === 'scratchpad'
+                        ? initialItemCount === 1
+                          ? 'pad'
+                          : 'pads'
+                        : initialItemCount === 1
+                        ? 'item'
+                        : 'items'
+                    }.`
+                  : `Added Dashboard block "${nextCard.title || validType}".`,
             };
           }
 
@@ -10482,10 +10938,179 @@ export default function App() {
             const cardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
             const updatesObj =
               p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
-            const match = dashboardCardsRef.current.find((c) => c.id === cardId);
+            const requestedTitle =
+              typeof (p.cardTitle || p.title || updatesObj.title) === 'string'
+                ? String(p.cardTitle || p.title || updatesObj.title)
+                    .trim()
+                    .toLowerCase()
+                : '';
+            const requestedType =
+              typeof (p.cardType || p.type) === 'string'
+                ? String(p.cardType || p.type).trim()
+                : '';
+
+            const match =
+              (cardId ? dashboardCardsRef.current.find((c) => c.id === cardId) : undefined) ||
+              (requestedTitle
+                ? dashboardCardsRef.current.find(
+                    (c) => (c.title || '').trim().toLowerCase() === requestedTitle
+                  )
+                : undefined) ||
+              (requestedType
+                ? dashboardCardsRef.current.find((c) => c.type === requestedType)
+                : undefined) ||
+              (updatesObj.appendScratchpadNote || updatesObj.scratchpadNotes
+                ? dashboardCardsRef.current.find((c) => c.type === 'scratchpad')
+                : undefined);
             if (!match) {
               return { ok: false, summary: 'Dashboard block not found.' };
             }
+
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
+            let didUpdateContent = false;
+
+            const buildNextScratchpadNotes = (current: ScratchpadNote[]): ScratchpadNote[] | null => {
+              const rawList =
+                updatesObj.scratchpadNotes || updatesObj.notes || updatesObj.pads || updatesObj.tabs;
+              if (Array.isArray(rawList)) {
+                const parsed = rawList
+                  .map((item, idx): ScratchpadNote | null => {
+                    if (typeof item === 'string') {
+                      const text = item.trim();
+                      if (!text) return null;
+                      return {
+                        id: `pad-eclipse-${nowMs}-${idx}`,
+                        title: idx === 0 ? 'Quick Pad' : `Pad ${idx + 1}`,
+                        content: text,
+                        updatedAt: nowIso,
+                      };
+                    }
+                    if (item && typeof item === 'object') {
+                      const contentStr = String(
+                        item.content ?? item.text ?? item.body ?? item.markdown ?? ''
+                      );
+                      const padTitle =
+                        (typeof item.title === 'string' && item.title.trim()) ||
+                        (idx === 0 ? 'Quick Pad' : `Pad ${idx + 1}`);
+                      return {
+                        id:
+                          typeof item.id === 'string' && item.id.trim()
+                            ? item.id.trim()
+                            : `pad-eclipse-${nowMs}-${idx}`,
+                        title: padTitle,
+                        content: contentStr,
+                        updatedAt: nowIso,
+                        ...(typeof item.pinned === 'boolean' ? { pinned: item.pinned } : {}),
+                      };
+                    }
+                    return null;
+                  })
+                  .filter((n): n is ScratchpadNote => Boolean(n));
+                return parsed;
+              }
+              if (
+                updatesObj.appendScratchpadNote &&
+                typeof updatesObj.appendScratchpadNote === 'object'
+              ) {
+                const app = updatesObj.appendScratchpadNote as Record<string, any>;
+                const appendContent = String(app.content ?? app.text ?? '').trim();
+                if (!appendContent) return null;
+                const targetPadTitle =
+                  typeof app.targetPadTitle === 'string' ? app.targetPadTitle.trim() : '';
+                const newPadTitle =
+                  (typeof app.title === 'string' && app.title.trim()) ||
+                  (typeof updatesObj.padTitle === 'string' && updatesObj.padTitle.trim()) ||
+                  'Quick Pad';
+
+                if (targetPadTitle) {
+                  const idx = current.findIndex(
+                    (n) => n.title.trim().toLowerCase() === targetPadTitle.toLowerCase()
+                  );
+                  if (idx >= 0) {
+                    return current.map((n, i) =>
+                      i === idx
+                        ? {
+                            ...n,
+                            content: n.content.trim()
+                              ? `${n.content.trim()}\n\n${appendContent}`
+                              : appendContent,
+                            updatedAt: nowIso,
+                          }
+                        : n
+                    );
+                  }
+                }
+                if (current.length === 1 && !current[0].content.trim()) {
+                  return [
+                    {
+                      ...current[0],
+                      title: newPadTitle !== 'Quick Pad' ? newPadTitle : current[0].title,
+                      content: appendContent,
+                      updatedAt: nowIso,
+                    },
+                  ];
+                }
+                return [
+                  ...current,
+                  {
+                    id: `pad-eclipse-${nowMs}`,
+                    title: newPadTitle,
+                    content: appendContent,
+                    updatedAt: nowIso,
+                  },
+                ];
+              }
+              const rawContent =
+                updatesObj.content ??
+                updatesObj.text ??
+                updatesObj.body ??
+                updatesObj.markdown ??
+                updatesObj.padContent;
+              if (typeof rawContent === 'string' && rawContent.trim()) {
+                const padTitle =
+                  (typeof updatesObj.padTitle === 'string' && updatesObj.padTitle.trim()) ||
+                  match.title ||
+                  'Quick Pad';
+                if (current.length === 0 || (current.length === 1 && !current[0].content.trim())) {
+                  return [
+                    {
+                      id: current[0]?.id || `pad-eclipse-${nowMs}`,
+                      title: padTitle,
+                      content: rawContent.trim(),
+                      updatedAt: nowIso,
+                    },
+                  ];
+                }
+                return [
+                  ...current,
+                  {
+                    id: `pad-eclipse-${nowMs}`,
+                    title: padTitle,
+                    content: rawContent.trim(),
+                    updatedAt: nowIso,
+                  },
+                ];
+              }
+              return null;
+            };
+
+            let updatedIsolatedScratchpad: ScratchpadNote[] | null = null;
+            if (match.type === 'scratchpad') {
+              const baseNotes = match.isolated
+                ? match.scratchpadNotes || []
+                : scratchpadNotesRef.current;
+              const nextNotes = buildNextScratchpadNotes(baseNotes);
+              if (nextNotes) {
+                didUpdateContent = true;
+                if (match.isolated) {
+                  updatedIsolatedScratchpad = nextNotes;
+                } else {
+                  handleUpdateScratchpadNotesImmediate(nextNotes);
+                }
+              }
+            }
+
             const nextCards = dashboardCardsRef.current.map((c) => {
               if (c.id !== match.id) return c;
               const nextColSpan =
@@ -10508,6 +11133,7 @@ export default function App() {
                     : Math.round((nextColSpan / 12) * 10000) / 100,
                 height: nextHeight,
                 ...(typeof updatesObj.pinned === 'boolean' ? { pinned: updatesObj.pinned } : {}),
+                ...(updatedIsolatedScratchpad ? { scratchpadNotes: updatedIsolatedScratchpad } : {}),
               };
             });
             handleUpdateDashboardCardsImmediate(nextCards);
@@ -10518,7 +11144,9 @@ export default function App() {
             );
             return {
               ok: true,
-              summary: `Updated Dashboard block "${updatesObj.title || match.title || match.type}".`,
+              summary: didUpdateContent
+                ? `Updated content inside "${updatesObj.title || match.title || match.type}".`
+                : `Updated Dashboard block "${updatesObj.title || match.title || match.type}".`,
             };
           }
 
@@ -10541,17 +11169,60 @@ export default function App() {
               if (match.type === 'tasks') {
                 handleReorderTasks([]);
               } else if (match.type === 'planner') {
+                plannersRef.current = [];
                 setPlanners([]);
+                try {
+                  localStorage.removeItem('aether_planners_v1');
+                } catch {
+                  // ignore
+                }
               } else if (match.type === 'syllabus') {
+                syllabusCoursesRef.current = [];
                 setSyllabusCourses([]);
+                try {
+                  localStorage.removeItem('aether_syllabus_v1');
+                } catch {
+                  // ignore
+                }
               } else if (match.type === 'exam_schedule') {
+                examSchedulesRef.current = [];
                 setExamSchedules([]);
+                try {
+                  localStorage.removeItem('aether_exam_schedule_v1');
+                } catch {
+                  // ignore
+                }
               } else if (match.type === 'timetable') {
                 handleUpdateTimetableSlotsImmediate([]);
+                const defaultLunch = { startTime: '13:10', endTime: '13:15', enabled: true };
+                try {
+                  localStorage.removeItem('aether_timetable_v1');
+                  localStorage.setItem(
+                    'aether_timetable_lunch_window_v1',
+                    JSON.stringify(defaultLunch)
+                  );
+                } catch {
+                  // ignore
+                }
+                window.dispatchEvent(
+                  new CustomEvent('aether-timetable-lunch-window-changed', { detail: defaultLunch })
+                );
+                setStoredTimetablePauseState({});
               } else if (match.type === 'calendar') {
                 handleUpdateLocalCalendarEventsImmediate([]);
+                clearHiddenGoogleEventIds();
+                try {
+                  localStorage.removeItem('aether_local_calendar_v1');
+                } catch {
+                  // ignore
+                }
               } else if (match.type === 'scratchpad') {
                 handleUpdateScratchpadNotesImmediate([]);
+                try {
+                  localStorage.removeItem('aether_scratchpad_notes_v1');
+                } catch {
+                  // ignore
+                }
               }
             } else if (match.isolated && match.type === 'tasks' && match.tasks?.length) {
               removeLinkedArtifactsForTaskIds(new Set(match.tasks.map((t) => t.id)));

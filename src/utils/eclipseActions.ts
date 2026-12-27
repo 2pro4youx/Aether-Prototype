@@ -7,6 +7,7 @@ import {
   DashboardCardInstance,
   EclipseProposedAction,
   IconPackId,
+  ScratchpadNote,
   TaskItem,
   TimetableSlot,
   Workspace,
@@ -19,6 +20,7 @@ export interface EclipseAppControlContext {
   tasks: TaskItem[];
   timetableSlots: TimetableSlot[];
   dashboardCards: DashboardCardInstance[];
+  scratchpadNotes?: ScratchpadNote[];
   workspaces: Workspace[];
   folders: string[];
   settings?: {
@@ -240,12 +242,24 @@ export function buildLiveAppControlContextPrompt(ctx: EclipseAppControlContext):
 
   const cardLines =
     ctx.dashboardCards.length > 0
-      ? ctx.dashboardCards.map(
-          (c, i) =>
-            `  - [${i}] id: "${c.id}" | type: "${c.type}" | title: "${c.title || c.type}" | colSpan: ${c.colSpan}/12 | height: ${c.height}px | pinned: ${Boolean(
-              c.pinned
-            )} | isolated: ${Boolean(c.isolated)}`
-        )
+      ? ctx.dashboardCards.map((c, i) => {
+          let extra = '';
+          if (c.type === 'scratchpad') {
+            const notesList = c.isolated ? c.scratchpadNotes || [] : ctx.scratchpadNotes || [];
+            if (notesList.length > 0) {
+              const tabsPreview = notesList
+                .slice(0, 4)
+                .map((n) => `"${n.title}" (${(n.content || '').length}c)`)
+                .join(', ');
+              extra = ` | pads: [${tabsPreview}]`;
+            } else {
+              extra = ' | pads: (empty)';
+            }
+          }
+          return `  - [${i}] id: "${c.id}" | type: "${c.type}" | title: "${c.title || c.type}" | colSpan: ${c.colSpan}/12 | height: ${c.height}px | pinned: ${Boolean(
+            c.pinned
+          )} | isolated: ${Boolean(c.isolated)}${extra}`;
+        })
       : ['  (no dashboard cards)'];
 
   const wsLines =
@@ -389,10 +403,10 @@ Supported \`type\` values and exact JSON schemas:
 6. \`delete_timetable_slot\`:
    { "type": "delete_timetable_slot", "title": "Delete Timetable Slot: ...", "summary": "...", "details": ["..."], "payload": { "slotId": string } }
 7. \`create_dashboard_card\`:
-   { "type": "create_dashboard_card", "title": "Add Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardType": "study_matrix"|"tasks"|"planner"|"syllabus"|"exam_schedule"|"timetable"|"study_graph"|"scratchpad"|"calendar", "title"?: string, "colSpan"?: number (3-12), "height"?: number (200-820), "pinned"?: boolean } }
-   Note: Newly created Dashboard blocks always start completely empty and isolated.
+   { "type": "create_dashboard_card", "title": "Add Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardType": "study_matrix"|"tasks"|"planner"|"syllabus"|"exam_schedule"|"timetable"|"study_graph"|"scratchpad"|"calendar", "title"?: string, "colSpan"?: number (3-12), "height"?: number (200-820), "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "content"?: string, "padTitle"?: string, "tasks"?: [{ "title": string, "category"?: string, "priority"?: "low"|"medium"|"high", "dueAt"?: string|null, "highlighted"?: boolean, "repeatDays"?: string[], "repeatTimes"?: Record<string,string> }], "planners"?: [{ "title": string, "subject"?: string, "timeSlot"?: string, "date"?: string, "milestone"?: string, "progress"?: number }], "syllabusCourses"?: [{ "name": string, "code"?: string, "topics"?: string[] }], "examSchedules"?: [{ "course": string, "title": string, "date"?: string, "time"?: string, "venue"?: string, "notes"?: string }], "timetableSlots"?: [{ "day": string, "startTime": "HH:MM", "endTime": "HH:MM", "subject": string, "room"?: string, "kind"?: string }], "calendarEvents"?: [{ "title": string, "date": "YYYY-MM-DD", "time"?: string, "endTime"?: string, "allDay"?: boolean, "location"?: string, "description"?: string }] } }
+   IMPORTANT: Whenever the user asks to add, save, transcribe, or prefill content (e.g., "add this to a scratchpad", pasting notes, lists, or schedules into a new card), you MUST include the FULL verbatim content inside \`payload\` (\`scratchpadNotes\` or \`content\` + \`padTitle\` for scratchpads, or \`tasks\`/\`planners\`/\`syllabusCourses\`/\`examSchedules\`/\`timetableSlots\`/\`calendarEvents\`) — NEVER leave \`payload\` without content when content was requested! Only omit content fields if the user wants a blank block.
 8. \`update_dashboard_card\`:
-   { "type": "update_dashboard_card", "title": "Update Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string, "updates": { "title"?: string, "colSpan"?: number, "widthPct"?: number, "height"?: number, "pinned"?: boolean } } }
+   { "type": "update_dashboard_card", "title": "Update Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string, "updates": { "title"?: string, "colSpan"?: number, "widthPct"?: number, "height"?: number, "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "appendScratchpadNote"?: { "title"?: string, "content": string, "targetPadTitle"?: string }, "content"?: string, "padTitle"?: string, "addTasks"?: any[], "addPlanners"?: any[], "addSyllabusCourses"?: any[], "addExamSchedules"?: any[], "addTimetableSlots"?: any[], "addCalendarEvents"?: any[] } } }
 9. \`delete_dashboard_card\`:
    { "type": "delete_dashboard_card", "title": "Remove Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string } }
 10. \`create_workspace\`:
@@ -828,8 +842,269 @@ export function synthesizeFallbackEclipseProposals(
         ];
       }
     }
+
+    // 4. Scratchpad Dashboard block fallback if user asked to add/create a scratchpad and model omitted tags
+    if (
+      /\bscratchpad\b/i.test(qLower) &&
+      /\b(add|create|make|new|put|save|drop|write|transcribe|store)\b/i.test(qLower)
+    ) {
+      const cardProposal: EclipseProposedAction = {
+        id: makeId(),
+        type: 'create_dashboard_card',
+        title: 'Add Dashboard Block: Scratchpad',
+        summary: 'Create a Scratchpad card on your Dashboard with this content.',
+        status: 'pending',
+        payload: {
+          cardType: 'scratchpad',
+        },
+      };
+      const [enriched] = enrichEclipseDashboardProposals([cardProposal], r, q);
+      if (enriched) {
+        return [enriched];
+      }
+    }
   }
 
   return [];
 }
 
+const SCRATCHPAD_METADATA_LINE_RE =
+  /^(?:card\s*type|block\s*type|type|card|block|size|width|height|columns|cols|colspan|title|name|pinned|location|destination|mode|starts?|status|target)\s*:/i;
+
+function extractScratchpadBodyFromReply(
+  replyText: string,
+  proposalTitle?: string
+): { content: string; inferredTitle?: string } | null {
+  const raw = (replyText || '').trim();
+  if (!raw) return null;
+
+  // Strip trailing confirmation CTA sentences
+  let body = raw
+    .replace(
+      /(?:\r?\n)*[^\n]*\b(?:click|hit|press|tap)\s+\*{0,2}(?:confirm\s*&\s*apply|confirm\s*&\s*save|confirm\s+all|open\s+now)\*{0,2}[^\n]*$/i,
+      ''
+    )
+    .replace(/(?:\r?\n)*Auto-confirmed and applied\.?\s*$/i, '')
+    .trim();
+
+  if (!body) return null;
+
+  // Check if reply contains a "queuing up:" / "here is what I'm adding:" / "here's the content:" intro marker
+  const queueMarkerRe =
+    /^[\s\S]{0,420}?\b(?:here(?:'s| is)\s+(?:what\s+i(?:'m| am)\s+(?:queuing|adding|saving|putting)|the\s+(?:content|list|text|notes?|transcript)[^\n:]*)|i(?:'ve| have)\s+(?:queued|prepared|transcribed|drafted)[^\n:]{0,160}):\s*\n+/i;
+  const queueMatch = body.match(queueMarkerRe);
+  if (queueMatch && queueMatch.index === 0) {
+    body = body.slice(queueMatch[0].length).trim();
+  } else {
+    // Strip conversational opener line/paragraph if followed by real multiline content (lists, headings, code, etc.)
+    const paragraphs = body.split(/\n{2,}/);
+    if (
+      paragraphs.length >= 2 &&
+      paragraphs[0].length <= 260 &&
+      /^(?:got it|sure|okay|alright|i(?:'ve| have)|done|certainly|here|of course)/i.test(
+        paragraphs[0].trim()
+      ) &&
+      !/^\s*(?:[-*•]|\d+[.)]|#|>|```)/.test(paragraphs[0].trim())
+    ) {
+      body = paragraphs.slice(1).join('\n\n').trim();
+    }
+  }
+
+  // Extract a clean title from quoted text or leading bold/markdown heading inside the body
+  let inferredTitle: string | undefined;
+  const lines = body.split('\n');
+  if (lines.length >= 2) {
+    const firstLineTrimmed = lines[0].trim();
+    const headingMatch =
+      firstLineTrimmed.match(/^#{1,4}\s+(.+)$/) ||
+      firstLineTrimmed.match(/^\*\*(.+?)\*\*$/);
+    if (headingMatch && headingMatch[1].trim().length <= 64) {
+      inferredTitle = headingMatch[1].trim();
+      const rest = lines.slice(1).join('\n').trim();
+      if (rest.length > 0) {
+        body = rest;
+      }
+    }
+  }
+
+  if (!inferredTitle && proposalTitle) {
+    const cleanedPropTitle = proposalTitle
+      .replace(/^(?:add|create|update)\s+(?:dashboard\s+)?(?:block|card)\s*:\s*/i, '')
+      .trim();
+    if (cleanedPropTitle && !/^scratchpad$/i.test(cleanedPropTitle)) {
+      inferredTitle = cleanedPropTitle;
+    }
+  }
+
+  if (!inferredTitle) {
+    const quotedInRaw = raw.match(/(?:your|titled|named)\s+"([^"\n]{2,50})"/i);
+    if (quotedInRaw?.[1]) {
+      inferredTitle = quotedInRaw[1].trim();
+    }
+  }
+
+  // Unwrap single fenced code block if the entire body is one block
+  const fencedMatch = body.match(/^```(?:\w+)?\n([\s\S]*?)\n```$/);
+  if (fencedMatch) {
+    body = fencedMatch[1].trim();
+  }
+
+  if (!body || body.length < 2) return null;
+  if (/^(?:added|created|updated|saved|done|ready|confirmed)[.!]?$/i.test(body)) {
+    return null;
+  }
+
+  return { content: body, inferredTitle };
+}
+
+function hasExplicitScratchpadPayloadContent(payload: Record<string, any>): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const target =
+    payload.updates && typeof payload.updates === 'object' ? payload.updates : payload;
+
+  const textKeys = ['content', 'text', 'body', 'markdown', 'padContent', 'note', 'value'];
+  for (const key of textKeys) {
+    if (typeof target[key] === 'string' && target[key].trim().length > 0) return true;
+  }
+  if (
+    target.appendScratchpadNote &&
+    typeof target.appendScratchpadNote === 'object' &&
+    typeof target.appendScratchpadNote.content === 'string' &&
+    target.appendScratchpadNote.content.trim().length > 0
+  ) {
+    return true;
+  }
+
+  const listKeys = ['scratchpadNotes', 'notes', 'pads', 'tabs'];
+  for (const key of listKeys) {
+    const arr = target[key];
+    if (Array.isArray(arr) && arr.length > 0) {
+      const hasAnyContent = arr.some((item) => {
+        if (typeof item === 'string') return item.trim().length > 0;
+        if (item && typeof item === 'object') {
+          const c = item.content ?? item.text ?? item.body ?? item.markdown ?? '';
+          return typeof c === 'string' && c.trim().length > 0;
+        }
+        return false;
+      });
+      if (hasAnyContent) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Ensures scratchpad Dashboard card proposals never land empty when the assistant
+ * listed the content in `details` or its reply text instead of `payload`.
+ */
+export function enrichEclipseDashboardProposals(
+  proposals: EclipseProposedAction[],
+  replyText: string,
+  _userQuery?: string
+): EclipseProposedAction[] {
+  if (!Array.isArray(proposals) || proposals.length === 0) return proposals;
+
+  return proposals.map((proposal) => {
+    if (
+      proposal.type !== 'create_dashboard_card' &&
+      proposal.type !== 'update_dashboard_card'
+    ) {
+      return proposal;
+    }
+
+    const payload = proposal.payload && typeof proposal.payload === 'object' ? proposal.payload : {};
+    const rawCardType = String(payload.cardType || payload.type || '').trim().toLowerCase();
+    const isScratchpadProposal =
+      rawCardType === 'scratchpad' ||
+      (!rawCardType && /\bscratchpad\b/i.test(`${proposal.title} ${proposal.summary}`));
+
+    if (!isScratchpadProposal) return proposal;
+    if (hasExplicitScratchpadPayloadContent(payload)) return proposal;
+
+    // If update_dashboard_card is only changing dimensions/title/pin without intending content, skip reply injection
+    if (
+      proposal.type === 'update_dashboard_card' &&
+      !/\b(add|append|insert|save|put|update\s+(?:note|pad|content|list|scratchpad)|transcribe)\b/i.test(
+        `${proposal.title} ${proposal.summary}`
+      )
+    ) {
+      return proposal;
+    }
+
+    // 1. Check `proposal.details` for real content lines (excluding pure UI metadata bullets)
+    let extractedContent = '';
+    let inferredTitle: string | undefined;
+
+    if (Array.isArray(proposal.details) && proposal.details.length > 0) {
+      const nonMetaDetails = proposal.details
+        .map((d) => String(d || '').trim())
+        .filter(
+          (line) =>
+            line.length > 0 &&
+            !SCRATCHPAD_METADATA_LINE_RE.test(line) &&
+            !/^(?:starts?\s+empty|empty\s+by\s+default|isolated\s+card|dashboard\s+block)/i.test(
+              line
+            )
+        );
+      // Only trust details when they contain multi-line items or substantial prose
+      if (nonMetaDetails.length >= 2 || (nonMetaDetails.length === 1 && nonMetaDetails[0].length > 40)) {
+        extractedContent = nonMetaDetails.join('\n');
+      }
+    }
+
+    // 2. Fall back to the assistant reply's body when payload & details omitted the text
+    if (!extractedContent) {
+      const fromReply = extractScratchpadBodyFromReply(replyText, proposal.title);
+      if (fromReply) {
+        extractedContent = fromReply.content;
+        inferredTitle = fromReply.inferredTitle;
+      }
+    }
+
+    if (!extractedContent) return proposal;
+
+    const currentTitle =
+      typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : undefined;
+    const resolvedCardTitle = currentTitle || inferredTitle;
+    const resolvedPadTitle =
+      (typeof payload.padTitle === 'string' && payload.padTitle.trim()) ||
+      (typeof payload.tabTitle === 'string' && payload.tabTitle.trim()) ||
+      resolvedCardTitle ||
+      'Quick Pad';
+
+    if (proposal.type === 'update_dashboard_card') {
+      const prevUpdates =
+        payload.updates && typeof payload.updates === 'object' ? payload.updates : {};
+      return {
+        ...proposal,
+        payload: {
+          ...payload,
+          updates: {
+            ...prevUpdates,
+            appendScratchpadNote: {
+              title: resolvedPadTitle,
+              content: extractedContent,
+            },
+          },
+        },
+      };
+    }
+
+    return {
+      ...proposal,
+      payload: {
+        ...payload,
+        ...(resolvedCardTitle && !currentTitle ? { title: resolvedCardTitle } : {}),
+        content: extractedContent,
+        padTitle: resolvedPadTitle,
+        scratchpadNotes: [
+          {
+            title: resolvedPadTitle,
+            content: extractedContent,
+          },
+        ],
+      },
+    };
+  });
+}

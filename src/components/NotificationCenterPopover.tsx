@@ -111,6 +111,33 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec27-v252-major-ui-swipe-bars-chatboxes',
+    tag: 'Major UI',
+    title: 'Swipe Mode Switching (Mobile + Pen/Touch), Compact Workspace Bars & Chatboxes',
+    summary:
+      'Replaced mobile workspace back/close buttons with sleek horizontal swipe switching & swipe-up return (also enabled on tablets/desktops with touch or drawing pens), unified compact Aether-Note-style workspace top bars, scaled down chatboxes, and decluttered redundant view copy.',
+    changes: [
+      'Horizontal swipe-toggle between Gemini Workspace, Aether Studio, and Aether Note with edge-swipe animation, bottom swipe-up return gesture, and an animated first-use narrative gesture guide',
+      'Enabled workspace touch and bottom-up gestures automatically on tablet/desktop whenever touchscreens or drawing pens are detected (while ignoring mouse pointers)',
+      'Unified compact Aether-Note-style workspace top bars across all studio windows and scaled down chatboxes in Gemini Workspace, Aether Studio, and Eclipse with abstracted desktop placeholders',
+      'Removed redundant view subtitles in Calendar, Matrix, Library, Analytics, and Workspaces Studio, and hid the mobile Online/Offline pill except during connectivity changes',
+    ],
+    dateLabel: 'Dec 27, 2026',
+  },
+  {
+    id: 'chg-dec27-v252-ai-card-content-orphan-fix',
+    tag: 'AI & Fixes',
+    title: 'Eclipse Dashboard Card Content Preservation & Clean Card Deletion',
+    summary:
+      'Fixed Eclipse-created Dashboard cards dropping transcribed or generated content, added direct Eclipse content updates inside cards, removed forced isolated silos on primary cards, and wiped orphaned card data cleanly on delete.',
+    changes: [
+      'Fixed Eclipse Dashboard card creation losing transcribed lists or notes (such as image-to-scratchpad additions) and added content extraction fallback when model details or reply text carry the items',
+      'Added Eclipse update support to populate or append scratchpad tabs inside existing Dashboard blocks',
+      'Stopped forcing primary Eclipse/Dashboard blocks into isolated factory containers; deleting any primary card now cleanly clears its stored items and settings so re-adding creates a clean card',
+    ],
+    dateLabel: 'Dec 27, 2026',
+  },
+  {
     id: 'chg-dec27-v251-calendar-split-ui',
     tag: 'UI Update',
     title: 'Calendar Split Vertical Expansion & Tile Proportions',

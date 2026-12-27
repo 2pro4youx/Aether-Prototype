@@ -47,6 +47,37 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v252-major-ui-swipe-compact-bars',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 27, 2026 · v2.52',
+    tag: 'Major UI Changes',
+    title: 'Swipe Mode Navigation (Mobile, Touch & Drawing Pen), Compact Studio Top Bars & Chatboxes',
+    summary:
+      'A major UI overhaul introducing tactile workspace swipe navigation on mobile and pen/touch tablets & desktops, compact Aether-Note-inspired top bars, right-sized chatboxes across every workspace, and cleaner chrome.',
+    bullets: [
+      'Tactile Swipe Navigation & Gesture Onboarding — Removed mobile back/close buttons inside workspaces in favor of sleek horizontal swipe switching between Gemini Workspace, Aether Studio, and Aether Note, paired with a bottom swipe-up gesture to return to the main app and a narrative gesture walkthrough overlay.',
+      'Touch & Drawing Pen Support on Tablet/Desktop — Automatically enables workspace swipe-toggle and bottom swipe-up return whenever touchscreens or styluses/drawing pens are used on tablet or desktop while leaving mouse interactions untouched.',
+      'Compact Aether-Note-Style Workspace Headers & Right-Sized Chatboxes — Shrunk top toolbars uniformly across Gemini Workspace, Aether Studio, and Aether Note (plus a compact mobile Aether-Note strip), scaled down oversized chatboxes across Gemini Workspace, Aether Studio, and Eclipse, and abstracted desktop ghost placeholders.',
+      'Cleaner Views & Event-Only Connectivity Toast — Removed redundant subtitles across Calendar, Matrix, Library, Analytics, and Workspaces Studio, and hid the persistent mobile Online/Offline pill except briefly when connectivity changes.',
+    ],
+  },
+  {
+    id: 'rel-v252-ai-card-fixes',
+    category: 'ai',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 27, 2026 · v2.52',
+    tag: 'AI & Card Fixes',
+    title: 'Eclipse Card Content Preservation, Direct Card Updates & Orphan-Free Card Lifecycle',
+    summary:
+      'Fixed Eclipse losing generated or transcribed content when adding Dashboard blocks, eliminated phantom leftover info on newly added cards, and dropped forced factory silos on primary blocks.',
+    bullets: [
+      'Eclipse Card Content Preservation — Adding a Scratchpad (or Tasks, Planner, Syllabus, Exams, Timetable, Calendar) block via Eclipse now writes full transcribed/generated notes and items straight into the card on creation—including automatic extraction if placed inside the reply body.',
+      'Live Eclipse Updates Inside Dashboard Cards — Eclipse can now append notes or replace Scratchpad tabs inside existing Dashboard blocks cleanly.',
+      'Clean Primary Cards & Orphan Cleanup on Delete — Removed forced isolated factory flags on new primary cards and ensured deleting a primary card completely clears its underlying stored items, lunch windows, pause states, and hidden event IDs so newly created blocks start clean.',
+    ],
+  },
+  {
     id: 'rel-v251-ui-dashboard-calendar-scroll',
     category: 'workspace',
     releaseGroup: 'dec25-late',

@@ -126,6 +126,7 @@ import {
   detectFollowUpConfirmPendingIntent,
   detectSamePromptAutoConfirmIntent,
   extractEclipseActionDirectives,
+  enrichEclipseDashboardProposals,
   synthesizeFallbackEclipseProposals,
 } from '../utils/eclipseActions';
 import { getBlurTransitionTimings, useBlurTransitionSpeed } from '../utils/blurTransitionSpeed';
@@ -2053,7 +2054,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const proposal = targetMsg?.actionProposals?.find((p) => p.id === proposalId);
       if (!proposal || proposal.status !== 'pending') return;
 
-      const res = await exec(proposal);
+      const [enrichedProposal] = enrichEclipseDashboardProposals([proposal], targetMsg?.text || '');
+      const finalProposal = enrichedProposal || proposal;
+      const res = await exec(finalProposal);
       setMessages((prev) =>
         prev.map((m) =>
           m.id === msgId
@@ -2062,9 +2065,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 actionProposals: m.actionProposals?.map((p) =>
                   p.id === proposalId
                     ? {
-                        ...p,
+                        ...finalProposal,
                         status: res.ok ? 'applied' : 'dismissed',
-                        summary: res.summary || p.summary,
+                        summary: res.summary || finalProposal.summary,
                       }
                     : p
                 ),
@@ -2084,10 +2087,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       const pending = targetMsg?.actionProposals?.filter((p) => p.status === 'pending') || [];
       if (pending.length === 0) return;
 
-      const outcomes = new Map<string, { ok: boolean; summary: string }>();
-      for (const proposal of pending) {
+      const enrichedPending = enrichEclipseDashboardProposals(pending, targetMsg?.text || '');
+      const outcomes = new Map<string, { proposal: EclipseProposedAction; ok: boolean; summary: string }>();
+      for (const proposal of enrichedPending) {
         const res = await exec(proposal);
-        outcomes.set(proposal.id, res);
+        outcomes.set(proposal.id, { proposal, ...res });
       }
       setMessages((prev) =>
         prev.map((m) =>
@@ -2098,9 +2102,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   const res = outcomes.get(p.id);
                   if (!res) return p;
                   return {
-                    ...p,
+                    ...res.proposal,
                     status: res.ok ? 'applied' : 'dismissed',
-                    summary: res.summary || p.summary,
+                    summary: res.summary || res.proposal.summary,
                   };
                 }),
               }
@@ -2718,7 +2722,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           ? extractEclipseActionDirectives(replyWithoutNoteTags)
           : { cleanedText: replyWithoutNoteTags, proposals: [] as EclipseProposedAction[] };
 
-      let actionProposals: EclipseProposedAction[] =
+      const rawActionProposals: EclipseProposedAction[] =
         extractedActionProposals.length > 0
           ? extractedActionProposals
           : hasLiveWorkspaceControl &&
@@ -2730,6 +2734,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               eclipseControlContextRef.current
             )
           : [];
+
+      let actionProposals: EclipseProposedAction[] = enrichEclipseDashboardProposals(
+        rawActionProposals,
+        replyWithoutActionTags,
+        userText
+      );
 
       if (
         autoConfirmThisTurn &&

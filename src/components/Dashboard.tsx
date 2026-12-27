@@ -64,6 +64,7 @@ import { generateCalendarYearStudyData } from '../data/mockData';
 import { resizeLenis, getLenis } from '../hooks/useSmoothScroll';
 import { extractFirstName } from '../utils/personalization';
 import { setStoredTimetablePauseState } from '../utils/scheduleStatus';
+import { clearHiddenGoogleEventIds } from '../utils/googleCalendarSync';
 import { useLowEndMode } from '../utils/lowEndMode';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
 import { LiquidGlassTooltip } from './LiquidGlassTooltip';
@@ -2760,6 +2761,84 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     setCards((prev) => prev.map((c) => (c.id === cardId ? updater(c) : c)));
   };
 
+  const clearPrimaryStoreForCardType = (type: DashboardCardType) => {
+    if (type === 'tasks') {
+      const removedIds = new Set(tasks.map((t) => t.id));
+      if (onReorderTasks) {
+        onReorderTasks([]);
+      } else {
+        tasks.forEach((t) => onDeleteTask(t.id));
+      }
+      if (removedIds.size > 0) {
+        const nextSlots = timetableSlotsRef.current.filter(
+          (slot) => !slot.linkedTaskId || !removedIds.has(slot.linkedTaskId)
+        );
+        if (nextSlots.length !== timetableSlotsRef.current.length) {
+          setTimetableSlots(nextSlots);
+        }
+        const nextEvents = localCalendarEventsRef.current.filter(
+          (ev) => !ev.linkedTaskId || !removedIds.has(ev.linkedTaskId)
+        );
+        if (nextEvents.length !== localCalendarEventsRef.current.length) {
+          setLocalCalendarEvents(nextEvents);
+        }
+      }
+    } else if (type === 'planner') {
+      if (onReorderPlanners) {
+        onReorderPlanners([]);
+      } else {
+        planners.forEach((p) => onDeletePlanner(p.id));
+      }
+      try {
+        localStorage.removeItem('aether_planners_v1');
+      } catch {
+        // ignore storage restrictions
+      }
+    } else if (type === 'syllabus') {
+      setSyllabusCourses([]);
+      try {
+        localStorage.removeItem('aether_syllabus_v1');
+      } catch {
+        // ignore storage restrictions
+      }
+    } else if (type === 'exam_schedule') {
+      setExamSchedules([]);
+      try {
+        localStorage.removeItem('aether_exam_schedule_v1');
+      } catch {
+        // ignore storage restrictions
+      }
+    } else if (type === 'timetable') {
+      setTimetableSlots([]);
+      const defaultLunch = { startTime: '13:10', endTime: '13:15', enabled: true };
+      try {
+        localStorage.removeItem('aether_timetable_v1');
+        localStorage.setItem('aether_timetable_lunch_window_v1', JSON.stringify(defaultLunch));
+      } catch {
+        // ignore storage restrictions
+      }
+      window.dispatchEvent(
+        new CustomEvent('aether-timetable-lunch-window-changed', { detail: defaultLunch })
+      );
+      setStoredTimetablePauseState({});
+    } else if (type === 'calendar') {
+      setLocalCalendarEvents([]);
+      clearHiddenGoogleEventIds();
+      try {
+        localStorage.removeItem('aether_local_calendar_v1');
+      } catch {
+        // ignore storage restrictions
+      }
+    } else if (type === 'scratchpad') {
+      setScratchpadNotes([]);
+      try {
+        localStorage.removeItem('aether_scratchpad_notes_v1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  };
+
   const handleAddCard = (type: DashboardCardType) => {
     const meta = CARD_CATALOG.find((c) => c.type === type);
     if (!meta) return;
@@ -2770,6 +2849,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         // ignore storage restrictions
       }
     }
+    const hasPrimaryCardOfType = cardsRef.current.some((c) => c.type === type && !c.isolated);
+    if (!hasPrimaryCardOfType) {
+      clearPrimaryStoreForCardType(type);
+    }
+    const shouldIsolateDuplicate = hasPrimaryCardOfType;
     const nextCard: DashboardCardInstance = {
       id: `card-${type}-${Date.now()}`,
       type,
@@ -2777,14 +2861,18 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       widthPct: meta.defaultWidthPct,
       height: meta.defaultHeight,
       ...(type === 'study_matrix' ? { pinned: true } : {}),
-      isolated: true,
-      ...(type === 'tasks' ? { tasks: [] } : {}),
-      ...(type === 'planner' ? { planners: [] } : {}),
-      ...(type === 'syllabus' ? { syllabusCourses: [] } : {}),
-      ...(type === 'exam_schedule' ? { examSchedules: [] } : {}),
-      ...(type === 'timetable' ? { timetableSlots: [] } : {}),
-      ...(type === 'calendar' ? { calendarEvents: [] } : {}),
-      ...(type === 'scratchpad' ? { scratchpadNotes: [] } : {}),
+      ...(shouldIsolateDuplicate
+        ? {
+            isolated: true,
+            ...(type === 'tasks' ? { tasks: [] } : {}),
+            ...(type === 'planner' ? { planners: [] } : {}),
+            ...(type === 'syllabus' ? { syllabusCourses: [] } : {}),
+            ...(type === 'exam_schedule' ? { examSchedules: [] } : {}),
+            ...(type === 'timetable' ? { timetableSlots: [] } : {}),
+            ...(type === 'calendar' ? { calendarEvents: [] } : {}),
+            ...(type === 'scratchpad' ? { scratchpadNotes: [] } : {}),
+          }
+        : {}),
     };
     if (isMetaverseEdit) {
       const cw = gridRef.current?.clientWidth || gridWidth || 1000;
@@ -2855,29 +2943,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     setCards(nextCards);
 
     if (!targetCard.isolated && !nextCards.some((c) => c.type === targetCard.type && !c.isolated)) {
-      if (targetCard.type === 'tasks') {
-        if (onReorderTasks) {
-          onReorderTasks([]);
-        } else {
-          tasks.forEach((t) => onDeleteTask(t.id));
-        }
-      } else if (targetCard.type === 'planner') {
-        if (onReorderPlanners) {
-          onReorderPlanners([]);
-        } else {
-          planners.forEach((p) => onDeletePlanner(p.id));
-        }
-      } else if (targetCard.type === 'syllabus') {
-        setSyllabusCourses([]);
-      } else if (targetCard.type === 'exam_schedule') {
-        setExamSchedules([]);
-      } else if (targetCard.type === 'timetable') {
-        setTimetableSlots([]);
-      } else if (targetCard.type === 'calendar') {
-        setLocalCalendarEvents([]);
-      } else if (targetCard.type === 'scratchpad') {
-        setScratchpadNotes([]);
-      }
+      clearPrimaryStoreForCardType(targetCard.type);
     } else if (targetCard.isolated && targetCard.type === 'tasks' && targetCard.tasks?.length) {
       const removedIds = new Set(targetCard.tasks.map((t) => t.id));
       const nextSlots = timetableSlotsRef.current.filter(
@@ -4491,7 +4557,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                   <span className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                     {getCardDisplayTitle(cardPendingDelete)}
                   </span>{' '}
-                  card. You can delete it from your dashboard (underlying items stay saved), or reset it back to factory defaults.
+                  card. Deleting it removes the card and its unshared items from your dashboard, or you can reset its layout and entries.
                 </p>
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                   <button
