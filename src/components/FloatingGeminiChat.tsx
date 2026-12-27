@@ -2338,12 +2338,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const el = inputRef.current;
     if (!el) return;
     if (!input) {
-      el.style.height = '28px';
+      el.style.height = '26px';
       el.style.overflowY = 'hidden';
       return;
     }
     el.style.height = 'auto';
-    const nextHeight = Math.min(132, Math.max(28, el.scrollHeight));
+    const nextHeight = Math.min(132, Math.max(26, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > 132 ? 'auto' : 'hidden';
   }, [input, isOpen, isVerticallyMaximized, activeWidth]);
@@ -4071,7 +4071,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   )}
 
                   {/* Clean Borderless Multi-Line Composer */}
-                  <div className={isWideLayout ? 'px-3 pt-1.5 pb-0.5' : 'px-2.5 pt-1.5 pb-0.5'}>
+                  <div className={isWideLayout ? 'px-3 py-1.5 flex items-center' : 'px-2.5 py-1.5 flex items-center'}>
                     <textarea
                       ref={inputRef}
                       rows={1}
@@ -4105,7 +4105,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           ? 'Add a Gemini API key in Settings'
                           : undefined
                       }
-                      className={`w-full bg-transparent border-0 text-[12px] placeholder:text-[10.5px] leading-snug resize-none min-h-[24px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                      className={`w-full bg-transparent border-0 py-[5px] leading-[16px] text-[12px] placeholder:text-[10.5px] placeholder:leading-[16px] resize-none min-h-[26px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
                         darkMode
                           ? 'text-slate-100 placeholder-slate-400/75'
                           : 'text-slate-900 placeholder-slate-500/80'

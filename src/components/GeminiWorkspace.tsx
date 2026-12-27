@@ -3084,13 +3084,13 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 )}
 
                 {/* Compact single-row (web/tablet) / tight micro-dock (phone) composer */}
-                <div className="flex flex-wrap sm:flex-nowrap items-end gap-1">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                   {/* Attach + button */}
                   <button
                     type="button"
                     disabled={!canUseAi}
                     onClick={() => fileInputRef.current?.click()}
-                    className={`order-1 relative w-6 h-6 rounded-lg border flex items-center justify-center transition select-none cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed mb-0.5 ${
+                    className={`order-1 relative w-6 h-6 rounded-lg border flex items-center justify-center transition select-none cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                       attachments.length > 0
                         ? 'border-transparent shadow-xs'
                         : darkMode
@@ -3174,13 +3174,13 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         ? 'Add a Gemini API key in Settings to enable AI chat'
                         : undefined
                     }
-                    className={`order-2 flex-1 min-w-[120px] bg-transparent text-[13px] md:text-[12.5px] placeholder:text-[10.5px] focus:outline-none resize-none px-1 py-1 leading-snug min-h-[26px] max-h-[88px] disabled:opacity-50 disabled:cursor-not-allowed ${
+                    className={`order-2 flex-1 min-w-[120px] bg-transparent text-[13px] md:text-[12.5px] placeholder:text-[10.5px] placeholder:leading-[16px] focus:outline-none resize-none px-1 py-[5px] leading-[16px] min-h-[26px] max-h-[88px] disabled:opacity-50 disabled:cursor-not-allowed ${
                       darkMode ? 'placeholder:text-slate-500' : 'placeholder:text-slate-400'
                     }`}
                   />
 
                   {/* Icon-only AI Mode Controls + Compact Dropdowns */}
-                  <div className="order-4 sm:order-3 w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1 pt-0.5 sm:pt-0 sm:mb-0.5 border-t sm:border-t-0 border-white/[0.06] shrink-0">
+                  <div className="order-4 sm:order-3 w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1 pt-1 sm:pt-0 border-t sm:border-t-0 border-white/[0.06] shrink-0">
                     <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                       <ResponseLengthDropdown
                         value={responseLength}
@@ -3232,7 +3232,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   </div>
 
                   {/* Send & Scroll-to-Bottom Actions */}
-                  <div className="order-3 sm:order-4 flex items-center gap-1 shrink-0 mb-0.5">
+                  <div className="order-3 sm:order-4 flex items-center gap-1 shrink-0">
                     {currentConversation && currentConversation.messages.length > 0 && (
                       <button
                         type="button"

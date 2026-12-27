@@ -971,10 +971,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     const el = chatInputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const minH = 34;
-    const nextHeight = Math.min(112, Math.max(minH, el.scrollHeight));
+    const minH = 26;
+    const nextHeight = Math.min(104, Math.max(minH, el.scrollHeight));
     el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > 112 ? 'auto' : 'hidden';
+    el.style.overflowY = el.scrollHeight > 104 ? 'auto' : 'hidden';
   }, [inputQuery, isMobileViewport]);
 
   const notebookPromptHistory = useMemo(
@@ -3508,7 +3508,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className={`flex items-end gap-1 px-1.5 py-1 rounded-xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
+              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
                 darkMode
                   ? 'bg-slate-950/45 border-white/12 text-slate-100'
                   : 'bg-white/95 border-slate-300 text-slate-900 shadow-xs'
@@ -3520,7 +3520,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 type="button"
                 disabled={!canUseAi}
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed mb-0.5 ${
+                className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
                   attachments.length > 0
                     ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
                     : darkMode
@@ -3539,7 +3539,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <Plus className="w-3 h-3 stroke-[2.5]" />
               </button>
 
-              <div className="relative flex-1 flex items-end min-w-0">
+              <div className="relative flex-1 flex items-center min-w-0">
                 <textarea
                   ref={chatInputRef}
                   rows={1}
@@ -3590,7 +3590,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? 'Add a Gemini API key in Settings to enable Aether Studio AI'
                       : undefined
                   }
-                  className={`w-full bg-transparent border-0 px-1 py-1 text-[13px] md:text-[12.5px] placeholder:text-[10.5px] leading-snug resize-none min-h-[28px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`w-full bg-transparent border-0 px-1 py-[5px] text-[13px] md:text-[12.5px] placeholder:text-[10.5px] placeholder:leading-[16px] leading-[16px] resize-none min-h-[26px] max-h-[104px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'text-slate-100 placeholder-slate-500'
                       : 'text-slate-900 placeholder-slate-400'
@@ -3598,7 +3598,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 />
               </div>
 
-              <div className="flex items-center gap-1 shrink-0 mb-0.5">
+              <div className="flex items-center gap-1 shrink-0">
                 {messages.length > 1 && (
                   <button
                     type="button"
