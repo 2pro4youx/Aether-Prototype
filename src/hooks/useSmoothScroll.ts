@@ -172,7 +172,7 @@ export function useSmoothScroll(enabled: boolean = true) {
   const lenisRef = useRef<Lenis | null>(null);
 
   useEffect(() => {
-    // If smooth scrolling is disabled by user setting
+    // If smooth scrolling is disabled by user setting or Low-End Mode
     if (!enabled) {
       if (lenisRef.current) {
         lenisRef.current.destroy();
@@ -180,8 +180,120 @@ export function useSmoothScroll(enabled: boolean = true) {
       }
       activeLenisInstance = null;
       wakeActiveLenis = null;
-      document.documentElement.classList.remove('lenis', 'lenis-smooth', 'smooth-scroll');
-      return;
+      document.documentElement.classList.remove(
+        'lenis',
+        'lenis-smooth',
+        'lenis-stopped',
+        'smooth-scroll'
+      );
+
+      // Zero-RAF native wheel arbitration on Dashboard when Lenis is off (e.g. Low-End Mode):
+      // Keeps active page wheel momentum gliding cleanly past scrollable cards instead of snagging,
+      // and releases card boundaries promptly so page scrolling never feels stuck.
+      let nativeIntent: 'idle' | 'page' | 'card' = 'idle';
+      let nativeLockedCard: HTMLElement | null = null;
+      let lastNativePageScrollAt = 0;
+      let lastNativeCardScrollAt = 0;
+      let lastNativeWindowScrollAt = 0;
+
+      const normalizeWheelDeltaY = (ev: WheelEvent): number => {
+        if (ev.deltaMode === 1) return ev.deltaY * 36;
+        if (ev.deltaMode === 2) return ev.deltaY * window.innerHeight;
+        return ev.deltaY;
+      };
+
+      const onNativeWindowScroll = () => {
+        lastNativeWindowScrollAt = performance.now();
+      };
+
+      const onNativePointerMove = (e: PointerEvent) => {
+        if (nativeLockedCard && e.target instanceof Node && !nativeLockedCard.contains(e.target)) {
+          nativeLockedCard = null;
+          if (nativeIntent === 'card') {
+            nativeIntent = 'idle';
+          }
+        }
+      };
+
+      const onNativeWheel = (wheelEv: WheelEvent) => {
+        if (wheelEv.ctrlKey || wheelEv.shiftKey || wheelEv.defaultPrevented) return;
+        const dy = normalizeWheelDeltaY(wheelEv);
+        if (dy === 0 || Math.abs(wheelEv.deltaX) > Math.abs(wheelEv.deltaY)) return;
+
+        const targetEl =
+          wheelEv.target instanceof HTMLElement
+            ? wheelEv.target
+            : (wheelEv.target as Node | null)?.parentElement || null;
+        if (!targetEl) return;
+        if (!targetEl.closest('[data-dashboard-root="true"]')) return;
+        if (targetEl.closest('[data-lenis-prevent], .lenis-prevent')) return;
+
+        const now = performance.now();
+        const cardScrollEl = targetEl.closest('[data-dashboard-scroll="true"]') as HTMLElement | null;
+
+        const forwardToWindow = () => {
+          nativeIntent = 'page';
+          nativeLockedCard = null;
+          lastNativePageScrollAt = now;
+          lastDashboardPageScrollAtGlobal = now;
+        };
+
+        if (!cardScrollEl) {
+          forwardToWindow();
+          return;
+        }
+
+        const maxScroll = Math.max(0, cardScrollEl.scrollHeight - cardScrollEl.clientHeight);
+        if (maxScroll <= 3) {
+          forwardToWindow();
+          return;
+        }
+
+        const isPageMomentumActive =
+          (nativeIntent === 'page' && now - lastNativePageScrollAt < 520) ||
+          (nativeIntent !== 'card' && now - lastNativeWindowScrollAt < 260);
+
+        if (isPageMomentumActive) {
+          forwardToWindow();
+          if (wheelEv.cancelable) {
+            wheelEv.preventDefault();
+            window.scrollBy(0, dy);
+          }
+          return;
+        }
+
+        const currentTop = cardScrollEl.scrollTop;
+        const canScrollInDir =
+          (dy > 0 && currentTop < maxScroll - 0.5) || (dy < 0 && currentTop > 0.5);
+
+        if (canScrollInDir) {
+          nativeIntent = 'card';
+          nativeLockedCard = cardScrollEl;
+          lastNativeCardScrollAt = now;
+          return;
+        }
+
+        if (
+          nativeIntent === 'card' &&
+          nativeLockedCard === cardScrollEl &&
+          now - lastNativeCardScrollAt < 160
+        ) {
+          if (wheelEv.cancelable) wheelEv.preventDefault();
+          return;
+        }
+
+        forwardToWindow();
+      };
+
+      window.addEventListener('scroll', onNativeWindowScroll, { passive: true });
+      window.addEventListener('pointermove', onNativePointerMove, { capture: true, passive: true });
+      window.addEventListener('wheel', onNativeWheel, { passive: false });
+
+      return () => {
+        window.removeEventListener('scroll', onNativeWindowScroll);
+        window.removeEventListener('pointermove', onNativePointerMove, { capture: true });
+        window.removeEventListener('wheel', onNativeWheel);
+      };
     }
 
     // Smart Intent-Aware Dashboard Scroll Arbitration:

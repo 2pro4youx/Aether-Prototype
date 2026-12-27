@@ -156,6 +156,7 @@ export function SubCardReorderItem<T>({
         transformOrigin: 'center center',
         willChange: isDragging ? 'transform' : undefined,
         borderRadius: isChip ? '0.5rem' : '0.75rem',
+        touchAction: isDragging ? 'none' : isChip ? undefined : 'pan-y',
       }}
       className={`dashboard-item-motion select-none ${
         isDragging ? 'z-[80] cursor-grabbing' : ''

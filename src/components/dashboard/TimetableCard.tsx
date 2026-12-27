@@ -3497,7 +3497,7 @@ export const TimetableCard: React.FC<TimetableCardProps> = React.memo(({
         )}
       </DashboardModal>
 
-      <div data-dashboard-scroll="true" className="flex flex-col gap-2 relative flex-1 min-h-0 overflow-y-auto overscroll-contain pr-1">
+      <div data-dashboard-scroll="true" className="flex flex-col gap-2 relative flex-1 min-h-0 overflow-y-auto pr-1">
         {isDecoding ? (
           <motion.div
             key="timetable-decoding-overlay"

@@ -377,7 +377,7 @@ export const StudyPlannerCard: React.FC<StudyPlannerCardProps> = React.memo(({
       <div
         ref={plannerScrollRef}
         data-dashboard-scroll="true"
-        className="flex flex-col relative flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-3.5 md:-mx-5 px-3.5 md:px-5 -my-2 py-2"
+        className="flex flex-col relative flex-1 min-h-0 overflow-y-auto -mx-3.5 md:-mx-5 px-3.5 md:px-5 -my-2 py-2"
       >
         <Reorder.Group
           as="div"

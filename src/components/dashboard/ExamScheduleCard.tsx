@@ -597,7 +597,7 @@ export const ExamScheduleCard: React.FC<ExamScheduleCardProps> = React.memo(({
         </form>
       </DashboardModal>
 
-      <div ref={scrollContainerRef} data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-1.5 px-1.5 pr-2 pt-1 pb-2.5">
+      <div ref={scrollContainerRef} data-dashboard-scroll="true" className="flex flex-col gap-2.5 relative flex-1 min-h-0 overflow-y-auto -mx-1.5 px-1.5 pr-2 pt-1 pb-2.5">
         <AnimatePresence mode="popLayout" initial={false}>
           {visibleExams.map((ex) => {
             const { label: statusLabel, isDone, isLive } = getExamStatusBadge(ex, now);

@@ -1797,18 +1797,19 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     }
   };
 
-  useEffect(() => {
-    if (isMobileViewport && isMetaverseEdit) {
-      exitMetaverseEdit();
-    }
-  }, [isMobileViewport, isMetaverseEdit]);
-
   const startResize = (
     e: React.PointerEvent<HTMLElement>,
     card: DashboardCardInstance,
     direction: ResizeDirection
   ) => {
-    if (isCardsLocked || (e.pointerType === 'mouse' && e.button !== 0) || isCardPinned(card)) return;
+    if (
+      isCardsLocked ||
+      (isMobileViewport && !isMetaverseEdit) ||
+      (e.pointerType === 'mouse' && e.button !== 0) ||
+      isCardPinned(card)
+    ) {
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
 
@@ -1908,7 +1909,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         w: fallbackW,
         h: fallbackH,
       };
-      const minW = 220;
+      const minW = Math.min(220, Math.max(160, rawGridW));
       const maxW = Math.max(rawGridW, 320);
       const minH = 200;
       const maxH = MAX_CARD_HEIGHT;
@@ -3111,7 +3112,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             exit={{ opacity: 0 }}
             transition={{ duration: lowEndMode ? 0.22 : 0.42, ease: [0.22, 1, 0.36, 1] }}
             aria-hidden="true"
-            className="fixed inset-0 z-[210] pointer-events-auto overflow-hidden"
+            className="fixed inset-0 z-[210] pointer-events-auto overflow-hidden touch-pan-y"
             style={{
               background: `radial-gradient(ellipse 75% 58% at 50% 42%, ${activePalette.primary}14 0%, rgba(3, 6, 14, ${lowEndMode ? '0.94' : '0.90'}) 48%, rgba(1, 2, 6, 0.97) 100%)`,
               ...(lowEndMode
@@ -3606,7 +3607,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             accentColor={activePalette.primary}
             isActive={isMetaverseEdit}
             side="bottom"
-            className="relative hidden md:inline-flex items-center justify-center shrink-0"
+            className="relative inline-flex items-center justify-center shrink-0"
           >
             <motion.button
               type="button"
@@ -3951,8 +3952,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     </div>
                   )}
 
-                  {/* All 4 Corner Resize Hitzones (disabled while card is pinned or dashboard locked) */}
-                  {!isPinned && !isCardsLocked && (
+                  {/* All 4 Corner Resize Hitzones (desktop Always-On when unlocked/unpinned; mobile ONLY in Metaverse Edit Mode) */}
+                  {(!isMobileViewport || isMetaverseEdit) && !isPinned && !isCardsLocked && (
                     <>
                       <div
                         data-resize-corner="true"
@@ -4025,22 +4026,6 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     </>
                   )}
 
-                  {/* Mobile Bottom-Edge Vertical Resize Handle in Normal Mode */}
-                  {!isMetaverseEdit && isMobileViewport && !isPinned && !isCardsLocked && (
-                    <div
-                      data-resize-edge="true"
-                      data-lenis-prevent-touch="true"
-                      onPointerDown={(e) => startResize(e, card, 's')}
-                      onTouchStart={(e) => e.stopPropagation()}
-                      className="md:hidden absolute bottom-0 left-10 right-10 h-5 z-30 cursor-ns-resize touch-none flex items-end justify-center pb-1"
-                      title="Drag bottom edge to resize height"
-                    >
-                      <span
-                        className="w-10 h-1 rounded-full opacity-45"
-                        style={{ backgroundColor: activePalette.primary }}
-                      />
-                    </div>
-                  )}
 
                   {/* All 4 Edge Resize Handles (available on desktop in BOTH Normal Mode & Metaverse Mode, plus Metaverse mobile) */}
                   {(!isMobileViewport || isMetaverseEdit) && !isPinned && !isCardsLocked && (

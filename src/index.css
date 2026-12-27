@@ -3798,10 +3798,16 @@ html:not(.lenis) {
   transform-origin: center top;
 }
 
-/* Dashboard scrollable card lists: contain overscroll & prevent scroll-chaining to outer page */
+/* Dashboard scrollable card lists: disable scroll-anchoring jitter while keeping natural scroll-chaining in Low-End Mode & touch viewports */
 [data-dashboard-scroll="true"] {
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   overflow-anchor: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  [data-dashboard-scroll="true"] {
+    touch-action: pan-y;
+  }
 }
 
 .dashboard-item-motion[style*="position: absolute"] {
