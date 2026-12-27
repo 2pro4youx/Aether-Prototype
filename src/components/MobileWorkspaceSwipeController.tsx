@@ -67,6 +67,29 @@ function hasScrollableHorizontalAncestor(el: Element | null): boolean {
   return false;
 }
 
+function hasScrollableVerticalRoomDown(el: Element | null): boolean {
+  let cur: Element | null = el;
+  while (cur && cur !== document.body) {
+    if (cur.hasAttribute('data-workspace-swipe-header')) {
+      return false;
+    }
+    if (cur.hasAttribute('data-no-workspace-swipe')) {
+      return true;
+    }
+    const style = window.getComputedStyle(cur);
+    const oy = style.overflowY;
+    if (
+      (oy === 'auto' || oy === 'scroll') &&
+      cur.scrollHeight > cur.clientHeight + 4 &&
+      cur.scrollTop + cur.clientHeight < cur.scrollHeight - 4
+    ) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
 function isInteractiveInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return Boolean(
@@ -278,7 +301,6 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
 
       const target = e.target as Element | null;
       const onSwipeHeader = Boolean(target?.closest('[data-workspace-swipe-header="true"]'));
-      const onExitGrabber = Boolean(target?.closest('[data-workspace-exit-grabber="true"]'));
 
       activePointerId = e.pointerId;
       startX = e.clientX;
@@ -286,13 +308,12 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       startTime = performance.now();
       lock = 'none';
 
-      const vh = window.innerHeight || 800;
-      const inBottomZone = startY >= vh - 56;
       const interactiveHit = isInteractiveInputTarget(target);
       const buttonHit = Boolean(target?.closest('button, a, [role="button"]'));
 
       allowVerticalExit =
-        onExitGrabber || (inBottomZone && !interactiveHit && !buttonHit);
+        onSwipeHeader ||
+        (!interactiveHit && !buttonHit && !hasScrollableVerticalRoomDown(target));
 
       allowHorizontal =
         latestRef.current.workspaceMode !== 'onenote-only' &&
@@ -311,7 +332,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       if (lock === 'none') {
         if (absX < 10 && absY < 10) return;
 
-        // Prioritize bottom swipe-up exit when originating in the bottom edge / grabber
+        // Full-screen swipe-up exit when not scrolling a tall container, or horizontal mode switch
         if (allowVerticalExit && dy < -10 && absY > absX * 1.15) {
           lock = 'vertical-exit';
         } else if (allowHorizontal && absX > 12 && absX > absY * 1.32) {
@@ -495,70 +516,41 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
         )}
       </AnimatePresence>
 
-      {/* 2. Bottom Swipe-Up-to-Return Home Indicator & Live Pull Pill */}
-      {!blocked && (
-        <div
-          data-workspace-exit-grabber="true"
-          className="fixed bottom-0 left-1/4 right-1/4 md:left-[38%] md:right-[38%] h-7 z-[195] flex items-end justify-center pb-[calc(0.28rem+env(safe-area-inset-bottom,0px))] touch-none select-none"
-          aria-label="Swipe up to return to main app"
-        >
-          <div
-            style={{
-              transform: `translate3d(0, ${verticalLiftPx.toFixed(1)}px, 0)`,
-              transition:
-                dragFeedback?.kind === 'vertical-exit'
-                  ? 'none'
-                  : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
-            className="flex flex-col items-center gap-1.5 pointer-events-none"
+      {/* 2. Live Swipe-Up-to-Return Pull HUD (only visible during active full-screen swipe up; zero persistent bar) */}
+      <AnimatePresence>
+        {!blocked && dragFeedback?.kind === 'vertical-exit' && (
+          <motion.div
+            key="mobile-swipe-exit-hud"
+            initial={{ opacity: 0, y: 12, scale: 0.92 }}
+            animate={{ opacity: 1, y: verticalLiftPx * 0.4, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.94 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed bottom-[calc(0.85rem+env(safe-area-inset-bottom,0px))] inset-x-0 z-[225] flex justify-center pointer-events-none px-4"
           >
-            {dragFeedback?.kind === 'vertical-exit' && (
-              <div
-                className={`px-3 py-1 rounded-full border liquid-glass shadow-xl flex items-center gap-1.5 text-[11px] font-bold ${
-                  darkMode
-                    ? 'bg-slate-950/92 text-slate-100 border-white/15'
-                    : 'bg-white/95 text-slate-900 border-slate-200'
-                }`}
-                style={
-                  isVerticalDragReady
-                    ? {
-                        borderColor: activePalette.primary,
-                        boxShadow: `0 6px 22px -4px ${activePalette.primary}55`,
-                      }
-                    : undefined
-                }
-              >
-                <ChevronUp
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: activePalette.primary }}
-                />
-                <span>{isVerticalDragReady ? 'Release for Main App' : 'Swipe up'}</span>
-              </div>
-            )}
-
             <div
-              className="h-1 rounded-full transition-all duration-200"
-              style={{
-                width:
-                  dragFeedback?.kind === 'vertical-exit'
-                    ? isVerticalDragReady
-                      ? '56px'
-                      : '44px'
-                    : '38px',
-                backgroundColor:
-                  dragFeedback?.kind === 'vertical-exit'
-                    ? activePalette.primary
-                    : darkMode
-                    ? 'rgba(255,255,255,0.34)'
-                    : 'rgba(15,23,42,0.28)',
-                boxShadow: isVerticalDragReady
-                  ? `0 0 12px ${activePalette.primary}`
-                  : undefined,
-              }}
-            />
-          </div>
-        </div>
-      )}
+              className={`px-3 py-1 rounded-full border liquid-glass shadow-xl flex items-center gap-1.5 text-[11px] font-bold ${
+                darkMode
+                  ? 'bg-slate-950/92 text-slate-100 border-white/15'
+                  : 'bg-white/95 text-slate-900 border-slate-200'
+              }`}
+              style={
+                isVerticalDragReady
+                  ? {
+                      borderColor: activePalette.primary,
+                      boxShadow: `0 6px 22px -4px ${activePalette.primary}55`,
+                    }
+                  : undefined
+              }
+            >
+              <ChevronUp
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: activePalette.primary }}
+              />
+              <span>{isVerticalDragReady ? 'Release for Main App' : 'Swipe up'}</span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 3. Sleek Narrative Onboarding Overlay Animation */}
       <AnimatePresence>
@@ -749,7 +741,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
                           scale: [1, 0.92, 1],
                         }}
                         transition={{ duration: 2.3, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
-                        className={`absolute inset-x-7 bottom-4 h-16 rounded-xl border backdrop-blur-md flex flex-col items-center justify-between py-2 ${
+                        className={`absolute inset-x-7 bottom-4 h-16 rounded-xl border backdrop-blur-md flex items-center justify-center py-2 ${
                           darkMode
                             ? 'bg-slate-950/90 border-white/15'
                             : 'bg-white/95 border-slate-200 shadow-sm'
@@ -762,10 +754,6 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
                           className="w-4 h-4"
                           style={{ color: activePalette.primary }}
                         />
-                        <span
-                          className="w-9 h-1 rounded-full"
-                          style={{ backgroundColor: activePalette.primary }}
-                        />
                       </motion.div>
                     </div>
 
@@ -774,7 +762,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
                         Swipe Up to Return
                       </h3>
                       <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                        Swipe up from the bottom bar anytime to return to the main app.
+                        Swipe up anywhere anytime to return to the main app.
                       </p>
                     </div>
 

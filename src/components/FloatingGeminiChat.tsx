@@ -3631,13 +3631,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 />
                 <ModeToggleButton
                   mode="web"
+                  iconOnly
                   enabled={enableWebSearch}
                   onClick={(e) => {
                     e.stopPropagation();
                     setEnableWebSearch((prev) => !prev);
                   }}
                   darkMode={darkMode}
-                  label="Web"
+                  label="Live Web Search"
                   size="xs"
                   title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
                 />
@@ -3657,7 +3658,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
                 {enableThinking && (
                   <span
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9px] font-bold shrink-0"
+                    className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
                     style={{
                       background: darkMode
                         ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
@@ -3667,9 +3668,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       boxShadow: darkMode ? '0 0 10px -2px rgba(168, 85, 247, 0.5)' : undefined,
                     }}
                     title="High Thinking Mode is enabled in Settings"
+                    aria-label="High Thinking Mode ON"
                   >
-                    <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-2.5 h-2.5" />
-                    <span>High</span>
+                    <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3 h-3" />
                   </span>
                 )}
               </div>
@@ -4104,7 +4105,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           ? 'Add a Gemini API key in Settings'
                           : undefined
                       }
-                      className={`w-full bg-transparent border-0 text-[12.5px] leading-snug resize-none min-h-[24px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                      className={`w-full bg-transparent border-0 text-[12px] placeholder:text-[10.5px] leading-snug resize-none min-h-[24px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
                         darkMode
                           ? 'text-slate-100 placeholder-slate-400/75'
                           : 'text-slate-900 placeholder-slate-500/80'

@@ -14799,15 +14799,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               : 'bg-white/85 border-slate-200/90 text-slate-900'
           }`}
         >
-          {/* Single-row compact 42px Mobile Bar */}
-          <div className="h-[42px] px-2 flex items-center gap-1.5">
+          {/* Single-row compact 38px Mobile Bar */}
+          <div className="h-[38px] px-1.5 flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
                 setMobileNavTab('pages');
                 setMobilePagesOpen(true);
               }}
-              className={`flex-1 min-w-0 h-8 px-2 rounded-xl border flex items-center gap-1.5 text-left transition active:scale-[0.98] ${
+              className={`flex-1 min-w-0 h-7 px-2 rounded-lg border flex items-center gap-1.5 text-left transition active:scale-[0.98] ${
                 darkMode
                   ? 'bg-white/[0.05] border-white/10 active:bg-white/10'
                   : 'bg-white/80 border-slate-200/90 active:bg-slate-100'
@@ -14821,18 +14821,18 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 }}
               />
               <span
-                className={`text-[12.5px] font-bold truncate flex-1 ${
+                className={`text-[12px] font-bold truncate flex-1 ${
                   darkMode ? 'text-white' : 'text-slate-900'
                 }`}
               >
                 {currentSection?.title || currentNotebook?.title || 'Notes'}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
             </button>
 
             {!standalone && onSelectStudioSurface && (
               <div
-                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
+                className={`inline-flex items-center gap-1 px-1 py-0.5 rounded-full border shrink-0 ${
                   darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
                 }`}
                 role="group"
@@ -14850,7 +14850,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     >
                       <span
                         className={`block rounded-full transition-all ${
-                          isCur ? 'w-3.5 h-1.5' : 'w-1.5 h-1.5 opacity-40'
+                          isCur ? 'w-3 h-1.5' : 'w-1.5 h-1.5 opacity-40'
                         }`}
                         style={{
                           backgroundColor: isCur
@@ -14869,7 +14869,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
             <button
               type="button"
               onClick={handleToggleReadMode}
-              className={`w-8 h-8 rounded-xl border shrink-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${
+              className={`w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${
                 isReadMode
                   ? darkMode
                     ? 'text-white'
@@ -14893,7 +14893,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               title={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
             >
               <Eye
-                className={`w-3.5 h-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                className={`w-3 h-3 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                   isReadMode ? 'scale-110' : 'scale-100'
                 }`}
               />
@@ -14903,7 +14903,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               type="button"
               onClick={handleToggleSearch}
               disabled={!currentNotebook}
-              className={`w-8 h-8 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40 ${
+              className={`w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40 ${
                 isSearchOpen
                   ? darkMode
                     ? 'text-white'
@@ -14924,7 +14924,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
               aria-label="Search sections and pages"
               title="Search sections & pages"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3 h-3" />
             </button>
 
             <div
@@ -14938,7 +14938,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   onClick={handleAddPage}
                   disabled={!currentNotebook || !currentSection}
                   tabIndex={isReadMode ? -1 : undefined}
-                  className="w-8 h-8 rounded-xl border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40"
+                  className="w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40"
                   style={{
                     backgroundColor: `${activePalette.primary}20`,
                     borderColor: `${activePalette.primary}45`,
@@ -14947,7 +14947,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   aria-label="New Page"
                   title="New Page"
                 >
-                  <FilePlus className="w-4 h-4" />
+                  <FilePlus className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

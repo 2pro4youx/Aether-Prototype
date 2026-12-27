@@ -2373,16 +2373,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             : 'bg-white/85 border-slate-200/90 text-slate-900'
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <div
-            className="w-7 h-7 rounded-lg flex items-center justify-center shadow-sm text-slate-950 font-bold shrink-0"
+            className="w-6 h-6 rounded-lg flex items-center justify-center shadow-sm text-slate-950 font-bold shrink-0"
             style={{
               background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
             }}
           >
-            <BookOpen className="w-3.5 h-3.5 stroke-[2.2]" />
+            <BookOpen className="w-3 h-3 stroke-[2.2]" />
           </div>
-          <h1 className="text-[12.5px] font-bold tracking-tight truncate min-w-0">
+          <h1 className="text-[12px] font-bold tracking-tight truncate min-w-0">
             {workspaceName?.trim() || 'Studio'}
           </h1>
           {onSelectStudioSurface && (
@@ -2405,7 +2405,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   >
                     <span
                       className={`block rounded-full transition-all ${
-                        isCur ? 'w-3.5 h-1.5' : 'w-1.5 h-1.5 opacity-40'
+                        isCur ? 'w-3 h-1.5' : 'w-1.5 h-1.5 opacity-40'
                       }`}
                       style={{
                         backgroundColor: isCur
@@ -2438,7 +2438,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }
                 : undefined
             }
-            className={`adaptive-icon-btn relative h-8 px-2 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
+            className={`adaptive-icon-btn relative h-7 px-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition active:scale-95 ${
               mobileActivePane === 'sources'
                 ? ''
                 : darkMode
@@ -2448,11 +2448,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             aria-label="Toggle Sources Deck"
             title="Sources Deck"
           >
-            <BookOpen className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+            <BookOpen className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
             <span className="mobile-hide-icon-text">Sources</span>
             {sources.length > 0 && (
               <span
-                className="min-w-[15px] h-3.5 px-1 rounded-full text-[9px] font-mono font-bold flex items-center justify-center shrink-0"
+                className="min-w-[14px] h-3.5 px-1 rounded-full text-[8.5px] font-mono font-bold flex items-center justify-center shrink-0"
                 style={{
                   backgroundColor: activePalette.primary,
                   color: '#0f172a',
@@ -2476,7 +2476,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }
                 : undefined
             }
-            className={`adaptive-icon-btn h-8 px-2 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition active:scale-95 ${
+            className={`adaptive-icon-btn h-7 px-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition active:scale-95 ${
               mobileActivePane === 'studio'
                 ? ''
                 : darkMode
@@ -2486,7 +2486,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             aria-label="Toggle Studio Generators"
             title="Studio"
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.accent }} />
+            <Sparkles className="w-3 h-3 shrink-0" style={{ color: activePalette.accent }} />
             <span className="mobile-hide-icon-text">Studio</span>
           </button>
         </div>
@@ -3114,29 +3114,128 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </h3>
             </div>
 
-            {/* Mobile Slim Chat Controls Row */}
-            <div className="flex md:hidden items-center justify-between gap-1.5 w-full">
-              <ModeToggleButton
-                mode="unhinged"
-                enabled={unhingedMode}
-                onClick={() => setUnhingedMode((prev) => !prev)}
-                darkMode={darkMode}
-                label={unhingedMode ? 'Unhinged' : 'Grounded'}
-                size="sm"
-                title={unhingedMode ? 'Unhinged Mode ON — click to return to Grounded mode' : 'Unhinged Mode OFF — click to talk freely outside sources'}
-              />
+            {/* Mobile Slim Chat Controls Row (compact icon toggles, zero overflow) */}
+            <div className="flex md:hidden items-center justify-between gap-1.5 w-full min-w-0">
+              <div className="flex items-center gap-1 shrink-0">
+                <ModeToggleButton
+                  mode="grounded"
+                  iconOnly
+                  enabled={!unhingedMode}
+                  onClick={() => setUnhingedMode((prev) => !prev)}
+                  darkMode={darkMode}
+                  label={unhingedMode ? 'Grounded OFF (Unhinged)' : 'Grounded ON'}
+                  size="xs"
+                  title={unhingedMode ? 'Unhinged Mode ON — click to return to Grounded mode' : 'Grounded Mode ON — click to talk freely outside sources'}
+                />
 
+                <ModeToggleButton
+                  mode="web"
+                  iconOnly
+                  enabled={enableWebSearch}
+                  onClick={() => setEnableWebSearch((prev) => !prev)}
+                  darkMode={darkMode}
+                  label="Live Web Search"
+                  size="xs"
+                  title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
+                />
+
+                {enableThinking && (
+                  <span
+                    className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                    style={{
+                      background: darkMode
+                        ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
+                        : 'linear-gradient(135deg, rgba(168, 85, 247, 0.18), rgba(139, 92, 246, 0.08))',
+                      borderColor: darkMode ? 'rgba(192, 132, 252, 0.78)' : 'rgba(124, 58, 237, 0.5)',
+                      color: darkMode ? '#e9d5ff' : '#6d28d9',
+                    }}
+                    title="High Thinking Mode ON"
+                    aria-label="High Thinking Mode ON"
+                  >
+                    <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3 h-3" />
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 min-w-0 flex-1 justify-end">
+                <ResponseLengthDropdown
+                  value={responseLength}
+                  onChange={setResponseLength}
+                  activePalette={activePalette}
+                  darkMode={darkMode}
+                  compact
+                  align="right"
+                  direction="down"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setIsMobileModelSheetOpen(true)}
+                  className={`h-6 px-2 rounded-lg text-[10px] font-semibold flex items-center gap-1 border transition active:scale-95 min-w-0 max-w-[144px] ${
+                    darkMode
+                      ? 'bg-white/[0.06] border-white/12 text-slate-100'
+                      : 'bg-white border-slate-200 text-slate-800 shadow-xs'
+                  }`}
+                >
+                  <Bot className="w-2.5 h-2.5 shrink-0" style={{ color: activePalette.primary }} />
+                  <span className="truncate">{activeModelObj.name}</span>
+                  <ChevronDown className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                </button>
+              </div>
+            </div>
+
+            <div className="hidden md:flex items-center gap-1.5 shrink-0">
+              {/* Live Web Search Toggle (Icon Only) */}
               <ModeToggleButton
                 mode="web"
+                iconOnly
                 enabled={enableWebSearch}
                 onClick={() => setEnableWebSearch((prev) => !prev)}
                 darkMode={darkMode}
-                label="Web"
+                label="Live Web Search"
                 size="sm"
-                className="px-2"
-                title={enableWebSearch ? 'Live Web Search ON — click to disable' : 'Live Web Search OFF — click to enable'}
+                title={
+                  enableWebSearch
+                    ? 'Live Google Search & URL browsing ON — click to disable'
+                    : 'Live Google Search & URL browsing OFF — click to enable'
+                }
               />
 
+              {/* Grounded / Unhinged Toggle (Icon Only) */}
+              <ModeToggleButton
+                mode="grounded"
+                iconOnly
+                enabled={!unhingedMode}
+                onClick={() => setUnhingedMode((prev) => !prev)}
+                darkMode={darkMode}
+                label={unhingedMode ? 'Grounded OFF (Unhinged)' : 'Grounded ON'}
+                size="sm"
+                title={
+                  unhingedMode
+                    ? 'Unhinged Mode ON — click to return to Grounded mode'
+                    : 'Grounded Mode ON — click to allow Unhinged outside knowledge'
+                }
+              />
+
+              {enableThinking && (
+                <span
+                  className="w-7 h-7 rounded-lg border flex items-center justify-center shrink-0"
+                  style={{
+                    background: darkMode
+                      ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
+                      : 'linear-gradient(135deg, rgba(168, 85, 247, 0.18), rgba(139, 92, 246, 0.08))',
+                    borderColor: darkMode ? 'rgba(192, 132, 252, 0.78)' : 'rgba(124, 58, 237, 0.5)',
+                    color: darkMode ? '#e9d5ff' : '#6d28d9',
+                    boxShadow: darkMode ? '0 0 12px -2px rgba(168, 85, 247, 0.48)' : undefined,
+                  }}
+                  title="High Thinking Mode is enabled in Settings"
+                  aria-label="High Thinking Mode ON"
+                >
+                  <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3.5 h-3.5" />
+                </span>
+              )}
+
+              {/* AI Response Length Selector */}
               <ResponseLengthDropdown
                 value={responseLength}
                 onChange={setResponseLength}
@@ -3147,94 +3246,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 direction="down"
               />
 
-              <button
-                type="button"
-                onClick={() => setIsMobileModelSheetOpen(true)}
-                className={`h-8 px-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 border transition active:scale-95 min-w-0 max-w-[40%] ${
-                  darkMode
-                    ? 'bg-white/[0.06] border-white/12 text-slate-100'
-                    : 'bg-white border-slate-200 text-slate-800 shadow-xs'
-                }`}
-              >
-                <Bot className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
-                <span className="truncate">{activeModelObj.name}</span>
-                <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
-              </button>
-            </div>
-
-            <div className="hidden md:flex items-center gap-2 shrink-0">
-              {/* Live Web Search Toggle (Desktop >= 768px) */}
-              <ModeToggleButton
-                mode="web"
-                enabled={enableWebSearch}
-                onClick={() => setEnableWebSearch((prev) => !prev)}
-                darkMode={darkMode}
-                label="Web"
-                size="sm"
-                title={
-                  enableWebSearch
-                    ? 'Live Google Search & URL browsing ON — click to disable'
-                    : 'Live Google Search & URL browsing OFF — click to enable'
-                }
-              />
-
-              {/* Unhinged Mode Toggle (Desktop >= 768px) */}
-              <ModeToggleButton
-                mode="unhinged"
-                enabled={unhingedMode}
-                onClick={() => setUnhingedMode((prev) => !prev)}
-                darkMode={darkMode}
-                label="Unhinged"
-                size="sm"
-                title={
-                  unhingedMode
-                    ? 'Unhinged Mode ON — Source restrictions removed; AI can freely discuss outside ideas & topics'
-                    : 'Unhinged Mode OFF — Click to remove source restrictions so AI can talk freely outside your sources & notes'
-                }
-              />
-
-              {/* AI Response Length Selector */}
-              <ResponseLengthDropdown
-                value={responseLength}
-                onChange={setResponseLength}
-                activePalette={activePalette}
-                darkMode={darkMode}
-                align="right"
-                direction="down"
-              />
-
               {/* Portal-Backed Model Selector Dropdown (Desktop >= 768px — never clipped behind chat content) */}
               <ModelSelectorDropdown
                 selectedModel={selectedModel}
                 onSelectModel={(id) => onChangeModel?.(id)}
                 activePalette={activePalette}
                 darkMode={darkMode}
+                compact
                 align="right"
                 title="Switch Grounded Gemini Model"
-                triggerClassName={`px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition select-none liquid-glass-tile cursor-pointer ${
+                triggerClassName={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 border transition select-none liquid-glass-tile cursor-pointer ${
                   darkMode
                     ? 'bg-slate-900/90 border-white/15 text-slate-200 hover:text-white hover:bg-slate-800'
                     : 'bg-white/95 border-slate-300 text-slate-800 hover:text-slate-950 hover:bg-white shadow-xs'
                 }`}
               />
-
-              {enableThinking && (
-                <span
-                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[10px] font-bold border shrink-0"
-                  style={{
-                    background: darkMode
-                      ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.34), rgba(139, 92, 246, 0.16))'
-                      : 'linear-gradient(135deg, rgba(168, 85, 247, 0.18), rgba(139, 92, 246, 0.08))',
-                    borderColor: darkMode ? 'rgba(192, 132, 252, 0.78)' : 'rgba(124, 58, 237, 0.5)',
-                    color: darkMode ? '#e9d5ff' : '#6d28d9',
-                    boxShadow: darkMode ? '0 0 12px -2px rgba(168, 85, 247, 0.48)' : undefined,
-                  }}
-                  title="High Thinking Mode is enabled in Settings"
-                >
-                  <ModeStateIcon mode="thinking" enabled={true} darkMode={darkMode} className="w-3 h-3" />
-                  <span>Thinking</span>
-                </span>
-              )}
             </div>
           </div>
 
@@ -3482,7 +3508,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className={`flex items-end gap-1.5 px-2 py-1 rounded-xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
+              className={`flex items-end gap-1 px-1.5 py-1 rounded-xl border gemini-prompt-dock transition-[border-color,box-shadow,background-color] ${
                 darkMode
                   ? 'bg-slate-950/45 border-white/12 text-slate-100'
                   : 'bg-white/95 border-slate-300 text-slate-900 shadow-xs'
@@ -3494,7 +3520,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 type="button"
                 disabled={!canUseAi}
                 onClick={() => fileInputRef.current?.click()}
-                className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed mb-0.5 ${
+                className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed mb-0.5 ${
                   attachments.length > 0
                     ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
                     : darkMode
@@ -3510,7 +3536,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 }
                 aria-label="Attach files"
               >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <Plus className="w-3 h-3 stroke-[2.5]" />
               </button>
 
               <div className="relative flex-1 flex items-end min-w-0">
@@ -3564,7 +3590,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       ? 'Add a Gemini API key in Settings to enable Aether Studio AI'
                       : undefined
                   }
-                  className={`w-full bg-transparent border-0 px-1 py-1.5 text-[14px] md:text-[13px] leading-snug resize-none min-h-[34px] max-h-[112px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                  className={`w-full bg-transparent border-0 px-1 py-1 text-[13px] md:text-[12.5px] placeholder:text-[10.5px] leading-snug resize-none min-h-[28px] max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
                     darkMode
                       ? 'text-slate-100 placeholder-slate-500'
                       : 'text-slate-900 placeholder-slate-400'
@@ -3577,7 +3603,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   <button
                     type="button"
                     onClick={() => scrollToBottom(false)}
-                    className={`w-7 h-7 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95 ${
+                    className={`w-6 h-6 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95 ${
                       isAwayFromBottom ? 'opacity-100' : 'opacity-75 hover:opacity-100'
                     }`}
                     style={{
@@ -3591,18 +3617,18 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     title="Scroll to bottom of conversation"
                     aria-label="Scroll to bottom of conversation"
                   >
-                    <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <ArrowDown className="w-3 h-3 stroke-[2.5]" />
                   </button>
                 )}
                 {isLoading ? (
                   <button
                     type="button"
                     onClick={handleStopResponse}
-                    className="w-7 h-7 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
+                    className="w-6 h-6 rounded-lg bg-rose-500 hover:bg-rose-600 text-white transition shadow cursor-pointer flex items-center justify-center animate-pulse"
                     title="Stop response"
                     aria-label="Stop response"
                   >
-                    <Square className="w-3 h-3 fill-current" />
+                    <Square className="w-2.5 h-2.5 fill-current" />
                   </button>
                 ) : (
                   <button
@@ -3611,7 +3637,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     style={{
                       background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
                     }}
-                    className="w-7 h-7 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
+                    className="w-6 h-6 rounded-lg text-slate-950 disabled:opacity-40 disabled:cursor-not-allowed transition shadow hover:opacity-95 cursor-pointer flex items-center justify-center active:scale-95"
                     title={
                       !isOnline
                         ? 'Offline — AI RAG chat requires an internet connection'
@@ -3621,7 +3647,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     }
                     aria-label="Send message"
                   >
-                    <Send className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <Send className="w-3 h-3 stroke-[2.5]" />
                   </button>
                 )}
               </div>
@@ -3921,79 +3947,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         </motion.div>
       </div>
 
-      {/* ================= MOBILE THUMB-ZONE BOTTOM NAVIGATION BAR (< 768px ONLY) ================= */}
-      <nav
-        aria-label="Aether Studio Workspace Navigation"
-        className={`md:hidden shrink-0 border-t backdrop-blur-md px-3 pt-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom,0px))] relative z-30 ${
-          darkMode
-            ? 'bg-slate-950/90 border-white/10'
-            : 'bg-white/95 border-slate-200/90 shadow-[0_-6px_20px_-8px_rgba(15,23,42,0.08)]'
-        }`}
-      >
-        <div className="grid grid-cols-3 gap-1.5 max-w-md mx-auto">
-          {/* 1. Gemini Workspace Launcher (replaces Sources in mobile bottom bar) */}
-          <button
-            type="button"
-            onClick={() => onOpenGeminiWorkspace?.()}
-            disabled={!onOpenGeminiWorkspace}
-            className={`relative min-h-[50px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 disabled:opacity-40 ${
-              darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            <Bot className="w-[18px] h-[18px]" style={{ color: activePalette.primary }} />
-            <span className="text-[11px] font-bold tracking-tight leading-none">Gemini</span>
-          </button>
-
-          {/* 2. Chat Pane (Active center tab) */}
-          <button
-            type="button"
-            onClick={() => setMobileActivePane('chat')}
-            className={`relative min-h-[50px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
-              mobileActivePane === 'chat'
-                ? darkMode
-                  ? 'text-white'
-                  : 'text-slate-950'
-                : darkMode
-                ? 'text-slate-400'
-                : 'text-slate-500'
-            }`}
-            style={
-              mobileActivePane === 'chat'
-                ? {
-                    backgroundColor: `${activePalette.primary}1e`,
-                    color: darkMode ? '#ffffff' : activePalette.primary,
-                  }
-                : undefined
-            }
-          >
-            {mobileActivePane === 'chat' && (
-              <motion.span
-                layoutId="nlm-mobile-tab-bar-pill"
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-full"
-                style={{ backgroundColor: activePalette.primary }}
-              />
-            )}
-            <Brain
-              className="w-[18px] h-[18px]"
-              style={mobileActivePane === 'chat' ? { color: activePalette.primary } : undefined}
-            />
-            <span className="text-[11px] font-bold tracking-tight leading-none">Chat</span>
-          </button>
-
-          {/* 3. Aether-Notes Launcher (replaces Studio in mobile bottom bar) */}
-          <button
-            type="button"
-            onClick={onOpenOneNoteNotes}
-            className={`relative min-h-[50px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition active:scale-95 ${
-              darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            <FileText className="w-[18px] h-[18px]" style={{ color: activePalette.accent }} />
-            <span className="text-[11px] font-bold tracking-tight leading-none">Notes</span>
-          </button>
-        </div>
-      </nav>
+      {/* Mobile Workspace Navigation Bar intentionally removed — full-screen swipe gestures handle Gemini / Chat / Notes switching */}
 
       {/* ================= MOBILE MODEL & MODE BOTTOM SHEET (Portaled, Zero Clipping) ================= */}
       {isMobileModelSheetOpen &&

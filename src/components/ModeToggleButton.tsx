@@ -1,8 +1,8 @@
 import React from 'react';
-import { Globe, Brain, Flame } from 'lucide-react';
+import { Globe, Brain, Flame, ShieldCheck } from 'lucide-react';
 import { motion } from 'motion/react';
 
-export type AgentModeKind = 'web' | 'thinking' | 'unhinged';
+export type AgentModeKind = 'web' | 'thinking' | 'unhinged' | 'grounded';
 
 interface ModeTheme {
   accentDark: string;
@@ -61,6 +61,20 @@ const MODE_THEMES: Record<AgentModeKind, ModeTheme> = {
     dotColorLight: '#e11d48',
     dotGlow: '0 0 9px rgba(251, 113, 133, 0.95)',
     iconGlow: 'drop-shadow(0 0 6px rgba(251, 113, 133, 0.82))',
+  },
+  grounded: {
+    accentDark: '#6ee7b7',
+    accentLight: '#047857',
+    bgDark: 'linear-gradient(135deg, rgba(16, 185, 129, 0.32) 0%, rgba(20, 184, 166, 0.16) 100%)',
+    bgLight: 'linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(20, 184, 166, 0.08) 100%)',
+    borderDark: 'rgba(52, 211, 153, 0.78)',
+    borderLight: 'rgba(5, 150, 105, 0.56)',
+    glowDark: '0 0 15px -2px rgba(16, 185, 129, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.24)',
+    glowLight: '0 2px 10px -2px rgba(5, 150, 105, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+    dotColorDark: '#6ee7b7',
+    dotColorLight: '#059669',
+    dotGlow: '0 0 8px rgba(52, 211, 153, 0.95)',
+    iconGlow: 'drop-shadow(0 0 5px rgba(52, 211, 153, 0.72))',
   },
 };
 
@@ -130,6 +144,22 @@ export const ModeStateIcon: React.FC<ModeIconProps> = ({
           }}
         />
       )}
+      {mode === 'grounded' && (
+        <ShieldCheck
+          className={`w-full h-full transition-all duration-200 ${
+            enabled ? 'opacity-100 scale-105' : 'opacity-45 scale-95'
+          }`}
+          style={{
+            color: enabled ? (darkMode ? theme.accentDark : theme.accentLight) : undefined,
+            fill: enabled
+              ? darkMode
+                ? 'rgba(52, 211, 153, 0.18)'
+                : 'rgba(5, 150, 105, 0.12)'
+              : 'none',
+            filter: enabled && darkMode ? theme.iconGlow : undefined,
+          }}
+        />
+      )}
 
       {/* Animated diagonal OFF slash — immediately signals disabled state even in peripheral vision */}
       <svg
@@ -181,11 +211,12 @@ export interface ModeToggleButtonProps {
   subtitle?: string;
   title?: string;
   size?: 'xs' | 'dock' | 'sm' | 'md' | 'tile';
+  iconOnly?: boolean;
   className?: string;
 }
 
 /**
- * Sleek, unmistakably clear ON/OFF toggle button for Web Search, Deep Thinking, and Unhinged Mode.
+ * Sleek, unmistakably clear ON/OFF toggle button for Web Search, Deep Thinking, Grounded, and Unhinged modes.
  * Uses explicit background gradients (never clobbered by `.liquid-glass-tile`), a lit/hollow status dot,
  * and an animated icon slash when disabled.
  */
@@ -198,9 +229,50 @@ export const ModeToggleButton: React.FC<ModeToggleButtonProps> = ({
   subtitle,
   title,
   size = 'sm',
+  iconOnly = false,
   className = '',
 }) => {
   const theme = MODE_THEMES[mode];
+
+  if (iconOnly) {
+    const dim =
+      size === 'xs'
+        ? 'w-6 h-6 rounded-lg'
+        : size === 'md'
+        ? 'w-8 h-8 rounded-xl'
+        : 'w-7 h-7 rounded-lg';
+    const iconDim = size === 'xs' ? 'w-3 h-3' : 'w-3.5 h-3.5';
+
+    return (
+      <motion.button
+        type="button"
+        whileTap={{ scale: 0.92 }}
+        onClick={onClick}
+        aria-pressed={enabled}
+        aria-label={label}
+        title={title || label}
+        className={`inline-flex items-center justify-center border transition-all duration-200 select-none cursor-pointer shrink-0 ${dim} ${
+          enabled
+            ? ''
+            : darkMode
+            ? 'bg-white/[0.03] border-white/10 text-slate-400/75 hover:text-slate-200 hover:bg-white/[0.08] hover:border-white/20'
+            : 'bg-slate-900/[0.03] border-slate-300/80 text-slate-500/85 hover:text-slate-800 hover:bg-slate-200/60 hover:border-slate-400/70'
+        } ${className}`}
+        style={
+          enabled
+            ? {
+                background: darkMode ? theme.bgDark : theme.bgLight,
+                borderColor: darkMode ? theme.borderDark : theme.borderLight,
+                color: darkMode ? theme.accentDark : theme.accentLight,
+                boxShadow: darkMode ? theme.glowDark : theme.glowLight,
+              }
+            : undefined
+        }
+      >
+        <ModeStateIcon mode={mode} enabled={enabled} darkMode={darkMode} className={iconDim} />
+      </motion.button>
+    );
+  }
 
   if (size === 'tile') {
     return (
