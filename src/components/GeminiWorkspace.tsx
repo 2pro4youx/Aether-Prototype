@@ -51,6 +51,7 @@ import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { OneNoteScopeDropdown } from './OneNoteScopeBar';
 import { ModeToggleButton } from './ModeToggleButton';
+import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
 import {
   callGeminiChat,
   deriveImmediateChatTitle,
@@ -2967,6 +2968,41 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     : `0 0 14px -3px ${activePalette.primary}28, inset 0 0 10px ${activePalette.primary}0c`,
                 }}
               >
+                {/* Floating Scroll-to-Bottom Button (centered above textbox when >= 2 messages & away from bottom) */}
+                <AnimatePresence>
+                  {currentConversation && currentConversation.messages.length >= 2 && isAwayFromBottom && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.9 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute bottom-full inset-x-0 mb-2 flex justify-center pointer-events-none z-20"
+                    >
+                      <motion.button
+                        whileHover={{ scale: 1.06 }}
+                        whileTap={{ scale: 0.94 }}
+                        type="button"
+                        onClick={() => {
+                          isRestoringScrollRef.current = false;
+                          scrollToBottom(false);
+                        }}
+                        className={`pointer-events-auto inline-flex items-center justify-center w-7 h-7 rounded-full border shadow-lg transition cursor-pointer backdrop-blur-md ${
+                          darkMode ? 'bg-[#090d16]/86 text-slate-100' : 'bg-white/92 text-slate-800'
+                        }`}
+                        style={{
+                          borderColor: `${activePalette.primary}99`,
+                          color: activePalette.primary,
+                          boxShadow: `0 4px 16px -2px ${activePalette.primary}45`,
+                        }}
+                        title="Scroll to bottom of conversation"
+                        aria-label="Scroll to bottom of conversation"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                      </motion.button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
                 {/* Active Reply Context Banner */}
                 {replyingTo && (
                   <div
@@ -3231,28 +3267,9 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                     </div>
                   </div>
 
-                  {/* Send & Scroll-to-Bottom Actions */}
+                  {/* Voice Mic (coming soon) & Send / Stop Actions */}
                   <div className="order-3 sm:order-4 flex items-center gap-1 shrink-0">
-                    {currentConversation && currentConversation.messages.length >= 2 && isAwayFromBottom && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          isRestoringScrollRef.current = false;
-                          scrollToBottom(false);
-                        }}
-                        className="w-6 h-6 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 cursor-pointer hover:scale-105 active:scale-95"
-                        style={{
-                          background: `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`,
-                          borderColor: `${activePalette.primary}cc`,
-                          color: activePalette.primary,
-                          boxShadow: `0 0 10px ${activePalette.primary}45`,
-                        }}
-                        title="Scroll to bottom of conversation"
-                        aria-label="Scroll to bottom of conversation"
-                      >
-                        <ArrowDown className="w-3 h-3 stroke-[2.5]" />
-                      </button>
-                    )}
+                    <VoiceMicWaveformButton darkMode={darkMode} shape="pill" size="xs" />
 
                     {isLoading ? (
                       <button

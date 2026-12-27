@@ -54,6 +54,7 @@ import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { OneNoteScopeDropdown } from './OneNoteScopeBar';
 import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
+import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
 import { LiquidGlassSvgFilter } from './LiquidGlassFilter';
 import { UniversalDocumentViewer } from './UniversalDocumentViewer';
 import {
@@ -3886,7 +3887,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               >
                 {/* Floating Scroll-to-Bottom Pill (appears cleanly above dock only when scrolled away from latest message) */}
                 <AnimatePresence>
-                  {messages.length > 1 && isAwayFromBottom && (
+                  {messages.length >= 2 && isAwayFromBottom && (
                     <motion.div
                       initial={{ opacity: 0, y: 8, scale: 0.9 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -4302,8 +4303,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       )}
                     </div>
 
-                    {/* Right Action Cluster: Circular Send / Stop */}
+                    {/* Right Action Cluster: Voice Mic (coming soon) + Circular Send / Stop */}
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <VoiceMicWaveformButton darkMode={darkMode} shape="pill" size="sm" />
                       {isLoading ? (
                         <motion.button
                           whileHover={{ scale: 1.06 }}

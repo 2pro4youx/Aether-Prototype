@@ -49,6 +49,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
 import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
+import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
@@ -3503,7 +3504,40 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
             )}
 
-            <form
+            <div className="relative">
+              {/* Floating Scroll-to-Bottom Button (centered above textbox when >= 2 messages & away from bottom) */}
+              <AnimatePresence>
+                {messages.length >= 2 && isAwayFromBottom && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.9 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute bottom-full inset-x-0 mb-2 flex justify-center pointer-events-none z-30"
+                  >
+                    <motion.button
+                      whileHover={{ scale: 1.06 }}
+                      whileTap={{ scale: 0.94 }}
+                      type="button"
+                      onClick={() => scrollToBottom(false)}
+                      className={`pointer-events-auto inline-flex items-center justify-center w-7 h-7 rounded-full border shadow-lg transition cursor-pointer backdrop-blur-md ${
+                        darkMode ? 'bg-[#090d16]/86 text-slate-100' : 'bg-white/92 text-slate-800'
+                      }`}
+                      style={{
+                        borderColor: `${activePalette.primary}99`,
+                        color: activePalette.primary,
+                        boxShadow: `0 4px 16px -2px ${activePalette.primary}45`,
+                      }}
+                      title="Scroll to bottom of conversation"
+                      aria-label="Scroll to bottom of conversation"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5 stroke-[2.5]" />
+                    </motion.button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSendMessage();
@@ -3599,23 +3633,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {messages.length >= 2 && isAwayFromBottom && (
-                  <button
-                    type="button"
-                    onClick={() => scrollToBottom(false)}
-                    className="w-6 h-6 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center hover:scale-105 active:scale-95"
-                    style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}38, ${activePalette.accent}2c)`,
-                      borderColor: `${activePalette.primary}cc`,
-                      color: activePalette.primary,
-                      boxShadow: `0 0 10px ${activePalette.primary}45`,
-                    }}
-                    title="Scroll to bottom of conversation"
-                    aria-label="Scroll to bottom of conversation"
-                  >
-                    <ArrowDown className="w-3 h-3 stroke-[2.5]" />
-                  </button>
-                )}
+                <VoiceMicWaveformButton darkMode={darkMode} shape="rounded" size="xs" />
                 {isLoading ? (
                   <button
                     type="button"
@@ -3647,7 +3665,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   </button>
                 )}
               </div>
-            </form>
+              </form>
+            </div>
           </div>
         </div>
 
