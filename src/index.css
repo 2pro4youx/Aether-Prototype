@@ -110,8 +110,13 @@ body {
 }
 
 /* Primary Apple Liquid Frost Glass Container */
+@layer components {
+  .liquid-glass {
+    position: relative;
+  }
+}
+
 .liquid-glass {
-  position: relative;
   isolation: isolate;
   --pointer-x: -9999px;
   --pointer-y: -9999px;

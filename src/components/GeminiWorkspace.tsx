@@ -2582,7 +2582,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
             {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
             <header
               data-workspace-swipe-header="true"
-              className={`md:hidden absolute top-[calc(0.45rem+env(safe-area-inset-top,0px))] inset-x-2 rounded-2xl liquid-glass no-lift border px-1.5 py-1 shadow-lg flex items-center justify-between gap-1 z-50 ${
+              className={`md:hidden absolute top-[calc(0.45rem+env(safe-area-inset-top,0px))] left-2 right-2 w-auto box-border overflow-hidden rounded-2xl liquid-glass no-lift border px-1.5 py-1 shadow-lg flex items-center justify-between gap-1 z-50 ${
                 darkMode
                   ? 'border-white/12 bg-slate-950/78 text-slate-100'
                   : 'border-slate-200/90 bg-white/88 text-slate-900'
@@ -2675,10 +2675,12 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               </div>
             </header>
 
-            {/* ================= DESKTOP COMPACT LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}
+            {/* ================= DESKTOP COMPACT FLOATING LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}
             <header
-              className={`hidden md:flex mx-3 mt-2 mb-0 rounded-2xl liquid-glass no-lift border px-2.5 py-1 min-h-[38px] items-center justify-between gap-2.5 shrink-0 shadow-lg relative z-50 ${
-                darkMode ? 'border-white/10' : 'border-slate-200/90'
+              className={`hidden md:flex md:absolute top-2.5 left-3 right-3 w-auto box-border rounded-2xl liquid-glass no-lift border px-2.5 py-1 min-h-[38px] items-center justify-between gap-2.5 shadow-lg z-50 ${
+                darkMode
+                  ? 'border-white/12 bg-slate-950/78 text-slate-100'
+                  : 'border-slate-200/90 bg-white/88 text-slate-900'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -2771,24 +2773,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 willChange: convBlurPhase === 'idle' ? 'auto' : 'opacity, filter, transform',
               } as React.CSSProperties}
             >
-              {/* Lightweight top dissolve edge — desktop only so mobile floating header sits over clean chat canvas */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none hidden md:block absolute inset-x-0 top-0 h-5 z-20"
-                style={{
-                  background: darkMode
-                    ? 'linear-gradient(to bottom, rgba(2, 6, 23, 0.55) 0%, transparent 100%)'
-                    : 'linear-gradient(to bottom, rgba(248, 250, 252, 0.65) 0%, transparent 100%)',
-                }}
-              />
               <div
                 ref={chatScrollContainerRef}
-                className="flex-1 overflow-y-auto px-2.5 pt-2 sm:px-6 sm:pt-6 custom-scrollbar gemini-chat-canvas relative z-10"
+                className="flex-1 overflow-y-auto px-2.5 pt-2 sm:px-6 sm:pt-4 custom-scrollbar gemini-chat-canvas relative z-10"
               >
                 <div
                   ref={chatContentRef}
                   style={{ paddingBottom: `${promptDockHeight + 24}px` }}
-                  className="pt-[calc(3.25rem+env(safe-area-inset-top,0px))] md:pt-0 space-y-2.5 sm:space-y-4"
+                  className="pt-[calc(3.25rem+env(safe-area-inset-top,0px))] md:pt-12 space-y-2.5 sm:space-y-4"
                 >
                 {!currentConversation || currentConversation.messages.length === 0 ? (
                 /* Empty Chat Welcome Hero */
@@ -3203,7 +3195,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         : replyingTo
                         ? 'Follow up...'
                         : !isMobileViewport
-                        ? `Ask ${geminiName} anything, upload documents, or start an open chat... (Ctrl+V images)`
+                        ? `Ask ${geminiName} anything...`
                         : `Ask ${geminiName}...`
                     }
                     title={
