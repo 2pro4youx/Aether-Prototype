@@ -111,6 +111,32 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec27-v251-calendar-split-ui',
+    tag: 'UI Update',
+    title: 'Calendar Split Vertical Expansion & Tile Proportions',
+    summary:
+      'Expanded the Calendar month grid in both side-by-side split modes so it fills available vertical space cleanly without awkward empty margins.',
+    changes: [
+      'Month grid rows expand evenly using responsive grid tracks in Calendar Left & Calendar Right modes',
+      'Aligned the month header horizontally with the Agenda panel and scaled day numerals and event dots proportionally',
+      'Cleared stale pixel height locks when switching between split and stacked views (+2 minor layout fixes)',
+    ],
+    dateLabel: 'Dec 27, 2026',
+  },
+  {
+    id: 'chg-dec27-v251-mobile-lowend-dashboard-scroll',
+    tag: 'UI Update',
+    title: 'Mobile Metaverse Resize Gate & Smooth Low-End Dashboard Scroll',
+    summary:
+      'Prevented accidental touch resizing on mobile Dashboard cards until Metaverse is active and restored fluid scrolling across Low-End Mode and touchscreens.',
+    changes: [
+      'Disabled corner and bottom-edge resizing on mobile normal view; exposed Metaverse toggle in the mobile toolbar',
+      'Added a zero-RAF wheel momentum pass-through and scroll-chaining fix for Dashboard cards in Low-End Mode',
+      'Added vertical touch-panning support across idle reorder rows and Metaverse backdrops (+4 minor scroll fixes)',
+    ],
+    dateLabel: 'Dec 27, 2026',
+  },
+  {
     id: 'chg-dec26-v250-eclipse-autoconfirm-patch',
     tag: 'Minor Patch',
     title: 'Eclipse Auto-Confirm Mode & Intention Detection',

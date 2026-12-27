@@ -469,7 +469,13 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
     return cells;
   }, [viewMonth]);
 
+  const monthRowCount = Math.max(4, Math.ceil(monthCells.length / 7));
+
   useLayoutEffect(() => {
+    if (viewMode === 'modern-left' || viewMode === 'modern-right') {
+      setMonthGridHeight(null);
+      return;
+    }
     const node = monthGridInnerRef.current;
     if (!node) return;
     const syncHeight = () => {
@@ -727,7 +733,15 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
         const isCompactGrid = viewMode === 'compact' || isModernSplit;
 
         const calendarGridBlock = (
-          <div className={`flex flex-col ${isCompactGrid ? 'gap-2' : 'gap-2.5'} shrink-0`}>
+          <div
+            className={`flex flex-col ${
+              isModernSplit
+                ? 'gap-2.5 flex-1 min-h-0 h-full'
+                : isCompactGrid
+                ? 'gap-2 shrink-0'
+                : 'gap-2.5 shrink-0'
+            }`}
+          >
             {/* Month Controls */}
             <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
               <div className="relative overflow-hidden min-w-0 flex-1 py-0.5">
@@ -762,7 +776,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                     }}
                     style={{ willChange: 'opacity, transform, filter' }}
                     className={`block whitespace-nowrap truncate ${
-                      isCompactGrid ? 'text-[13px]' : 'text-sm'
+                      viewMode === 'compact' ? 'text-[13px]' : 'text-sm'
                     } font-bold tracking-tight ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
                   >
                     {viewMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
@@ -819,14 +833,18 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
             </div>
 
             {/* Weekday Header + Blurred Month Grid */}
-            <div className="flex flex-col shrink-0">
-              <div className={`grid grid-cols-7 ${isCompactGrid ? 'gap-0.5' : 'gap-1'} text-center shrink-0`}>
+            <div className={`flex flex-col ${isModernSplit ? 'flex-1 min-h-0' : 'shrink-0'}`}>
+              <div
+                className={`grid grid-cols-7 ${
+                  isModernSplit ? 'gap-1 sm:gap-1.5' : isCompactGrid ? 'gap-0.5' : 'gap-1'
+                } text-center shrink-0`}
+              >
                 {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((wd, idx) => (
                   <div
                     key={idx}
-                    className={`text-[10px] font-semibold pb-1 ${
-                      darkMode ? 'text-slate-500' : 'text-slate-400'
-                    }`}
+                    className={`${
+                      isModernSplit ? 'text-[11px] pb-1.5' : 'text-[10px] pb-1'
+                    } font-semibold ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}
                   >
                     {wd}
                   </div>
@@ -835,7 +853,11 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
 
               <motion.div
                 initial={false}
-                animate={monthGridHeight !== null ? { height: monthGridHeight } : undefined}
+                animate={
+                  !isModernSplit && monthGridHeight !== null
+                    ? { height: monthGridHeight }
+                    : undefined
+                }
                 transition={{
                   height: {
                     type: 'spring',
@@ -844,9 +866,14 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                     mass: 0.78,
                   },
                 }}
-                className="relative overflow-hidden -mx-1 px-1 -my-0.5 py-0.5"
+                className={`relative overflow-hidden -mx-1 px-1 -my-0.5 py-0.5 ${
+                  isModernSplit ? 'flex-1 min-h-0 flex flex-col' : ''
+                }`}
               >
-                <div ref={monthGridInnerRef} className="relative">
+                <div
+                  ref={monthGridInnerRef}
+                  className={`relative ${isModernSplit ? 'flex-1 min-h-0 flex flex-col' : ''}`}
+                >
                   <AnimatePresence mode="popLayout" initial={false} custom={monthDirection}>
                     <motion.div
                       key={viewMonthKey}
@@ -880,12 +907,28 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                         duration: Math.max(0.2, blurTimings.inSec * 0.62),
                         ease: [0.22, 1, 0.36, 1],
                       }}
-                      style={{ willChange: 'opacity, transform, filter' }}
-                      className={`grid grid-cols-7 ${isCompactGrid ? 'gap-0.5' : 'gap-1'} text-center w-full`}
+                      style={{
+                        willChange: 'opacity, transform, filter',
+                        ...(isModernSplit
+                          ? { gridTemplateRows: `repeat(${monthRowCount}, minmax(26px, 1fr))` }
+                          : {}),
+                      }}
+                      className={`grid grid-cols-7 ${
+                        isModernSplit
+                          ? 'gap-1 sm:gap-1.5 flex-1 min-h-0 h-full'
+                          : isCompactGrid
+                          ? 'gap-0.5'
+                          : 'gap-1'
+                      } text-center w-full`}
                     >
                       {monthCells.map((cell, idx) => {
                         if (!cell.dateKey || !cell.dayNum) {
-                          return <div key={`empty-${idx}`} className="h-8" />;
+                          return (
+                            <div
+                              key={`empty-${idx}`}
+                              className={isModernSplit ? 'h-full min-h-[26px]' : 'h-8'}
+                            />
+                          );
                         }
                         const isSelected = cell.dateKey === selectedDate;
                         const isToday = cell.dateKey === todayKey;
@@ -899,8 +942,12 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                             type="button"
                             onClick={() => setSelectedDate(cell.dateKey!)}
                             className={`relative ${
-                              isCompactGrid ? 'h-8 rounded-xl' : 'h-8 rounded-lg'
-                            } text-xs font-mono tabular-nums flex flex-col items-center justify-center transition border cursor-pointer ${
+                              isModernSplit
+                                ? 'h-full min-h-[26px] rounded-xl text-[13px]'
+                                : isCompactGrid
+                                ? 'h-8 rounded-xl text-xs'
+                                : 'h-8 rounded-lg text-xs'
+                            } font-mono tabular-nums flex flex-col items-center justify-center transition border cursor-pointer ${
                               isSelected
                                 ? 'text-slate-950 font-bold border-transparent shadow-sm'
                                 : isToday
@@ -923,10 +970,16 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                           >
                             <span className="leading-none">{cell.dayNum}</span>
                             {hasAnyItem && (
-                              <span className="flex items-center gap-0.5 mt-1">
+                              <span
+                                className={`flex items-center ${
+                                  isModernSplit ? 'gap-1 mt-1.5' : 'gap-0.5 mt-1'
+                                }`}
+                              >
                                 {dayEventCount > 0 && (
                                   <span
-                                    className="w-1 h-1 rounded-full"
+                                    className={`${
+                                      isModernSplit ? 'w-1.5 h-1.5' : 'w-1 h-1'
+                                    } rounded-full`}
                                     style={{
                                       backgroundColor: isSelected ? '#020617' : activePalette.primary,
                                     }}
@@ -934,7 +987,9 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
                                 )}
                                 {dayTaskCount > 0 && (
                                   <span
-                                    className="w-1 h-1 rounded-full"
+                                    className={`${
+                                      isModernSplit ? 'w-1.5 h-1.5' : 'w-1 h-1'
+                                    } rounded-full`}
                                     style={{
                                       backgroundColor: isSelected ? '#020617' : activePalette.accent,
                                     }}
@@ -1222,7 +1277,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
           return (
             <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[minmax(215px,0.95fr)_minmax(0,1.05fr)] gap-3 items-stretch">
               <div
-                className={`p-2.5 rounded-2xl border flex flex-col justify-center ${
+                className={`p-3 sm:p-3.5 rounded-2xl border flex flex-col min-h-0 overflow-hidden ${
                   darkMode ? 'bg-slate-950/35 border-white/10' : 'bg-white/50 border-slate-200/80'
                 }`}
               >
@@ -1238,7 +1293,7 @@ export const CalendarCard: React.FC<CalendarCardProps> = React.memo(({
             <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(215px,0.95fr)] gap-3 items-stretch">
               {agendaListBlock}
               <div
-                className={`p-2.5 rounded-2xl border flex flex-col justify-center ${
+                className={`p-3 sm:p-3.5 rounded-2xl border flex flex-col min-h-0 overflow-hidden ${
                   darkMode ? 'bg-slate-950/35 border-white/10' : 'bg-white/50 border-slate-200/80'
                 }`}
               >

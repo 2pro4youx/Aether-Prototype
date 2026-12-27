@@ -47,6 +47,21 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v251-ui-dashboard-calendar-scroll',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 27, 2026 · v2.51',
+    tag: 'UI Update',
+    title: 'Calendar Split Expansion, Mobile Metaverse Resizing & Low-End Dashboard Scroll Polish',
+    summary:
+      'A focused UI refinement expanding side-by-side Calendar views to use full vertical space, locking accidental mobile card resizing behind Metaverse, and making Dashboard scrolling effortless on mobile and Low-End Mode.',
+    bullets: [
+      'Vertical Calendar Expansion (Split Modes) — Both side-by-side split layouts (Calendar Left and Calendar Right) now stretch evenly to fill the full card height with proportional day tiles, larger numerals and dot indicators, and zero dead top/bottom space (+3 minor alignment fixes).',
+      'Mobile Dashboard Metaverse Gate — Disabled accidental corner and bottom-edge card resizing in normal mobile view and surfaced the Metaverse button directly in the mobile Dashboard toolbar for intentional resizing and rearranging (+2 layout clamp fixes).',
+      'Low-End & Mobile Dashboard Scrolling — Added a lightweight zero-RAF wheel arbiter so page momentum glides cleanly past card lists in Low-End Mode, enabled natural scroll chaining across cards, and tuned touch panning over Task, Planner, and Syllabus rows (+4 scroll fixes).',
+    ],
+  },
+  {
     id: 'rel-v250-minor-patch-autoconfirm-recap',
     category: 'ai',
     releaseGroup: 'dec25-late',
@@ -496,7 +511,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 26 · v2.50 · Minor Patch
+                        Dec 27 · v2.51 · UI Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
