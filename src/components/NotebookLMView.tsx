@@ -2379,7 +2379,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   };
 
   return (
-    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-2 md:pb-4 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2 select-none overflow-hidden touch-pan-y md:touch-auto">
+    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-4 md:pb-4 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2.5 select-none overflow-hidden touch-pan-y md:touch-auto">
       {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
       <header
         data-workspace-swipe-header="true"
@@ -2526,7 +2526,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
         return (
           <header
-            className={`hidden md:inline-flex self-center w-auto max-w-full flex-row items-center gap-2 rounded-2xl liquid-glass no-lift border px-2.5 py-1 min-h-[36px] shadow-lg shrink-0 relative z-30 ${
+            data-studio-sub-header="true"
+            className={`hidden md:flex self-center w-full max-w-[960px] xl:max-w-[1080px] flex-row items-center justify-between gap-4 rounded-2xl liquid-glass no-lift border px-4 py-1.5 min-h-[42px] shadow-lg shrink-0 relative z-30 ${
               darkMode
                 ? 'bg-slate-950/75 border-white/12 text-slate-100'
                 : 'bg-white/88 border-slate-200/90 text-slate-900'
@@ -2543,7 +2544,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               aria-hidden="true"
             >
               <div
-                className="absolute inset-x-4 top-0 h-px opacity-80"
+                className="absolute inset-x-5 top-0 h-px opacity-80"
                 style={{
                   background: `linear-gradient(90deg, transparent, ${brandAccent}65, rgba(255,255,255,0.4), transparent)`,
                 }}
@@ -2551,9 +2552,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </div>
 
             {/* Brand Emblem + Workspace Title */}
-            <div className="relative flex items-center gap-2 min-w-0 pr-0.5">
+            <div className="relative flex items-center gap-2.5 min-w-0">
               <div
-                className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                className="w-7 h-7 rounded-xl border flex items-center justify-center shrink-0"
                 style={{
                   background: `linear-gradient(135deg, ${brandAccent}24, ${secondaryAccent}14)`,
                   borderColor: `${brandAccent}48`,
@@ -2562,7 +2563,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               >
                 <BookOpen className="w-3.5 h-3.5 stroke-[2.1]" />
               </div>
-              <h1 className="text-[12px] tracking-tight truncate max-w-[200px] lg:max-w-[260px] flex items-center gap-1.5">
+              <h1 className="text-[13px] tracking-tight truncate max-w-[240px] lg:max-w-[320px] flex items-center gap-1.5">
                 {workspaceName?.trim() ? (
                   <>
                     <span
@@ -2573,11 +2574,11 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       {workspaceName.trim()}
                     </span>
                     <span
-                      className={`text-[11px] font-medium shrink-0 ${
+                      className={`text-xs font-medium shrink-0 ${
                         darkMode ? 'text-slate-400' : 'text-slate-500'
                       }`}
                     >
-                      · Studio
+                      · Aether Studio
                     </span>
                   </>
                 ) : (
@@ -2592,19 +2593,12 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </h1>
             </div>
 
-            <span
-              className={`relative h-3.5 w-px shrink-0 ${
-                darkMode ? 'bg-white/12' : 'bg-slate-300/85'
-              }`}
-              aria-hidden="true"
-            />
-
             {/* Compact Live Studio Controls (Sources Deck · Mode · Studio Deck) */}
-            <div className="relative flex items-center gap-1 shrink-0">
+            <div className="relative flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsSourcesMinimized((prev) => !prev)}
-                className={`h-6 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`h-7 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                   isSourcesMinimized
                     ? darkMode
                       ? 'bg-white/[0.08] border-white/15 text-slate-100 hover:bg-white/12'
@@ -2628,7 +2622,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 )}
                 <span>Sources</span>
                 <span
-                  className={`font-mono tabular-nums text-[10px] ${
+                  className={`font-mono tabular-nums text-[11px] ${
                     darkMode ? 'text-slate-400' : 'text-slate-500'
                   }`}
                 >
@@ -2637,18 +2631,16 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
 
               <span
-                className={`text-[10px] select-none ${
-                  darkMode ? 'text-slate-600' : 'text-slate-300'
+                className={`h-3.5 w-px shrink-0 ${
+                  darkMode ? 'bg-white/10' : 'bg-slate-300/75'
                 }`}
                 aria-hidden="true"
-              >
-                ·
-              </span>
+              />
 
               <button
                 type="button"
                 onClick={() => setUnhingedMode((prev) => !prev)}
-                className={`h-6 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`h-7 px-2.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                   darkMode
                     ? 'hover:bg-white/[0.07] text-slate-200 hover:text-white'
                     : 'hover:bg-slate-900/[0.05] text-slate-700 hover:text-slate-950'
@@ -2661,7 +2653,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 aria-pressed={unhingedMode}
               >
                 <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0 transition-all"
+                  className="w-2 h-2 rounded-full shrink-0 transition-all"
                   style={{
                     backgroundColor: unhingedMode ? '#f43f5e' : brandAccent,
                     boxShadow: `0 0 8px ${unhingedMode ? 'rgba(244,63,94,0.65)' : `${brandAccent}85`}`,
@@ -2676,23 +2668,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       : undefined
                   }
                 >
-                  {unhingedMode ? 'Unhinged' : 'Grounded'}
+                  {unhingedMode ? 'Unhinged Mode' : 'Grounded Mode'}
                 </span>
               </button>
 
               <span
-                className={`text-[10px] select-none ${
-                  darkMode ? 'text-slate-600' : 'text-slate-300'
+                className={`h-3.5 w-px shrink-0 ${
+                  darkMode ? 'bg-white/10' : 'bg-slate-300/75'
                 }`}
                 aria-hidden="true"
-              >
-                ·
-              </span>
+              />
 
               <button
                 type="button"
                 onClick={() => setIsStudioMinimized((prev) => !prev)}
-                className={`h-6 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`h-7 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                   isStudioMinimized
                     ? darkMode
                       ? 'bg-white/[0.08] border-white/15 text-slate-100 hover:bg-white/12'
@@ -2714,48 +2704,29 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 ) : (
                   <PanelRightClose className="w-3.5 h-3.5 shrink-0" style={{ color: secondaryAccent }} />
                 )}
-                <span>Generators</span>
+                <span>Studio Generators</span>
               </button>
             </div>
 
-            <span
-              className={`relative h-3.5 w-px shrink-0 ${
-                darkMode ? 'bg-white/12' : 'bg-slate-300/85'
-              }`}
-              aria-hidden="true"
-            />
-
-            {/* Right Quick Utility Actions: Add Source + Exit */}
-            <div className="relative flex items-center gap-1 shrink-0">
+            {/* Right Quick Utility Action: Add Source */}
+            <div className="relative flex items-center shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAddSourceModal(true)}
-                className={`w-6 h-6 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                className={`h-7 px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                   darkMode
-                    ? 'border-white/10 bg-white/[0.04] hover:bg-white/12 text-slate-200 hover:text-white'
-                    : 'border-slate-300/80 bg-white/80 hover:bg-white text-slate-700 hover:text-slate-950 shadow-xs'
+                    ? 'border-white/12 bg-white/[0.05] hover:bg-white/12 text-slate-100 hover:text-white'
+                    : 'border-slate-300/85 bg-white/85 hover:bg-white text-slate-800 hover:text-slate-950 shadow-xs'
                 }`}
+                style={{
+                  borderColor: `${brandAccent}38`,
+                }}
                 title="Add grounding source"
                 aria-label="Add grounding source"
               >
-                <Plus className="w-3.5 h-3.5 stroke-[2.2]" style={{ color: brandAccent }} />
+                <Plus className="w-3.5 h-3.5 stroke-[2.3]" style={{ color: brandAccent }} />
+                <span>Add Source</span>
               </button>
-
-              {onBack && (
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className={`w-6 h-6 rounded-lg border flex items-center justify-center transition cursor-pointer ${
-                    darkMode
-                      ? 'border-white/10 bg-white/[0.04] hover:bg-white/12 text-slate-400 hover:text-white'
-                      : 'border-slate-300/80 bg-white/80 hover:bg-white text-slate-600 hover:text-slate-950 shadow-xs'
-                  }`}
-                  title="Exit Aether Studio"
-                  aria-label="Exit Aether Studio"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
           </header>
         );

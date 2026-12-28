@@ -311,12 +311,16 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
     const handlePointerMove = (e: PointerEvent) => {
       if (draggingExitRef.current) return;
+      const targetEl = e.target as HTMLElement | null;
+      const isOverStudioSubHeader = Boolean(
+        targetEl?.closest?.('[data-studio-sub-header="true"]')
+      );
       if (e.clientY <= 124) {
         lastNavPointerRef.current = { x: e.clientX, y: e.clientY };
       } else {
         lastNavPointerRef.current = null;
       }
-      if (e.clientY <= 26) {
+      if (e.clientY <= 12 && !isOverStudioSubHeader) {
         setIsEdgeRevealed(true);
       } else if (e.clientY > 124 && !navHoveredRef.current && !autoExitGraceRef.current) {
         setIsEdgeRevealed(false);
@@ -1270,7 +1274,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             {autoHideOnTopEdge && !isWorkspaceSelectorOpen && !isCreateStudioOpen && (
               <div
                 onPointerEnter={() => setIsEdgeRevealed(true)}
-                className={`hidden md:flex fixed top-0 inset-x-0 h-5 z-[355] justify-center items-start pt-1.5 ${
+                className={`hidden md:flex fixed top-0 inset-x-0 h-3 z-[355] justify-center items-start pt-1 ${
                   isHeaderHidden ? 'pointer-events-auto' : 'pointer-events-none'
                 }`}
                 aria-hidden="true"
