@@ -7,6 +7,7 @@ import {
   CursorStyleId,
   DashboardCardInstance,
   EclipseProposedAction,
+  EclipseReminder,
   ExamScheduleEntry,
   IconPackId,
   PlannerEntry,
@@ -16,6 +17,11 @@ import {
   TimetableSlot,
   Workspace,
 } from '../types';
+import {
+  formatReminderClockTime,
+  formatReminderCountdown,
+  parseReminderTimeExpression,
+} from './eclipseReminders';
 
 export interface EclipseAppControlContext {
   activeTab?: ActiveTab;
@@ -24,6 +30,7 @@ export interface EclipseAppControlContext {
   tasks: TaskItem[];
   timetableSlots: TimetableSlot[];
   dashboardCards: DashboardCardInstance[];
+  reminders?: EclipseReminder[];
   scratchpadNotes?: ScratchpadNote[];
   planners?: PlannerEntry[];
   syllabusCourses?: SyllabusCourse[];
@@ -95,6 +102,9 @@ const KNOWN_ECLIPSE_ACTION_TYPES = new Set<string>([
   'update_ai_settings',
   'update_personalization',
   'update_nightcore_mouse',
+  'create_reminder',
+  'update_reminder',
+  'delete_reminder',
 ]);
 
 function formatSecondsCompact(totalSecs: number): string {
@@ -120,18 +130,19 @@ export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean 
   if (!q) return false;
 
   const hasVerb =
-    /\b(add|create|make|new|schedule|book|plan|set\s*up|set|put|insert|edit|update|change|modify|rename|move|assign|star|unstar|reschedule|resize|pin|unpin|mark|complete|finish|toggle|enable|disable|turn\s+on|turn\s+off|switch|flip|revert|undo|restore|apply|adjust|tune|remember|forget|delete|remove|drop|clear|sync|open|close|exit|leave|launch|enter|go\s+to|navigate|take\s+me|bring\s+me|show|visit|check|sort|organize|reorganize|rearrange|tidy)\b/i.test(
+    /\b(add|create|make|new|schedule|book|plan|set\s*up|set|put|insert|edit|update|change|modify|rename|move|assign|star|unstar|reschedule|resize|pin|unpin|mark|complete|finish|toggle|enable|disable|turn\s+on|turn\s+off|switch|flip|revert|undo|restore|apply|adjust|tune|remember|forget|delete|remove|drop|clear|sync|open|close|exit|leave|launch|enter|go\s+to|navigate|take\s+me|bring\s+me|show|visit|check|sort|organize|reorganize|rearrange|tidy|remind|notify|alert|snooze|ping)\b/i.test(
       q
     );
   const hasTarget =
-    /\b(task|tasks|todo|to-do|chore|reminder|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|appearance|dark\s*mode|light\s*mode|dark|light|back|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell|recap|wrapped)\b/i.test(
+    /\b(task|tasks|todo|to-do|chore|reminder|reminders|alarm|alarms|timer|countdown|notification|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|appearance|dark\s*mode|light\s*mode|dark|light|back|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell|recap|wrapped)\b/i.test(
       q
     );
 
-  // Also catch standalone direct commands or casual follow-ups like "dark mode on", "switch it back", "make it dark", "light mode flashbanged me"
+  // Also catch standalone direct commands or casual follow-ups like "dark mode on", "switch it back", "remind me in 5 mins..."
   const hasDirectPhrase =
     (/\b(dark\s*mode|light\s*mode|low[\s-]*end\s*mode|nightcore\s*mouse|high\s*thinking)\b/i.test(q) &&
       /\b(on|off|enable|disable|toggle|turn|use|switch|set|try|back|make|put|keep)\b/i.test(q)) ||
+    /\b(remind\s+me|notify\s+me|alert\s+me|ping\s+me|set\s+(?:a\s+)?reminder|snooze)\b/i.test(q) ||
     /\b(back\s+to\s+(?:dark|light)|switch\s+(?:it\s+|me\s+)?back|change\s+(?:it\s+)?back|turn\s+(?:it\s+)?back|put\s+(?:it\s+)?back|bring\s+(?:it\s+)?back|make\s+(?:it\s+)?(?:dark|light)|flashbang(?:ed)?|too\s+bright|undo\s+(?:that|it|this)?)\b/i.test(
       q
     );
@@ -334,9 +345,26 @@ export function buildLiveAppControlContextPrompt(
       ? `Inside Workspace (${ctx.activeWorkspaceId || 'unknown'}) · Surface: ${ctx.activeStudioSurface || 'notebooklm'}`
       : `Main Tab: ${ctx.activeTab || 'dashboard'}`;
 
+  const nowDate = new Date();
+  const tzOffsetMins = -nowDate.getTimezoneOffset();
+  const tzSign = tzOffsetMins >= 0 ? '+' : '-';
+  const tzHours = String(Math.floor(Math.abs(tzOffsetMins) / 60)).padStart(2, '0');
+  const tzMins = String(Math.abs(tzOffsetMins) % 60).padStart(2, '0');
+  const localClockSummary = `${nowDate.toLocaleDateString('en-US', {
+    weekday: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })} ${nowDate.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })} (UTC${tzSign}${tzHours}:${tzMins})`;
+
   const sections: string[] = [
     ...(includeNavGuide ? [ECLIPSE_APP_NAVIGATION_GUIDE] : []),
     `[LIVE AETHER APP SNAPSHOT — Use EXACT IDs below when updating, opening, or deleting items]:`,
+    `Current Local Time: ${localClockSummary} | epochMs: ${nowDate.getTime()}`,
     `Current Screen: ${locationSummary}`,
   ];
 
@@ -415,9 +443,25 @@ export function buildLiveAppControlContextPrompt(
     );
   }
 
+  const remindersList = ctx.reminders || [];
+  const activeReminderLines =
+    remindersList.length > 0
+      ? remindersList.slice(0, 30).map(
+          (r) =>
+            `  - id: "${r.id}" | title: "${r.title}" | status: ${r.status} | when: "${formatReminderClockTime(
+              r.triggerAt,
+              nowDate.getTime()
+            )}" (${formatReminderCountdown(r.triggerAt, nowDate.getTime())}) | recurrence: ${
+              r.recurrence || 'none'
+            }${r.notes ? ` | notes: "${r.notes}"` : ''}`
+        )
+      : ['  (no reminders yet)'];
+
   sections.push(
     `Tasks (${ctx.tasks.length}):`,
     ...tasksLines,
+    `Timed Reminders (${remindersList.length}):`,
+    ...activeReminderLines,
     `Weekly Timetable Slots (${ctx.timetableSlots.length}):`,
     ...slotLines,
     `Dashboard Blocks (${ctx.dashboardCards.length}):`,
@@ -497,6 +541,13 @@ Supported \`type\` values and exact JSON schemas:
    { "type": "update_personalization", "title": "Update Gemini & Eclipse Personalization", "summary": "...", "details": ["..."], "payload": { "customName"?: string, "geminiName"?: string, "eclipseName"?: string, "sharePersonalizationSettings"?: boolean, "targetAgent"?: "gemini"|"eclipse"|"both", "memoryLevel"?: number (0-100), "customInstructions"?: string, "appendInstructions"?: string, "addMemory"?: { "text": string, "category"?: "trait"|"style"|"preference"|"background"|"study"|"goal"|"context" }, "removeMemoryId"?: string, "clearMemories"?: boolean } }
 21. \`update_nightcore_mouse\`:
    { "type": "update_nightcore_mouse", "title": "Update Nightcore Mouse (Beta)", "summary": "...", "details": ["..."], "payload": { "enabled"?: boolean, "dwellMs"?: number (100-2000) } }
+22. \`create_reminder\`:
+   { "type": "create_reminder", "title": "Set Reminder: ...", "summary": "...", "details": ["..."], "payload": { "title": string, "notes"?: string, "delaySeconds"?: number, "delayMinutes"?: number, "delayHours"?: number, "timeExpression"?: string (e.g. "in 15 mins", "at 6:30 pm", "tomorrow 9am"), "triggerAtIso"?: string, "recurrence"?: "none"|"daily"|"weekdays" } }
+   NOTE: Reminders auto-activate immediately so their timer starts right away! Prefer \`delayMinutes\`/\`delaySeconds\`/\`delayHours\` for relative timers ("in 10 mins") and \`timeExpression\` or \`triggerAtIso\` (with local timezone) for clock times. Do NOT tell the user to click Confirm & Apply for reminders—tell them it is scheduled & will notify them at that time.
+23. \`update_reminder\`:
+   { "type": "update_reminder", "title": "Update Reminder: ...", "summary": "...", "details": ["..."], "payload": { "reminderId": string, "updates": { "title"?: string, "notes"?: string, "status"?: "scheduled"|"completed"|"dismissed", "snoozeMinutes"?: number, "delayMinutes"?: number, "timeExpression"?: string, "recurrence"?: "none"|"daily"|"weekdays" } } }
+24. \`delete_reminder\`:
+   { "type": "delete_reminder", "title": "Delete Reminder: ...", "summary": "...", "details": ["..."], "payload": { "reminderId": string } }
 
 Never emit fake or placeholder IDs for updates/deletes; only propose actions you intend the user to confirm. Keep JSON strictly valid inside each \`[[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]]\` block.
 `;
@@ -914,7 +965,44 @@ export function synthesizeFallbackEclipseProposals(
       }
     }
 
-    // 4. Scratchpad Dashboard fallback: prefer updating an existing Scratchpad card unless the user explicitly wants a new one
+    // 4. Timed Reminder deterministic fallback ("remind me in 15 mins to review DSA", "set a reminder at 6pm...")
+    if (
+      /\b(?:remind(?:\s+me)?|reminder|notify\s+me|alert\s+me|ping\s+me)\b/i.test(qLower) &&
+      !/\b(remove|delete|cancel|clear|disable)\b/i.test(qLower)
+    ) {
+      const parsedTime = parseReminderTimeExpression(q, Date.now());
+      if (parsedTime && parsedTime.triggerAt > Date.now() + 1000) {
+        const cleanedTitle = q
+          .replace(/^(?:please\s+|hey\s+eclipse[,!]?\s+|can\s+you\s+)?/i, '')
+          .replace(/\b(?:set\s+(?:a\s+)?reminder(?:\s+for)?|remind\s+me|notify\s+me|alert\s+me|ping\s+me)\b/gi, '')
+          .replace(/\b(?:in|after)\s+(?:\d+(?:\.\d+)?|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|fifty|half\s+an)\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)(?:\s+from\s+now)?\b/gi, '')
+          .replace(/\b(?:on\s+(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)|today|tomorrow|tmrw|tmr|tonight)\b/gi, '')
+          .replace(/\b(?:at|@|by|around|for)\s*(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)?|noon|midnight)\b/gi, '')
+          .replace(/^\s*(?:to|about|for|of|that|[-,:])\s+/i, '')
+          .replace(/\s+(?:to|about|for|please)\s*$/i, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const finalTitle = cleanedTitle.length >= 2 ? cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1) : 'Timed Reminder';
+        return [
+          {
+            id: makeId(),
+            type: 'create_reminder',
+            title: `Reminder: ${finalTitle}`,
+            summary: `Notify ${parsedTime.label} (${parsedTime.durationLabel}).`,
+            details: [`When: ${parsedTime.label}`, `Countdown: ${parsedTime.durationLabel}`],
+            status: 'pending',
+            payload: {
+              title: finalTitle,
+              triggerAt: parsedTime.triggerAt,
+              timeExpression: q,
+            },
+          },
+        ];
+      }
+    }
+
+    // 5. Scratchpad Dashboard fallback: prefer updating an existing Scratchpad card unless the user explicitly wants a new one
     if (
       /\bscratchpad\b/i.test(qLower) &&
       /\b(add|create|make|new|put|save|drop|write|transcribe|store|update|append|edit)\b/i.test(qLower) &&

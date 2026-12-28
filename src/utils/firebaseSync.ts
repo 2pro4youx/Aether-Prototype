@@ -37,7 +37,7 @@ import {
 import type { LearnedMemoryItem } from './personalization';
 import type { TimelineGraphViewState } from '../components/analytics/StudyTimelineGraph';
 
-import type { EclipseProposedAction } from '../types';
+import type { EclipseProposedAction, EclipseReminder } from '../types';
 
 export interface FloatingChatMessage {
   id: string;
@@ -148,6 +148,7 @@ export interface PreferencesStatePayload {
 export interface FloatingChatStatePayload {
   messages: FloatingChatMessage[];
   byWorkspace?: Record<string, FloatingChatMessage[]>;
+  reminders?: EclipseReminder[];
 }
 
 export interface LoadedCloudState {

@@ -19,8 +19,10 @@ import {
   TimetablePauseState,
   WeekdayShort,
   Workspace,
+  EclipseReminder,
 } from '../types';
 import type { FloatingChatMessage } from './firebaseSync';
+import { normalizeReminderList } from './eclipseReminders';
 import {
   sanitizePersonalizationConfig,
   type GeminiPersonalizationConfig,
@@ -116,6 +118,7 @@ export interface AetherBackupData {
   floatingChat: {
     messages: FloatingChatMessage[];
     byWorkspace?: Record<string, FloatingChatMessage[]>;
+    reminders?: EclipseReminder[];
   };
   preferences: AetherBackupPreferences;
 }
@@ -860,6 +863,9 @@ export function parseAndValidateBackupFile(rawText: string):
                 .map(([k, v]) => [k, v as FloatingChatMessage[]])
             ),
           }
+        : {}),
+      ...(!isStandaloneWorkspaceExport && Array.isArray(rawFloating.reminders)
+        ? { reminders: normalizeReminderList(rawFloating.reminders) }
         : {}),
     },
     preferences: rawPrefs,

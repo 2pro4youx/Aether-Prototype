@@ -59,7 +59,24 @@ export type EclipseActionType =
   | 'update_appearance_settings'
   | 'update_ai_settings'
   | 'update_personalization'
-  | 'update_nightcore_mouse';
+  | 'update_nightcore_mouse'
+  | 'create_reminder'
+  | 'update_reminder'
+  | 'delete_reminder';
+
+export interface EclipseReminder {
+  id: string;
+  title: string;
+  notes?: string;
+  triggerAt: number;
+  createdAt: number;
+  triggeredAt?: number;
+  completedAt?: number;
+  status: 'scheduled' | 'triggered' | 'completed' | 'dismissed';
+  workspaceId?: string;
+  workspaceName?: string;
+  recurrence?: 'none' | 'daily' | 'weekdays';
+}
 
 export interface EclipseProposedAction {
   id: string;

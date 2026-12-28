@@ -57,7 +57,7 @@ export type NotificationTab = 'general' | 'timetable' | 'exams' | 'tasks';
 export interface AppNotificationItem {
   id: string;
   tab?: NotificationTab;
-  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable';
+  kind: 'task' | 'exam' | 'calendar' | 'planner' | 'source' | 'activity' | 'feature' | 'timetable' | 'reminder';
   iconKind?: 'low-end' | 'encrypted-aet' | 'monthly-recap';
   title: string;
   subtitle: string;
@@ -70,6 +70,8 @@ export interface AppNotificationItem {
   taskId?: string;
   ctaLabel?: string;
   onCtaClick?: () => void;
+  secondaryCtaLabel?: string;
+  onSecondaryCtaClick?: () => void;
   onAction?: () => void;
 }
 
@@ -2012,6 +2014,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
           return <AlertTriangle className="w-3.5 h-3.5" />;
         case 'task':
           return <CheckCircle2 className="w-3.5 h-3.5" />;
+        case 'reminder':
+          return <Bell className="w-3.5 h-3.5" />;
         case 'feature':
           if (item.iconKind === 'monthly-recap') {
             return (
@@ -2296,29 +2300,51 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
               {item.subtitle}
             </p>
 
-            {item.ctaLabel && item.onCtaClick && (
-              <div className="mt-2.5 flex items-center gap-2">
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.96 }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onMarkRead(item.id);
-                    item.onCtaClick?.();
-                    onClose();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-slate-950 shadow-md cursor-pointer transition-all whitespace-nowrap"
-                  style={{
-                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    boxShadow: `0 6px 16px -6px ${activePalette.primary}85`,
-                  }}
-                >
-                  <span>{item.ctaLabel}</span>
-                  <ArrowRight className="w-3 h-3" />
-                </motion.button>
+            {(item.ctaLabel && item.onCtaClick) || (item.secondaryCtaLabel && item.onSecondaryCtaClick) ? (
+              <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+                {item.ctaLabel && item.onCtaClick && (
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMarkRead(item.id);
+                      item.onCtaClick?.();
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-slate-950 shadow-md cursor-pointer transition-all whitespace-nowrap"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      boxShadow: `0 6px 16px -6px ${activePalette.primary}85`,
+                    }}
+                  >
+                    <span>{item.ctaLabel}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </motion.button>
+                )}
+                {item.secondaryCtaLabel && item.onSecondaryCtaClick && (
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMarkRead(item.id);
+                      item.onSecondaryCtaClick?.();
+                      onClose();
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer transition-all whitespace-nowrap ${
+                      darkMode
+                        ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{item.secondaryCtaLabel}</span>
+                  </motion.button>
+                )}
               </div>
-            )}
+            ) : null}
           </div>
 
           <div className="flex items-center gap-1 shrink-0 mt-0.5">

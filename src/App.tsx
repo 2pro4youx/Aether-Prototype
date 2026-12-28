@@ -91,6 +91,7 @@ import {
   WeekdayShort,
   CalendarEventEntry,
   EclipseProposedAction,
+  EclipseReminder,
   SyllabusTopic,
 } from './types';
 import {
@@ -103,6 +104,15 @@ import {
 } from './utils/taskTimetableSync';
 import { setStoredTimetablePauseState } from './utils/scheduleStatus';
 import type { EclipseAppControlContext } from './utils/eclipseActions';
+import {
+  ECLIPSE_REMINDERS_STORAGE_KEY,
+  computeNextRecurringTriggerAt,
+  formatReminderClockTime,
+  formatReminderCountdown,
+  normalizeReminderList,
+  parseReminderTimeExpression,
+  playReminderAlertChime,
+} from './utils/eclipseReminders';
 import { getCursorCss, getCursorGradient } from './utils/cursorUtils';
 import {
   INITIAL_TASKS,
@@ -2159,6 +2169,188 @@ export default function App() {
     }
   }, [floatingChatByWorkspace]);
 
+  // Timed Eclipse Reminders — synced locally + with cloud floatingChat slice
+  const [eclipseReminders, setEclipseReminders] = useState<EclipseReminder[]>(() => {
+    try {
+      const saved = localStorage.getItem(ECLIPSE_REMINDERS_STORAGE_KEY);
+      if (saved) {
+        return normalizeReminderList(JSON.parse(saved));
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+  const eclipseRemindersRef = useRef(eclipseReminders);
+  eclipseRemindersRef.current = eclipseReminders;
+
+  useEffect(() => {
+    safeSetLocalStorage(ECLIPSE_REMINDERS_STORAGE_KEY, JSON.stringify(eclipseReminders));
+  }, [eclipseReminders]);
+
+  const logAuditRef = useRef<
+    ((
+      action: string,
+      detail: string,
+      category: AuditLog['category'],
+      options?: {
+        workspaceId?: string;
+        workspaceName?: string;
+        folderName?: string;
+        targetContext?: AuditLog['targetContext'];
+      }
+    ) => void) | null
+  >(null);
+
+  const handleCreateEclipseReminder = useCallback(
+    (input: {
+      title: string;
+      triggerAt: number;
+      notes?: string;
+      workspaceId?: string;
+      workspaceName?: string;
+      recurrence?: 'none' | 'daily' | 'weekdays';
+    }): EclipseReminder => {
+      const now = Date.now();
+      const newReminder: EclipseReminder = {
+        id: `rem-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        title: (input.title || 'Reminder').trim() || 'Reminder',
+        notes: input.notes?.trim() ? input.notes.trim() : undefined,
+        triggerAt: Math.max(now + 1000, Math.round(input.triggerAt)),
+        createdAt: now,
+        status: 'scheduled',
+        workspaceId: input.workspaceId,
+        workspaceName: input.workspaceName,
+        recurrence:
+          input.recurrence === 'daily' || input.recurrence === 'weekdays'
+            ? input.recurrence
+            : 'none',
+      };
+      setEclipseReminders((prev) => [newReminder, ...prev]);
+      logAuditRef.current?.(
+        'Reminder Scheduled',
+        `"${newReminder.title}" scheduled for ${formatReminderClockTime(newReminder.triggerAt, now)}`,
+        'system'
+      );
+      return newReminder;
+    },
+    []
+  );
+
+  const handleUpdateEclipseReminder = useCallback(
+    (
+      id: string,
+      patch: Partial<EclipseReminder> & { snoozeMinutes?: number }
+    ) => {
+      setEclipseReminders((prev) =>
+        prev.map((rem) => {
+          if (rem.id !== id) return rem;
+          const now = Date.now();
+          if (typeof patch.snoozeMinutes === 'number' && Number.isFinite(patch.snoozeMinutes)) {
+            const nextTriggerAt = now + Math.max(1, Math.round(patch.snoozeMinutes)) * 60_000;
+            return {
+              ...rem,
+              status: 'scheduled',
+              triggerAt: nextTriggerAt,
+              triggeredAt: undefined,
+            };
+          }
+          const nextStatus = patch.status ?? rem.status;
+          // If completing a recurring reminder, automatically schedule next occurrence!
+          if (
+            nextStatus === 'completed' &&
+            rem.recurrence &&
+            rem.recurrence !== 'none' &&
+            patch.recurrence !== 'none'
+          ) {
+            const nextTrigger = computeNextRecurringTriggerAt(rem, now);
+            if (nextTrigger) {
+              return {
+                ...rem,
+                ...patch,
+                status: 'scheduled',
+                triggerAt: nextTrigger,
+                triggeredAt: undefined,
+                completedAt: undefined,
+              };
+            }
+          }
+          return {
+            ...rem,
+            ...patch,
+            ...(nextStatus === 'completed' && !rem.completedAt ? { completedAt: now } : {}),
+            ...(nextStatus === 'scheduled' ? { triggeredAt: undefined, completedAt: undefined } : {}),
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const handleDeleteEclipseReminder = useCallback((id: string) => {
+    setEclipseReminders((prev) => prev.filter((r) => r.id !== id));
+  }, []);
+
+  // Precision real-time scheduler: wakes exactly on the nearest scheduled reminder + 15s heartbeat fallback
+  useEffect(() => {
+    const checkDueReminders = () => {
+      const now = Date.now();
+      const due = eclipseRemindersRef.current.filter(
+        (r) => r.status === 'scheduled' && r.triggerAt <= now + 400
+      );
+      if (due.length === 0) return;
+
+      const dueIds = new Set(due.map((d) => d.id));
+      setEclipseReminders((prev) =>
+        prev.map((r) =>
+          dueIds.has(r.id) && r.status === 'scheduled'
+            ? { ...r, status: 'triggered', triggeredAt: now }
+            : r
+        )
+      );
+
+      playReminderAlertChime();
+
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        for (const d of due.slice(0, 3)) {
+          try {
+            new Notification(`Eclipse Reminder: ${d.title}`, {
+              body: d.notes || `Scheduled for ${formatReminderClockTime(d.triggerAt, now)}`,
+              tag: `aether-reminder-${d.id}`,
+            });
+          } catch {
+            // ignore notification errors cleanly
+          }
+        }
+      }
+    };
+
+    checkDueReminders();
+
+    const scheduledTimes = eclipseReminders
+      .filter((r) => r.status === 'scheduled')
+      .map((r) => r.triggerAt);
+
+    let exactTimer: number | undefined;
+    if (scheduledTimes.length > 0) {
+      const nextTriggerAt = Math.min(...scheduledTimes);
+      const delayMs = Math.max(0, Math.min(2_147_483_647, nextTriggerAt - Date.now() + 80));
+      exactTimer = window.setTimeout(checkDueReminders, delayMs);
+    }
+
+    const fallbackInterval = window.setInterval(checkDueReminders, 15_000);
+    const onVisibility = () => {
+      if (!document.hidden) checkDueReminders();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      if (exactTimer !== undefined) window.clearTimeout(exactTimer);
+      window.clearInterval(fallbackInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [eclipseReminders]);
+
   // Reactive Gemini API key tracker so Settings or Onboarding key updates sync to cloud preferences immediately
   const [syncedGeminiKey, setSyncedGeminiKey] = useState<string>(() => getActiveGeminiApiKey());
   useEffect(() => {
@@ -3796,6 +3988,7 @@ export default function App() {
     floatingChat: {
       messages: floatingChatMessages,
       byWorkspace: floatingChatByWorkspace,
+      reminders: eclipseReminders,
     } as FloatingChatStatePayload,
   });
   latestSlicesRef.current = {
@@ -3849,6 +4042,7 @@ export default function App() {
     floatingChat: {
       messages: floatingChatMessages,
       byWorkspace: floatingChatByWorkspace,
+      reminders: eclipseReminders,
     },
   };
 
@@ -4246,10 +4440,17 @@ export default function App() {
       hasRemoteByWs &&
       stableStringify(f.byWorkspace) !== stableStringify(cur.byWorkspace || {});
 
-    if (!msgsChanged && !byWsChanged) return;
+    const remindersChanged =
+      Array.isArray(f.reminders) &&
+      stableStringify(f.reminders) !== stableStringify(cur.reminders || []);
+
+    if (!msgsChanged && !byWsChanged && !remindersChanged) return;
     suppressNextSyncRef.current.floatingChat = true;
     if (msgsChanged) {
       setFloatingChatMessages([...f.messages]);
+    }
+    if (remindersChanged && f.reminders) {
+      setEclipseReminders(normalizeReminderList(f.reminders));
     }
     if (byWsChanged && f.byWorkspace) {
       setFloatingChatByWorkspace((prev) => {
@@ -4567,6 +4768,8 @@ export default function App() {
       let finalFloatingChat: FloatingChatStatePayload = latestSlicesRef.current.floatingChat;
       if (loaded.floatingChat) {
         const localByWs = latestSlicesRef.current.floatingChat.byWorkspace || {};
+        const localRems = latestSlicesRef.current.floatingChat.reminders || [];
+        const remoteRems = normalizeReminderList(loaded.floatingChat.reminders);
         const hasLocalWsThreads = Object.values(localByWs).some(
           (list) => Array.isArray(list) && list.length > 1
         );
@@ -4580,12 +4783,14 @@ export default function App() {
               loaded.floatingChat.byWorkspace,
               localByWs
             ),
+            reminders: mergeById(remoteRems, localRems),
           };
           applyFloatingChatRemote(finalFloatingChat);
         } else {
           finalFloatingChat = {
             messages: loaded.floatingChat.messages || [],
             byWorkspace: loaded.floatingChat.byWorkspace || {},
+            reminders: remoteRems,
           };
           applyFloatingChatRemote(finalFloatingChat);
         }
@@ -5656,6 +5861,7 @@ export default function App() {
   const prevFloatingChatSyncRef = useRef({
     messages: floatingChatMessages,
     byWorkspace: floatingChatByWorkspace,
+    reminders: eclipseReminders,
   });
 
   // Reconcile any remote slice payload that arrived while this session was mid-write
@@ -6237,14 +6443,16 @@ export default function App() {
     markCloudSyncOk,
   ]);
 
-  // Continuous debounced Cloud Sync: Floating Gemini Neural Assistant (Eclipse) chats
+  // Continuous debounced Cloud Sync: Floating Gemini Neural Assistant (Eclipse) chats & reminders
   useEffect(() => {
     const didChange =
       prevFloatingChatSyncRef.current.messages !== floatingChatMessages ||
-      prevFloatingChatSyncRef.current.byWorkspace !== floatingChatByWorkspace;
+      prevFloatingChatSyncRef.current.byWorkspace !== floatingChatByWorkspace ||
+      prevFloatingChatSyncRef.current.reminders !== eclipseReminders;
     prevFloatingChatSyncRef.current = {
       messages: floatingChatMessages,
       byWorkspace: floatingChatByWorkspace,
+      reminders: eclipseReminders,
     };
 
     if (didChange) {
@@ -6309,6 +6517,7 @@ export default function App() {
   }, [
     floatingChatMessages,
     floatingChatByWorkspace,
+    eclipseReminders,
     firebaseUser,
     isCloudSyncReady,
     isOnline,
@@ -6499,6 +6708,7 @@ export default function App() {
     },
     []
   );
+  logAuditRef.current = logAudit;
 
   const handleJumpToAudit = useCallback(
     (log: AuditLog) => {
@@ -8447,6 +8657,7 @@ export default function App() {
         floatingChat: {
           messages: hydratedFloatResult.messages,
           ...(hydratedFloatResult.byWorkspace ? { byWorkspace: hydratedFloatResult.byWorkspace } : {}),
+          ...(eclipseRemindersRef.current.length > 0 ? { reminders: eclipseRemindersRef.current } : {}),
         },
         preferences: {
           darkMode: latestSlicesRef.current.preferences.darkMode,
@@ -8620,6 +8831,10 @@ export default function App() {
           : incomingByWs
           ? { ...incomingByWs }
           : {};
+        const incomingReminders = normalizeReminderList(incoming.floatingChat.reminders);
+        const nextFloatingReminders: EclipseReminder[] = isMerge
+          ? normalizeReminderList(mergeById(eclipseRemindersRef.current, incomingReminders))
+          : incomingReminders;
 
         // Apply preferences if provided (never overwrites user's Gemini API key)
         const p = incoming.preferences || {};
@@ -8760,6 +8975,7 @@ export default function App() {
           floatingChat: {
             messages: nextFloatingMessages,
             byWorkspace: nextFloatingByWorkspace,
+            reminders: nextFloatingReminders,
           },
         };
 
@@ -8800,6 +9016,10 @@ export default function App() {
         safeSetLocalStorage(
           'aether_floating_chat_by_workspace_v1',
           JSON.stringify(nextFloatingByWorkspace)
+        );
+        safeSetLocalStorage(
+          ECLIPSE_REMINDERS_STORAGE_KEY,
+          JSON.stringify(nextFloatingReminders)
         );
 
         // Restore workspace view memory, graph analytic view mode, dashboard card view preferences, and auxiliary settings
@@ -8989,6 +9209,7 @@ export default function App() {
         setAuditLogs(nextAuditLogs);
         setFloatingChatMessages(nextFloatingMessages);
         setFloatingChatByWorkspace(nextFloatingByWorkspace);
+        setEclipseReminders(nextFloatingReminders);
 
         if (typeof nextPrefs.darkMode === 'boolean') setDarkMode(nextPrefs.darkMode);
         if (typeof nextPrefs.activePaletteId === 'string') setActivePaletteId(nextPrefs.activePaletteId);
@@ -10221,6 +10442,7 @@ export default function App() {
       activeStudioSurface: activeStudioSurfaceForEclipse,
       tasks,
       timetableSlots,
+      reminders: eclipseReminders,
       scratchpadNotes,
       planners,
       syllabusCourses,
@@ -10278,6 +10500,7 @@ export default function App() {
       activeStudioSurfaceForEclipse,
       tasks,
       timetableSlots,
+      eclipseReminders,
       scratchpadNotes,
       planners,
       syllabusCourses,
@@ -12019,6 +12242,128 @@ export default function App() {
             return { ok: true, summary: `Updated Nightcore Mouse (${parts.join(' · ')}).` };
           }
 
+          case 'create_reminder': {
+            const now = Date.now();
+            const title = String(p.title || proposal.title || 'Timed Reminder')
+              .replace(/^Reminder:\s*/i, '')
+              .trim();
+            const notes = typeof p.notes === 'string' && p.notes.trim() ? p.notes.trim() : undefined;
+            const recurrence: EclipseReminder['recurrence'] =
+              p.recurrence === 'daily' || p.recurrence === 'weekdays' ? p.recurrence : 'none';
+
+            let triggerAt: number | null = null;
+            if (typeof p.triggerAt === 'number' && Number.isFinite(p.triggerAt) && p.triggerAt > now + 500) {
+              triggerAt = p.triggerAt;
+            } else {
+              let relMs = 0;
+              if (typeof p.delayHours === 'number' && Number.isFinite(p.delayHours)) {
+                relMs += p.delayHours * 3_600_000;
+              }
+              if (typeof p.delayMinutes === 'number' && Number.isFinite(p.delayMinutes)) {
+                relMs += p.delayMinutes * 60_000;
+              }
+              if (typeof p.delaySeconds === 'number' && Number.isFinite(p.delaySeconds)) {
+                relMs += p.delaySeconds * 1000;
+              }
+              if (relMs >= 1000) {
+                triggerAt = now + Math.round(relMs);
+              }
+            }
+            if (!triggerAt && typeof p.triggerAtIso === 'string' && p.triggerAtIso.trim()) {
+              const isoParsed = parseReminderTimeExpression(p.triggerAtIso.trim(), now);
+              if (isoParsed) triggerAt = isoParsed.triggerAt;
+            }
+            if (!triggerAt && typeof p.timeExpression === 'string' && p.timeExpression.trim()) {
+              const exprParsed = parseReminderTimeExpression(p.timeExpression.trim(), now);
+              if (exprParsed) triggerAt = exprParsed.triggerAt;
+            }
+            if (!triggerAt || triggerAt <= now + 500) {
+              triggerAt = now + 15 * 60_000;
+            }
+
+            const created = handleCreateEclipseReminder({
+              title: title || 'Timed Reminder',
+              triggerAt,
+              notes,
+              workspaceId: isInsideWorkspaceView && activeWorkspace?.id ? activeWorkspace.id : undefined,
+              workspaceName: isInsideWorkspaceView && activeWorkspace?.name ? activeWorkspace.name : undefined,
+              recurrence,
+            });
+            return {
+              ok: true,
+              summary: `Scheduled "${created.title}" for ${formatReminderClockTime(created.triggerAt)} (${formatReminderCountdown(created.triggerAt)}).`,
+            };
+          }
+
+          case 'update_reminder': {
+            const rawId = typeof p.reminderId === 'string' ? p.reminderId.trim() : '';
+            const updatesObj =
+              p.updates && typeof p.updates === 'object' ? (p.updates as Record<string, any>) : p;
+            const match =
+              eclipseRemindersRef.current.find((r) => r.id === rawId) ||
+              (typeof updatesObj.title === 'string' || typeof p.title === 'string'
+                ? eclipseRemindersRef.current.find((r) =>
+                    r.title
+                      .toLowerCase()
+                      .includes(String(p.title || updatesObj.title || '').trim().toLowerCase())
+                  )
+                : undefined);
+            if (!match) {
+              return { ok: false, summary: 'Reminder not found.' };
+            }
+            const patch: Partial<EclipseReminder> & { snoozeMinutes?: number } = {};
+            if (typeof updatesObj.title === 'string' && updatesObj.title.trim()) {
+              patch.title = updatesObj.title.trim();
+            }
+            if (typeof updatesObj.notes === 'string') {
+              patch.notes = updatesObj.notes.trim() || undefined;
+            }
+            if (
+              updatesObj.status === 'scheduled' ||
+              updatesObj.status === 'completed' ||
+              updatesObj.status === 'dismissed'
+            ) {
+              patch.status = updatesObj.status;
+            }
+            if (updatesObj.recurrence === 'daily' || updatesObj.recurrence === 'weekdays' || updatesObj.recurrence === 'none') {
+              patch.recurrence = updatesObj.recurrence;
+            }
+            if (typeof updatesObj.snoozeMinutes === 'number' && Number.isFinite(updatesObj.snoozeMinutes)) {
+              patch.snoozeMinutes = updatesObj.snoozeMinutes;
+            } else if (typeof updatesObj.delayMinutes === 'number' && Number.isFinite(updatesObj.delayMinutes)) {
+              patch.snoozeMinutes = updatesObj.delayMinutes;
+            } else if (typeof updatesObj.timeExpression === 'string' && updatesObj.timeExpression.trim()) {
+              const parsed = parseReminderTimeExpression(updatesObj.timeExpression.trim());
+              if (parsed) {
+                patch.triggerAt = parsed.triggerAt;
+                patch.status = 'scheduled';
+              }
+            }
+            handleUpdateEclipseReminder(match.id, patch);
+            return {
+              ok: true,
+              summary: patch.snoozeMinutes
+                ? `Snoozed "${match.title}" by ${patch.snoozeMinutes}m.`
+                : `Updated reminder "${patch.title || match.title}".`,
+            };
+          }
+
+          case 'delete_reminder': {
+            const rawId = typeof p.reminderId === 'string' ? p.reminderId.trim() : '';
+            const match =
+              eclipseRemindersRef.current.find((r) => r.id === rawId) ||
+              (typeof p.title === 'string'
+                ? eclipseRemindersRef.current.find((r) =>
+                    r.title.toLowerCase().includes(String(p.title).trim().toLowerCase())
+                  )
+                : undefined);
+            if (!match) {
+              return { ok: false, summary: 'Reminder not found.' };
+            }
+            handleDeleteEclipseReminder(match.id);
+            return { ok: true, summary: `Removed reminder "${match.title}".` };
+          }
+
           default:
             return { ok: false, summary: `Unsupported action type "${proposal.type}".` };
         }
@@ -12029,12 +12374,15 @@ export default function App() {
     },
     [
       activePalette.primary,
+      activeWorkspace,
       allAvailablePaletteMeta,
       handleAddFolder,
       handleAddTask,
       handleChangeModelGlobal,
       handleCloseWorkspace,
+      handleCreateEclipseReminder,
       handleCreateNewWorkspace,
+      handleDeleteEclipseReminder,
       handleDeleteTask,
       handleHoldEscExitWorkspace,
       handleJumpToWorkspaceTarget,
@@ -12048,10 +12396,12 @@ export default function App() {
       handleToggleThinkingGlobal,
       handleToggleWorkspaceSelector,
       handleUpdateDashboardCardsImmediate,
+      handleUpdateEclipseReminder,
       handleUpdatePersonalization,
       handleUpdateTask,
       handleUpdateTimetableSlotsImmediate,
       handleUpdateWorkspace,
+      isInsideWorkspaceView,
       logAudit,
       scheduleWindowBlurCommit,
       setLowEndMode,
@@ -12059,10 +12409,46 @@ export default function App() {
     ]
   );
 
-  // General alerts (Last-5-days Monthly Recap + Encrypted .aet + Low-End Mode + Nightcore Mouse + archived notebook source notices)
+  // General alerts (Eclipse Timed Reminders + Last-5-days Monthly Recap + Encrypted .aet + Low-End Mode + Nightcore Mouse + archived notebook source notices)
   const headerNotifications = useMemo<AppNotificationItem[]>(() => {
     const items: AppNotificationItem[] = [];
     const now = new Date();
+
+    const activeReminders = [...eclipseReminders]
+      .filter((r) => r.status === 'triggered' || r.status === 'scheduled')
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'triggered' ? -1 : 1;
+        return a.triggerAt - b.triggerAt;
+      });
+
+    for (const rem of activeReminders) {
+      const isDue = rem.status === 'triggered';
+      items.push({
+        id: `eclipse-reminder:${rem.id}:${rem.triggerAt}`,
+        tab: 'general',
+        kind: 'reminder',
+        badge: isDue ? 'DUE NOW' : 'REMINDER',
+        title: rem.title,
+        subtitle: rem.notes
+          ? `${rem.notes} · ${formatReminderClockTime(rem.triggerAt, now.getTime())}`
+          : `${isDue ? 'Triggered' : 'Scheduled'} for ${formatReminderClockTime(rem.triggerAt, now.getTime())}`,
+        timeLabel: isDue ? 'Now' : formatReminderCountdown(rem.triggerAt, now.getTime()),
+        urgent: isDue,
+        isLive: isDue,
+        highlightMode: isDue ? 'highlighted' : undefined,
+        ctaLabel: isDue ? 'Mark Done' : undefined,
+        onCtaClick: isDue
+          ? () => handleUpdateEclipseReminder(rem.id, { status: 'completed' })
+          : undefined,
+        secondaryCtaLabel: isDue ? 'Snooze +10m' : undefined,
+        onSecondaryCtaClick: isDue
+          ? () => handleUpdateEclipseReminder(rem.id, { snoozeMinutes: 10 })
+          : undefined,
+        onAction: () => {
+          window.dispatchEvent(new CustomEvent('aether-open-eclipse-reminders'));
+        },
+      });
+    }
 
     if (isLastFiveDaysOfMonth(now) && isEligibleForMonthlyRecap) {
       const monthKey = getMonthlyRecapMonthKey(now);
@@ -12156,6 +12542,8 @@ export default function App() {
 
     return items;
   }, [
+    eclipseReminders,
+    handleUpdateEclipseReminder,
     recapDayKey,
     isEligibleForMonthlyRecap,
     expiredSourcesNotice,
@@ -12973,6 +13361,10 @@ export default function App() {
               onOpenSettings={handleOpenSettingsFromAi}
               eclipseControlContext={eclipseControlContext}
               onExecuteEclipseAction={handleApplyEclipseAction}
+              reminders={eclipseReminders}
+              onCreateReminder={handleCreateEclipseReminder}
+              onUpdateReminder={handleUpdateEclipseReminder}
+              onDeleteReminder={handleDeleteEclipseReminder}
             />
           </Suspense>
         </LazySectionBoundary>
