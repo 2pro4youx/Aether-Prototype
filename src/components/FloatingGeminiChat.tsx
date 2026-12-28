@@ -47,7 +47,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
 import { EclipseRemindersPanel } from './EclipseRemindersPanel';
-import { EclipseClockStudio } from './EclipseClockStudio';
+import { EclipseClockStudio, EclipseClockSubView } from './EclipseClockStudio';
 import { EclipseCircularClockPopup } from './EclipseCircularClockPopup';
 import { useEclipseCycle } from '../utils/eclipseCycles';
 
@@ -925,6 +925,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [isOpen, setIsOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<'chat' | 'reminders'>('chat');
   const [isClockViewOpen, setIsClockViewOpen] = useState(false);
+  const [clockInitialSubView, setClockInitialSubView] = useState<EclipseClockSubView>('hub');
   const [dismissedGlimpseTokens, setDismissedGlimpseTokens] = useState<Record<string, true>>({});
   const [isGlimpsePeekForced, setIsGlimpsePeekForced] = useState(false);
   const [isGlimpseHovered, setIsGlimpseHovered] = useState(false);
@@ -2058,6 +2059,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const handleOpenWithPrompt = (ev: Event) => {
       const prompt = (ev as CustomEvent<{ prompt?: string }>)?.detail?.prompt;
       setIsTucked(false);
+      setIsClockViewOpen(false);
       setPanelTab('chat');
       setIsOpen(true);
       if (typeof prompt === 'string' && prompt.trim()) {
@@ -3092,6 +3094,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     setAttachments([]);
     setReplyingTo(null);
     setShowAttachMenu(false);
+    setPanelTab('chat');
+    setIsClockViewOpen(false);
     setLoadingByWorkspace((prev) => ({ ...prev, [originWsKey]: true }));
 
     const ac = new AbortController();
@@ -3766,23 +3770,43 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     () => clockState.alarms.filter((a) => a.enabled && a.status === 'scheduled'),
     [clockState.alarms]
   );
+  const isStopwatchRunning = clockState.stopwatch.status === 'running';
+  const isStopwatchPausedWithTime =
+    clockState.stopwatch.status === 'paused' && clockState.stopwatch.accumulatedMs > 0;
+  const stopwatchRunToken = isStopwatchRunning
+    ? `clock-sw-run:${clockState.stopwatch.startedAt || 0}`
+    : '';
+  const stopwatchPausedToken = isStopwatchPausedWithTime
+    ? `clock-sw-pause:${clockState.stopwatch.accumulatedMs}:${clockState.stopwatch.laps.length}`
+    : '';
+
   const hasAnyClockActivity =
     activeRunningTimers.length > 0 ||
     completedTimers.length > 0 ||
     triggeredAlarms.length > 0 ||
     enabledAlarms.length > 0 ||
-    clockState.stopwatch.status === 'running';
+    isStopwatchRunning ||
+    isStopwatchPausedWithTime;
 
-  // Live lightweight 1s tick ONLY when minimized and a due/imminent reminder or active clock item is running
+  // Live lightweight tick ONLY when minimized and an active timer, stopwatch preview, alarm, or reminder is running
   useEffect(() => {
     if (isOpen || isTucked) return;
-    if (dueReminders.length === 0 && scheduledReminders.length === 0 && !hasAnyClockActivity && !activeMilestoneAlert) {
+    if (
+      dueReminders.length === 0 &&
+      scheduledReminders.length === 0 &&
+      !hasAnyClockActivity &&
+      !activeMilestoneAlert
+    ) {
       return;
     }
     setMinimizedClockTick(Date.now());
+    const fastStopwatchPreview =
+      isStopwatchRunning &&
+      Boolean(stopwatchRunToken) &&
+      (isGlimpsePeekForced || !dismissedGlimpseTokens[stopwatchRunToken]);
     const id = window.setInterval(() => {
       setMinimizedClockTick(Date.now());
-    }, 1000);
+    }, fastStopwatchPreview ? 160 : 1000);
     return () => window.clearInterval(id);
   }, [
     isOpen,
@@ -3791,6 +3815,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     scheduledReminders.length,
     hasAnyClockActivity,
     activeMilestoneAlert,
+    isStopwatchRunning,
+    stopwatchRunToken,
+    isGlimpsePeekForced,
+    dismissedGlimpseTokens,
   ]);
 
   const latestGeneratedMsg = useMemo(() => {
@@ -3860,19 +3888,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   type MinimizedClockPopupSpec = {
     token: string;
-    kind: 'alarm' | 'completed-timer' | 'checkpoint' | 'timer';
+    kind: 'alarm' | 'completed-timer' | 'checkpoint' | 'timer' | 'stopwatch';
     stayPinned: boolean;
     label: string;
     remainingMs: number;
     totalMs: number;
-    statusLabel: string;
     checkpointNote?: string;
     timer?: EclipseClockTimer;
     alarm?: EclipseClockAlarm;
+    alarmTime12h?: { digits: string; meridiem: string };
+    stopwatchMs?: number;
+    isStopwatchPaused?: boolean;
   };
 
   const activeMinimizedClockPopup: MinimizedClockPopupSpec | null = useMemo(() => {
     if (primaryTriggeredAlarm) {
+      const h12 = primaryTriggeredAlarm.hour % 12 || 12;
+      const alarmTime12h = {
+        digits: `${String(h12).padStart(2, '0')}:${String(primaryTriggeredAlarm.minute).padStart(2, '0')}`,
+        meridiem: primaryTriggeredAlarm.hour >= 12 ? 'PM' : 'AM',
+      };
       return {
         token: `clock-alarm:${primaryTriggeredAlarm.id}@${primaryTriggeredAlarm.triggeredAt || 0}`,
         kind: 'alarm',
@@ -3880,9 +3915,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         label: primaryTriggeredAlarm.label,
         remainingMs: 0,
         totalMs: 60_000,
-        statusLabel: 'Alarm Ringing',
-        checkpointNote: `${formatAlarmTimeLabel(primaryTriggeredAlarm.hour, primaryTriggeredAlarm.minute)} · Scheduled alarm`,
         alarm: primaryTriggeredAlarm,
+        alarmTime12h,
       };
     }
     if (primaryCompletedTimer) {
@@ -3893,7 +3927,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         label: primaryCompletedTimer.label,
         remainingMs: 0,
         totalMs: primaryCompletedTimer.totalMs,
-        statusLabel: 'Timer Complete',
         timer: primaryCompletedTimer,
       };
     }
@@ -3905,15 +3938,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         label: activeCheckpointAlert.label,
         remainingMs: activeCheckpointAlert.remainingMs,
         totalMs: activeCheckpointAlert.totalMs,
-        statusLabel: 'Timer Progress',
         checkpointNote: activeCheckpointAlert.message,
         timer: activeRunningTimers.find((t) => t.id === activeCheckpointAlert.timerId) || primaryRunningTimer || undefined,
       };
     }
     if (primaryRunningTimer && primaryRunningIsSmallOrFinal) {
-      const isFinalStretch =
-        !isSmallTimerDuration(primaryRunningTimer.totalMs) &&
-        primaryRunningRemainingMs <= FINAL_STRETCH_THRESHOLD_MS;
       return {
         token: `clock-pin:${primaryRunningTimer.id}`,
         kind: 'timer',
@@ -3921,8 +3950,41 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         label: primaryRunningTimer.label,
         remainingMs: primaryRunningRemainingMs,
         totalMs: primaryRunningTimer.totalMs,
-        statusLabel: isFinalStretch ? 'Final Stretch' : 'Timer Active',
         timer: primaryRunningTimer,
+      };
+    }
+    // Paused stopwatch pops back and stays pinned until resumed, reset, or dismissed
+    if (
+      isStopwatchPausedWithTime &&
+      stopwatchPausedToken &&
+      (isGlimpsePeekForced || !dismissedGlimpseTokens[stopwatchPausedToken])
+    ) {
+      return {
+        token: stopwatchPausedToken,
+        kind: 'stopwatch',
+        stayPinned: true,
+        label: 'Stopwatch',
+        remainingMs: 0,
+        totalMs: 60_000,
+        stopwatchMs: clockState.stopwatch.accumulatedMs,
+        isStopwatchPaused: true,
+      };
+    }
+    // Running stopwatch shows minimal clock dial for 3s then disappears until paused
+    if (
+      isStopwatchRunning &&
+      stopwatchRunToken &&
+      (isGlimpsePeekForced || !dismissedGlimpseTokens[stopwatchRunToken])
+    ) {
+      return {
+        token: stopwatchRunToken,
+        kind: 'stopwatch',
+        stayPinned: false,
+        label: 'Stopwatch',
+        remainingMs: 0,
+        totalMs: 60_000,
+        stopwatchMs: getStopwatchElapsedMs(clockState.stopwatch, minimizedClockTick),
+        isStopwatchPaused: false,
       };
     }
     if (primaryRunningTimer && !primaryRunningIsSmallOrFinal) {
@@ -3936,8 +3998,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           label: primaryRunningTimer.label,
           remainingMs: primaryRunningRemainingMs,
           totalMs: primaryRunningTimer.totalMs,
-          statusLabel: 'Long Timer Started',
-          checkpointNote: '3s preview · checkpoints will remind you',
           timer: primaryRunningTimer,
         };
       }
@@ -3951,12 +4011,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     primaryRunningTimer,
     primaryRunningIsSmallOrFinal,
     primaryRunningRemainingMs,
+    isStopwatchPausedWithTime,
+    stopwatchPausedToken,
+    isStopwatchRunning,
+    stopwatchRunToken,
+    clockState.stopwatch,
+    minimizedClockTick,
     isGlimpsePeekForced,
     dismissedGlimpseTokens,
   ]);
 
   const glimpseSnippetText = useMemo(() => {
     if (activeMinimizedClockPopup) {
+      if (activeMinimizedClockPopup.kind === 'stopwatch') {
+        return `${activeMinimizedClockPopup.label} · ${
+          activeMinimizedClockPopup.isStopwatchPaused ? 'Paused' : 'Running'
+        }`;
+      }
       return (
         activeMinimizedClockPopup.checkpointNote ||
         `${activeMinimizedClockPopup.label} · ${formatClockTimerDigits(
@@ -4057,12 +4128,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       ((Boolean(activeMinimizedClockPopup) || Boolean(primaryDueReminder) || hasNewSessionReply) &&
         !dismissedGlimpseTokens[currentGlimpseToken]));
 
-  // Auto-collapse transient minimized popups after 3s (while keeping small/final-stretch timers, completed timers & ringing alarms pinned)
+  // Auto-collapse transient minimized popups after 3s (while keeping small/final-stretch timers, paused stopwatch, completed timers & ringing alarms pinned)
   useEffect(() => {
     if (isOpen) {
       setIsGlimpseHovered(false);
       setIsGlimpsePeekForced(false);
-      if (currentGlimpseToken && !shouldStayPinnedPopup) {
+      if (
+        currentGlimpseToken &&
+        !shouldStayPinnedPopup &&
+        !currentGlimpseToken.startsWith('clock-sw-run:') &&
+        !currentGlimpseToken.startsWith('clock-long:')
+      ) {
         setDismissedGlimpseTokens((prev) =>
           prev[currentGlimpseToken] ? prev : { ...prev, [currentGlimpseToken]: true }
         );
@@ -4238,7 +4314,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             onMouseLeave={() => setIsGlimpseHovered(false)}
             className={`eclipse-motion-surface acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl origin-top-right md:origin-bottom-right transition-[box-shadow,border-color,background-color] duration-300 ${
               showMinimizedGlimpse
-                ? 'flex flex-col w-[min(324px,calc(100vw-5.25rem))] md:w-[324px]'
+                ? activeMinimizedClockPopup
+                  ? 'flex flex-col w-[min(264px,calc(100vw-5.25rem))] md:w-[264px]'
+                  : 'flex flex-col w-[min(324px,calc(100vw-5.25rem))] md:w-[324px]'
                 : 'inline-flex items-stretch'
             } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
           >
@@ -4250,6 +4328,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               type="button"
               onClick={() => {
                 if (activeMinimizedClockPopup) {
+                  setClockInitialSubView(
+                    activeMinimizedClockPopup.kind === 'alarm'
+                      ? 'alarm'
+                      : activeMinimizedClockPopup.kind === 'stopwatch'
+                      ? 'stopwatch'
+                      : 'timer'
+                  );
                   setPanelTab('chat');
                   setIsClockViewOpen(true);
                 } else if (primaryDueReminder) {
@@ -4306,10 +4391,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         remainingMs={activeMinimizedClockPopup.remainingMs}
                         totalMs={activeMinimizedClockPopup.totalMs}
                         nowMs={minimizedClockTick}
-                        statusLabel={activeMinimizedClockPopup.statusLabel}
                         checkpointNote={activeMinimizedClockPopup.checkpointNote}
                         isCompleted={activeMinimizedClockPopup.kind === 'completed-timer'}
                         isAlarm={activeMinimizedClockPopup.kind === 'alarm'}
+                        alarmTime12h={activeMinimizedClockPopup.alarmTime12h}
+                        isStopwatch={activeMinimizedClockPopup.kind === 'stopwatch'}
+                        stopwatchMs={activeMinimizedClockPopup.stopwatchMs}
+                        isStopwatchPaused={activeMinimizedClockPopup.isStopwatchPaused}
                         compact={!isDesktop}
                       />
                     ) : (
@@ -4551,6 +4639,64 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             [currentGlimpseToken]: true,
                           }));
                         }
+                      }}
+                      className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
+                        darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      Dismiss
+                    </button>
+                  </>
+                ) : activeMinimizedClockPopup.kind === 'stopwatch' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleStopwatchStartPause();
+                      }}
+                      className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                      style={{
+                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                      }}
+                    >
+                      {activeMinimizedClockPopup.isStopwatchPaused ? (
+                        <>
+                          <Play className="w-2.5 h-2.5 fill-current" />
+                          <span>Resume</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="w-2.5 h-2.5" />
+                          <span>Pause</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleStopwatchReset();
+                      }}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border cursor-pointer transition ${
+                        darkMode
+                          ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsGlimpsePeekForced(false);
+                        setDismissedGlimpseTokens((prev) => ({
+                          ...prev,
+                          [currentGlimpseToken]: true,
+                        }));
                       }}
                       className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
                         darkMode
@@ -5482,10 +5628,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         clockState={clockState}
                         activePalette={activePalette}
                         darkMode={darkMode}
+                        lowEndMode={lowEndMode}
                         viewMode={targetViewMode}
                         isWideLayout={isWideLayout}
                         isDesktop={isDesktop}
                         dockBottomPadPx={dockHeightRef.current}
+                        initialSubView={clockInitialSubView}
                         onSelectTab={(tab) =>
                           updateClockState((prev) => ({ ...prev, activeTool: tab }))
                         }
@@ -6082,6 +6230,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             whileTap={{ scale: 0.93 }}
                             type="button"
                             onClick={() => {
+                              setClockInitialSubView('hub');
                               setPanelTab('chat');
                               setIsClockViewOpen((v) => !v);
                             }}

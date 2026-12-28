@@ -1,27 +1,30 @@
 import React, { useId } from 'react';
-import { BellRing } from 'lucide-react';
 import { ColorPalette } from '../types';
-import { formatClockTimerDigits } from '../utils/eclipseClock';
+import { formatClockTimerDigits, formatStopwatchDigits } from '../utils/eclipseClock';
 
 interface EclipseCircularClockPopupProps {
   activePalette: ColorPalette;
   darkMode: boolean;
-  label: string;
+  label?: string;
   remainingMs: number;
   totalMs: number;
   nowMs: number;
-  statusLabel?: string;
   checkpointNote?: string;
   isCompleted?: boolean;
   isAlarm?: boolean;
+  alarmTime12h?: { digits: string; meridiem: string };
+  isStopwatch?: boolean;
+  stopwatchMs?: number;
+  isStopwatchPaused?: boolean;
   compact?: boolean;
+  sizeOverridePx?: number;
 }
 
 /**
- * Modern aesthetic circular clock popup for the minimized Eclipse launcher:
- * - Ticking circular seconds ring + progress arc
- * - Dim palette-colored Moon overlay behind the center time that grows as time passes
- * - Centered monospace time digits between the moon & perimeter ring
+ * Minimal, centered modern COD/iOS aesthetic circular clock graphic:
+ * - Ticking 60-mark perimeter ring + 12hr cardinal pips + circular progress arc
+ * - Dim palette-colored Moon overlay behind centered time that changes size as time passes
+ * - Centered monospace time digits right between the Moon and circle — zero extra bloat
  */
 export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps> = React.memo(({
   activePalette,
@@ -30,11 +33,15 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
   remainingMs,
   totalMs,
   nowMs,
-  statusLabel,
   checkpointNote,
   isCompleted = false,
   isAlarm = false,
+  alarmTime12h,
+  isStopwatch = false,
+  stopwatchMs = 0,
+  isStopwatchPaused = false,
   compact = false,
+  sizeOverridePx,
 }) => {
   const uid = useId().replace(/:/g, '');
   const ringGradId = `ec-ring-${uid}`;
@@ -43,45 +50,81 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
 
   const safeTotal = Math.max(1000, totalMs);
   const clampedRemaining = Math.max(0, Math.min(safeTotal, remainingMs));
-  const elapsedRatio = isCompleted ? 1 : Math.max(0, Math.min(1, 1 - clampedRemaining / safeTotal));
-  const remainingRatio = Math.max(0, Math.min(1, 1 - elapsedRatio));
 
-  // Circular ring geometry
-  const sizePx = compact ? 104 : 118;
+  // Progress ratio depends on mode (timer countdown vs stopwatch 60s sweep vs alarm ring)
+  const swCycleRatio = isStopwatch ? ((stopwatchMs % 60_000) / 60_000) : 0;
+  const elapsedRatio = isAlarm
+    ? 0.88
+    : isStopwatch
+    ? swCycleRatio
+    : isCompleted
+    ? 1
+    : Math.max(0, Math.min(1, 1 - clampedRemaining / safeTotal));
+  const arcRatio = isAlarm ? 1 : isStopwatch ? swCycleRatio : Math.max(0, Math.min(1, 1 - elapsedRatio));
+
+  const sizePx = sizeOverridePx ?? (compact ? 124 : 138);
   const cx = 60;
   const cy = 60;
   const r = 49;
   const circumference = 2 * Math.PI * r;
-  const progressOffset = circumference * (1 - remainingRatio);
+  const progressOffset = circumference * (1 - arcRatio);
 
-  // Ticking second hand synced smoothly to current clock / remaining seconds
-  const currentSec = Math.floor(nowMs / 1000) % 60;
-  const secRad = ((currentSec * 6 - 90) * Math.PI) / 180;
+  // Orbiting tick dot synced cleanly
+  const currentTickIndex = isStopwatch
+    ? Math.floor(stopwatchMs / 1000) % 60
+    : Math.floor(nowMs / 1000) % 60;
+  const tickAngleDeg = isStopwatch ? swCycleRatio * 360 - 90 : currentTickIndex * 6 - 90;
+  const secRad = (tickAngleDeg * Math.PI) / 180;
   const tickDotX = cx + r * Math.cos(secRad);
   const tickDotY = cy + r * Math.sin(secRad);
 
-  // Dim moon overlay scales smoothly as time passes (0.52 -> 1.04 relative radius)
-  const moonScale = 0.54 + elapsedRatio * 0.5;
-  const moonRadius = 29 * moonScale;
-  // Crescent shadow sweeps out gradually as progress builds toward totality
+  // Dim Moon overlay behind center time scales smoothly as time passes
+  const moonScale = isAlarm ? 0.92 : isStopwatch ? 0.72 + Math.sin(swCycleRatio * Math.PI) * 0.14 : 0.54 + elapsedRatio * 0.5;
+  const moonRadius = 30 * moonScale;
   const shadowOffsetX = 11 * (1 - elapsedRatio * 0.85);
-  const timeDigits = isAlarm
-    ? new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+  const swDigits = isStopwatch ? formatStopwatchDigits(stopwatchMs) : null;
+  const now12hParts = (() => {
+    const d = new Date(nowMs);
+    const h24 = d.getHours();
+    const h12 = h24 % 12 || 12;
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return {
+      digits: `${String(h12).padStart(2, '0')}:${min}`,
+      meridiem: h24 >= 12 ? 'PM' : 'AM',
+    };
+  })();
+
+  const mainDigits = isAlarm
+    ? alarmTime12h?.digits || now12hParts.digits
+    : isStopwatch && swDigits
+    ? swDigits.main
+    : isCompleted
+    ? '00:00'
     : formatClockTimerDigits(clampedRemaining);
 
+  const subTag = isAlarm
+    ? alarmTime12h?.meridiem || now12hParts.meridiem
+    : isStopwatch && swDigits
+    ? isStopwatchPaused
+      ? `.${swDigits.centis} · PAUSED`
+      : `.${swDigits.centis}`
+    : isCompleted
+    ? 'DONE'
+    : `${Math.round(elapsedRatio * 100)}%`;
+
   return (
-    <div className="flex items-center gap-3 px-3.5 pt-3 pb-2.5">
-      {/* Circular Clock Dial + Dynamic Dim Moon Behind Time */}
+    <div className="w-full flex flex-col items-center justify-center py-3 px-4 select-none">
+      {/* Centered Circular Clock Graphic with Dim Scaling Moon Behind Time */}
       <div
-        className="relative shrink-0 flex items-center justify-center select-none"
+        className="relative flex items-center justify-center shrink-0"
         style={{ width: sizePx, height: sizePx }}
       >
-        {/* Soft outer palette halo */}
         <div
           className="absolute inset-1 rounded-full pointer-events-none transition-opacity duration-500"
           style={{
             background: `radial-gradient(circle, ${activePalette.primary}${
-              isCompleted ? '36' : '20'
+              isCompleted || isAlarm ? '34' : '1d'
             } 0%, transparent 72%)`,
           }}
         />
@@ -102,14 +145,14 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
               <stop
                 offset="0%"
                 stopColor={activePalette.accent}
-                stopOpacity={isCompleted ? '0.46' : '0.32'}
+                stopOpacity={isCompleted || isAlarm ? '0.42' : '0.28'}
               />
               <stop
                 offset="65%"
                 stopColor={activePalette.primary}
-                stopOpacity={isCompleted ? '0.32' : '0.2'}
+                stopOpacity={isCompleted || isAlarm ? '0.28' : '0.18'}
               />
-              <stop offset="100%" stopColor={activePalette.primary} stopOpacity="0.06" />
+              <stop offset="100%" stopColor={activePalette.primary} stopOpacity="0.05" />
             </radialGradient>
             <mask id={umbraMaskId}>
               <rect width="120" height="120" fill="white" />
@@ -123,13 +166,25 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
             </mask>
           </defs>
 
-          {/* 60 subtle clock tick marks around the circle */}
+          {/* Subtle COD HUD dashed outer reticle */}
+          <circle
+            cx={cx}
+            cy={cy}
+            r={58.5}
+            fill="none"
+            stroke={darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)'}
+            strokeWidth="0.6"
+            strokeDasharray="1.5 4.5"
+          />
+
+          {/* 60 circular ticking clock marks */}
           {Array.from({ length: 60 }).map((_, idx) => {
             const isMajor = idx % 5 === 0;
-            const isCurrentTick = !isCompleted && idx === currentSec;
+            const isCardinal = idx % 15 === 0;
+            const isCurrentTick = !isCompleted && !isStopwatchPaused && idx === currentTickIndex;
             const angle = ((idx * 6 - 90) * Math.PI) / 180;
             const rOuter = 56;
-            const rInner = isMajor ? 51.8 : 53.6;
+            const rInner = isCardinal ? 50.6 : isMajor ? 52 : 53.7;
             const x1 = cx + rInner * Math.cos(angle);
             const y1 = cy + rInner * Math.sin(angle);
             const x2 = cx + rOuter * Math.cos(angle);
@@ -148,25 +203,21 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
                     ? '#ffffff'
                     : '#0f172a'
                 }
-                strokeOpacity={isCurrentTick ? 0.95 : isMajor ? 0.28 : 0.12}
-                strokeWidth={isCurrentTick ? 1.8 : isMajor ? 1.25 : 0.8}
+                strokeOpacity={isCurrentTick ? 0.95 : isCardinal ? 0.4 : isMajor ? 0.25 : 0.11}
+                strokeWidth={isCurrentTick ? 1.8 : isCardinal ? 1.4 : isMajor ? 1.15 : 0.75}
                 strokeLinecap="round"
               />
             );
           })}
 
-          {/* Dim Moon Overlay behind the centered time — changes size smoothly as time passes */}
-          <g
-            style={{
-              transition: 'transform 0.7s cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
-          >
+          {/* Dim Moon Overlay behind centered time — scales smoothly as time passes */}
+          <g style={{ transition: 'transform 0.7s cubic-bezier(0.22, 1, 0.36, 1)' }}>
             <circle
               cx={cx}
               cy={cy}
               r={moonRadius + 4}
               fill={activePalette.primary}
-              fillOpacity={isCompleted ? 0.14 : 0.08}
+              fillOpacity={isCompleted ? 0.13 : 0.07}
             />
             <circle
               cx={cx}
@@ -174,41 +225,39 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
               r={moonRadius}
               fill={`url(#${moonGradId})`}
               stroke={activePalette.primary}
-              strokeOpacity={isCompleted ? 0.45 : 0.24}
-              strokeWidth="0.9"
+              strokeOpacity={isCompleted ? 0.42 : 0.22}
+              strokeWidth="0.85"
               mask={`url(#${umbraMaskId})`}
             />
           </g>
 
-          {/* Base ring track */}
+          {/* Base circular track */}
           <circle
             cx={cx}
             cy={cy}
             r={r}
             fill="none"
             stroke={darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)'}
-            strokeWidth="2.6"
+            strokeWidth="2.5"
           />
 
-          {/* Progress circular arc */}
+          {/* Progress arc */}
           <circle
             cx={cx}
             cy={cy}
             r={r}
             fill="none"
             stroke={`url(#${ringGradId})`}
-            strokeWidth="3.2"
+            strokeWidth="3.1"
             strokeLinecap="round"
             strokeDasharray={circumference}
-            strokeDashoffset={isCompleted ? 0 : progressOffset}
+            strokeDashoffset={isCompleted || isAlarm ? 0 : progressOffset}
             transform={`rotate(-90 ${cx} ${cy})`}
-            style={{
-              transition: 'stroke-dashoffset 0.35s linear',
-            }}
+            style={{ transition: 'stroke-dashoffset 0.25s linear' }}
           />
 
-          {/* Live ticking dot orbiting around the circle */}
-          {!isCompleted && (
+          {/* Orbiting live tick dot */}
+          {!isCompleted && !isAlarm && (
             <circle
               cx={tickDotX}
               cy={tickDotY}
@@ -220,77 +269,49 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
           )}
         </svg>
 
-        {/* Centered Time Digits Right Inside the Moon & Circle */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 px-2">
+        {/* Centered Time Digits Right Between Moon & Circle */}
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 px-2 text-center">
           <span
             className={`font-mono font-bold tabular-nums tracking-tight leading-none ${
-              timeDigits.length > 5 ? 'text-[13px]' : 'text-[15.5px]'
+              mainDigits.length > 5 ? 'text-[15px]' : 'text-[18.5px]'
             } ${darkMode ? 'text-white' : 'text-slate-950'}`}
             style={{
               textShadow: darkMode
-                ? `0 0 12px ${activePalette.primary}55`
-                : '0 1px 2px rgba(255,255,255,0.85)',
+                ? `0 0 14px ${activePalette.primary}58`
+                : '0 1px 2px rgba(255,255,255,0.9)',
             }}
           >
-            {isCompleted ? '00:00' : timeDigits}
+            {mainDigits}
           </span>
           <span
-            className={`mt-0.5 text-[8.5px] font-mono uppercase tracking-wider tabular-nums ${
-              darkMode ? 'text-slate-300/80' : 'text-slate-600'
-            }`}
+            className="mt-1 text-[9px] font-mono font-semibold uppercase tracking-widest tabular-nums"
+            style={{ color: isCompleted || isAlarm || isStopwatchPaused ? activePalette.primary : undefined }}
           >
-            {isCompleted ? 'Done' : isAlarm ? 'Alarm' : `${Math.round(elapsedRatio * 100)}%`}
+            {subTag}
           </span>
-        </div>
-      </div>
-
-      {/* Right Info Column: Status, Activity Name & Automated Milestone Notice */}
-      <div className="flex-1 min-w-0 space-y-1">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {(isCompleted || isAlarm) && (
-            <BellRing
-              className="w-3 h-3 shrink-0"
-              style={{ color: activePalette.primary }}
-            />
+          {label && !checkpointNote && (
+            <span
+              className={`mt-0.5 max-w-[80px] truncate text-[8.5px] font-mono ${
+                darkMode ? 'text-slate-400' : 'text-slate-500'
+              }`}
+            >
+              {label}
+            </span>
           )}
-          <span
-            className="text-[10px] font-mono font-bold uppercase tracking-wider truncate"
-            style={{ color: activePalette.primary }}
-          >
-            {statusLabel || (isCompleted ? 'Timer Complete' : 'Active Timer')}
-          </span>
         </div>
-
-        <p
-          className={`text-xs font-bold leading-snug line-clamp-2 ${
-            darkMode ? 'text-white' : 'text-slate-900'
-          }`}
-        >
-          {label}
-        </p>
-
-        {checkpointNote ? (
-          <p
-            className={`text-[10.5px] font-mono leading-snug line-clamp-2 ${
-              darkMode ? 'text-slate-300' : 'text-slate-600'
-            }`}
-          >
-            {checkpointNote}
-          </p>
-        ) : (
-          <p
-            className={`text-[10px] font-mono tabular-nums ${
-              darkMode ? 'text-slate-400' : 'text-slate-500'
-            }`}
-          >
-            {isCompleted
-              ? 'Finished just now'
-              : `${formatClockTimerDigits(clampedRemaining)} left · ${formatClockTimerDigits(
-                  safeTotal
-                )} total`}
-          </p>
-        )}
       </div>
+
+      {/* Minimal 1-line caption ONLY when an automated timer checkpoint alert fires */}
+      {checkpointNote && (
+        <p
+          className={`mt-1.5 text-[10.5px] font-mono text-center truncate max-w-full ${
+            darkMode ? 'text-slate-300' : 'text-slate-700'
+          }`}
+          style={{ color: isAlarm || isCompleted ? activePalette.primary : undefined }}
+        >
+          {checkpointNote}
+        </p>
+      )}
     </div>
   );
 });
