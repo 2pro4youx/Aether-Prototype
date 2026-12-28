@@ -21,7 +21,11 @@
 
 ## 🚀 Major Pre-Beta Update & Highlights
 
-> 🎯 **Road to Beta:** This **Major Pre-Beta Update** brings Aether to the doorstep of its official **Beta** release—delivering mobile **Eclipse** comeback gestures, unified workspace headers, reload stability, synchronized Eclipse + Aether-Note motion physics, Drawing & Diagram studio upgrades, and lag-free canvas navigation.
+> 🎯 **Road to Beta:** This **Major Pre-Beta Update** brings Aether to the doorstep of its official **Beta** release—delivering **v2.63** today/tomorrow schedule alerts, middle-screen mobile gestures, mobile **Eclipse** comeback gestures, unified workspace headers, reload stability, synchronized Eclipse + Aether-Note motion physics, and lag-free canvas navigation.
+
+### 🚀 December 28 — **Today/Tomorrow Schedule Alerts, Middle Gestures, Eclipse Glow & Cursor Themes** (`v2.63`)
+* **Focused Today / Tomorrow Schedule Notifications (`v2.63`):** **Timetable** and **Calendar** notifications now surface strictly **Today** (highlighted with accent framing and live timers) and **Tomorrow** (rendered in clean, normal card styling), omitting rest-of-week clutter and elapsed items.
+* **Middle-Screen & Back Workspace Gestures, Eclipse Glow & Custom Cursor Colors (`v2.63`):** Enabled horizontal workspace swipes from the middle area of mobile screens with working swipe-back navigation; restored **Eclipse**'s smooth GPU hover spotlight glow; synced **Custom Theme** color pickers directly with custom cursor tinting; floated the **Gemini Workspace** conversation sidebar to match its floating top bar; and fixed intermittent `+` block insertion bar visibility in **Aether-Note**.
 
 ### 🚀 December 27 — **Mobile Eclipse Comeback, Unified Workspace Headers & Reload Fix** (`v2.53` — Major Update)
 * **Comeback of Eclipse on Mobile + Header Pull-Down Tutorial (`v2.53` — Major Update):** Pull down on the compact top workspace header bar inside **Aether Note**, **Aether Studio**, or **Gemini Workspace** on mobile/touch viewports to pop up **Eclipse**, paired with an animated onboarding walkthrough step and an on-screen mobile pull hint until tried or dismissed.

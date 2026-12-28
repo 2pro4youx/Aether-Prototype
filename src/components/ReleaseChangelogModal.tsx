@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v263-notifications-gestures-eclipse-theme',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 28, 2026 · v2.63',
+    tag: 'v2.63 Update',
+    title: 'Today/Tomorrow Schedule Alerts, Middle-Screen Gestures, Eclipse Glow & Cursor Themes',
+    summary:
+      'Aether moves to v2.63 with focused Today-highlighted & Tomorrow-normal Timetable and Calendar notifications, smoother middle-screen & back swipe gestures, restored Eclipse GPU hover glow, Custom Theme cursor color support, a floating Gemini sidebar, and reliable Aether-Note + bar controls.',
+    bullets: [
+      'Today/Tomorrow Timetable & Calendar Notifications — Timetable and Calendar notifications now display strictly Today (accent-highlighted, with live timers) and Tomorrow (calm, normal card styling), omitting rest-of-week noise and elapsed events.',
+      'Middle-Screen & Back Workspace Gestures — Expanded mobile workspace horizontal swiping across the middle of the screen and fixed reliable swipe-back navigation.',
+      'Eclipse Hover Glow & Custom Theme Cursor Colors — Restored pointer-tracked GPU hover glow across Eclipse cards without scroll lag and fixed Custom Theme cursor color pickers.',
+      'Floating Gemini Sidebar & Aether-Note + Bar Fix — Floated the Gemini Workspace conversation sidebar cleanly like the workspace header and fixed intermittent + block insertion bar visibility in Aether-Note.',
+    ],
+  },
+  {
     id: 'rel-v253-major-mobile-eclipse-comeback-reload',
     category: 'navigation',
     releaseGroup: 'dec25-late',
@@ -559,7 +575,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 27 · v2.53 · Major Update
+                        Dec 28 · v2.63 · Latest Release
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

@@ -64,6 +64,7 @@ export interface AppNotificationItem {
   timeLabel?: string;
   urgent?: boolean;
   isLive?: boolean;
+  highlightMode?: 'highlighted' | 'normal';
   badge?: string;
   featured?: boolean;
   taskId?: string;
@@ -110,6 +111,20 @@ interface ChangelogEntry {
 }
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
+  {
+    id: 'chg-dec28-v263-notifications-gestures-eclipse',
+    tag: 'v2.63 Update',
+    title: 'Today/Tomorrow Schedule Notifications, Middle-Screen Gestures, Eclipse Glow & Gemini Float',
+    summary:
+      'Moved Aether to v2.63 with focused Today-highlighted & Tomorrow-normal Timetable and Calendar notifications, middle-screen mobile & back swipe gestures, restored Eclipse GPU hover glow, custom theme cursor color sync, a floating Gemini conversation sidebar, and reliable Aether-Note + bar insertion.',
+    changes: [
+      'Timetable & Calendar notifications now show strictly Today (highlighted with live/accent emphasis) and Tomorrow (calm normal styling) while automatically filtering out further-week days and elapsed items',
+      'Expanded mobile workspace gestures into the middle screen area with reliable back-gesture support alongside header pull-down Eclipse and horizontal mode swiping',
+      'Restored smooth pointer-tracked GPU hover glow in Eclipse without scroll lag and fixed Custom Theme cursor color customization',
+      'Floated the Gemini Workspace conversation sidebar to match the floating workspace header and fixed intermittent + block insertion bar visibility in Aether-Note',
+    ],
+    dateLabel: 'Dec 28, 2026',
+  },
   {
     id: 'chg-dec27-v253-major-mobile-eclipse-reload',
     tag: 'Major Update',
@@ -1259,7 +1274,7 @@ export function buildLiveTabNotifications(
     low: 2,
   };
 
-  // 1. Timetable & Calendar Schedule: Weekly updates in real time — old/elapsed events discarded
+  // 1. Timetable & Calendar Schedule: Strictly Today (highlighted) and Tomorrow (normal)
   const timetableEntries: Array<{
     sortDay: number;
     sortMin: number;
@@ -1269,26 +1284,46 @@ export function buildLiveTabNotifications(
 
   const ttPause = getStoredTimetablePauseState();
   const todayDateKey = toLocalDateKey(now);
+  const todayWeekday = getWeekdayShort(now);
+  const tomorrowDateObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowWeekday = getWeekdayShort(tomorrowDateObj);
+  const tomorrowDateKey = toLocalDateKey(tomorrowDateObj);
   const taskById = new Map<string, TaskItem>(tasks.map((t) => [t.id, t]));
 
   for (const slot of timetableSlots) {
+    const effectiveDayDelta =
+      slot.day === todayWeekday ? 0 : slot.day === tomorrowWeekday ? 1 : -1;
+    if (effectiveDayDelta === -1) continue;
+
     if (slot.linkedTaskId) {
       const linkedTask = taskById.get(slot.linkedTaskId);
       if (!linkedTask) continue;
       if (linkedTask.completed) {
-        const evalCheck = evaluateTimetableSlotStatus(slot, now);
-        if (!linkedTask.repeatDays?.length || evalCheck.dayDelta === 0) continue;
+        if (!linkedTask.repeatDays?.length || effectiveDayDelta === 0) continue;
       }
     }
+
     slotDedupeKeys.add(
       `${slot.day}|${(slot.subject || '').trim().toLowerCase()}|${slot.startTime || ''}`
     );
-    const evalInfo = evaluateTimetableSlotStatus(slot, now);
-    if (evalInfo.status === 'elapsed') continue;
-    const slotDateKey = addDaysToLocalDateKey(todayDateKey, evalInfo.dayDelta);
-    if (isTimetablePausedForDay(ttPause, slotDateKey, slot.day, now)) continue;
 
-    const isLive = evalInfo.status === 'live';
+    let isLive = false;
+    let sortMin = parseTimeTokenToMinutes(slot.startTime) ?? 1440;
+    let minutesRemaining: number | null = null;
+    let minutesUntilStart: number | null = null;
+
+    if (effectiveDayDelta === 0) {
+      const evalInfo = evaluateTimetableSlotStatus(slot, now);
+      if (evalInfo.status === 'elapsed') continue;
+      if (isTimetablePausedForDay(ttPause, todayDateKey, slot.day, now)) continue;
+      isLive = evalInfo.status === 'live';
+      sortMin = evalInfo.startMin ?? 1440;
+      minutesRemaining = evalInfo.minutesRemaining;
+      minutesUntilStart = evalInfo.minutesUntilStart;
+    } else {
+      if (isTimetablePausedForDay(ttPause, tomorrowDateKey, slot.day, now)) continue;
+    }
+
     const timeRange =
       slot.startTime && slot.endTime
         ? `${slot.startTime}–${slot.endTime}`
@@ -1301,26 +1336,24 @@ export function buildLiveTabNotifications(
     let rightLabel: string;
     if (isLive) {
       rightLabel =
-        evalInfo.minutesRemaining !== null && evalInfo.minutesRemaining > 0
-          ? `Now · ${formatRelativeMinutesLabel(evalInfo.minutesRemaining)} left`
+        minutesRemaining !== null && minutesRemaining > 0
+          ? `Now · ${formatRelativeMinutesLabel(minutesRemaining)} left`
           : 'Live now';
-    } else if (evalInfo.dayDelta === 0) {
+    } else if (effectiveDayDelta === 0) {
       rightLabel =
-        evalInfo.minutesUntilStart !== null && evalInfo.minutesUntilStart <= 360
-          ? `In ${formatRelativeMinutesLabel(evalInfo.minutesUntilStart)}`
+        minutesUntilStart !== null && minutesUntilStart <= 360
+          ? `In ${formatRelativeMinutesLabel(minutesUntilStart)}`
           : 'Today';
-    } else if (evalInfo.dayDelta === 1) {
-      rightLabel = 'Tomorrow';
     } else {
-      rightLabel = slot.day;
+      rightLabel = 'Tomorrow';
     }
 
     const subtitleParts = [timeRange, slot.kind];
     if (slot.room) subtitleParts.push(slot.room);
 
     timetableEntries.push({
-      sortDay: evalInfo.dayDelta,
-      sortMin: evalInfo.startMin ?? 1440,
+      sortDay: effectiveDayDelta,
+      sortMin,
       item: {
         id: `tt:${slot.id}:${slot.day}:${slot.startTime}:${slot.endTime}`,
         tab: 'timetable',
@@ -1329,17 +1362,16 @@ export function buildLiveTabNotifications(
         subtitle: subtitleParts.join(' · '),
         timeLabel: rightLabel,
         isLive,
+        highlightMode: effectiveDayDelta === 0 ? 'highlighted' : 'normal',
         urgent:
-          isLive ||
-          (evalInfo.dayDelta === 0 &&
-            evalInfo.minutesUntilStart !== null &&
-            evalInfo.minutesUntilStart <= 30),
+          effectiveDayDelta === 0 &&
+          (isLive || (minutesUntilStart !== null && minutesUntilStart <= 30)),
         onAction: onJumpToDashboard,
       },
     });
   }
 
-  // Merge today's active Calendar / Google Calendar events (enabled cards only; strictly 1-day window)
+  // Merge Today (highlighted) & Tomorrow (normal) active Calendar / Google Calendar events
   const todayMidnight = parseLocalDateKey(toLocalDateKey(now))!;
   const nowMin = now.getHours() * 60 + now.getMinutes();
 
@@ -1353,7 +1385,7 @@ export function buildLiveTabNotifications(
     const diffDays = Math.round(
       (parsedDate.localMidnightMs - todayMidnight.localMidnightMs) / 86400000
     );
-    if (diffDays !== 0) continue;
+    if (diffDays !== 0 && diffDays !== 1) continue;
 
     const eventWeekday = getWeekdayShort(new Date(parsedDate.localMidnightMs));
     const startMin = ev.allDay ? null : parseTimeTokenToMinutes(ev.startTime);
@@ -1364,7 +1396,7 @@ export function buildLiveTabNotifications(
     }`;
     if (slotDedupeKeys.has(dedupeKey)) continue;
 
-    const isLive = evStatus === 'live';
+    const isLive = diffDays === 0 && evStatus === 'live';
     const timeRange = ev.allDay
       ? 'All day'
       : ev.startTime && ev.endTime
@@ -1380,10 +1412,14 @@ export function buildLiveTabNotifications(
       const rem = endMin !== null ? endMin - nowMin : null;
       rightLabel =
         rem !== null && rem > 0 ? `Now · ${formatRelativeMinutesLabel(rem)} left` : 'Live now';
-    } else if (startMin !== null && startMin > nowMin && startMin - nowMin <= 360) {
-      rightLabel = `In ${formatRelativeMinutesLabel(startMin - nowMin)}`;
+    } else if (diffDays === 0) {
+      if (startMin !== null && startMin > nowMin && startMin - nowMin <= 360) {
+        rightLabel = `In ${formatRelativeMinutesLabel(startMin - nowMin)}`;
+      } else {
+        rightLabel = ev.allDay ? 'Today · All day' : 'Today';
+      }
     } else {
-      rightLabel = ev.allDay ? 'Today · All day' : 'Today';
+      rightLabel = ev.allDay ? 'Tomorrow · All day' : 'Tomorrow';
     }
 
     const subtitleParts = [
@@ -1404,9 +1440,10 @@ export function buildLiveTabNotifications(
         timeLabel: rightLabel,
         badge: ev.source === 'google' ? 'Google' : undefined,
         isLive,
+        highlightMode: diffDays === 0 ? 'highlighted' : 'normal',
         urgent:
-          isLive ||
-          (diffDays === 0 && startMin !== null && startMin >= nowMin && startMin - nowMin <= 30),
+          diffDays === 0 &&
+          (isLive || (startMin !== null && startMin >= nowMin && startMin - nowMin <= 30)),
         onAction: onJumpToDashboard,
       },
     });
@@ -1999,6 +2036,8 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
     const renderNotificationRow = (item: AppNotificationItem) => {
       const isUnread = !readIds.has(item.id);
       const isFeatured = Boolean(item.featured);
+      const isScheduleHighlighted = item.highlightMode === 'highlighted';
+      const isScheduleNormal = item.highlightMode === 'normal';
       const canToggleTask = item.kind === 'task' && Boolean(item.taskId) && Boolean(scheduleFeed?.onToggleTask);
 
       return (
@@ -2022,6 +2061,14 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
               ? darkMode
                 ? 'bg-white/[0.07] hover:bg-white/[0.1]'
                 : 'bg-white/90 hover:bg-white'
+              : isScheduleNormal
+              ? darkMode
+                ? 'bg-white/[0.03] border-white/[0.08] hover:bg-white/[0.06]'
+                : 'bg-white/65 border-slate-200/80 hover:bg-white/90'
+              : isScheduleHighlighted
+              ? darkMode
+                ? 'bg-white/[0.07] hover:bg-white/[0.1]'
+                : 'bg-white/85 hover:bg-white'
               : isUnread
               ? darkMode
                 ? 'bg-white/[0.06] border-white/12 hover:bg-white/[0.09]'
@@ -2041,6 +2088,30 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                     ? `0 10px 24px -14px ${activePalette.primary}66, inset 0 1px 0 rgba(255,255,255,0.14)`
                     : `0 10px 22px -14px ${activePalette.primary}45, inset 0 1px 0 rgba(255,255,255,0.92)`,
                 }
+              : isScheduleNormal
+              ? undefined
+              : isScheduleHighlighted
+              ? item.isLive
+                ? {
+                    background: darkMode
+                      ? `linear-gradient(135deg, ${activePalette.primary}20, ${activePalette.accent}12)`
+                      : `linear-gradient(135deg, ${activePalette.primary}16, ${activePalette.accent}0c)`,
+                    borderColor: `${activePalette.primary}85`,
+                    boxShadow: darkMode
+                      ? `0 8px 22px -12px ${activePalette.primary}70, inset 0 1px 0 rgba(255,255,255,0.12)`
+                      : `0 8px 20px -12px ${activePalette.primary}45, inset 0 1px 0 rgba(255,255,255,0.85)`,
+                  }
+                : {
+                    backgroundColor: darkMode
+                      ? `${activePalette.primary}14`
+                      : `${activePalette.primary}0d`,
+                    borderColor: item.urgent
+                      ? 'rgba(244, 63, 94, 0.48)'
+                      : `${activePalette.primary}58`,
+                    boxShadow: darkMode
+                      ? `0 6px 18px -14px ${activePalette.primary}55`
+                      : `0 6px 16px -14px ${activePalette.primary}38`,
+                  }
               : item.isLive
               ? {
                   borderColor: `${activePalette.primary}70`,
@@ -2088,7 +2159,11 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
           ) : (
             <div
               className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
-                item.urgent && !item.isLive
+                isScheduleNormal
+                  ? darkMode
+                    ? 'bg-white/[0.045] border-white/10 text-slate-400'
+                    : 'bg-slate-900/[0.04] border-slate-200/90 text-slate-500'
+                  : item.urgent && !item.isLive
                   ? darkMode
                     ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
                     : 'bg-rose-50 border-rose-200 text-rose-600'
@@ -2104,6 +2179,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                       color: '#0f172a',
                       boxShadow: `0 4px 12px -4px ${activePalette.primary}85`,
                     }
+                  : isScheduleNormal
+                  ? undefined
+                  : isScheduleHighlighted
+                  ? item.urgent && !item.isLive
+                    ? undefined
+                    : {
+                        backgroundColor: `${activePalette.primary}24`,
+                        borderColor: `${activePalette.primary}58`,
+                        color: activePalette.primary,
+                      }
                   : item.isLive || (!item.urgent && isUnread)
                   ? {
                       backgroundColor: `${activePalette.primary}1c`,
@@ -2121,16 +2206,28 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <p
-                  className={`text-xs font-bold truncate ${
-                    darkMode ? 'text-slate-100' : 'text-slate-900'
+                  className={`text-xs truncate ${
+                    isScheduleNormal
+                      ? darkMode
+                        ? 'font-semibold text-slate-200'
+                        : 'font-semibold text-slate-800'
+                      : darkMode
+                      ? 'font-bold text-slate-100'
+                      : 'font-bold text-slate-900'
                   }`}
                 >
                   {item.title}
                 </p>
                 {item.badge && (
                   <span
-                    className="text-[9.5px] font-mono font-bold uppercase tracking-wider shrink-0"
-                    style={{ color: activePalette.primary }}
+                    className={`text-[9.5px] font-mono font-bold uppercase tracking-wider shrink-0 ${
+                      isScheduleNormal
+                        ? darkMode
+                          ? 'text-slate-400'
+                          : 'text-slate-500'
+                        : ''
+                    }`}
+                    style={isScheduleNormal ? undefined : { color: activePalette.primary }}
                   >
                     {item.badge}
                   </span>
@@ -2139,10 +2236,16 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
               {item.timeLabel && (
                 <span
                   className={`text-[10px] font-mono tabular-nums shrink-0 ${
-                    item.isLive
+                    isScheduleNormal
+                      ? darkMode
+                        ? 'text-slate-400'
+                        : 'text-slate-500'
+                      : item.isLive
                       ? 'font-bold'
                       : item.urgent
                       ? 'text-rose-400 font-semibold'
+                      : isScheduleHighlighted
+                      ? 'font-bold'
                       : isFeatured
                       ? darkMode
                         ? 'text-slate-200 font-semibold'
@@ -2151,7 +2254,13 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                       ? 'text-slate-400'
                       : 'text-slate-500'
                   }`}
-                  style={item.isLive ? { color: activePalette.primary } : undefined}
+                  style={
+                    isScheduleNormal
+                      ? undefined
+                      : item.isLive || (isScheduleHighlighted && !item.urgent)
+                      ? { color: activePalette.primary }
+                      : undefined
+                  }
                 >
                   {item.timeLabel}
                 </span>
@@ -2160,7 +2269,15 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
             <p
               className={`text-[11px] leading-snug mt-0.5 tabular-nums ${
                 isFeatured ? 'line-clamp-3' : 'line-clamp-2'
-              } ${darkMode ? 'text-slate-300/90' : 'text-slate-600'}`}
+              } ${
+                isScheduleNormal
+                  ? darkMode
+                    ? 'text-slate-400'
+                    : 'text-slate-500'
+                  : darkMode
+                  ? 'text-slate-300/90'
+                  : 'text-slate-600'
+              }`}
             >
               {item.subtitle}
             </p>
@@ -2193,14 +2310,24 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
           <div className="flex items-center gap-1 shrink-0 mt-0.5">
             {isUnread && (
               <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{
-                  backgroundColor:
-                    item.urgent && !item.isLive ? '#f43f5e' : activePalette.primary,
-                  boxShadow: `0 0 8px ${
-                    item.urgent && !item.isLive ? '#f43f5e' : activePalette.primary
-                  }`,
-                }}
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isScheduleNormal
+                    ? darkMode
+                      ? 'bg-slate-400/70'
+                      : 'bg-slate-400'
+                    : ''
+                }`}
+                style={
+                  isScheduleNormal
+                    ? undefined
+                    : {
+                        backgroundColor:
+                          item.urgent && !item.isLive ? '#f43f5e' : activePalette.primary,
+                        boxShadow: `0 0 8px ${
+                          item.urgent && !item.isLive ? '#f43f5e' : activePalette.primary
+                        }`,
+                      }
+                }
               />
             )}
             <button
@@ -2884,14 +3011,14 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   </div>
                   <p className="text-xs font-semibold">
                     {activeTab === 'timetable'
-                      ? 'Weekly timetable is clear'
+                      ? 'Today & tomorrow are clear'
                       : activeTab === 'exams'
                       ? 'No upcoming exams'
                       : 'No pending tasks'}
                   </p>
                   <p className="text-[11px] opacity-80">
                     {activeTab === 'timetable'
-                      ? 'Remaining classes for this week appear here in real time. Past blocks are automatically discarded.'
+                      ? 'Classes and calendar events for today (highlighted) and tomorrow appear here. Past items are automatically discarded.'
                       : activeTab === 'exams'
                       ? 'Upcoming and active exams appear here in real time. Past exams are automatically discarded.'
                       : 'Active and upcoming tasks appear here in real time. Completed and past-due tasks are cleared.'}
@@ -2906,7 +3033,7 @@ export const NotificationCenterPopover: React.FC<NotificationCenterPopoverProps>
                   >
                     <span>
                       {activeTab === 'timetable'
-                        ? 'Live & remaining this week'
+                        ? 'Today (highlighted) & tomorrow'
                         : activeTab === 'exams'
                         ? 'Live & upcoming exams'
                         : 'Active & upcoming tasks'}
