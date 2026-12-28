@@ -9,7 +9,9 @@ import {
   FolderOpen,
   ArrowUpRight,
   Activity,
-  FileText,
+  NotebookPen,
+  BookOpen,
+  Bot,
   Sparkles,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -32,6 +34,7 @@ interface AnalyticsViewProps {
   folders: string[];
   activeWorkspaceId?: string | null;
   workspaceSeconds: Record<string, number>;
+  studioSurfaceSeconds?: Record<string, number>;
   workspaceInteractions: Record<string, number>;
   dailyStudySeconds?: Record<string, number>;
   auditLogs: AuditLog[];
@@ -163,6 +166,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
   folders,
   activeWorkspaceId,
   workspaceSeconds,
+  studioSurfaceSeconds = {},
   workspaceInteractions,
   dailyStudySeconds = {},
   auditLogs,
@@ -457,6 +461,78 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
     return top;
   }, [breakdownItems]);
 
+  const mostUsedWorkspaceType = useMemo(() => {
+    const surfaceDefs = [
+      { key: 'onenote' as const, label: 'Aether-Note' },
+      { key: 'notebooklm' as const, label: 'Aether Studio' },
+      { key: 'gemini' as const, label: 'Gemini Studio' },
+    ];
+
+    const trackedEntries = surfaceDefs.map((def) => ({
+      ...def,
+      seconds: Math.max(0, Number(studioSurfaceSeconds?.[def.key] || 0)),
+    }));
+    const trackedTotal = trackedEntries.reduce((sum, item) => sum + item.seconds, 0);
+
+    if (trackedTotal > 0) {
+      const sorted = [...trackedEntries].sort((a, b) => b.seconds - a.seconds);
+      const top = sorted[0];
+      return {
+        key: top.key,
+        label: top.label,
+        seconds: top.seconds,
+        percentage: Math.round((top.seconds / trackedTotal) * 1000) / 10,
+        hasTimedUsage: true,
+      };
+    }
+
+    // Fallback for existing sessions before live per-type timers accumulate
+    const scores: Record<'onenote' | 'notebooklm' | 'gemini', number> = {
+      onenote: 0,
+      notebooklm: 0,
+      gemini: 0,
+    };
+    for (const log of auditLogs) {
+      if (log.targetContext === 'onenote') scores.onenote += 3;
+      else if (log.targetContext === 'notebooklm') scores.notebooklm += 3;
+      else if (log.targetContext === 'gemini') scores.gemini += 3;
+    }
+    for (const ws of workspaces) {
+      if (ws.mode === 'onenote-only') scores.onenote += 4;
+      const nbCount = (ws.notebooks || []).reduce(
+        (acc, nb) =>
+          acc +
+          (nb.sections || []).reduce(
+            (sAcc, sec) =>
+              sAcc +
+              (sec.pages || []).reduce((pAcc, pg) => pAcc + Math.max(1, pg.blocks?.length || 0), 0),
+            0
+          ),
+        0
+      );
+      scores.onenote += nbCount;
+      scores.notebooklm += (ws.sources?.length || 0) * 2 + (ws.chatMessages?.length || 0);
+      scores.gemini +=
+        (ws.conversations?.length || 0) * 2 +
+        (ws.conversations || []).reduce((acc, c) => acc + (c.messages?.length || 0), 0);
+    }
+
+    const totalScore = scores.onenote + scores.notebooklm + scores.gemini;
+    if (totalScore <= 0) return null;
+
+    const sortedFallback = [...surfaceDefs]
+      .map((def) => ({ ...def, score: scores[def.key] }))
+      .sort((a, b) => b.score - a.score);
+    const winner = sortedFallback[0];
+    return {
+      key: winner.key,
+      label: winner.label,
+      seconds: 0,
+      percentage: Math.round((winner.score / totalScore) * 1000) / 10,
+      hasTimedUsage: false,
+    };
+  }, [studioSurfaceSeconds, auditLogs, workspaces]);
+
   const filteredLogs = useMemo(() => {
     return auditLogs.filter((log) => {
       if (logFilter === 'all') return true;
@@ -637,20 +713,33 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = React.memo(({
 
         <div className="liquid-glass no-tilt rounded-xl md:rounded-2xl p-3 md:p-5 shadow-lg space-y-0.5 md:space-y-1 overflow-clip">
           <div className="flex items-center justify-between gap-1">
-            <span className={`text-[10px] md:text-xs font-mono uppercase truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Audit Records
+            <span className={`text-[10px] md:text-xs font-mono uppercase truncate ${darkMode ? 'text-slate-300' : 'text-slate-500'}`}>
+              Most Used Workspace
             </span>
-            <FileText className="w-3.5 h-3.5 md:w-4 md:h-4 opacity-70 shrink-0" style={{ color: primaryAccent }} />
+            {mostUsedWorkspaceType?.key === 'onenote' ? (
+              <NotebookPen className="w-3.5 h-3.5 md:w-4 md:h-4 opacity-70 shrink-0" style={{ color: primaryAccent }} />
+            ) : mostUsedWorkspaceType?.key === 'gemini' ? (
+              <Bot className="w-3.5 h-3.5 md:w-4 md:h-4 opacity-70 shrink-0" style={{ color: primaryAccent }} />
+            ) : (
+              <BookOpen className="w-3.5 h-3.5 md:w-4 md:h-4 opacity-70 shrink-0" style={{ color: primaryAccent }} />
+            )}
           </div>
           <p
-            className={`text-xl sm:text-2xl md:text-3xl font-extrabold tabular-nums truncate ${
+            className={`text-base sm:text-xl md:text-2xl font-extrabold truncate ${
               darkMode ? 'text-slate-100' : 'text-slate-900'
             }`}
           >
-            {auditLogs.length} <span className="text-xs sm:text-base md:text-2xl font-bold">{auditLogs.length === 1 ? 'Record' : 'Records'}</span>
+            {mostUsedWorkspaceType ? mostUsedWorkspaceType.label : 'No activity yet'}
           </p>
-          <span className="block text-[10px] md:text-[11px] text-emerald-500 font-medium truncate">
-            {auditLogs.length > 0 ? 'Tap row to inspect' : 'Awaiting events'}
+          <span
+            className="block text-[10px] md:text-[11px] font-semibold truncate"
+            style={{ color: darkMode ? '#cbd5e1' : activePalette.accent }}
+          >
+            {mostUsedWorkspaceType
+              ? mostUsedWorkspaceType.hasTimedUsage
+                ? `${mostUsedWorkspaceType.percentage}% (${formatDuration(mostUsedWorkspaceType.seconds)})`
+                : `${mostUsedWorkspaceType.percentage}% of activity`
+              : 'Open a studio to track'}
           </span>
         </div>
 

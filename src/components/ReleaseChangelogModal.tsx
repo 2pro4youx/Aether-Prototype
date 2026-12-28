@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v265-minor-camera-pdf-analytics-sidebar',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 28, 2026 · v2.65',
+    tag: 'v2.65 Minor Update',
+    title: 'Mobile Camera Multi-Photo Attach, Gemini Image-to-PDF, Analytics Workspace Type & Quiet Sidebar Switching',
+    summary:
+      'A focused minor update bringing a mobile Camera option for multi-photo uploads, direct Image-to-PDF compilation in Gemini Studio, Most Used Workspace Type tracking in Analytics, and distraction-free edge-sidebar window switching.',
+    bullets: [
+      'Mobile Camera Multi-Photo Attach — Pressing + Attach on mobile in Gemini Studio, Aether Studio, and Eclipse now offers a Camera option alongside Files & Gallery, plus a quick + Photo tray button to snap and queue multiple photos.',
+      'Gemini Studio Image-to-PDF Export — Ask Gemini Studio to turn attached or recent photos into a PDF (or tap Make PDF in the attachment tray) to generate a real multi-page downloadable PDF document directly in chat.',
+      'Analytics: Most Used Workspace Type — Replaced the top Audit Records KPI card with Most Used Workspace, tracking time and activity share across Aether-Note, Aether Studio, and Gemini Studio while preserving the Audit Ledger below.',
+      'Quiet Edge-Sidebar Window Switching — Switching workspace windows using the edge sidebars no longer pops open the floating desktop top header bar automatically.',
+    ],
+  },
+  {
     id: 'rel-v263-notifications-gestures-eclipse-theme',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -575,7 +591,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 28 · v2.63 · Latest Release
+                        Dec 28 · v2.65 · Minor Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

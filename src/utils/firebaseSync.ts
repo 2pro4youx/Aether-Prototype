@@ -98,6 +98,7 @@ export interface DashboardStatePayload {
 export interface AnalyticsStatePayload {
   dailyStudySeconds: Record<string, number>;
   workspaceSeconds: Record<string, number>;
+  studioSurfaceSeconds?: Record<string, number>;
   workspaceInteractions: Record<string, number>;
   auditLogs: AuditLog[];
   folders: string[];

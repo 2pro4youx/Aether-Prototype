@@ -1431,11 +1431,12 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
       '\n\n[Rich Media & File Output Capabilities]:\n' +
       'You can send real generated Images and downloadable PDF documents directly to the user in your reply:\n' +
       '- To generate, draw, illustrate, or edit an IMAGE, embed on its own plain line (never inside a code block): [[SEND_IMAGE: detailed visual prompt | 1:1]] (aspect ratios: 1:1, 16:9, 4:3, 3:4, 9:16).\n' +
-      '- To send, export, or create a downloadable PDF document (study guide, cheat sheet, summary, notes, worksheet, report), embed:\n' +
+      '- To convert, combine, merge, or export the user\'s uploaded/attached PHOTOS or IMAGES into a real multi-page downloadable PDF file, embed on its own plain line: [[SEND_IMAGES_PDF: Clean Document Title]]\n' +
+      '- To send, export, or create a downloadable text/study-guide PDF document (notes, cheat sheet, summary, worksheet, report), embed:\n' +
       '[[SEND_PDF: Clean Document Title]]\n' +
       '...full structured Markdown content of the PDF...\n' +
       '[[/SEND_PDF]]\n' +
-      'Only emit [[SEND_IMAGE:...]] or [[SEND_PDF:...]] when the user asks you to generate/create/send/export an image or PDF (or clearly requests visual/PDF output).';
+      'Only emit [[SEND_IMAGE:...]], [[SEND_IMAGES_PDF:...]], or [[SEND_PDF:...]] when the user asks you to generate/create/convert/send/export an image or PDF (or clearly requests visual/PDF output).';
 
     const extraSys =
       typeof systemInstructionExtra === 'string' && systemInstructionExtra.trim()

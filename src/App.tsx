@@ -584,7 +584,7 @@ if (typeof window !== 'undefined') {
   initializeLowEndModeFromHardware();
 }
 
-const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec28_v263_seen_v1';
+const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec28_v265_seen_v1';
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
@@ -2756,6 +2756,15 @@ export default function App() {
     }
   });
   const liveWorkspaceSecondsRef = useRef<Record<string, number>>(workspaceSeconds);
+  const [studioSurfaceSeconds, setStudioSurfaceSeconds] = useState<Record<string, number>>(() => {
+    try {
+      const saved = localStorage.getItem('aether_studio_surface_seconds_v1');
+      return saved ? migrateAnalyticsRecord(JSON.parse(saved)) : {};
+    } catch {
+      return {};
+    }
+  });
+  const liveStudioSurfaceSecondsRef = useRef<Record<string, number>>(studioSurfaceSeconds);
   const [workspaceInteractions, setWorkspaceInteractions] = useState<Record<string, number>>(() => {
     try {
       const saved = localStorage.getItem('aether_workspace_interactions_v1');
@@ -2779,11 +2788,14 @@ export default function App() {
   useEffect(() => {
     if (!localStorage.getItem('aether_analytics_reset_v1')) {
       localStorage.removeItem('aether_workspace_seconds_v1');
+      localStorage.removeItem('aether_studio_surface_seconds_v1');
       localStorage.removeItem('aether_workspace_interactions_v1');
       localStorage.removeItem('aether_audit_logs_v2');
       localStorage.setItem('aether_analytics_reset_v1', 'true');
       liveWorkspaceSecondsRef.current = {};
+      liveStudioSurfaceSecondsRef.current = {};
       setWorkspaceSeconds({});
+      setStudioSurfaceSeconds({});
       setWorkspaceInteractions({});
       setAuditLogs([]);
     }
@@ -3747,6 +3759,7 @@ export default function App() {
     analytics: {
       dailyStudySeconds: liveDailyStudySecondsRef.current,
       workspaceSeconds: liveWorkspaceSecondsRef.current,
+      studioSurfaceSeconds: liveStudioSurfaceSecondsRef.current,
       workspaceInteractions,
       auditLogs: auditLogs.slice(0, 150),
       folders,
@@ -3799,6 +3812,7 @@ export default function App() {
     analytics: {
       dailyStudySeconds: liveDailyStudySecondsRef.current,
       workspaceSeconds: liveWorkspaceSecondsRef.current,
+      studioSurfaceSeconds: liveStudioSurfaceSecondsRef.current,
       workspaceInteractions,
       auditLogs: auditLogs.slice(0, 150),
       folders,
@@ -3924,6 +3938,17 @@ export default function App() {
           liveWorkspaceSecondsRef.current = merged;
           setWorkspaceSeconds({ ...merged });
           safeSetLocalStorage('aether_workspace_seconds_v1', JSON.stringify(merged));
+        }
+      }
+      if (a.studioSurfaceSeconds && typeof a.studioSurfaceSeconds === 'object') {
+        const migrated = migrateAnalyticsRecord(a.studioSurfaceSeconds);
+        const merged = isInitial
+          ? migrated
+          : mergeNumberRecordMax(liveStudioSurfaceSecondsRef.current, migrated);
+        if (stableStringify(merged) !== stableStringify(liveStudioSurfaceSecondsRef.current)) {
+          liveStudioSurfaceSecondsRef.current = merged;
+          setStudioSurfaceSeconds({ ...merged });
+          safeSetLocalStorage('aether_studio_surface_seconds_v1', JSON.stringify(merged));
         }
       }
       if (a.workspaceInteractions && typeof a.workspaceInteractions === 'object') {
@@ -4368,6 +4393,7 @@ export default function App() {
 
         const cloudDaily = migrateAnalyticsRecord(loaded.analytics.dailyStudySeconds || {});
         const cloudWsSec = migrateAnalyticsRecord(loaded.analytics.workspaceSeconds || {});
+        const cloudSurfaceSec = migrateAnalyticsRecord(loaded.analytics.studioSurfaceSeconds || {});
         const cloudInteractions = migrateAnalyticsRecord(loaded.analytics.workspaceInteractions || {});
         const mergedDaily = mergeLocal
           ? mergeNumberRecordMax(cloudDaily, liveDailyStudySecondsRef.current)
@@ -4375,6 +4401,9 @@ export default function App() {
         const mergedWsSec = mergeLocal
           ? mergeNumberRecordMax(cloudWsSec, liveWorkspaceSecondsRef.current)
           : cloudWsSec;
+        const mergedSurfaceSec = mergeLocal
+          ? mergeNumberRecordMax(cloudSurfaceSec, liveStudioSurfaceSecondsRef.current)
+          : cloudSurfaceSec;
         const mergedInteractions = mergeLocal
           ? mergeNumberRecordMax(cloudInteractions, latestSlicesRef.current.analytics.workspaceInteractions)
           : cloudInteractions;
@@ -4419,6 +4448,7 @@ export default function App() {
         finalAnalytics = {
           dailyStudySeconds: mergedDaily,
           workspaceSeconds: mergedWsSec,
+          studioSurfaceSeconds: mergedSurfaceSec,
           workspaceInteractions: mergedInteractions,
           auditLogs: mergedAudit,
           folders: mergedFolders,
@@ -6301,12 +6331,14 @@ export default function App() {
   // when needed (1s UI tick on Analytics, 30s batch on other tabs, plus instant flush on tab switch/hide/unload).
   const persistStudyCountersToStorage = useCallback(() => {
     safeSetLocalStorage('aether_workspace_seconds_v1', JSON.stringify(liveWorkspaceSecondsRef.current));
+    safeSetLocalStorage('aether_studio_surface_seconds_v1', JSON.stringify(liveStudioSurfaceSecondsRef.current));
     safeSetLocalStorage('aether_daily_study_seconds_v1', JSON.stringify(liveDailyStudySecondsRef.current));
   }, []);
 
   const flushStudyCountersToState = useCallback(
     (persistStorage = false) => {
       setWorkspaceSeconds({ ...liveWorkspaceSecondsRef.current });
+      setStudioSurfaceSeconds({ ...liveStudioSurfaceSecondsRef.current });
       setDailyStudySeconds({ ...liveDailyStudySecondsRef.current });
       if (persistStorage) {
         persistStudyCountersToStorage();
@@ -6331,6 +6363,25 @@ export default function App() {
       };
       liveWorkspaceSecondsRef.current = nextWs;
 
+      const isInsideStudio =
+        activeTabRef.current === 'notebooklm' ||
+        isOneNoteOpenRef.current ||
+        isGeminiOpenRef.current;
+      let nextSurface = liveStudioSurfaceSecondsRef.current;
+      if (isInsideStudio) {
+        const surfaceKey =
+          isOneNoteOpenRef.current || activeWorkspaceRef.current?.mode === 'onenote-only'
+            ? 'onenote'
+            : isGeminiOpenRef.current
+            ? 'gemini'
+            : 'notebooklm';
+        nextSurface = {
+          ...liveStudioSurfaceSecondsRef.current,
+          [surfaceKey]: (liveStudioSurfaceSecondsRef.current[surfaceKey] || 0) + 1,
+        };
+        liveStudioSurfaceSecondsRef.current = nextSurface;
+      }
+
       const now = new Date();
       const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
         now.getDate()
@@ -6343,6 +6394,7 @@ export default function App() {
 
       // Keep cloud sync slice pointing at exact second-accurate values
       latestSlicesRef.current.analytics.workspaceSeconds = nextWs;
+      latestSlicesRef.current.analytics.studioSurfaceSeconds = nextSurface;
       latestSlicesRef.current.analytics.dailyStudySeconds = nextDaily;
       studyMetricsDirtyRef.current = true;
 
@@ -6352,6 +6404,7 @@ export default function App() {
       if (ticksSinceStateFlush >= 30) {
         ticksSinceStateFlush = 0;
         setWorkspaceSeconds(nextWs);
+        setStudioSurfaceSeconds(nextSurface);
         setDailyStudySeconds(nextDaily);
       }
 
@@ -8385,6 +8438,7 @@ export default function App() {
         analytics: {
           dailyStudySeconds: liveDailyStudySecondsRef.current,
           workspaceSeconds: liveWorkspaceSecondsRef.current,
+          studioSurfaceSeconds: liveStudioSurfaceSecondsRef.current,
           workspaceInteractions: latestSlicesRef.current.analytics.workspaceInteractions,
           auditLogs: auditLogsRef.current,
           timelineGraphView,
@@ -8532,6 +8586,10 @@ export default function App() {
         const nextWsSec = isMerge
           ? mergeNumberRecordMax(liveWorkspaceSecondsRef.current, incoming.analytics.workspaceSeconds)
           : { ...incoming.analytics.workspaceSeconds };
+        const incomingSurfaceSec = incoming.analytics.studioSurfaceSeconds || {};
+        const nextSurfaceSec = isMerge
+          ? mergeNumberRecordMax(liveStudioSurfaceSecondsRef.current, incomingSurfaceSec)
+          : { ...incomingSurfaceSec };
         const nextInteractions = isMerge
           ? mergeNumberRecordMax(
               latestSlicesRef.current.analytics.workspaceInteractions,
@@ -8677,6 +8735,7 @@ export default function App() {
         activeWorkspaceIdRef.current = nextActiveWorkspaceId;
         liveDailyStudySecondsRef.current = nextDailySec;
         liveWorkspaceSecondsRef.current = nextWsSec;
+        liveStudioSurfaceSecondsRef.current = nextSurfaceSec;
         auditLogsRef.current = nextAuditLogs;
 
         latestSlicesRef.current = {
@@ -8684,6 +8743,7 @@ export default function App() {
           analytics: {
             dailyStudySeconds: nextDailySec,
             workspaceSeconds: nextWsSec,
+            studioSurfaceSeconds: nextSurfaceSec,
             workspaceInteractions: nextInteractions,
             auditLogs: nextAuditLogs.slice(0, 150),
             folders: nextFolders,
@@ -8733,6 +8793,7 @@ export default function App() {
         safeSetLocalStorage('aether_local_calendar_v1', JSON.stringify(nextDashboard.localCalendarEvents));
         safeSetLocalStorage('aether_daily_study_seconds_v1', JSON.stringify(nextDailySec));
         safeSetLocalStorage('aether_workspace_seconds_v1', JSON.stringify(nextWsSec));
+        safeSetLocalStorage('aether_studio_surface_seconds_v1', JSON.stringify(nextSurfaceSec));
         safeSetLocalStorage('aether_workspace_interactions_v1', JSON.stringify(nextInteractions));
         safeSetLocalStorage('aether_audit_logs_v2', JSON.stringify(nextAuditLogs));
         safeSetLocalStorage('aether_floating_chat_v1', JSON.stringify(nextFloatingMessages));
@@ -8923,6 +8984,7 @@ export default function App() {
         setLocalCalendarEvents(nextDashboard.localCalendarEvents);
         setDailyStudySeconds(nextDailySec);
         setWorkspaceSeconds(nextWsSec);
+        setStudioSurfaceSeconds(nextSurfaceSec);
         setWorkspaceInteractions(nextInteractions);
         setAuditLogs(nextAuditLogs);
         setFloatingChatMessages(nextFloatingMessages);
@@ -9053,6 +9115,7 @@ export default function App() {
     localStorage.setItem('aether_dashboard_reset_v1', 'true');
     liveDailyStudySecondsRef.current = {};
     liveWorkspaceSecondsRef.current = {};
+    liveStudioSurfaceSecondsRef.current = {};
     tasksRef.current = [];
     timetableSlotsRef.current = [];
     localCalendarEventsRef.current = [];
@@ -9071,6 +9134,7 @@ export default function App() {
     setLibraryItems([]);
     setFolders(['Assorted Workspaces']);
     setWorkspaceSeconds({});
+    setStudioSurfaceSeconds({});
     setWorkspaceInteractions({});
     setAuditLogs([]);
     setFloatingChatMessages(DEFAULT_FLOATING_MESSAGES);
@@ -12648,6 +12712,7 @@ export default function App() {
                         folders={folders}
                         activeWorkspaceId={activeWorkspace?.id || activeWorkspaceId}
                         workspaceSeconds={workspaceSeconds}
+                        studioSurfaceSeconds={studioSurfaceSeconds}
                         workspaceInteractions={workspaceInteractions}
                         dailyStudySeconds={dailyStudySeconds}
                         auditLogs={auditLogs}

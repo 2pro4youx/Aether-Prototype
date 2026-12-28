@@ -21,7 +21,11 @@
 
 ## 🚀 Major Pre-Beta Update & Highlights
 
-> 🎯 **Road to Beta:** This **Major Pre-Beta Update** brings Aether to the doorstep of its official **Beta** release—delivering **v2.63** today/tomorrow schedule alerts, middle-screen mobile gestures, mobile **Eclipse** comeback gestures, unified workspace headers, reload stability, synchronized Eclipse + Aether-Note motion physics, and lag-free canvas navigation.
+> 🎯 **Road to Beta:** This **Major Pre-Beta Update** brings Aether to the doorstep of its official **Beta** release—delivering **v2.65** mobile Camera multi-photo uploads, Gemini Studio image-to-PDF creation, Most Used Workspace analytics, quiet sidebar switching, **v2.63** today/tomorrow schedule alerts, middle-screen mobile gestures, mobile **Eclipse** comeback gestures, unified workspace headers, reload stability, synchronized Eclipse + Aether-Note motion physics, and lag-free canvas navigation.
+
+### ✨ December 28 — **Mobile Camera Multi-Photo Attach, Gemini Image-to-PDF & Analytics Workspace Type** (`v2.65` — Minor Update)
+* **Mobile Camera Attach (Multi-Photo) & Gemini Studio Image-to-PDF (`v2.65`):** Pressing `+` (**Attach**) on mobile in **Gemini Studio**, **Aether Studio**, and **Eclipse** now opens a clean menu featuring **Camera** alongside **Files & Gallery**, plus a staged **+ Photo** button to snap and attach multiple consecutive photos; inside **Gemini Studio**, you can ask Gemini to convert attached or recent photos into a PDF—or tap **Make PDF** right in the tray—to generate a real multi-page downloadable PDF document.
+* **Analytics Most Used Workspace Type & Quiet Sidebar Switching (`v2.65`):** Replaced the top **Audit Records** KPI card in **Analytics** with **Most Used Workspace** (**Aether-Note**, **Aether Studio**, or **Gemini Studio**) with live time and activity breakdown (keeping the **Interaction Audit Ledger** intact below), and suppressed automatic floating top-header popups when switching studio windows via edge sidebars.
 
 ### 🚀 December 28 — **Today/Tomorrow Schedule Alerts, Middle Gestures, Eclipse Glow & Cursor Themes** (`v2.63`)
 * **Focused Today / Tomorrow Schedule Notifications (`v2.63`):** **Timetable** and **Calendar** notifications now surface strictly **Today** (highlighted with accent framing and live timers) and **Tomorrow** (rendered in clean, normal card styling), omitting rest-of-week clutter and elapsed items.

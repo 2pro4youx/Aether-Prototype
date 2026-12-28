@@ -37,6 +37,8 @@ import {
   Reply,
   NotebookPen,
   ExternalLink,
+  Camera,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   GeminiConversation,
@@ -61,7 +63,11 @@ import {
   mapClientRestModel,
 } from '../utils/geminiClient';
 import { getThemeBubbleDimStyle } from '../utils/contrastUtils';
-import { processAiMediaDirectives } from '../utils/aiMediaOutput';
+import {
+  processAiMediaDirectives,
+  buildImagesPdfAttachment,
+  detectImageToPdfIntent,
+} from '../utils/aiMediaOutput';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   extractFirstName,
@@ -336,11 +342,31 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   // Attached files state (images, pdfs, office docs, txt, md, csv, code)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [viewingAttachment, setViewingAttachment] = useState<ChatAttachment | null>(null);
   const [retainedViewingAttachment, clearRetainedViewingAttachment] = useRetainedModalItem(viewingAttachment);
   const [resolvedAttachmentDataUrl, setResolvedAttachmentDataUrl] = useState<string | undefined>(undefined);
   const [isViewerExpanded, setIsViewerExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!showAttachMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
+        setShowAttachMenu(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [showAttachMenu]);
+
+  useEffect(() => {
+    if (!isOpen && showAttachMenu) {
+      setShowAttachMenu(false);
+    }
+  }, [isOpen, showAttachMenu]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1281,9 +1307,12 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       const isAnnoteAction = detectAnnoteKeywordIntent(query);
       const wantsNoteAction = hasNoteWriter && detectExplicitMakeNotesIntent(query, liveNotebooks);
 
+      const pdfIntent = detectImageToPdfIntent(query);
       let effectiveAttachments = currentAttachments;
       const mentionsPriorMedia =
         isAnnoteAction ||
+        pdfIntent.wantsImagesToPdf ||
+        pdfIntent.wantsPdf ||
         (wantsNoteAction &&
           /\b(image|images|picture|photo|figure|diagram|screenshot|file|document|pdf|attachment|that|this|above|it)\b/i.test(
             query
@@ -1293,7 +1322,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           effectiveAttachments = activeReply.attachments;
         } else if (mentionsPriorMedia) {
           const recentWithAttachment = [...targetConv.messages]
-            .slice(-3)
+            .slice(-4)
             .reverse()
             .find((m) => Array.isArray(m.attachments) && m.attachments.length > 0);
           if (recentWithAttachment?.attachments) {
@@ -1401,6 +1430,27 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       const mediaResult = await processAiMediaDirectives(replyWithoutNoteTags, effectiveAttachments, {
         enableWebSearch,
       });
+      if (ac.signal.aborted) return;
+
+      const attachedImagesForPdf = effectiveAttachments.filter((a) => a.isImage && Boolean(a.dataUrl));
+      if (
+        attachedImagesForPdf.length > 0 &&
+        (pdfIntent.wantsImagesToPdf || pdfIntent.wantsPdf) &&
+        !mediaResult.attachments.some((a) => a.type === 'application/pdf')
+      ) {
+        try {
+          const autoPdfAtt = await buildImagesPdfAttachment(
+            pdfIntent.suggestedTitle,
+            attachedImagesForPdf,
+            mediaResult.attachments.length
+          );
+          if (autoPdfAtt) {
+            mediaResult.attachments.push(autoPdfAtt);
+          }
+        } catch {
+          // Keep regular reply if automatic image-PDF compilation fails
+        }
+      }
       if (ac.signal.aborted) return;
 
       let cleanedReply = mediaResult.cleanedText;
@@ -2916,6 +2966,21 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   e.target.value = '';
                 }}
               />
+              {/* Hidden Camera Input for Mobile Multi-Photo Capture */}
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    handleFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+              />
 
               <div
                 onDragOver={(e) => {
@@ -3060,6 +3125,42 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                         </button>
                       </div>
                     ))}
+                    {isMobileViewport && attachments.some((a) => a.isImage) && (
+                      <button
+                        type="button"
+                        onClick={() => cameraInputRef.current?.click()}
+                        className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-semibold transition cursor-pointer ${
+                          darkMode
+                            ? 'bg-white/10 border-white/15 text-slate-200 hover:bg-white/15'
+                            : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                        }`}
+                        title="Take another photo with camera"
+                      >
+                        <Camera className="w-3 h-3" style={{ color: activePalette.primary }} />
+                        <span>+ Photo</span>
+                      </button>
+                    )}
+                    {canUseAi && !isLoading && attachments.some((a) => a.isImage && a.dataUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const imgCount = attachments.filter((a) => a.isImage && a.dataUrl).length;
+                          void handleSendMessage(
+                            `Convert ${imgCount === 1 ? 'this image' : `these ${imgCount} images`} into a downloadable PDF`
+                          );
+                        }}
+                        className="flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-semibold transition cursor-pointer"
+                        style={{
+                          backgroundColor: `${activePalette.primary}1f`,
+                          borderColor: `${activePalette.primary}55`,
+                          color: activePalette.primary,
+                        }}
+                        title="Create a downloadable PDF from the attached photos"
+                      >
+                        <FileText className="w-3 h-3 shrink-0" />
+                        <span>Make PDF</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setAttachments([])}
@@ -3099,43 +3200,119 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
                 {/* Compact micro-dock (mobile) + classic spacious 2-row prompt dock (PC >= 768px) */}
                 <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
-                  {/* Attach + button */}
-                  <button
-                    type="button"
-                    disabled={!canUseAi}
-                    onClick={() => fileInputRef.current?.click()}
-                    className={`order-1 md:order-2 relative w-6 h-6 md:w-auto md:h-7 md:px-2.5 rounded-lg md:rounded-xl border flex items-center justify-center md:gap-1.5 transition select-none cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
-                      attachments.length > 0
-                        ? 'border-transparent shadow-xs'
-                        : darkMode
-                        ? 'bg-white/5 text-slate-300 border-white/12 hover:text-white hover:bg-white/10'
-                        : 'bg-slate-100 text-slate-700 border-slate-300 hover:text-slate-900 shadow-xs'
-                    }`}
-                    style={{
-                      backgroundColor: attachments.length > 0 ? `${activePalette.primary}25` : undefined,
-                      borderColor: attachments.length > 0 ? `${activePalette.primary}60` : undefined,
-                      color: attachments.length > 0 ? activePalette.primary : undefined,
-                    }}
-                    title={
-                      !isOnline
-                        ? 'Offline — attachment analysis requires an internet connection'
-                        : !hasGeminiApiKey
-                        ? 'Add a Gemini API key in Settings to upload for AI analysis'
-                        : 'Upload attachments'
-                    }
-                    aria-label="Upload attachments"
-                  >
-                    <Plus className="w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5]" style={{ color: attachments.length > 0 ? activePalette.primary : undefined }} />
-                    <span className="hidden md:inline text-[11px] font-semibold">Attach</span>
-                    {attachments.length > 0 && (
-                      <span
-                        className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full text-slate-950 font-bold text-[8px] flex items-center justify-center"
-                        style={{ backgroundColor: activePalette.primary }}
-                      >
-                        {attachments.length}
-                      </span>
-                    )}
-                  </button>
+                  {/* Attach + button (opens Camera / Files menu on mobile, file picker on desktop) */}
+                  <div ref={attachMenuRef} className="order-1 md:order-2 relative shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canUseAi}
+                      onClick={() => {
+                        if (isMobileViewport) {
+                          setShowAttachMenu((v) => !v);
+                        } else {
+                          fileInputRef.current?.click();
+                        }
+                      }}
+                      className={`relative w-6 h-6 md:w-auto md:h-7 md:px-2.5 rounded-lg md:rounded-xl border flex items-center justify-center md:gap-1.5 transition select-none cursor-pointer shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                        showAttachMenu || attachments.length > 0
+                          ? 'border-transparent shadow-xs'
+                          : darkMode
+                          ? 'bg-white/5 text-slate-300 border-white/12 hover:text-white hover:bg-white/10'
+                          : 'bg-slate-100 text-slate-700 border-slate-300 hover:text-slate-900 shadow-xs'
+                      }`}
+                      style={{
+                        backgroundColor:
+                          showAttachMenu || attachments.length > 0 ? `${activePalette.primary}25` : undefined,
+                        borderColor:
+                          showAttachMenu || attachments.length > 0 ? `${activePalette.primary}60` : undefined,
+                        color: showAttachMenu || attachments.length > 0 ? activePalette.primary : undefined,
+                      }}
+                      title={
+                        !isOnline
+                          ? 'Offline — attachment analysis requires an internet connection'
+                          : !hasGeminiApiKey
+                          ? 'Add a Gemini API key in Settings to upload for AI analysis'
+                          : 'Upload attachments'
+                      }
+                      aria-label="Upload attachments"
+                    >
+                      <Plus
+                        className={`w-3 h-3 md:w-3.5 md:h-3.5 stroke-[2.5] transition-transform duration-200 ${
+                          isMobileViewport && showAttachMenu ? 'rotate-45' : ''
+                        }`}
+                        style={{
+                          color: showAttachMenu || attachments.length > 0 ? activePalette.primary : undefined,
+                        }}
+                      />
+                      <span className="hidden md:inline text-[11px] font-semibold">Attach</span>
+                      {attachments.length > 0 && (
+                        <span
+                          className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full text-slate-950 font-bold text-[8px] flex items-center justify-center"
+                          style={{ backgroundColor: activePalette.primary }}
+                        >
+                          {attachments.length}
+                        </span>
+                      )}
+                    </button>
+
+                    <AnimatePresence>
+                      {isMobileViewport && showAttachMenu && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                          className={`absolute left-0 bottom-full mb-2 w-56 rounded-2xl p-1.5 border shadow-2xl backdrop-blur-xl z-50 ${
+                            darkMode
+                              ? 'bg-slate-950/95 border-white/15 text-slate-100'
+                              : 'bg-white/97 border-slate-200 text-slate-900'
+                          }`}
+                        >
+                          <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
+                            Attach Photos or Files
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAttachMenu(false);
+                              cameraInputRef.current?.click();
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                              darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                            }`}
+                          >
+                            <span
+                              className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: `${activePalette.primary}22`, color: activePalette.primary }}
+                            >
+                              <Camera className="w-3.5 h-3.5" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-semibold leading-tight">Camera</p>
+                              <p className="text-[10px] opacity-65 truncate">Click & attach multiple photos</p>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAttachMenu(false);
+                              fileInputRef.current?.click();
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                              darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                            }`}
+                          >
+                            <span className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0">
+                              <ImageIcon className="w-3.5 h-3.5" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-semibold leading-tight">Files & Gallery</p>
+                              <p className="text-[10px] opacity-65 truncate">Photos, PDFs, docs & code</p>
+                            </div>
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
 
                   {/* Autosizing textarea */}
                   <textarea

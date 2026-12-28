@@ -35,6 +35,7 @@ import {
   Cpu,
   MousePointerClick,
   UserCheck,
+  Camera,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
@@ -925,6 +926,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const sizeAnimTimerRef = useRef<number | null>(null);
   const orientationPhaseTimersRef = useRef<number[]>([]);
   const captureViewModeAnchorRef = useRef<() => void>(() => {});
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
@@ -2254,7 +2256,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     setIsProcessingFiles(true);
     try {
       const parsed: ChatAttachment[] = [];
-      for (const file of files.slice(0, 6)) {
+      for (const file of files.slice(0, 12)) {
         const mimeType = getCleanMimeType(file);
         const isImage = mimeType.startsWith('image/');
         const dataUrl = await new Promise<string>((resolve) => {
@@ -2299,7 +2301,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
 
       if (parsed.length > 0) {
-        setAttachments((prev) => [...prev, ...parsed].slice(0, 8));
+        setAttachments((prev) => [...prev, ...parsed].slice(0, 12));
         setTimeout(() => inputRef.current?.focus(), 40);
       }
     } finally {
@@ -3959,6 +3961,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
               {/* Hidden File Inputs for Eclipse Attachment Dropdown */}
               <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                multiple
+                onChange={handleFileInputChange}
+                className="hidden"
+              />
+              <input
                 ref={imageInputRef}
                 type="file"
                 accept="image/*"
@@ -4154,6 +4165,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                           </button>
                         </div>
                       ))}
+                      {!isDesktop && attachments.some((a) => a.isImage) && (
+                        <button
+                          type="button"
+                          onClick={() => cameraInputRef.current?.click()}
+                          className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] font-semibold transition cursor-pointer ${
+                            darkMode
+                              ? 'bg-white/[0.06] border-white/12 text-slate-200 hover:bg-white/12'
+                              : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                          }`}
+                          title="Take another photo with camera"
+                        >
+                          <Camera className="w-2.5 h-2.5" style={{ color: activePalette.primary }} />
+                          <span>+ Photo</span>
+                        </button>
+                      )}
                       {attachments.length > 1 && (
                         <button
                           type="button"
@@ -4298,6 +4324,26 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                               <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
                                 Attach to {eclipseName}
                               </div>
+                              {!isDesktop && (
+                                <button
+                                  type="button"
+                                  onClick={() => cameraInputRef.current?.click()}
+                                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                                    darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <span
+                                    className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
+                                    style={{ backgroundColor: `${activePalette.primary}25`, color: activePalette.primary }}
+                                  >
+                                    <Camera className="w-3.5 h-3.5" />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="font-semibold leading-tight">Camera</p>
+                                    <p className="text-[10px] opacity-65 truncate">Click & attach multiple photos</p>
+                                  </div>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => imageInputRef.current?.click()}

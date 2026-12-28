@@ -107,6 +107,7 @@ export interface AetherBackupData {
   analytics: {
     dailyStudySeconds: Record<string, number>;
     workspaceSeconds: Record<string, number>;
+    studioSurfaceSeconds?: Record<string, number>;
     workspaceInteractions: Record<string, number>;
     auditLogs: AuditLog[];
     timelineGraphView?: TimelineGraphViewState;
@@ -836,6 +837,9 @@ export function parseAndValidateBackupFile(rawText: string):
     analytics: {
       dailyStudySeconds: sanitizeNumberMap(rawAnalytics.dailyStudySeconds),
       workspaceSeconds: sanitizeNumberMap(rawAnalytics.workspaceSeconds),
+      ...(rawAnalytics.studioSurfaceSeconds
+        ? { studioSurfaceSeconds: sanitizeNumberMap(rawAnalytics.studioSurfaceSeconds) }
+        : {}),
       workspaceInteractions: sanitizeNumberMap(rawAnalytics.workspaceInteractions),
       auditLogs: Array.isArray(rawAnalytics.auditLogs)
         ? (rawAnalytics.auditLogs as AuditLog[])

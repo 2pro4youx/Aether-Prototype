@@ -112,6 +112,20 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec28-v265-minor-camera-pdf-analytics',
+    tag: 'v2.65 Minor Update',
+    title: 'Mobile Camera Multi-Photo Attach, Gemini Image-to-PDF & Most Used Workspace Analytics',
+    summary:
+      'Minor update v2.65 adds a mobile Camera capture option when attaching files for multi-photo uploads, multi-image PDF generation inside Gemini Studio, Most Used Workspace Type analytics, and quiet sidebar window switching.',
+    changes: [
+      'Mobile + Attach now surfaces a Camera option (plus a + Photo tray shortcut) to click and queue multiple photos across Gemini Studio, Aether Studio, and Eclipse',
+      'Gemini Studio compiles attached or recent photos into real multi-page downloadable PDFs via prompt or the 1-tap Make PDF tray action',
+      'Analytics KPI strip now highlights Most Used Workspace (Aether-Note, Aether Studio, or Gemini Studio) instead of Audit Records while keeping the Audit Ledger intact',
+      'Switching workspace windows via the edge sidebars no longer triggers the floating top header popup bar',
+    ],
+    dateLabel: 'Dec 28, 2026',
+  },
+  {
     id: 'chg-dec28-v263-notifications-gestures-eclipse',
     tag: 'v2.63 Update',
     title: 'Today/Tomorrow Schedule Notifications, Middle-Screen Gestures, Eclipse Glow & Gemini Float',

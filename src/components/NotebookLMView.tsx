@@ -41,6 +41,7 @@ import {
   NotebookPen,
   Reply,
   Globe,
+  Camera,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -1492,7 +1493,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
   // Attached files state (images, pdfs, txt, md, csv, code)
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [showAttachMenu, setShowAttachMenu] = useState(false);
+  const attachMenuRef = React.useRef<HTMLDivElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!showAttachMenu) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (attachMenuRef.current && !attachMenuRef.current.contains(e.target as Node)) {
+        setShowAttachMenu(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [showAttachMenu]);
 
   const formatFileSize = (bytes: number): string => {
     if (bytes < 1024) return `${bytes} B`;
@@ -3430,6 +3445,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 e.target.value = '';
               }}
             />
+            {/* Hidden Camera Input for Mobile Multi-Photo Capture */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  handleFiles(e.target.files);
+                }
+                e.target.value = '';
+              }}
+            />
 
             {/* Pending Attachments Preview Tray */}
             {attachments.length > 0 && (
@@ -3466,6 +3496,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     </button>
                   </div>
                 ))}
+                {isMobileViewport && attachments.some((a) => a.isImage) && (
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[10.5px] font-semibold transition cursor-pointer ${
+                      darkMode
+                        ? 'bg-white/10 border-white/15 text-slate-200 hover:bg-white/15'
+                        : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                    }`}
+                    title="Take another photo with camera"
+                  >
+                    <Camera className="w-3 h-3" style={{ color: activePalette.primary }} />
+                    <span>+ Photo</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setAttachments([])}
@@ -3550,29 +3595,100 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               }`}
               style={{ borderColor: `${activePalette.primary}45` }}
             >
-              {/* Compact + Attach (small on mobile, full on PC) */}
-              <button
-                type="button"
-                disabled={!canUseAi}
-                onClick={() => fileInputRef.current?.click()}
-                className={`w-6 h-6 md:w-8 md:h-8 rounded-lg md:rounded-xl border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
-                  attachments.length > 0
-                    ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
-                    : darkMode
-                    ? 'bg-white/[0.05] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
-                    : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
-                }`}
-                title={
-                  !isOnline
-                    ? 'Offline — AI attachment analysis requires an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to attach files for AI chat'
-                    : 'Attach files'
-                }
-                aria-label="Attach files"
-              >
-                <Plus className="w-3 h-3 md:w-4 md:h-4 stroke-[2.5]" />
-              </button>
+              {/* Compact + Attach (opens Camera / Files menu on mobile, file picker on PC) */}
+              <div ref={attachMenuRef} className="relative shrink-0">
+                <button
+                  type="button"
+                  disabled={!canUseAi}
+                  onClick={() => {
+                    if (isMobileViewport) {
+                      setShowAttachMenu((v) => !v);
+                    } else {
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  className={`w-6 h-6 md:w-8 md:h-8 rounded-lg md:rounded-xl border flex items-center justify-center shrink-0 transition select-none cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    showAttachMenu || attachments.length > 0
+                      ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
+                      : darkMode
+                      ? 'bg-white/[0.05] border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+                      : 'bg-slate-100 border-slate-200 text-slate-700 hover:text-slate-900'
+                  }`}
+                  title={
+                    !isOnline
+                      ? 'Offline — AI attachment analysis requires an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to attach files for AI chat'
+                      : 'Attach files'
+                  }
+                  aria-label="Attach files"
+                >
+                  <Plus
+                    className={`w-3 h-3 md:w-4 md:h-4 stroke-[2.5] transition-transform duration-200 ${
+                      isMobileViewport && showAttachMenu ? 'rotate-45' : ''
+                    }`}
+                  />
+                </button>
+
+                <AnimatePresence>
+                  {isMobileViewport && showAttachMenu && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      className={`absolute left-0 bottom-full mb-2 w-56 rounded-2xl p-1.5 border shadow-2xl backdrop-blur-xl z-50 ${
+                        darkMode
+                          ? 'bg-slate-950/95 border-white/15 text-slate-100'
+                          : 'bg-white/97 border-slate-200 text-slate-900'
+                      }`}
+                    >
+                      <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider opacity-60">
+                        Attach Photos or Files
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAttachMenu(false);
+                          cameraInputRef.current?.click();
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <span
+                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: `${activePalette.primary}22`, color: activePalette.primary }}
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold leading-tight">Camera</p>
+                          <p className="text-[10px] opacity-65 truncate">Click & attach multiple photos</p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAttachMenu(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
+                          darkMode ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0">
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold leading-tight">Files & Gallery</p>
+                          <p className="text-[10px] opacity-65 truncate">Photos, PDFs, docs & code</p>
+                        </div>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
 
               <div className="relative flex-1 flex items-center min-w-0">
                 <textarea

@@ -5967,7 +5967,7 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
           darkMode ? 'text-slate-500/80' : 'text-slate-400'
         }`}
       >
-        Aether v2.63
+        Aether v2.65
       </div>
     </div>
   );
