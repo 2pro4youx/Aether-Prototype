@@ -2379,7 +2379,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   };
 
   return (
-    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-2.5 md:pb-5 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2.5 select-none overflow-hidden touch-pan-y md:touch-auto">
+    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-2 md:pb-4 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2 select-none overflow-hidden touch-pan-y md:touch-auto">
       {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
       <header
         data-workspace-swipe-header="true"
@@ -2511,78 +2511,255 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       </header>
 
       {/* ================= DESKTOP COMPACT LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}
-      <div
-        className={`hidden md:flex flex-row items-center justify-between gap-3 rounded-2xl liquid-glass no-lift border px-3 py-1.5 min-h-[42px] shadow-xl shrink-0 relative z-30 ${
-          darkMode ? 'border-white/10' : 'border-slate-200/90'
-        }`}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center shadow-sm text-slate-950 font-bold shrink-0"
+      {(() => {
+        const isObsidian = activePalette.id === 'black-night';
+        const brandAccent = isObsidian
+          ? darkMode
+            ? '#f1f5f9'
+            : '#0f172a'
+          : activePalette.primary;
+        const secondaryAccent = isObsidian
+          ? darkMode
+            ? '#cbd5e1'
+            : '#334155'
+          : activePalette.accent;
+
+        return (
+          <header
+            className={`hidden md:inline-flex self-center w-auto max-w-full flex-row items-center gap-2 rounded-2xl liquid-glass no-lift border px-2.5 py-1 min-h-[36px] shadow-lg shrink-0 relative z-30 ${
+              darkMode
+                ? 'bg-slate-950/75 border-white/12 text-slate-100'
+                : 'bg-white/88 border-slate-200/90 text-slate-900'
+            }`}
             style={{
-              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+              boxShadow: darkMode
+                ? `0 10px 28px -10px rgba(0,0,0,0.72), 0 0 22px -12px ${brandAccent}45, inset 0 1px 0 rgba(255,255,255,0.1)`
+                : `0 10px 24px -12px rgba(15,23,42,0.16), 0 0 18px -12px ${brandAccent}35, inset 0 1px 0 rgba(255,255,255,0.95)`,
             }}
           >
-            <BookOpen className="w-3.5 h-3.5 stroke-[2.2]" />
-          </div>
-          <div className="flex items-center gap-2 min-w-0">
-            <h1
-              className={`text-xs font-bold tracking-tight truncate min-w-0 ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
+            {/* Subtle Inner Rim & Ambient Sheen */}
+            <div
+              className="pointer-events-none absolute inset-0 rounded-2xl overflow-hidden"
+              aria-hidden="true"
             >
-              {workspaceName?.trim()
-                ? `${workspaceName.trim()} · Studio`
-                : 'Aether Studio'}
-            </h1>
+              <div
+                className="absolute inset-x-4 top-0 h-px opacity-80"
+                style={{
+                  background: `linear-gradient(90deg, transparent, ${brandAccent}65, rgba(255,255,255,0.4), transparent)`,
+                }}
+              />
+            </div>
+
+            {/* Brand Emblem + Workspace Title */}
+            <div className="relative flex items-center gap-2 min-w-0 pr-0.5">
+              <div
+                className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0"
+                style={{
+                  background: `linear-gradient(135deg, ${brandAccent}24, ${secondaryAccent}14)`,
+                  borderColor: `${brandAccent}48`,
+                  color: brandAccent,
+                }}
+              >
+                <BookOpen className="w-3.5 h-3.5 stroke-[2.1]" />
+              </div>
+              <h1 className="text-[12px] tracking-tight truncate max-w-[200px] lg:max-w-[260px] flex items-center gap-1.5">
+                {workspaceName?.trim() ? (
+                  <>
+                    <span
+                      className={`font-semibold truncate ${
+                        darkMode ? 'text-slate-100' : 'text-slate-900'
+                      }`}
+                    >
+                      {workspaceName.trim()}
+                    </span>
+                    <span
+                      className={`text-[11px] font-medium shrink-0 ${
+                        darkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      · Studio
+                    </span>
+                  </>
+                ) : (
+                  <span
+                    className={`font-semibold ${
+                      darkMode ? 'text-slate-100' : 'text-slate-900'
+                    }`}
+                  >
+                    Aether Studio
+                  </span>
+                )}
+              </h1>
+            </div>
+
             <span
-              className="text-[10px] font-mono font-semibold uppercase tracking-wider shrink-0 transition-colors"
-              style={{
-                color: unhingedMode
-                  ? darkMode
-                    ? '#fda4af'
-                    : '#be123c'
-                  : activePalette.primary,
-              }}
-            >
-              {unhingedMode ? 'Unhinged' : 'Grounded'}
-            </span>
-          </div>
-        </div>
-
-        {/* Top Deck Quick Toggles (Desktop >= 768px) */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {isSourcesMinimized && (
-            <button
-              onClick={() => setIsSourcesMinimized(false)}
-              className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                darkMode
-                  ? 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white hover:bg-slate-900'
-                  : 'bg-white/90 border-slate-200 text-slate-700 hover:text-slate-950 shadow-xs'
+              className={`relative h-3.5 w-px shrink-0 ${
+                darkMode ? 'bg-white/12' : 'bg-slate-300/85'
               }`}
-              title="Expand Sources Deck"
-            >
-              <PanelLeftOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              <span>Sources ({sources.length})</span>
-            </button>
-          )}
+              aria-hidden="true"
+            />
 
-          {isStudioMinimized && (
-            <button
-              onClick={() => setIsStudioMinimized(false)}
-              className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                darkMode
-                  ? 'bg-slate-900/40 border-white/10 text-slate-300 hover:text-white hover:bg-slate-900'
-                  : 'bg-white/90 border-slate-200 text-slate-700 hover:text-slate-950 shadow-xs'
+            {/* Compact Live Studio Controls (Sources Deck · Mode · Studio Deck) */}
+            <div className="relative flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsSourcesMinimized((prev) => !prev)}
+                className={`h-6 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  isSourcesMinimized
+                    ? darkMode
+                      ? 'bg-white/[0.08] border-white/15 text-slate-100 hover:bg-white/12'
+                      : 'bg-slate-100/90 border-slate-300/80 text-slate-900 hover:bg-slate-200/70'
+                    : darkMode
+                    ? 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.07]'
+                    : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.05]'
+                }`}
+                style={
+                  isSourcesMinimized
+                    ? { borderColor: `${brandAccent}45` }
+                    : undefined
+                }
+                title={isSourcesMinimized ? 'Expand Sources Deck' : 'Collapse Sources Deck'}
+                aria-pressed={!isSourcesMinimized}
+              >
+                {isSourcesMinimized ? (
+                  <PanelLeftOpen className="w-3.5 h-3.5 shrink-0" style={{ color: brandAccent }} />
+                ) : (
+                  <PanelLeftClose className="w-3.5 h-3.5 shrink-0" style={{ color: brandAccent }} />
+                )}
+                <span>Sources</span>
+                <span
+                  className={`font-mono tabular-nums text-[10px] ${
+                    darkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  {selectedSources.length}/{sources.length}
+                </span>
+              </button>
+
+              <span
+                className={`text-[10px] select-none ${
+                  darkMode ? 'text-slate-600' : 'text-slate-300'
+                }`}
+                aria-hidden="true"
+              >
+                ·
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setUnhingedMode((prev) => !prev)}
+                className={`h-6 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  darkMode
+                    ? 'hover:bg-white/[0.07] text-slate-200 hover:text-white'
+                    : 'hover:bg-slate-900/[0.05] text-slate-700 hover:text-slate-950'
+                }`}
+                title={
+                  unhingedMode
+                    ? 'Unhinged Mode ON — click to switch to Grounded mode'
+                    : 'Grounded Mode ON — click to switch to Unhinged mode'
+                }
+                aria-pressed={unhingedMode}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0 transition-all"
+                  style={{
+                    backgroundColor: unhingedMode ? '#f43f5e' : brandAccent,
+                    boxShadow: `0 0 8px ${unhingedMode ? 'rgba(244,63,94,0.65)' : `${brandAccent}85`}`,
+                  }}
+                />
+                <span
+                  className={
+                    unhingedMode
+                      ? darkMode
+                        ? 'text-rose-300 font-semibold'
+                        : 'text-rose-700 font-semibold'
+                      : undefined
+                  }
+                >
+                  {unhingedMode ? 'Unhinged' : 'Grounded'}
+                </span>
+              </button>
+
+              <span
+                className={`text-[10px] select-none ${
+                  darkMode ? 'text-slate-600' : 'text-slate-300'
+                }`}
+                aria-hidden="true"
+              >
+                ·
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setIsStudioMinimized((prev) => !prev)}
+                className={`h-6 px-2 rounded-lg border text-[11px] font-medium flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  isStudioMinimized
+                    ? darkMode
+                      ? 'bg-white/[0.08] border-white/15 text-slate-100 hover:bg-white/12'
+                      : 'bg-slate-100/90 border-slate-300/80 text-slate-900 hover:bg-slate-200/70'
+                    : darkMode
+                    ? 'border-transparent text-slate-300 hover:text-white hover:bg-white/[0.07]'
+                    : 'border-transparent text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.05]'
+                }`}
+                style={
+                  isStudioMinimized
+                    ? { borderColor: `${secondaryAccent}45` }
+                    : undefined
+                }
+                title={isStudioMinimized ? 'Expand Studio Generators Deck' : 'Collapse Studio Generators Deck'}
+                aria-pressed={!isStudioMinimized}
+              >
+                {isStudioMinimized ? (
+                  <PanelRightOpen className="w-3.5 h-3.5 shrink-0" style={{ color: secondaryAccent }} />
+                ) : (
+                  <PanelRightClose className="w-3.5 h-3.5 shrink-0" style={{ color: secondaryAccent }} />
+                )}
+                <span>Generators</span>
+              </button>
+            </div>
+
+            <span
+              className={`relative h-3.5 w-px shrink-0 ${
+                darkMode ? 'bg-white/12' : 'bg-slate-300/85'
               }`}
-              title="Expand Studio Generators Deck"
-            >
-              <PanelRightOpen className="w-3.5 h-3.5" style={{ color: activePalette.primary }} />
-              <span>Studio</span>
-            </button>
-          )}
-        </div>
-      </div>
+              aria-hidden="true"
+            />
+
+            {/* Right Quick Utility Actions: Add Source + Exit */}
+            <div className="relative flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAddSourceModal(true)}
+                className={`w-6 h-6 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                  darkMode
+                    ? 'border-white/10 bg-white/[0.04] hover:bg-white/12 text-slate-200 hover:text-white'
+                    : 'border-slate-300/80 bg-white/80 hover:bg-white text-slate-700 hover:text-slate-950 shadow-xs'
+                }`}
+                title="Add grounding source"
+                aria-label="Add grounding source"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.2]" style={{ color: brandAccent }} />
+              </button>
+
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className={`w-6 h-6 rounded-lg border flex items-center justify-center transition cursor-pointer ${
+                    darkMode
+                      ? 'border-white/10 bg-white/[0.04] hover:bg-white/12 text-slate-400 hover:text-white'
+                      : 'border-slate-300/80 bg-white/80 hover:bg-white text-slate-600 hover:text-slate-950 shadow-xs'
+                  }`}
+                  title="Exit Aether Studio"
+                  aria-label="Exit Aether Studio"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </header>
+        );
+      })()}
 
       {/* 3-Zone Workspace Layout (Sources | Grounded Chat | Studio Generators) */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-0 md:gap-4 items-stretch w-full md:p-1 md:-m-1 overflow-hidden">
