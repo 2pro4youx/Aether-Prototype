@@ -40,10 +40,15 @@ import {
   BellRing,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Pause,
+  Play,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
 import { EclipseRemindersPanel } from './EclipseRemindersPanel';
+import { EclipseClockStudio } from './EclipseClockStudio';
+import { EclipseCircularClockPopup } from './EclipseCircularClockPopup';
 import { useEclipseCycle } from '../utils/eclipseCycles';
 
 import {
@@ -59,8 +64,27 @@ import {
 import {
   formatReminderClockTime,
   formatReminderCountdown,
+  parseDirectClockOrReminderCommand,
   stripMarkdownForGlimpse,
 } from '../utils/eclipseReminders';
+import {
+  EclipseClockAlarm,
+  EclipseClockMilestoneAlert,
+  EclipseClockState,
+  EclipseClockTab,
+  EclipseClockTimer,
+  FINAL_STRETCH_THRESHOLD_MS,
+  computeNextAlarmTriggerAt,
+  evaluateTimerAutomatedMilestone,
+  formatAlarmTimeLabel,
+  formatClockTimerDigits,
+  getStopwatchElapsedMs,
+  getTimerRemainingMs,
+  isSmallTimerDuration,
+  loadEclipseClockState,
+  playSoftTickOrAlarmChime,
+  saveEclipseClockState,
+} from '../utils/eclipseClock';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModelSelectorDropdown } from './ModelSelectorDropdown';
 import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDropdown';
@@ -900,10 +924,443 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       : undefined;
   const [isOpen, setIsOpen] = useState(false);
   const [panelTab, setPanelTab] = useState<'chat' | 'reminders'>('chat');
-  const [dismissedGlimpseToken, setDismissedGlimpseToken] = useState<string | null>(null);
+  const [isClockViewOpen, setIsClockViewOpen] = useState(false);
+  const [dismissedGlimpseTokens, setDismissedGlimpseTokens] = useState<Record<string, true>>({});
   const [isGlimpsePeekForced, setIsGlimpsePeekForced] = useState(false);
   const [isGlimpseHovered, setIsGlimpseHovered] = useState(false);
   const [minimizedClockTick, setMinimizedClockTick] = useState<number>(() => Date.now());
+  const [clockState, setClockState] = useState<EclipseClockState>(() => loadEclipseClockState());
+  const clockStateRef = useRef(clockState);
+  clockStateRef.current = clockState;
+  const [activeMilestoneAlert, setActiveMilestoneAlert] =
+    useState<EclipseClockMilestoneAlert | null>(null);
+  const finalStretchEnteredRef = useRef<Set<string>>(new Set());
+
+  const updateClockState = useCallback(
+    (updater: EclipseClockState | ((prev: EclipseClockState) => EclipseClockState)) => {
+      setClockState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        clockStateRef.current = next;
+        saveEclipseClockState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleStartClockTimer = useCallback(
+    (durationMs: number, label?: string) => {
+      const now = Date.now();
+      const safeTotal = Math.max(1000, Math.round(durationMs));
+      const cleanLabel = (label || '').trim() || 'Timer';
+      const newTimer: EclipseClockTimer = {
+        id: `tm-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        label: cleanLabel,
+        totalMs: safeTotal,
+        remainingMs: safeTotal,
+        startedAt: now,
+        endsAt: now + safeTotal,
+        status: 'running',
+        createdAt: now,
+      };
+      updateClockState((prev) => ({
+        ...prev,
+        activeTool: 'timer',
+        timers: [newTimer, ...prev.timers.filter((t) => t.status !== 'completed')].slice(0, 8),
+      }));
+      return newTimer;
+    },
+    [updateClockState]
+  );
+
+  const handleToggleClockTimerPause = useCallback(
+    (timerId: string) => {
+      const now = Date.now();
+      updateClockState((prev) => ({
+        ...prev,
+        timers: prev.timers.map((t) => {
+          if (t.id !== timerId || t.status === 'completed') return t;
+          if (t.status === 'running') {
+            const rem = getTimerRemainingMs(t, now);
+            return { ...t, status: 'paused', remainingMs: rem, endsAt: null, startedAt: null };
+          }
+          const rem = Math.max(1000, t.remainingMs || t.totalMs);
+          return {
+            ...t,
+            status: 'running',
+            startedAt: now,
+            endsAt: now + rem,
+          };
+        }),
+      }));
+    },
+    [updateClockState]
+  );
+
+  const handleResetClockTimer = useCallback(
+    (timerId: string) => {
+      finalStretchEnteredRef.current.delete(timerId);
+      setDismissedGlimpseTokens((prev) => {
+        const copy = { ...prev };
+        delete copy[`clock-long:${timerId}`];
+        delete copy[`clock-pin:${timerId}`];
+        return copy;
+      });
+      updateClockState((prev) => ({
+        ...prev,
+        timers: prev.timers.map((t) =>
+          t.id === timerId
+            ? {
+                ...t,
+                status: 'paused',
+                remainingMs: t.totalMs,
+                endsAt: null,
+                startedAt: null,
+                completedAt: undefined,
+                lastMilestoneKey: undefined,
+              }
+            : t
+        ),
+      }));
+    },
+    [updateClockState]
+  );
+
+  const handleExtendClockTimer = useCallback(
+    (timerId: string, addMs: number) => {
+      const now = Date.now();
+      updateClockState((prev) => ({
+        ...prev,
+        timers: prev.timers.map((t) => {
+          if (t.id !== timerId) return t;
+          if (t.status === 'completed') {
+            return {
+              ...t,
+              totalMs: Math.max(addMs, t.totalMs),
+              remainingMs: addMs,
+              status: 'running',
+              startedAt: now,
+              endsAt: now + addMs,
+              completedAt: undefined,
+              lastMilestoneKey: undefined,
+            };
+          }
+          const curRem = getTimerRemainingMs(t, now);
+          const nextRem = Math.max(1000, curRem + addMs);
+          return {
+            ...t,
+            totalMs: Math.max(t.totalMs, nextRem),
+            remainingMs: nextRem,
+            endsAt: t.status === 'running' ? now + nextRem : null,
+          };
+        }),
+      }));
+    },
+    [updateClockState]
+  );
+
+  const handleDeleteClockTimer = useCallback(
+    (timerId: string) => {
+      finalStretchEnteredRef.current.delete(timerId);
+      updateClockState((prev) => ({
+        ...prev,
+        timers: prev.timers.filter((t) => t.id !== timerId),
+      }));
+      setActiveMilestoneAlert((prev) => (prev?.timerId === timerId ? null : prev));
+    },
+    [updateClockState]
+  );
+
+  const handleStopwatchStartPause = useCallback(() => {
+    const now = Date.now();
+    updateClockState((prev) => {
+      const sw = prev.stopwatch;
+      if (sw.status === 'running') {
+        return {
+          ...prev,
+          stopwatch: {
+            ...sw,
+            status: 'paused',
+            accumulatedMs: getStopwatchElapsedMs(sw, now),
+            startedAt: null,
+          },
+        };
+      }
+      return {
+        ...prev,
+        stopwatch: {
+          ...sw,
+          status: 'running',
+          startedAt: now,
+        },
+      };
+    });
+  }, [updateClockState]);
+
+  const handleStopwatchLap = useCallback(() => {
+    const now = Date.now();
+    updateClockState((prev) => {
+      const total = getStopwatchElapsedMs(prev.stopwatch, now);
+      if (total <= 0) return prev;
+      const lastTotal = prev.stopwatch.laps[0]?.totalMs || 0;
+      const lapMs = Math.max(0, total - lastTotal);
+      return {
+        ...prev,
+        stopwatch: {
+          ...prev.stopwatch,
+          laps: [
+            { id: `lap-${now}-${Math.random().toString(36).slice(2, 5)}`, lapMs, totalMs: total },
+            ...prev.stopwatch.laps,
+          ].slice(0, 50),
+        },
+      };
+    });
+  }, [updateClockState]);
+
+  const handleStopwatchReset = useCallback(() => {
+    updateClockState((prev) => ({
+      ...prev,
+      stopwatch: { status: 'idle', accumulatedMs: 0, startedAt: null, laps: [] },
+    }));
+  }, [updateClockState]);
+
+  const handleAddClockAlarm = useCallback(
+    (
+      hour: number,
+      minute: number,
+      label: string,
+      recurrence: EclipseClockAlarm['recurrence']
+    ) => {
+      const now = Date.now();
+      const nextTriggerAt = computeNextAlarmTriggerAt(hour, minute, recurrence, now);
+      const alarm: EclipseClockAlarm = {
+        id: `al-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        label: label.trim() || 'Alarm',
+        hour,
+        minute,
+        enabled: true,
+        recurrence,
+        nextTriggerAt,
+        status: 'scheduled',
+      };
+      updateClockState((prev) => ({
+        ...prev,
+        activeTool: 'alarm',
+        alarms: [alarm, ...prev.alarms].slice(0, 20),
+      }));
+      return alarm;
+    },
+    [updateClockState]
+  );
+
+  const handleToggleClockAlarm = useCallback(
+    (alarmId: string) => {
+      const now = Date.now();
+      updateClockState((prev) => ({
+        ...prev,
+        alarms: prev.alarms.map((a) => {
+          if (a.id !== alarmId) return a;
+          const nextEnabled = !a.enabled;
+          return {
+            ...a,
+            enabled: nextEnabled,
+            status: nextEnabled ? 'scheduled' : 'off',
+            nextTriggerAt: nextEnabled
+              ? computeNextAlarmTriggerAt(a.hour, a.minute, a.recurrence, now)
+              : null,
+            triggeredAt: undefined,
+          };
+        }),
+      }));
+    },
+    [updateClockState]
+  );
+
+  const handleDismissClockAlarm = useCallback(
+    (alarmId: string) => {
+      const now = Date.now();
+      updateClockState((prev) => ({
+        ...prev,
+        alarms: prev.alarms.map((a) => {
+          if (a.id !== alarmId) return a;
+          if (a.recurrence !== 'once') {
+            return {
+              ...a,
+              enabled: true,
+              status: 'scheduled',
+              triggeredAt: undefined,
+              nextTriggerAt: computeNextAlarmTriggerAt(a.hour, a.minute, a.recurrence, now + 60_000),
+            };
+          }
+          return { ...a, enabled: false, status: 'off', nextTriggerAt: null, triggeredAt: undefined };
+        }),
+      }));
+    },
+    [updateClockState]
+  );
+
+  const handleDeleteClockAlarm = useCallback(
+    (alarmId: string) => {
+      updateClockState((prev) => ({
+        ...prev,
+        alarms: prev.alarms.filter((a) => a.id !== alarmId),
+      }));
+    },
+    [updateClockState]
+  );
+
+  // Continuous background engine for Eclipse Timers, automated progress milestones & Alarms
+  const hasRunningOrScheduledClockItems = useMemo(
+    () =>
+      clockState.timers.some((t) => t.status === 'running') ||
+      clockState.alarms.some((a) => a.enabled && a.status === 'scheduled'),
+    [clockState.timers, clockState.alarms]
+  );
+
+  useEffect(() => {
+    if (!hasRunningOrScheduledClockItems) return;
+
+    const tickEngine = () => {
+      const now = Date.now();
+      const cur = clockStateRef.current;
+      let mutated = false;
+      let nextMilestone: EclipseClockMilestoneAlert | null = null;
+
+      const updatedTimers = cur.timers.map((t) => {
+        if (t.status !== 'running' || t.endsAt === null) return t;
+        const rem = t.endsAt - now;
+        if (rem <= 0) {
+          mutated = true;
+          finalStretchEnteredRef.current.delete(t.id);
+          playSoftTickOrAlarmChime('completed');
+          nextMilestone = {
+            id: `done-${t.id}-${now}`,
+            timerId: t.id,
+            label: t.label,
+            message: `${t.label} timer finished`,
+            remainingMs: 0,
+            totalMs: t.totalMs,
+            createdAt: now,
+            kind: 'completed',
+          };
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification(`${t.label} Timer Done`, {
+                body: 'Eclipse timer completed.',
+                tag: `aether-timer-${t.id}`,
+              });
+            } catch {
+              // ignore notification restrictions
+            }
+          }
+          return {
+            ...t,
+            status: 'completed' as const,
+            remainingMs: 0,
+            completedAt: now,
+          };
+        }
+
+        // Long timer entering final stretch (<= 60s): ensure pinned token is un-dismissed so popup pops back up!
+        if (
+          !isSmallTimerDuration(t.totalMs) &&
+          rem <= FINAL_STRETCH_THRESHOLD_MS &&
+          !finalStretchEnteredRef.current.has(t.id)
+        ) {
+          finalStretchEnteredRef.current.add(t.id);
+          setDismissedGlimpseTokens((prev) => {
+            if (!prev[`clock-pin:${t.id}`]) return prev;
+            const copy = { ...prev };
+            delete copy[`clock-pin:${t.id}`];
+            return copy;
+          });
+        }
+
+        // Non-AI automated checkpoint messages for long timers as time passes
+        const checkpoint = evaluateTimerAutomatedMilestone(t, now);
+        if (checkpoint && t.lastMilestoneKey !== checkpoint.milestoneKey) {
+          mutated = true;
+          playSoftTickOrAlarmChime('checkpoint');
+          nextMilestone = {
+            id: `chk-${checkpoint.milestoneKey}`,
+            timerId: t.id,
+            label: t.label,
+            message: checkpoint.message,
+            remainingMs: rem,
+            totalMs: t.totalMs,
+            createdAt: now,
+            kind: 'checkpoint',
+          };
+          return {
+            ...t,
+            lastMilestoneKey: checkpoint.milestoneKey,
+          };
+        }
+
+        return t;
+      });
+
+      const updatedAlarms = cur.alarms.map((a) => {
+        if (!a.enabled || a.status !== 'scheduled' || a.nextTriggerAt === null) return a;
+        if (a.nextTriggerAt <= now + 450) {
+          mutated = true;
+          playSoftTickOrAlarmChime('alarm');
+          nextMilestone = {
+            id: `al-${a.id}-${now}`,
+            timerId: a.id,
+            label: a.label,
+            message: `${a.label} alarm ringing`,
+            remainingMs: 0,
+            totalMs: 60_000,
+            createdAt: now,
+            kind: 'alarm',
+          };
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification(`Alarm: ${a.label}`, {
+                body: 'Eclipse alarm is ringing.',
+                tag: `aether-alarm-${a.id}`,
+              });
+            } catch {
+              // ignore
+            }
+          }
+          return {
+            ...a,
+            status: 'triggered' as const,
+            triggeredAt: now,
+          };
+        }
+        return a;
+      });
+
+      if (mutated) {
+        updateClockState((prev) => ({
+          ...prev,
+          timers: updatedTimers,
+          alarms: updatedAlarms,
+        }));
+      }
+      if (nextMilestone) {
+        setActiveMilestoneAlert(nextMilestone);
+      }
+    };
+
+    tickEngine();
+    const intervalId = window.setInterval(tickEngine, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [hasRunningOrScheduledClockItems, updateClockState]);
+
+  // Auto-clear transient automated checkpoint alert after 3 seconds
+  useEffect(() => {
+    if (!activeMilestoneAlert || activeMilestoneAlert.kind !== 'checkpoint') return;
+    const id = window.setTimeout(() => {
+      setActiveMilestoneAlert((prev) =>
+        prev?.id === activeMilestoneAlert.id ? null : prev
+      );
+    }, 3000);
+    return () => window.clearTimeout(id);
+  }, [activeMilestoneAlert]);
   const [eclipseName, setEclipseName] = useState<string>(
     () => getAgentDisplayNames(getGeminiPersonalization()).eclipseName
   );
@@ -2493,8 +2950,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const handleSend = async (e?: React.FormEvent, overridePrompt?: string) => {
     if (e) e.preventDefault();
-    if (!canUseAi) return;
     const rawTyped = typeof overridePrompt === 'string' ? overridePrompt.trim() : input.trim();
+    const directClockCmd =
+      attachments.length === 0 && rawTyped
+        ? parseDirectClockOrReminderCommand(rawTyped, Date.now())
+        : null;
+    if (!canUseAi && !directClockCmd) return;
     if ((!rawTyped && attachments.length === 0) || isLoading || isProcessingFiles) return;
 
     const currentAttachments = [...attachments];
@@ -2522,6 +2983,54 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
       replyTo: replyMeta,
     };
+
+    // Fast deterministic app-side execution for timers, alarms & timed reminders (<1ms, zero bloated AI text)
+    if (directClockCmd) {
+      const originWorkspaceId = workspaceId;
+      setMessages((prev) => [...prev, userMsg], originWorkspaceId);
+      setInput('');
+      setReplyingTo(null);
+      setShowAttachMenu(false);
+      setPanelTab('chat');
+      setIsClockViewOpen(false);
+
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'default'
+      ) {
+        void Notification.requestPermission().catch(() => {});
+      }
+
+      if (directClockCmd.kind === 'timer') {
+        handleStartClockTimer(directClockCmd.durationMs, directClockCmd.activity);
+      } else if (directClockCmd.kind === 'alarm') {
+        const target = new Date(directClockCmd.triggerAt);
+        handleAddClockAlarm(
+          target.getHours(),
+          target.getMinutes(),
+          directClockCmd.activity,
+          directClockCmd.recurrence === 'none' ? 'once' : directClockCmd.recurrence
+        );
+      } else {
+        onCreateReminder?.({
+          title: directClockCmd.activity,
+          triggerAt: directClockCmd.triggerAt,
+          recurrence: directClockCmd.recurrence,
+          workspaceId: effectiveContextWsId,
+          workspaceName,
+        });
+      }
+
+      const conciseBotMsg: Message = {
+        id: `b-${Date.now() + 1}`,
+        role: 'assistant',
+        text: directClockCmd.confirmationReply,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setMessages((prev) => [...prev, conciseBotMsg], originWorkspaceId);
+      return;
+    }
 
     // Snapshot recent Eclipse conversation history strictly for this workspace before appending current turn
     // Include emitted actions, saved note pages, and attached filenames so Eclipse retains full continuity across follow-ups
@@ -2967,13 +3476,38 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         (autoConfirmThisTurn || hasReminderProposal) &&
         actionProposals.some((p) => p.status === 'applied')
       ) {
-        workingReply = workingReply
-          .replace(
-            /\b(?:Click|Hit|Press|Tap)\s+\*{0,2}(?:Confirm\s*&\s*Apply|Confirm\s*&\s*Save|Confirm\s+All|Open\s+Now)\*{0,2}(?:\s+below)?(?:\s+to\s+[^.!?\n]+)?[.!]?/gi,
-            'Scheduled and active.'
-          )
-          .replace(/\n{3,}/g, '\n\n')
-          .trim();
+        if (
+          hasReminderProposal &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'default'
+        ) {
+          void Notification.requestPermission().catch(() => {});
+        }
+        const appliedReminderOnly =
+          actionProposals.length > 0 &&
+          actionProposals.every((p) => p.type.includes('reminder') && p.status === 'applied');
+        if (appliedReminderOnly) {
+          workingReply = actionProposals
+            .map((p) => {
+              const act = String(p.payload?.title || p.title || 'Reminder')
+                .replace(/^Reminder:\s*/i, '')
+                .trim();
+              const when = String(p.payload?.timeExpression || '').trim();
+              return when
+                ? `${act} set for ${when}`
+                : p.summary || `${act} set`;
+            })
+            .join('\n');
+        } else {
+          workingReply = workingReply
+            .replace(
+              /\b(?:Click|Hit|Press|Tap)\s+\*{0,2}(?:Confirm\s*&\s*Apply|Confirm\s*&\s*Save|Confirm\s+All|Open\s+Now)\*{0,2}(?:\s+below)?(?:\s+to\s+[^.!?\n]+)?[.!]?/gi,
+              'Scheduled and active.'
+            )
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+        }
       }
 
       if (hasNoteWriter && onUpdateOneNoteNotebooks && latestContextWsIdRef.current === originContextWsId) {
@@ -3216,16 +3750,48 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
   const activeReminderBadgeCount = dueReminders.length + scheduledReminders.length;
 
-  // Live lightweight 1s tick ONLY when minimized and a due/imminent reminder is visible
+  const activeRunningTimers = useMemo(
+    () => clockState.timers.filter((t) => t.status === 'running'),
+    [clockState.timers]
+  );
+  const completedTimers = useMemo(
+    () => clockState.timers.filter((t) => t.status === 'completed'),
+    [clockState.timers]
+  );
+  const triggeredAlarms = useMemo(
+    () => clockState.alarms.filter((a) => a.status === 'triggered'),
+    [clockState.alarms]
+  );
+  const enabledAlarms = useMemo(
+    () => clockState.alarms.filter((a) => a.enabled && a.status === 'scheduled'),
+    [clockState.alarms]
+  );
+  const hasAnyClockActivity =
+    activeRunningTimers.length > 0 ||
+    completedTimers.length > 0 ||
+    triggeredAlarms.length > 0 ||
+    enabledAlarms.length > 0 ||
+    clockState.stopwatch.status === 'running';
+
+  // Live lightweight 1s tick ONLY when minimized and a due/imminent reminder or active clock item is running
   useEffect(() => {
     if (isOpen || isTucked) return;
-    if (dueReminders.length === 0 && scheduledReminders.length === 0) return;
+    if (dueReminders.length === 0 && scheduledReminders.length === 0 && !hasAnyClockActivity && !activeMilestoneAlert) {
+      return;
+    }
     setMinimizedClockTick(Date.now());
     const id = window.setInterval(() => {
       setMinimizedClockTick(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, [isOpen, isTucked, dueReminders.length, scheduledReminders.length]);
+  }, [
+    isOpen,
+    isTucked,
+    dueReminders.length,
+    scheduledReminders.length,
+    hasAnyClockActivity,
+    activeMilestoneAlert,
+  ]);
 
   const latestGeneratedMsg = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -3254,9 +3820,155 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const primaryDueReminder = dueReminders[0] || null;
   const nextScheduledReminder = scheduledReminders[0] || null;
 
+  const primaryTriggeredAlarm = triggeredAlarms[0] || null;
+  const primaryCompletedTimer = completedTimers[0] || null;
+  const primaryRunningTimer = useMemo(() => {
+    if (activeRunningTimers.length === 0) return null;
+    return [...activeRunningTimers].sort((a, b) => {
+      const remA = getTimerRemainingMs(a, minimizedClockTick);
+      const remB = getTimerRemainingMs(b, minimizedClockTick);
+      const pinA = isSmallTimerDuration(a.totalMs) || remA <= FINAL_STRETCH_THRESHOLD_MS ? 0 : 1;
+      const pinB = isSmallTimerDuration(b.totalMs) || remB <= FINAL_STRETCH_THRESHOLD_MS ? 0 : 1;
+      if (pinA !== pinB) return pinA - pinB;
+      return remA - remB;
+    })[0];
+  }, [activeRunningTimers, minimizedClockTick]);
+
+  const activeCheckpointAlert =
+    activeMilestoneAlert &&
+    activeMilestoneAlert.kind === 'checkpoint' &&
+    activeRunningTimers.some((t) => t.id === activeMilestoneAlert.timerId)
+      ? activeMilestoneAlert
+      : null;
+
+  const primaryRunningRemainingMs = primaryRunningTimer
+    ? getTimerRemainingMs(primaryRunningTimer, minimizedClockTick)
+    : 0;
+  const primaryRunningIsSmallOrFinal = Boolean(
+    primaryRunningTimer &&
+      (isSmallTimerDuration(primaryRunningTimer.totalMs) ||
+        primaryRunningRemainingMs <= FINAL_STRETCH_THRESHOLD_MS)
+  );
+
+  const baselineMsgIdByWsRef = useRef<Record<string, string | null>>({});
+  if (!(activeWsKey in baselineMsgIdByWsRef.current)) {
+    baselineMsgIdByWsRef.current[activeWsKey] = latestGeneratedMsg?.id || null;
+  }
+  const hasNewSessionReply = Boolean(
+    latestGeneratedMsg && baselineMsgIdByWsRef.current[activeWsKey] !== latestGeneratedMsg.id
+  );
+
+  type MinimizedClockPopupSpec = {
+    token: string;
+    kind: 'alarm' | 'completed-timer' | 'checkpoint' | 'timer';
+    stayPinned: boolean;
+    label: string;
+    remainingMs: number;
+    totalMs: number;
+    statusLabel: string;
+    checkpointNote?: string;
+    timer?: EclipseClockTimer;
+    alarm?: EclipseClockAlarm;
+  };
+
+  const activeMinimizedClockPopup: MinimizedClockPopupSpec | null = useMemo(() => {
+    if (primaryTriggeredAlarm) {
+      return {
+        token: `clock-alarm:${primaryTriggeredAlarm.id}@${primaryTriggeredAlarm.triggeredAt || 0}`,
+        kind: 'alarm',
+        stayPinned: true,
+        label: primaryTriggeredAlarm.label,
+        remainingMs: 0,
+        totalMs: 60_000,
+        statusLabel: 'Alarm Ringing',
+        checkpointNote: `${formatAlarmTimeLabel(primaryTriggeredAlarm.hour, primaryTriggeredAlarm.minute)} · Scheduled alarm`,
+        alarm: primaryTriggeredAlarm,
+      };
+    }
+    if (primaryCompletedTimer) {
+      return {
+        token: `clock-done:${primaryCompletedTimer.id}@${primaryCompletedTimer.completedAt || 0}`,
+        kind: 'completed-timer',
+        stayPinned: true,
+        label: primaryCompletedTimer.label,
+        remainingMs: 0,
+        totalMs: primaryCompletedTimer.totalMs,
+        statusLabel: 'Timer Complete',
+        timer: primaryCompletedTimer,
+      };
+    }
+    if (activeCheckpointAlert) {
+      return {
+        token: `clock-chk:${activeCheckpointAlert.id}`,
+        kind: 'checkpoint',
+        stayPinned: false,
+        label: activeCheckpointAlert.label,
+        remainingMs: activeCheckpointAlert.remainingMs,
+        totalMs: activeCheckpointAlert.totalMs,
+        statusLabel: 'Timer Progress',
+        checkpointNote: activeCheckpointAlert.message,
+        timer: activeRunningTimers.find((t) => t.id === activeCheckpointAlert.timerId) || primaryRunningTimer || undefined,
+      };
+    }
+    if (primaryRunningTimer && primaryRunningIsSmallOrFinal) {
+      const isFinalStretch =
+        !isSmallTimerDuration(primaryRunningTimer.totalMs) &&
+        primaryRunningRemainingMs <= FINAL_STRETCH_THRESHOLD_MS;
+      return {
+        token: `clock-pin:${primaryRunningTimer.id}`,
+        kind: 'timer',
+        stayPinned: true,
+        label: primaryRunningTimer.label,
+        remainingMs: primaryRunningRemainingMs,
+        totalMs: primaryRunningTimer.totalMs,
+        statusLabel: isFinalStretch ? 'Final Stretch' : 'Timer Active',
+        timer: primaryRunningTimer,
+      };
+    }
+    if (primaryRunningTimer && !primaryRunningIsSmallOrFinal) {
+      const longToken = `clock-long:${primaryRunningTimer.id}`;
+      // Allow new chat replies / due reminders to surface if the initial 3s long-timer preview already elapsed
+      if (isGlimpsePeekForced || !dismissedGlimpseTokens[longToken]) {
+        return {
+          token: longToken,
+          kind: 'timer',
+          stayPinned: false,
+          label: primaryRunningTimer.label,
+          remainingMs: primaryRunningRemainingMs,
+          totalMs: primaryRunningTimer.totalMs,
+          statusLabel: 'Long Timer Started',
+          checkpointNote: '3s preview · checkpoints will remind you',
+          timer: primaryRunningTimer,
+        };
+      }
+    }
+    return null;
+  }, [
+    primaryTriggeredAlarm,
+    primaryCompletedTimer,
+    activeCheckpointAlert,
+    activeRunningTimers,
+    primaryRunningTimer,
+    primaryRunningIsSmallOrFinal,
+    primaryRunningRemainingMs,
+    isGlimpsePeekForced,
+    dismissedGlimpseTokens,
+  ]);
+
   const glimpseSnippetText = useMemo(() => {
+    if (activeMinimizedClockPopup) {
+      return (
+        activeMinimizedClockPopup.checkpointNote ||
+        `${activeMinimizedClockPopup.label} · ${formatClockTimerDigits(
+          activeMinimizedClockPopup.remainingMs
+        )}`
+      );
+    }
     if (primaryDueReminder) {
-      return primaryDueReminder.notes || `Scheduled for ${formatReminderClockTime(primaryDueReminder.triggerAt, minimizedClockTick)}`;
+      return (
+        primaryDueReminder.notes ||
+        `Scheduled for ${formatReminderClockTime(primaryDueReminder.triggerAt, minimizedClockTick)}`
+      );
     }
     if (isLoading) {
       const queryText = latestUserMsg?.text ? stripMarkdownForGlimpse(latestUserMsg.text, 76) : '';
@@ -3280,69 +3992,115 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         minimizedClockTick
       )}`;
     }
+    if (primaryRunningTimer) {
+      return `${primaryRunningTimer.label} · ${formatClockTimerDigits(
+        primaryRunningRemainingMs
+      )} remaining`;
+    }
     return '';
   }, [
+    activeMinimizedClockPopup,
     primaryDueReminder,
     isLoading,
     latestUserMsg,
     latestGeneratedMsg,
     nextScheduledReminder,
+    primaryRunningTimer,
+    primaryRunningRemainingMs,
     enableWebSearch,
     eclipseName,
     minimizedClockTick,
   ]);
 
   const currentGlimpseToken = useMemo(() => {
+    if (activeMinimizedClockPopup) {
+      return activeMinimizedClockPopup.token;
+    }
     if (primaryDueReminder) {
       return `due:${dueReminders.map((r) => `${r.id}@${r.triggeredAt || r.triggerAt}`).join('|')}`;
     }
     if (isLoading) {
       return `loading:${activeWsKey}:${messages.length}`;
     }
-    if (latestGeneratedMsg) {
+    if (hasNewSessionReply && latestGeneratedMsg) {
       return `msg:${activeWsKey}:${latestGeneratedMsg.id}`;
+    }
+    if (primaryRunningTimer) {
+      return `clock-long:${primaryRunningTimer.id}`;
     }
     if (nextScheduledReminder) {
       return `sched:${nextScheduledReminder.id}:${nextScheduledReminder.triggerAt}`;
     }
+    if (latestGeneratedMsg) {
+      return `msg:${activeWsKey}:${latestGeneratedMsg.id}`;
+    }
     return '';
-  }, [primaryDueReminder, dueReminders, isLoading, activeWsKey, messages.length, latestGeneratedMsg, nextScheduledReminder]);
+  }, [
+    activeMinimizedClockPopup,
+    primaryDueReminder,
+    dueReminders,
+    isLoading,
+    activeWsKey,
+    messages.length,
+    hasNewSessionReply,
+    latestGeneratedMsg,
+    primaryRunningTimer,
+    nextScheduledReminder,
+  ]);
 
-  const baselineMsgIdByWsRef = useRef<Record<string, string | null>>({});
-  if (!(activeWsKey in baselineMsgIdByWsRef.current)) {
-    baselineMsgIdByWsRef.current[activeWsKey] = latestGeneratedMsg?.id || null;
-  }
-  const hasNewSessionReply = Boolean(
-    latestGeneratedMsg && baselineMsgIdByWsRef.current[activeWsKey] !== latestGeneratedMsg.id
-  );
-
+  const shouldStayPinnedPopup = Boolean(activeMinimizedClockPopup?.stayPinned);
   const hasAvailableGlimpse = Boolean(glimpseSnippetText && currentGlimpseToken);
   const showMinimizedGlimpse =
     hasAvailableGlimpse &&
     (isLoading ||
       isGlimpsePeekForced ||
-      ((Boolean(primaryDueReminder) || hasNewSessionReply) &&
-        dismissedGlimpseToken !== currentGlimpseToken));
+      ((Boolean(activeMinimizedClockPopup) || Boolean(primaryDueReminder) || hasNewSessionReply) &&
+        !dismissedGlimpseTokens[currentGlimpseToken]));
 
-  // Auto-collapse minimized popup bubble after 3 seconds so it never sticks on top
+  // Auto-collapse transient minimized popups after 3s (while keeping small/final-stretch timers, completed timers & ringing alarms pinned)
   useEffect(() => {
     if (isOpen) {
       setIsGlimpseHovered(false);
       setIsGlimpsePeekForced(false);
-      if (currentGlimpseToken) {
-        setDismissedGlimpseToken(currentGlimpseToken);
+      if (currentGlimpseToken && !shouldStayPinnedPopup) {
+        setDismissedGlimpseTokens((prev) =>
+          prev[currentGlimpseToken] ? prev : { ...prev, [currentGlimpseToken]: true }
+        );
       }
       return;
     }
-    if (isTucked || !showMinimizedGlimpse || isLoading || isGlimpseHovered || !currentGlimpseToken) {
+    if (
+      isTucked ||
+      !showMinimizedGlimpse ||
+      isLoading ||
+      isGlimpseHovered ||
+      !currentGlimpseToken ||
+      shouldStayPinnedPopup
+    ) {
       return;
     }
     const timerId = window.setTimeout(() => {
       setIsGlimpsePeekForced(false);
-      setDismissedGlimpseToken(currentGlimpseToken);
+      setDismissedGlimpseTokens((prev) =>
+        prev[currentGlimpseToken] ? prev : { ...prev, [currentGlimpseToken]: true }
+      );
+      if (activeMinimizedClockPopup?.kind === 'checkpoint') {
+        setActiveMilestoneAlert((prev) =>
+          prev && `clock-chk:${prev.id}` === currentGlimpseToken ? null : prev
+        );
+      }
     }, 3000);
     return () => window.clearTimeout(timerId);
-  }, [isOpen, isTucked, showMinimizedGlimpse, isLoading, isGlimpseHovered, currentGlimpseToken]);
+  }, [
+    isOpen,
+    isTucked,
+    showMinimizedGlimpse,
+    isLoading,
+    isGlimpseHovered,
+    currentGlimpseToken,
+    shouldStayPinnedPopup,
+    activeMinimizedClockPopup,
+  ]);
 
   const minimizedSurfaceSpring = lowEndMode
     ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const }
@@ -3463,12 +4221,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   }
             }
             style={{
-              borderColor: primaryDueReminder
-                ? `${activePalette.primary}aa`
-                : `${activePalette.primary}60`,
-              boxShadow: primaryDueReminder
-                ? `0 12px 36px ${activePalette.primary}3d`
-                : `0 8px 32px ${activePalette.primary}25`,
+              borderColor:
+                activeMinimizedClockPopup || primaryDueReminder
+                  ? `${activePalette.primary}aa`
+                  : `${activePalette.primary}60`,
+              boxShadow:
+                activeMinimizedClockPopup || primaryDueReminder
+                  ? `0 12px 36px ${activePalette.primary}3d`
+                  : `0 8px 32px ${activePalette.primary}25`,
               pointerEvents: hidden ? 'none' : 'auto',
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
@@ -3489,7 +4249,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             <button
               type="button"
               onClick={() => {
-                if (primaryDueReminder) {
+                if (activeMinimizedClockPopup) {
+                  setPanelTab('chat');
+                  setIsClockViewOpen(true);
+                } else if (primaryDueReminder) {
+                  setIsClockViewOpen(false);
                   setPanelTab('reminders');
                 }
                 setIsOpen(true);
@@ -3534,64 +4298,80 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         : 'border-t border-slate-200/75'
                     }`}
                   >
-                    <div className="px-3.5 pt-2.5 pb-2 space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                        <span
-                          className="font-bold uppercase tracking-wider flex items-center gap-1 truncate"
-                          style={{ color: activePalette.primary }}
-                        >
-                          {primaryDueReminder ? (
-                            <>
-                              <BellRing className="w-3 h-3 shrink-0" />
-                              <span>Reminder Due</span>
-                            </>
-                          ) : isLoading ? (
-                            <>
-                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                              <span>Generating</span>
-                            </>
-                          ) : (
-                            <span>Latest Reply</span>
-                          )}
-                        </span>
-                        <span
-                          className={`tabular-nums shrink-0 ${
-                            darkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {primaryDueReminder
-                            ? formatReminderCountdown(primaryDueReminder.triggerAt, minimizedClockTick)
-                            : latestGeneratedMsg?.timestamp || 'Just now'}
-                        </span>
-                      </div>
-
-                      {primaryDueReminder ? (
-                        <div className="space-y-0.5">
-                          <p
-                            className={`text-xs font-bold leading-snug line-clamp-2 ${
-                              darkMode ? 'text-white' : 'text-slate-900'
+                    {activeMinimizedClockPopup ? (
+                      <EclipseCircularClockPopup
+                        activePalette={activePalette}
+                        darkMode={darkMode}
+                        label={activeMinimizedClockPopup.label}
+                        remainingMs={activeMinimizedClockPopup.remainingMs}
+                        totalMs={activeMinimizedClockPopup.totalMs}
+                        nowMs={minimizedClockTick}
+                        statusLabel={activeMinimizedClockPopup.statusLabel}
+                        checkpointNote={activeMinimizedClockPopup.checkpointNote}
+                        isCompleted={activeMinimizedClockPopup.kind === 'completed-timer'}
+                        isAlarm={activeMinimizedClockPopup.kind === 'alarm'}
+                        compact={!isDesktop}
+                      />
+                    ) : (
+                      <div className="px-3.5 pt-2.5 pb-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                          <span
+                            className="font-bold uppercase tracking-wider flex items-center gap-1 truncate"
+                            style={{ color: activePalette.primary }}
+                          >
+                            {primaryDueReminder ? (
+                              <>
+                                <BellRing className="w-3 h-3 shrink-0" />
+                                <span>Reminder Due</span>
+                              </>
+                            ) : isLoading ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                <span>Generating</span>
+                              </>
+                            ) : (
+                              <span>Latest Reply</span>
+                            )}
+                          </span>
+                          <span
+                            className={`tabular-nums shrink-0 ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
                             }`}
                           >
-                            {primaryDueReminder.title}
-                          </p>
+                            {primaryDueReminder
+                              ? formatReminderCountdown(primaryDueReminder.triggerAt, minimizedClockTick)
+                              : latestGeneratedMsg?.timestamp || 'Just now'}
+                          </span>
+                        </div>
+
+                        {primaryDueReminder ? (
+                          <div className="space-y-0.5">
+                            <p
+                              className={`text-xs font-bold leading-snug line-clamp-2 ${
+                                darkMode ? 'text-white' : 'text-slate-900'
+                              }`}
+                            >
+                              {primaryDueReminder.title}
+                            </p>
+                            <p
+                              className={`text-[11px] leading-snug line-clamp-2 ${
+                                darkMode ? 'text-slate-300' : 'text-slate-600'
+                              }`}
+                            >
+                              {glimpseSnippetText}
+                            </p>
+                          </div>
+                        ) : (
                           <p
-                            className={`text-[11px] leading-snug line-clamp-2 ${
-                              darkMode ? 'text-slate-300' : 'text-slate-600'
+                            className={`text-[11.5px] leading-snug line-clamp-3 ${
+                              darkMode ? 'text-slate-200' : 'text-slate-700'
                             }`}
                           >
                             {glimpseSnippetText}
                           </p>
-                        </div>
-                      ) : (
-                        <p
-                          className={`text-[11.5px] leading-snug line-clamp-3 ${
-                            darkMode ? 'text-slate-200' : 'text-slate-700'
-                          }`}
-                        >
-                          {glimpseSnippetText}
-                        </p>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -3617,7 +4397,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     festivalTheme={festivalTheme}
                     dimmed={!isOnline}
                   />
-                  {activeReminderBadgeCount > 0 && (
+                  {(activeReminderBadgeCount > 0 || hasAnyClockActivity) && (
                     <span
                       className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-slate-950"
                       style={{
@@ -3639,7 +4419,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   >
                     {eclipseName}
                   </p>
-                  {(!hasGeminiApiKey ||
+                  {(primaryRunningTimer ||
+                    primaryCompletedTimer ||
+                    primaryTriggeredAlarm ||
+                    !hasGeminiApiKey ||
                     !isOnline ||
                     enableThinking ||
                     dueReminders.length > 0 ||
@@ -3649,7 +4432,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         darkMode ? 'text-slate-400' : 'text-slate-500'
                       }`}
                     >
-                      {!hasGeminiApiKey
+                      {primaryTriggeredAlarm
+                        ? `Alarm · ${primaryTriggeredAlarm.label}`
+                        : primaryCompletedTimer
+                        ? `${primaryCompletedTimer.label} · Done`
+                        : primaryRunningTimer
+                        ? `${primaryRunningTimer.label} · ${formatClockTimerDigits(
+                            primaryRunningRemainingMs
+                          )}`
+                        : !hasGeminiApiKey
                         ? 'AI Disabled · No Key'
                         : !isOnline
                         ? 'Offline'
@@ -3667,8 +4458,112 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
             </button>
 
-            {/* Quick Action Bar for Due Reminder (sibling — never nested inside button:nth-of-type(1)) */}
-            {showMinimizedGlimpse && primaryDueReminder && (
+            {/* Quick Action Bar for Active Clock Item OR Due Reminder (sibling — never nested inside button:nth-of-type(1)) */}
+            {showMinimizedGlimpse && activeMinimizedClockPopup ? (
+              <div
+                className={`relative z-10 px-3 py-1.5 flex items-center gap-1.5 ${
+                  darkMode
+                    ? 'bg-white/[0.04] border-t border-white/10'
+                    : 'bg-slate-900/[0.03] border-t border-slate-200/75'
+                }`}
+              >
+                {activeMinimizedClockPopup.alarm ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDismissClockAlarm(activeMinimizedClockPopup.alarm!.id);
+                    }}
+                    className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                    style={{
+                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                    }}
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                    <span>Stop Alarm</span>
+                  </button>
+                ) : activeMinimizedClockPopup.timer ? (
+                  <>
+                    {activeMinimizedClockPopup.timer.status !== 'completed' ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleClockTimerPause(activeMinimizedClockPopup.timer!.id);
+                        }}
+                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      >
+                        {activeMinimizedClockPopup.timer.status === 'running' ? (
+                          <>
+                            <Pause className="w-2.5 h-2.5" />
+                            <span>Pause</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-2.5 h-2.5 fill-current" />
+                            <span>Resume</span>
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteClockTimer(activeMinimizedClockPopup.timer!.id);
+                        }}
+                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      >
+                        <Check className="w-2.5 h-2.5" />
+                        <span>Done</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleExtendClockTimer(activeMinimizedClockPopup.timer!.id, 60_000);
+                      }}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border cursor-pointer transition ${
+                        darkMode
+                          ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      +1m
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (activeMinimizedClockPopup.timer!.status === 'completed') {
+                          handleDeleteClockTimer(activeMinimizedClockPopup.timer!.id);
+                        } else {
+                          setIsGlimpsePeekForced(false);
+                          setDismissedGlimpseTokens((prev) => ({
+                            ...prev,
+                            [currentGlimpseToken]: true,
+                          }));
+                        }
+                      }}
+                      className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
+                        darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      Dismiss
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            ) : showMinimizedGlimpse && primaryDueReminder ? (
               <div
                 className={`relative z-10 px-3 py-1.5 flex items-center gap-1.5 ${
                   darkMode
@@ -3719,14 +4614,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   Dismiss
                 </button>
               </div>
-            )}
+            ) : null}
 
             {/* Trailing Utility Controls (Glimpse Peek/Collapse + Hide-to-Edge Arrow) */}
             <div
               className={
                 showMinimizedGlimpse
                   ? `absolute right-1.5 top-2.5 md:top-auto z-20 flex items-center gap-0.5 ${
-                      primaryDueReminder ? 'md:bottom-[44px]' : 'md:bottom-2.5'
+                      activeMinimizedClockPopup || primaryDueReminder ? 'md:bottom-[44px]' : 'md:bottom-2.5'
                     }`
                   : 'relative z-10 flex items-stretch'
               }
@@ -3737,7 +4632,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   onClick={(e) => {
                     e.stopPropagation();
                     setIsGlimpsePeekForced(false);
-                    setDismissedGlimpseToken(currentGlimpseToken);
+                    if (currentGlimpseToken) {
+                      setDismissedGlimpseTokens((prev) => ({
+                        ...prev,
+                        [currentGlimpseToken]: true,
+                      }));
+                    }
+                    if (activeMinimizedClockPopup?.kind === 'checkpoint') {
+                      setActiveMilestoneAlert(null);
+                    }
                   }}
                   className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                     darkMode
@@ -3754,7 +4657,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setDismissedGlimpseToken(null);
+                    if (currentGlimpseToken) {
+                      setDismissedGlimpseTokens((prev) => {
+                        if (!prev[currentGlimpseToken]) return prev;
+                        const copy = { ...prev };
+                        delete copy[currentGlimpseToken];
+                        return copy;
+                      });
+                    }
                     setIsGlimpsePeekForced(true);
                   }}
                   className={`hidden md:flex items-center justify-center px-1.5 border-l transition-colors cursor-pointer ${
@@ -3762,8 +4672,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
                       : 'border-slate-300/70 text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
                   }`}
-                  title="Peek latest chat glimpse"
-                  aria-label="Peek latest chat glimpse"
+                  title="Peek latest preview"
+                  aria-label="Peek latest preview"
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
                 </button>
@@ -4044,6 +4954,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
+                      setIsClockViewOpen(false);
                       setPanelTab((prev) => (prev === 'reminders' ? 'chat' : 'reminders'));
                     }}
                     className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
@@ -4533,38 +5444,125 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 )}
               </AnimatePresence>
 
-              {/* Message List (dedicated GPU-composited scroll layer — zero ancestor mask-image flattening) */}
+              {/* Message List OR Clock Studio (plays Aether's frosted blur window-change animation) */}
               <div
                 ref={chatScrollWrapperRef}
                 style={{ '--gemini-dock-h': `${dockHeightRef.current}px` } as React.CSSProperties}
-                className="flex-1 min-h-0 flex flex-col relative z-10"
+                className="flex-1 min-h-0 flex flex-col relative z-10 overflow-hidden"
               >
-                <div
-                  ref={handleChatScrollRef}
-                  data-chat-scroll-container="true"
-                  data-eclipse-scroll="true"
-                  className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
-                >
-                  <div
-                    ref={chatContentRef}
-                    key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}:${syncSwitchNonce}`}
-                    style={{ paddingBottom: `${dockHeightRef.current + 8}px` }}
-                    className="space-y-3"
-                  >
-                    {renderedEclipseMessages}
-
-                    {isLoading && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
+                <AnimatePresence mode="wait" initial={false}>
+                  {isClockViewOpen ? (
+                    <motion.div
+                      key="eclipse-clock-studio-surface"
+                      initial={
+                        lowEndMode
+                          ? { opacity: 0, scale: 0.985, y: 6 }
+                          : { opacity: 0, scale: 0.97, filter: 'blur(10px)', y: 6 }
+                      }
+                      animate={{
+                        opacity: 1,
+                        scale: 1,
+                        y: 0,
+                        ...(lowEndMode
+                          ? {}
+                          : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
+                      }}
+                      exit={
+                        lowEndMode
+                          ? { opacity: 0, scale: 0.985, y: -4 }
+                          : { opacity: 0, scale: 0.97, filter: 'blur(10px)', y: -4 }
+                      }
+                      transition={{
+                        duration: lowEndMode ? 0.16 : 0.24,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="flex-1 min-h-0 flex flex-col"
+                    >
+                      <EclipseClockStudio
+                        clockState={clockState}
+                        activePalette={activePalette}
+                        darkMode={darkMode}
+                        viewMode={targetViewMode}
+                        isWideLayout={isWideLayout}
+                        isDesktop={isDesktop}
+                        dockBottomPadPx={dockHeightRef.current}
+                        onSelectTab={(tab) =>
+                          updateClockState((prev) => ({ ...prev, activeTool: tab }))
+                        }
+                        onStartTimer={(ms, label) => {
+                          handleStartClockTimer(ms, label);
+                        }}
+                        onToggleTimerPause={handleToggleClockTimerPause}
+                        onResetTimer={handleResetClockTimer}
+                        onExtendTimer={handleExtendClockTimer}
+                        onDeleteTimer={handleDeleteClockTimer}
+                        onStopwatchStartPause={handleStopwatchStartPause}
+                        onStopwatchLap={handleStopwatchLap}
+                        onStopwatchReset={handleStopwatchReset}
+                        onAddAlarm={(hour, minute, label, recurrence) => {
+                          handleAddClockAlarm(hour, minute, label, recurrence);
+                        }}
+                        onToggleAlarm={handleToggleClockAlarm}
+                        onDismissAlarm={handleDismissClockAlarm}
+                        onDeleteAlarm={handleDeleteClockAlarm}
+                        onBackToChat={() => setIsClockViewOpen(false)}
+                      />
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="eclipse-messages-surface"
+                      initial={
+                        lowEndMode
+                          ? { opacity: 0, scale: 0.985 }
+                          : { opacity: 0, scale: 0.97, filter: 'blur(10px)' }
+                      }
+                      animate={{
+                        opacity: 1,
+                        scale: 1,
+                        ...(lowEndMode
+                          ? {}
+                          : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
+                      }}
+                      exit={
+                        lowEndMode
+                          ? { opacity: 0, scale: 0.985 }
+                          : { opacity: 0, scale: 0.97, filter: 'blur(10px)' }
+                      }
+                      transition={{
+                        duration: lowEndMode ? 0.16 : 0.24,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="flex-1 min-h-0 flex flex-col"
+                    >
+                      <div
+                        ref={handleChatScrollRef}
+                        data-chat-scroll-container="true"
+                        data-eclipse-scroll="true"
+                        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
                       >
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                        <span>{enableWebSearch ? `${eclipseName} is searching & thinking...` : `${eclipseName} is thinking...`}</span>
-                      </motion.div>
-                    )}
-                  </div>
-                </div>
+                        <div
+                          ref={chatContentRef}
+                          key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}:${syncSwitchNonce}`}
+                          style={{ paddingBottom: `${dockHeightRef.current + 8}px` }}
+                          className="space-y-3"
+                        >
+                          {renderedEclipseMessages}
+
+                          {isLoading && (
+                            <motion.div
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              className="flex items-center gap-2 text-xs font-mono p-2.5 bg-slate-950/85 text-amber-300 rounded-xl border border-white/14 shadow-sm"
+                            >
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                              <span>{enableWebSearch ? `${eclipseName} is searching & thinking...` : `${eclipseName} is thinking...`}</span>
+                            </motion.div>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
               {/* Hidden File Inputs for Eclipse Attachment Dropdown */}
@@ -4611,7 +5609,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               >
                 {/* Floating Scroll-to-Bottom Pill (appears cleanly above dock only when scrolled away from latest message) */}
                 <AnimatePresence>
-                  {messages.length >= 2 && isAwayFromBottom && (
+                  {!isClockViewOpen && messages.length >= 2 && isAwayFromBottom && (
                     <motion.div
                       initial={{ opacity: 0, y: 8, scale: 0.9 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -4810,13 +5808,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     </div>
                   )}
 
-                  {/* Clean Borderless Multi-Line Composer */}
+                  {/* Clean Borderless Multi-Line Composer (keeps local timer/alarm/reminder commands working even offline) */}
                   <div className={isDesktop ? 'px-3 py-2 flex items-center' : isWideLayout ? 'px-3 py-1.5 flex items-center' : 'px-2.5 py-1.5 flex items-center'}>
                     <textarea
                       ref={inputRef}
                       rows={1}
                       data-lenis-prevent
-                      disabled={!canUseAi}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onPaste={handleInputPaste}
@@ -4829,23 +5826,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       }}
                       placeholder={
                         !isOnline
-                          ? 'Offline'
+                          ? 'Offline · Set timer/reminder or open Clock'
                           : !hasGeminiApiKey
-                          ? 'API key required'
+                          ? 'No API key · Set timer/reminder or add key'
                           : replyingTo
                           ? 'Follow up...'
                           : isDesktop
-                          ? `Ask ${eclipseName} anything, edit your workspace, or attach files...`
-                          : `Ask ${eclipseName}...`
+                          ? `Ask ${eclipseName}, set a timer/reminder, or attach files...`
+                          : `Ask ${eclipseName} or set timer...`
                       }
                       title={
                         !isOnline
-                          ? 'Offline — AI chat requires an internet connection'
+                          ? 'Offline — timers & reminders work locally; AI chat requires internet'
                           : !hasGeminiApiKey
-                          ? 'Add a Gemini API key in Settings'
+                          ? 'Timers & reminders work locally; add a Gemini API key in Settings for AI chat'
                           : undefined
                       }
-                      className={`w-full bg-transparent border-0 resize-none max-h-[96px] focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed custom-scrollbar ${
+                      className={`w-full bg-transparent border-0 resize-none max-h-[96px] focus:outline-none custom-scrollbar ${
                         isDesktop
                           ? 'py-1 leading-relaxed text-[13px] placeholder:text-xs min-h-[34px]'
                           : 'py-[5px] leading-[16px] text-[12px] placeholder:text-[10.5px] placeholder:leading-[16px] min-h-[26px]'
@@ -5068,68 +6065,118 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       )}
                     </div>
 
-                    {/* Right Action Cluster: Voice Mic (coming soon) + Circular Send / Stop */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <VoiceMicWaveformButton darkMode={darkMode} shape="pill" size="sm" />
-                      {isLoading ? (
-                        <motion.button
-                          whileHover={{ scale: 1.06 }}
-                          whileTap={{ scale: 0.94 }}
-                          type="button"
-                          onClick={handleStop}
-                          className="w-7 h-7 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white transition shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0"
-                          title="Stop response"
-                          aria-label="Stop response"
-                        >
-                          <Square className="w-2.5 h-2.5 fill-current" />
-                        </motion.button>
-                      ) : (
-                        <motion.button
-                          whileHover={
-                            canUseAi && (input.trim() || attachments.length > 0)
-                              ? { scale: 1.06 }
-                              : undefined
-                          }
-                          whileTap={
-                            canUseAi && (input.trim() || attachments.length > 0)
-                              ? { scale: 0.94 }
-                              : undefined
-                          }
-                          type="submit"
-                          disabled={
-                            !canUseAi ||
-                            (!input.trim() && attachments.length === 0) ||
-                            isProcessingFiles
-                          }
-                          className={`w-7 h-7 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 ${
-                            canUseAi && (input.trim() || attachments.length > 0) && !isProcessingFiles
-                              ? 'text-slate-950 opacity-100 cursor-pointer shadow-md'
-                              : darkMode
-                              ? 'bg-white/[0.06] border-white/12 text-slate-500 opacity-55 cursor-not-allowed'
-                              : 'bg-slate-100 border-slate-200 text-slate-400 opacity-65 cursor-not-allowed'
-                          }`}
-                          style={
-                            canUseAi && (input.trim() || attachments.length > 0) && !isProcessingFiles
-                              ? {
-                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                                  borderColor: `${activePalette.primary}99`,
-                                  boxShadow: `0 0 14px -1px ${activePalette.primary}66`,
-                                }
-                              : undefined
-                          }
-                          title={
-                            !isOnline
-                              ? 'Offline — AI chat requires an internet connection'
-                              : hasGeminiApiKey
-                              ? 'Send Prompt'
-                              : 'Add a Gemini API key in Settings to send'
-                          }
-                          aria-label="Send Prompt"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5 stroke-[2.6]" />
-                        </motion.button>
-                      )}
-                    </div>
+                    {/* Right Action Cluster: Clock Studio Toggle + Voice Mic (coming soon) + Circular Send / Stop */}
+                    {(() => {
+                      const canSubmitDirectClock =
+                        attachments.length === 0 &&
+                        Boolean(input.trim()) &&
+                        Boolean(parseDirectClockOrReminderCommand(input.trim(), Date.now()));
+                      const canSubmitPrompt =
+                        !isProcessingFiles &&
+                        ((canUseAi && (Boolean(input.trim()) || attachments.length > 0)) ||
+                          canSubmitDirectClock);
+                      return (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <motion.button
+                            whileHover={{ scale: 1.07 }}
+                            whileTap={{ scale: 0.93 }}
+                            type="button"
+                            onClick={() => {
+                              setPanelTab('chat');
+                              setIsClockViewOpen((v) => !v);
+                            }}
+                            className={`relative w-7 h-7 rounded-full border transition-colors flex items-center justify-center cursor-pointer shrink-0 ${
+                              isClockViewOpen
+                                ? ''
+                                : darkMode
+                                ? 'bg-white/[0.04] border-white/12 text-slate-300 hover:text-white hover:bg-white/12'
+                                : 'bg-slate-100/85 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200/80'
+                            }`}
+                            style={
+                              isClockViewOpen || hasAnyClockActivity
+                                ? {
+                                    borderColor: `${activePalette.primary}${isClockViewOpen ? 'aa' : '60'}`,
+                                    ...(isClockViewOpen
+                                      ? {
+                                          backgroundColor: `${activePalette.primary}22`,
+                                          color: activePalette.primary,
+                                          boxShadow: `0 0 12px -2px ${activePalette.primary}55`,
+                                        }
+                                      : {}),
+                                  }
+                                : undefined
+                            }
+                            title={
+                              isClockViewOpen
+                                ? `Return to ${eclipseName} chat`
+                                : 'Clock Studio · Real-Time, Timer, Stopwatch & Alarm'
+                            }
+                            aria-label={isClockViewOpen ? 'Return to chat' : 'Open Eclipse Clock Studio'}
+                            aria-pressed={isClockViewOpen}
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            {hasAnyClockActivity && !isClockViewOpen && (
+                              <span
+                                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-950"
+                                style={{
+                                  backgroundColor: activePalette.primary,
+                                  boxShadow: `0 0 6px ${activePalette.primary}`,
+                                }}
+                              />
+                            )}
+                          </motion.button>
+                          <VoiceMicWaveformButton darkMode={darkMode} shape="pill" size="sm" />
+                          {isLoading ? (
+                            <motion.button
+                              whileHover={{ scale: 1.06 }}
+                              whileTap={{ scale: 0.94 }}
+                              type="button"
+                              onClick={handleStop}
+                              className="w-7 h-7 rounded-full bg-rose-500 hover:bg-rose-600 border border-rose-400 text-white transition shadow-md cursor-pointer flex items-center justify-center animate-pulse shrink-0"
+                              title="Stop response"
+                              aria-label="Stop response"
+                            >
+                              <Square className="w-2.5 h-2.5 fill-current" />
+                            </motion.button>
+                          ) : (
+                            <motion.button
+                              whileHover={canSubmitPrompt ? { scale: 1.06 } : undefined}
+                              whileTap={canSubmitPrompt ? { scale: 0.94 } : undefined}
+                              type="submit"
+                              disabled={!canSubmitPrompt}
+                              className={`w-7 h-7 rounded-full border flex items-center justify-center transition-all duration-200 shrink-0 ${
+                                canSubmitPrompt
+                                  ? 'text-slate-950 opacity-100 cursor-pointer shadow-md'
+                                  : darkMode
+                                  ? 'bg-white/[0.06] border-white/12 text-slate-500 opacity-55 cursor-not-allowed'
+                                  : 'bg-slate-100 border-slate-200 text-slate-400 opacity-65 cursor-not-allowed'
+                              }`}
+                              style={
+                                canSubmitPrompt
+                                  ? {
+                                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                      borderColor: `${activePalette.primary}99`,
+                                      boxShadow: `0 0 14px -1px ${activePalette.primary}66`,
+                                    }
+                                  : undefined
+                              }
+                              title={
+                                canSubmitDirectClock
+                                  ? 'Set timer / alarm / reminder'
+                                  : !isOnline
+                                  ? 'Offline — timers & reminders work locally; AI chat requires internet'
+                                  : hasGeminiApiKey
+                                  ? 'Send Prompt'
+                                  : 'Add a Gemini API key in Settings for AI chat'
+                              }
+                              aria-label="Send Prompt"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5 stroke-[2.6]" />
+                            </motion.button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </form>
               </div>

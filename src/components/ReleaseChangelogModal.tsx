@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v269-eclipse-clock-studio',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 28, 2026 · v2.69',
+    tag: 'v2.69 Update',
+    title: 'Eclipse Clock Studio, Circular Moon Dial Popups & Direct Reminder Engine',
+    summary:
+      'Moving Aether to v2.69 with a blur-animated Eclipse Clock Studio (live glowing timezone readout + Timer, Stopwatch & Alarm cards), an aesthetic minimized circular Moon clock popup with smart 3s/pinned visibility rules & automated progress alerts, and fixed app-side reminders with concise confirmations.',
+    bullets: [
+      'Eclipse Clock Studio — Tap the Clock button beside the voice waveform icon to blur-morph the message pane into a centered glowing real-time clock in your local timezone paired with responsive Timer, Stopwatch, and Alarm cards across Default, Vertical, and Horizontal view modes.',
+      'Aesthetic Circular Moon Clock Popup — Minimized active timers and ringing alarms display a ticking circular progress dial with centered monospace digits over a dim palette-tinted Moon that grows dynamically as time elapses.',
+      'Smart Timer Popup Rules & Automated Checkpoints — Small timers (≤3m) remain visible on the launcher while longer timers use the 3s auto-collapse fallback, surface non-AI automated checkpoint reminders as time passes, and pop back up continuously in the final 60 seconds.',
+      'Fixed Reminder Engine & Concise Confirmations — Deterministic app-side parsing handles timers, alarms, and timed reminders reliably (even offline) with tighter scheduler precision and crisp "<activity> set for <time>" replies.',
+    ],
+  },
+  {
     id: 'rel-v268-board-eclipse-reminders',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -607,7 +623,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 28 · v2.68 · Feature Update
+                        Dec 28 · v2.69 · Feature Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

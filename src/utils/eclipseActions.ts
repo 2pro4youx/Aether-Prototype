@@ -550,7 +550,7 @@ Supported \`type\` values and exact JSON schemas:
    { "type": "update_nightcore_mouse", "title": "Update Nightcore Mouse (Beta)", "summary": "...", "details": ["..."], "payload": { "enabled"?: boolean, "dwellMs"?: number (100-2000) } }
 22. \`create_reminder\`:
    { "type": "create_reminder", "title": "Set Reminder: ...", "summary": "...", "details": ["..."], "payload": { "title": string, "notes"?: string, "delaySeconds"?: number, "delayMinutes"?: number, "delayHours"?: number, "timeExpression"?: string (e.g. "in 15 mins", "at 6:30 pm", "tomorrow 9am"), "triggerAtIso"?: string, "recurrence"?: "none"|"daily"|"weekdays" } }
-   NOTE: Reminders auto-activate immediately so their timer starts right away! Prefer \`delayMinutes\`/\`delaySeconds\`/\`delayHours\` for relative timers ("in 10 mins") and \`timeExpression\` or \`triggerAtIso\` (with local timezone) for clock times. Do NOT tell the user to click Confirm & Apply for reminders—tell them it is scheduled & will notify them at that time.
+   NOTE: Reminders and timers activate automatically in the webapp! Keep your text reply ultra-concise—strictly \`<activity> set for <time>\` (for example: \`Study set for 15m\` or \`Alarm set for 7:00 PM\`). Never add extra filler paragraphs or tell the user to click Confirm.
 23. \`update_reminder\`:
    { "type": "update_reminder", "title": "Update Reminder: ...", "summary": "...", "details": ["..."], "payload": { "reminderId": string, "updates": { "title"?: string, "notes"?: string, "status"?: "scheduled"|"completed"|"dismissed", "snoozeMinutes"?: number, "delayMinutes"?: number, "timeExpression"?: string, "recurrence"?: "none"|"daily"|"weekdays" } } }
 24. \`delete_reminder\`:
@@ -972,42 +972,61 @@ export function synthesizeFallbackEclipseProposals(
       }
     }
 
-    // 4. Timed Reminder deterministic fallback ("remind me in 15 mins to review DSA", "set a reminder at 6pm...")
-    if (
-      /\b(?:remind(?:\s+me)?|reminder|notify\s+me|alert\s+me|ping\s+me)\b/i.test(qLower) &&
-      !/\b(remove|delete|cancel|clear|disable)\b/i.test(qLower)
-    ) {
-      const parsedTime = parseReminderTimeExpression(q, Date.now());
-      if (parsedTime && parsedTime.triggerAt > Date.now() + 1000) {
-        const cleanedTitle = q
-          .replace(/^(?:please\s+|hey\s+eclipse[,!]?\s+|can\s+you\s+)?/i, '')
-          .replace(/\b(?:set\s+(?:a\s+)?reminder(?:\s+for)?|remind\s+me|notify\s+me|alert\s+me|ping\s+me)\b/gi, '')
-          .replace(/\b(?:in|after)\s+(?:\d+(?:\.\d+)?|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|fifty|half\s+an)\s*(?:seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d)(?:\s+from\s+now)?\b/gi, '')
-          .replace(/\b(?:on\s+(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)|today|tomorrow|tmrw|tmr|tonight)\b/gi, '')
-          .replace(/\b(?:at|@|by|around|for)\s*(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)?|noon|midnight)\b/gi, '')
-          .replace(/^\s*(?:to|about|for|of|that|[-,:])\s+/i, '')
-          .replace(/\s+(?:to|about|for|please)\s*$/i, '')
-          .replace(/\s+/g, ' ')
-          .trim();
+    // 4. Timed Reminder deterministic fallback moved out so it runs even if AI omitted confirmation keywords
+  }
 
-        const finalTitle = cleanedTitle.length >= 2 ? cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1) : 'Timed Reminder';
-        return [
-          {
-            id: makeId(),
-            type: 'create_reminder',
-            title: `Reminder: ${finalTitle}`,
-            summary: `Notify ${parsedTime.label} (${parsedTime.durationLabel}).`,
-            details: [`When: ${parsedTime.label}`, `Countdown: ${parsedTime.durationLabel}`],
-            status: 'pending',
-            payload: {
-              title: finalTitle,
-              triggerAt: parsedTime.triggerAt,
-              timeExpression: q,
-            },
+  // 4. Timed Reminder / Timer / Alarm deterministic fallback (runs whenever user requested one and AI omitted action tags)
+  if (
+    /\b(?:remind(?:\s+me)?|reminder|timer|countdown|alarm|notify\s+me|alert\s+me|ping\s+me|wake\s+me)\b/i.test(
+      qLower
+    ) &&
+    !/\b(remove|delete|cancel|clear|disable)\b/i.test(qLower)
+  ) {
+    const parsedTime = parseReminderTimeExpression(q, Date.now());
+    if (parsedTime && parsedTime.triggerAt > Date.now() + 500) {
+      const cleanedTitle = q
+        .replace(/^(?:please\s+|hey\s+eclipse[,!]?\s+|can\s+you\s+)?/i, '')
+        .replace(
+          /\b(?:set\s+(?:a\s+)?(?:timer|alarm|reminder)(?:\s+for)?|start\s+(?:a\s+)?timer(?:\s+for)?|remind\s+me|notify\s+me|alert\s+me|ping\s+me)\b/gi,
+          ''
+        )
+        .replace(
+          /\b(?:in|after|for)\s+(?:\d+(?:\.\d+)?|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|fifty|sixty|half\s+an)\s*(?:seconds?|secs?|sec|s|minutes?|mins?|min|m|hours?|hrs?|hr|h|days?|d)(?:\s+from\s+now)?\b/gi,
+          ''
+        )
+        .replace(
+          /\b(?:on\s+(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)|today|tomorrow|tmrw|tmr|tonight)\b/gi,
+          ''
+        )
+        .replace(/\b(?:at|@|by|around|for)\s*(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)?|noon|midnight)\b/gi, '')
+        .replace(/^\s*(?:to|about|for|of|that|[-,:])\s+/i, '')
+        .replace(/\s+(?:to|about|for|please)\s*$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const finalTitle =
+        cleanedTitle.length >= 2
+          ? cleanedTitle.charAt(0).toUpperCase() + cleanedTitle.slice(1)
+          : 'Reminder';
+      return [
+        {
+          id: makeId(),
+          type: 'create_reminder',
+          title: `Reminder: ${finalTitle}`,
+          summary: `${finalTitle} set for ${parsedTime.durationLabel} (${parsedTime.label}).`,
+          details: [`When: ${parsedTime.label}`, `Countdown: ${parsedTime.durationLabel}`],
+          status: 'pending',
+          payload: {
+            title: finalTitle,
+            triggerAt: parsedTime.triggerAt,
+            timeExpression: q,
           },
-        ];
-      }
+        },
+      ];
     }
+  }
+
+  if (replyPromisesAction || replyIndicatesWillApply) {
 
     // 5. Scratchpad Dashboard fallback: prefer updating an existing Scratchpad card unless the user explicitly wants a new one
     if (

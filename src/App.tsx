@@ -601,7 +601,7 @@ if (typeof window !== 'undefined') {
   initializeLowEndModeFromHardware();
 }
 
-const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec28_v268_seen_v1';
+const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec28_v269_seen_v1';
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
@@ -2245,7 +2245,11 @@ export default function App() {
             ? input.recurrence
             : 'none',
       };
-      setEclipseReminders((prev) => [newReminder, ...prev]);
+      setEclipseReminders((prev) => {
+        const next = [newReminder, ...prev];
+        eclipseRemindersRef.current = next;
+        return next;
+      });
       logAuditRef.current?.(
         'Reminder Scheduled',
         `"${newReminder.title}" scheduled for ${formatReminderClockTime(newReminder.triggerAt, now)}`,
@@ -2261,15 +2265,15 @@ export default function App() {
       id: string,
       patch: Partial<EclipseReminder> & { snoozeMinutes?: number }
     ) => {
-      setEclipseReminders((prev) =>
-        prev.map((rem) => {
+      setEclipseReminders((prev) => {
+        const next = prev.map((rem) => {
           if (rem.id !== id) return rem;
           const now = Date.now();
           if (typeof patch.snoozeMinutes === 'number' && Number.isFinite(patch.snoozeMinutes)) {
             const nextTriggerAt = now + Math.max(1, Math.round(patch.snoozeMinutes)) * 60_000;
             return {
               ...rem,
-              status: 'scheduled',
+              status: 'scheduled' as const,
               triggerAt: nextTriggerAt,
               triggeredAt: undefined,
             };
@@ -2287,7 +2291,7 @@ export default function App() {
               return {
                 ...rem,
                 ...patch,
-                status: 'scheduled',
+                status: 'scheduled' as const,
                 triggerAt: nextTrigger,
                 triggeredAt: undefined,
                 completedAt: undefined,
@@ -2300,33 +2304,41 @@ export default function App() {
             ...(nextStatus === 'completed' && !rem.completedAt ? { completedAt: now } : {}),
             ...(nextStatus === 'scheduled' ? { triggeredAt: undefined, completedAt: undefined } : {}),
           };
-        })
-      );
+        });
+        eclipseRemindersRef.current = next;
+        return next;
+      });
     },
     []
   );
 
   const handleDeleteEclipseReminder = useCallback((id: string) => {
-    setEclipseReminders((prev) => prev.filter((r) => r.id !== id));
+    setEclipseReminders((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      eclipseRemindersRef.current = next;
+      return next;
+    });
   }, []);
 
-  // Precision real-time scheduler: wakes exactly on the nearest scheduled reminder + 15s heartbeat fallback
+  // Precision real-time scheduler: wakes exactly on nearest scheduled reminder + 1s heartbeat when imminent
   useEffect(() => {
     const checkDueReminders = () => {
       const now = Date.now();
       const due = eclipseRemindersRef.current.filter(
-        (r) => r.status === 'scheduled' && r.triggerAt <= now + 400
+        (r) => r.status === 'scheduled' && r.triggerAt <= now + 450
       );
       if (due.length === 0) return;
 
       const dueIds = new Set(due.map((d) => d.id));
-      setEclipseReminders((prev) =>
-        prev.map((r) =>
+      setEclipseReminders((prev) => {
+        const next = prev.map((r) =>
           dueIds.has(r.id) && r.status === 'scheduled'
-            ? { ...r, status: 'triggered', triggeredAt: now }
+            ? { ...r, status: 'triggered' as const, triggeredAt: now }
             : r
-        )
-      );
+        );
+        eclipseRemindersRef.current = next;
+        return next;
+      });
 
       playReminderAlertChime();
 
@@ -2351,13 +2363,17 @@ export default function App() {
       .map((r) => r.triggerAt);
 
     let exactTimer: number | undefined;
+    let heartbeatMs = 15_000;
     if (scheduledTimes.length > 0) {
       const nextTriggerAt = Math.min(...scheduledTimes);
-      const delayMs = Math.max(0, Math.min(2_147_483_647, nextTriggerAt - Date.now() + 80));
+      const delayMs = Math.max(0, Math.min(2_147_483_647, nextTriggerAt - Date.now() + 60));
       exactTimer = window.setTimeout(checkDueReminders, delayMs);
+      if (nextTriggerAt - Date.now() <= 5 * 60_000) {
+        heartbeatMs = 1000;
+      }
     }
 
-    const fallbackInterval = window.setInterval(checkDueReminders, 15_000);
+    const fallbackInterval = window.setInterval(checkDueReminders, heartbeatMs);
     const onVisibility = () => {
       if (!document.hidden) checkDueReminders();
     };

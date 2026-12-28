@@ -114,6 +114,19 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec28-v269-eclipse-clock-studio-reminders',
+    tag: 'v2.69 Update',
+    title: 'Eclipse Clock Studio, Circular Moon Timer Dial & Concise App-Side Reminders',
+    summary:
+      'Update v2.69 adds a Clock button beside the voice waveform icon opening a blur-animated Clock Studio (real-time timezone readout + Timer, Stopwatch & Alarm cards), a minimized circular Moon clock popup with smart 3s/pinned auto-collapse & automated progress alerts, and fixed concise reminders.',
+    changes: [
+      'Eclipse Clock Studio: Tap the new Clock button left of the waveform mic to blur-morph the chat pane into a glowing local-timezone real-time clock with responsive Timer, Stopwatch & Alarm cards across all view modes',
+      'Circular Moon Timer Popup: Minimized timers render a ticking circular dial over a dim palette-colored Moon that grows as time elapses — small timers (≤3m) stay pinned continuously while longer timers use the 3s fallback, emit non-AI milestone popups, and pop back up below 60s',
+      'Fixed Reminders & Concise Replies: Main app code handles timer, alarm, and reminder parsing directly (even offline), improving reminder reliability and trimming verbose AI replies down to crisp "<activity> set for <time>" confirmations',
+    ],
+    dateLabel: 'Dec 28, 2026',
+  },
+  {
     id: 'chg-dec28-v268-board-reminders-glimpse',
     tag: 'v2.68 Update',
     title: 'Kanban Board Card, Eclipse Timed Reminders & 3s Auto-Dismiss Glimpse Bubble',
