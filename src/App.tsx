@@ -3108,11 +3108,21 @@ export default function App() {
   const handleSaveCustomPalette = useCallback(
     (config: CustomPaletteConfig, existingId?: string): string => {
       lastLocalPaletteChangeAtRef.current = Date.now();
+      const safeCursorColor =
+        config.cursorColor && /^#[0-9A-Fa-f]{6}$/.test(config.cursorColor)
+          ? config.cursorColor
+          : undefined;
+      const safeCursorAccent =
+        config.cursorAccent && /^#[0-9A-Fa-f]{6}$/.test(config.cursorAccent)
+          ? config.cursorAccent
+          : undefined;
       const sanitized: CustomPaletteConfig = {
         name: (config.name || '').trim() || 'Custom Palette',
         primary: /^#[0-9A-Fa-f]{6}$/.test(config.primary) ? config.primary : DEFAULT_CUSTOM_PALETTE_CONFIG.primary,
         accent: /^#[0-9A-Fa-f]{6}$/.test(config.accent) ? config.accent : DEFAULT_CUSTOM_PALETTE_CONFIG.accent,
         bgDark: /^#[0-9A-Fa-f]{6}$/.test(config.bgDark) ? config.bgDark : DEFAULT_CUSTOM_PALETTE_CONFIG.bgDark,
+        ...(safeCursorColor ? { cursorColor: safeCursorColor } : {}),
+        ...(safeCursorAccent ? { cursorAccent: safeCursorAccent } : {}),
       };
       const targetId =
         existingId && savedCustomPalettes.some((p) => p.id === existingId)
@@ -3179,6 +3189,10 @@ export default function App() {
       const safePrimary = /^#[0-9A-Fa-f]{6}$/.test(config.primary)
         ? config.primary
         : DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG.primary;
+      const safeCursorColor =
+        config.cursorColor && /^#[0-9A-Fa-f]{6}$/.test(config.cursorColor)
+          ? config.cursorColor
+          : undefined;
       const sanitized: CustomPaletteConfig = {
         name: (config.name || '').trim() || 'Solid Palette',
         primary: safePrimary,
@@ -3186,6 +3200,7 @@ export default function App() {
         bgDark: /^#[0-9A-Fa-f]{6}$/.test(config.bgDark)
           ? config.bgDark
           : DEFAULT_CUSTOM_SOLID_PALETTE_CONFIG.bgDark,
+        ...(safeCursorColor ? { cursorColor: safeCursorColor } : {}),
         isSolid: true,
       };
       const targetId =
@@ -3326,11 +3341,15 @@ export default function App() {
     !isGeminiWorkspaceOpen;
   useSmoothScroll(shouldEnableWindowSmoothScroll);
 
-  // Sync CSS variables on :root for instantaneous hardware-accelerated cursor colors
+  // Sync CSS variables on :root and SVG stops for instantaneous hardware-accelerated cursor colors
   useEffect(() => {
     const { color1, color2 } = getCursorGradient(activePalette, cursorColorAdapter);
     document.documentElement.style.setProperty('--cursor-color-1', color1);
     document.documentElement.style.setProperty('--cursor-color-2', color2);
+    const stop1 = document.getElementById('smoothCursorStop1');
+    const stop2 = document.getElementById('smoothCursorStop2');
+    if (stop1) stop1.setAttribute('stop-color', color1);
+    if (stop2) stop2.setAttribute('stop-color', color2);
   }, [activePalette, cursorColorAdapter]);
 
   // Generate hardware-accelerated cursor CSS with dynamic gradient adaptation (falls back to OS arrow in Low-End Mode)
@@ -9534,6 +9553,51 @@ export default function App() {
       );
     }
   }, [handleSlideExitWorkspace, scheduleWindowBlurCommit]);
+
+  // Native mobile/browser Back gesture support: push a history sentinel inside workspaces so hardware/edge Back returns to Dashboard instead of exiting the site
+  const isHandlingPopstateBackRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!isAuthenticated || !isInsideWorkspaceView) {
+      if (window.history.state?.aetherWorkspaceSentinel) {
+        if (isHandlingPopstateBackRef.current) {
+          isHandlingPopstateBackRef.current = false;
+        } else {
+          try {
+            window.history.replaceState(null, '');
+          } catch {
+            // Ignore history restrictions in sandboxed frames
+          }
+        }
+      } else {
+        isHandlingPopstateBackRef.current = false;
+      }
+      return;
+    }
+
+    if (!window.history.state?.aetherWorkspaceSentinel) {
+      try {
+        window.history.pushState(
+          { aetherWorkspaceSentinel: true, workspaceId: activeWorkspace?.id || '' },
+          ''
+        );
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+
+    const handlePopState = () => {
+      if (!isAuthenticated || !isInsideWorkspaceView) return;
+      isHandlingPopstateBackRef.current = true;
+      handleSlideExitWorkspace();
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isAuthenticated, isInsideWorkspaceView, activeWorkspace?.id, handleSlideExitWorkspace]);
+
   const handleBackToLibraryFromOneNote = useCallback(() => {
     setSurfaceTransitionMode('frost');
     scheduleWindowBlurCommit(

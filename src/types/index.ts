@@ -502,6 +502,8 @@ export interface CustomPaletteConfig {
   primary: string;
   accent: string;
   bgDark: string;
+  cursorColor?: string;
+  cursorAccent?: string;
   isSolid?: boolean;
 }
 
@@ -519,6 +521,8 @@ export interface ColorPalette {
   gradient: string;
   bgDark: string;
   textAccent: string;
+  cursorColor?: string;
+  cursorAccent?: string;
   isSolid?: boolean;
 }
 

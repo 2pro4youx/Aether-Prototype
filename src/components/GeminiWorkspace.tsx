@@ -1908,7 +1908,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       {/* ================= MOBILE CHATS SLIDE-OVER DRAWER (< 768px ONLY) ================= */}
       <AnimatePresence>
         {isMobileDrawerOpen && (
-          <div className="fixed inset-0 z-[120] md:hidden flex">
+          <div className="fixed inset-0 z-[120] md:hidden flex p-2 pt-[calc(0.45rem+env(safe-area-inset-top,0px))] pb-[calc(0.55rem+env(safe-area-inset-bottom,0px))]">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1917,14 +1917,14 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               className="fixed inset-0 bg-black/65 backdrop-blur-sm"
             />
             <motion.aside
-              initial={{ x: '-100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '-100%' }}
+              initial={{ x: '-105%', opacity: 0.7 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: '-105%', opacity: 0 }}
               transition={{ type: 'spring', stiffness: 380, damping: 34 }}
-              className={`relative z-10 w-[86vw] max-w-[330px] h-full flex flex-col px-3.5 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] border-r shadow-2xl ${
+              className={`relative z-10 w-[86vw] max-w-[330px] h-full flex flex-col p-3.5 rounded-2xl liquid-glass no-lift border shadow-2xl overflow-hidden ${
                 darkMode
-                  ? 'bg-slate-950/98 border-white/15 text-slate-100'
-                  : 'bg-white border-slate-200 text-slate-900'
+                  ? 'bg-slate-950/88 border-white/12 text-slate-100'
+                  : 'bg-white/92 border-slate-200/90 text-slate-900'
               }`}
             >
               <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
@@ -2088,7 +2088,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           {/* Subtle Specular Frost Sheen Layer — Desktop only so mobile header has zero backing slab */}
           <div className="liquidglass pointer-events-none z-0 hidden md:block" aria-hidden="true" />
 
-          {/* ================= LEFT SIDEBAR (Aether-Notebook Smooth Spring Motion + Dual Crossfade) ================= */}
+          {/* ================= LEFT FLOATING CONVERSATION SIDEBAR (Matches Floating Header) ================= */}
           <motion.aside
             initial={false}
             animate={{
@@ -2100,10 +2100,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
               damping: 34,
               mass: 0.65,
             }}
-            className={`relative z-20 hidden md:flex flex-col shrink-0 h-full overflow-hidden border-r liquid-glass-frost-sidebar ${
+            className={`relative z-30 hidden md:flex flex-col shrink-0 md:my-2.5 md:ml-2.5 md:h-[calc(100%-1.25rem)] overflow-hidden rounded-2xl liquid-glass no-lift border shadow-lg ${
               darkMode
-                ? 'border-white/12 bg-slate-950/36 text-slate-100'
-                : 'border-slate-300/75 bg-white/52 text-slate-900'
+                ? 'border-white/12 bg-slate-950/78 text-slate-100'
+                : 'border-slate-200/90 bg-white/88 text-slate-900'
             }`}
           >
             {/* Minimized Sidebar Strip (Animated Crossfade — zero reflow jitter) */}
@@ -2575,7 +2575,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           <main
             onPointerMove={handleStagePointerMove}
             onPointerLeave={handleStagePointerLeave}
-            className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 gemini-stage-glow"
+            className="flex-1 flex flex-col min-w-0 overflow-hidden relative z-10 gemini-stage-glow touch-pan-y md:touch-auto"
           >
             {/* Zero-recalc leaf GPU spotlight orb */}
             <div ref={stageGlowRef} className="gemini-stage-glow-orb" aria-hidden="true" />

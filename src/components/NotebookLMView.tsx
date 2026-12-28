@@ -2364,7 +2364,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
   };
 
   return (
-    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-2.5 md:pb-5 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2.5 select-none overflow-hidden">
+    <div className="aether-notebook-root relative h-full flex-1 min-h-0 pt-0 pb-0 md:pt-2.5 md:pb-5 px-0 md:px-5 lg:px-7 max-w-[1720px] w-full mx-auto flex flex-col gap-0 md:gap-2.5 select-none overflow-hidden touch-pan-y md:touch-auto">
       {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
       <header
         data-workspace-swipe-header="true"

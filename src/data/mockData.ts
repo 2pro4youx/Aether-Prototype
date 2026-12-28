@@ -331,6 +331,14 @@ export function buildCustomPalette(
 ): ColorPalette {
   const solid = Boolean(config.isSolid) || id === 'custom-solid' || id.startsWith('custom-solid:');
   const effectiveAccent = solid ? config.primary : config.accent;
+  const cursorColor =
+    config.cursorColor && /^#[0-9A-Fa-f]{3,8}$/.test(config.cursorColor.trim())
+      ? config.cursorColor.trim()
+      : undefined;
+  const cursorAccent =
+    config.cursorAccent && /^#[0-9A-Fa-f]{3,8}$/.test(config.cursorAccent.trim())
+      ? config.cursorAccent.trim()
+      : undefined;
   return {
     id,
     name: config.name.trim() || (solid ? 'Custom Solid Theme' : 'Custom Theme'),
@@ -342,6 +350,8 @@ export function buildCustomPalette(
     gradient: '',
     bgDark: config.bgDark,
     textAccent: '',
+    ...(cursorColor ? { cursorColor } : {}),
+    ...(cursorAccent ? { cursorAccent } : {}),
     isSolid: solid,
   };
 }

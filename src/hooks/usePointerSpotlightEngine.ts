@@ -531,17 +531,13 @@ export function usePointerSpotlightEngine({
         return;
       }
 
-      // Skip pointerover & spotlight calculation inside message canvases and Eclipse scroll surface
-      if (
-        targetElem?.closest?.(
-          '.eclipse-scroll-surface, [data-eclipse-scroll="true"], [data-eclipse-scrolling="true"]'
-        )
-      ) {
+      // Skip pointerover churn inside message canvases & Eclipse scroll surface, and skip all tracking during active scroll
+      if (targetElem?.closest?.('[data-eclipse-scrolling="true"]')) {
         return;
       }
       if (
         e.type === 'pointerover' &&
-        targetElem?.closest?.('.onenote-editor-canvas, .gemini-chat-canvas')
+        targetElem?.closest?.('.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]')
       ) {
         return;
       }
@@ -593,9 +589,8 @@ export function usePointerSpotlightEngine({
     const resolveEligibleGlowChain = (targetEl: HTMLElement | null): HTMLElement[] => {
       if (!targetEl) return [];
       if (
-        targetEl.closest?.(
-          '.eclipse-scroll-surface, [data-eclipse-scroll="true"], [data-eclipse-scrolling="true"]'
-        )
+        document.documentElement.hasAttribute('data-eclipse-scrolling') ||
+        targetEl.closest?.('[data-eclipse-scrolling="true"]')
       ) {
         return [];
       }
@@ -609,7 +604,6 @@ export function usePointerSpotlightEngine({
         if (!rawTile) break;
 
         const isDisallowed =
-          rawTile.classList.contains('eclipse-chat-window') ||
           rawTile.classList.contains('gemini-conv-tile') ||
           rawTile.classList.contains('notebook-deck-panel') ||
           rawTile.classList.contains('creation-frost-panel') ||

@@ -74,19 +74,35 @@ export function normalizeCursorStyle(style: CursorStyleId): 'arrow' | 'chevron' 
 }
 
 export function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '').trim();
-  if (clean.length === 3) {
+  const raw = String(hex || '').trim();
+  const rgbMatch = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(raw);
+  if (rgbMatch) {
     return [
-      parseInt(clean[0] + clean[0], 16) || 255,
-      parseInt(clean[1] + clean[1], 16) || 255,
-      parseInt(clean[2] + clean[2], 16) || 255,
+      Math.max(0, Math.min(255, Number(rgbMatch[1]))),
+      Math.max(0, Math.min(255, Number(rgbMatch[2]))),
+      Math.max(0, Math.min(255, Number(rgbMatch[3]))),
     ];
   }
-  return [
-    parseInt(clean.substring(0, 2), 16) || 255,
-    parseInt(clean.substring(2, 4), 16) || 255,
-    parseInt(clean.substring(4, 6), 16) || 255,
-  ];
+  const clean = raw.replace('#', '');
+  const parseHexByte = (slice: string): number => {
+    const parsed = parseInt(slice, 16);
+    return Number.isNaN(parsed) ? 255 : Math.max(0, Math.min(255, parsed));
+  };
+  if (clean.length === 3 || clean.length === 4) {
+    return [
+      parseHexByte(clean[0] + clean[0]),
+      parseHexByte(clean[1] + clean[1]),
+      parseHexByte(clean[2] + clean[2]),
+    ];
+  }
+  if (clean.length >= 6) {
+    return [
+      parseHexByte(clean.substring(0, 2)),
+      parseHexByte(clean.substring(2, 4)),
+      parseHexByte(clean.substring(4, 6)),
+    ];
+  }
+  return [255, 255, 255];
 }
 
 export function interpolateRgb(
@@ -115,8 +131,12 @@ export function getCursorGradient(palette: ColorPalette, adapterPercent: number)
 } {
   const factor = adapterPercent / 100;
   const white: [number, number, number] = [255, 255, 255];
-  const primaryRgb = hexToRgb(palette.primary);
-  const accentRgb = hexToRgb(palette.accent);
+  const basePrimary = palette.cursorColor || palette.primary;
+  const baseAccent = palette.cursorColor
+    ? palette.cursorAccent || palette.cursorColor
+    : palette.accent;
+  const primaryRgb = hexToRgb(basePrimary);
+  const accentRgb = hexToRgb(baseAccent);
 
   const rgb1 = interpolateRgb(white, primaryRgb, factor);
   const rgb2 = interpolateRgb(white, accentRgb, factor);

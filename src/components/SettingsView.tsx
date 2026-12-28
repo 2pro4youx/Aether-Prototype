@@ -2604,6 +2604,67 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                   </div>
                 </div>
 
+                {/* Custom Cursor Color Override */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MousePointer className="w-3.5 h-3.5 shrink-0" style={{ color: customPaletteConfig.cursorColor || customPaletteConfig.primary }} />
+                    <span className={`text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Cursor Color
+                    </span>
+                    <span className={`text-[10.5px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {customPaletteConfig.cursorColor ? 'Custom override active' : 'Synced with theme colors'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="color"
+                        value={
+                          customPaletteConfig.cursorColor && /^#[0-9A-Fa-f]{6}$/.test(customPaletteConfig.cursorColor)
+                            ? customPaletteConfig.cursorColor
+                            : customPaletteConfig.primary
+                        }
+                        onChange={(e) => onUpdateCustomPalette({ cursorColor: e.target.value }, true)}
+                        className="w-6 h-6 rounded-md border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick custom cursor color"
+                      />
+                      <input
+                        type="text"
+                        value={(customPaletteConfig.cursorColor || customPaletteConfig.primary).toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomPalette({ cursorColor: val }, true);
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomPalette({ cursorColor: val }, false);
+                          }
+                        }}
+                        className={`w-[72px] bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    {customPaletteConfig.cursorColor && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCustomPalette({ cursorColor: undefined, cursorAccent: undefined }, true)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-semibold transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Sync cursor color back to theme primary & accent"
+                      >
+                        Reset to Theme
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Live Gradient & Surface Preview */}
                 <div
                   className="rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -3280,6 +3341,71 @@ export const SettingsView: React.FC<SettingsViewProps> = React.memo(({
                         }`}
                       />
                     </div>
+                  </div>
+                </div>
+
+                {/* Custom Solid Cursor Color Override */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MousePointer className="w-3.5 h-3.5 shrink-0" style={{ color: customSolidPaletteConfig.cursorColor || customSolidPaletteConfig.primary }} />
+                    <span className={`text-[11px] font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Cursor Color
+                    </span>
+                    <span className={`text-[10.5px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      {customSolidPaletteConfig.cursorColor ? 'Custom override active' : 'Synced with solid color'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-xl border ${
+                        darkMode ? 'bg-slate-900/80 border-white/15' : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="color"
+                        value={
+                          customSolidPaletteConfig.cursorColor && /^#[0-9A-Fa-f]{6}$/.test(customSolidPaletteConfig.cursorColor)
+                            ? customSolidPaletteConfig.cursorColor
+                            : customSolidPaletteConfig.primary
+                        }
+                        onChange={(e) =>
+                          onUpdateCustomSolidPalette?.({ cursorColor: e.target.value, isSolid: true }, true)
+                        }
+                        className="w-6 h-6 rounded-md border-0 bg-transparent cursor-pointer shrink-0 p-0"
+                        aria-label="Pick solid custom cursor color"
+                      />
+                      <input
+                        type="text"
+                        value={(customSolidPaletteConfig.cursorColor || customSolidPaletteConfig.primary).toUpperCase()}
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          if (/^#[0-9A-Fa-f]{6}$/.test(val)) {
+                            onUpdateCustomSolidPalette?.({ cursorColor: val, isSolid: true }, true);
+                          } else if (/^#[0-9A-Fa-f]{0,6}$/.test(val)) {
+                            onUpdateCustomSolidPalette?.({ cursorColor: val, isSolid: true }, false);
+                          }
+                        }}
+                        className={`w-[72px] bg-transparent text-xs font-mono focus:outline-none ${
+                          darkMode ? 'text-slate-100' : 'text-slate-900'
+                        }`}
+                      />
+                    </div>
+                    {customSolidPaletteConfig.cursorColor && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCustomSolidPalette?.({ cursorColor: undefined, isSolid: true }, true)
+                        }
+                        className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] font-semibold transition cursor-pointer ${
+                          darkMode
+                            ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Sync cursor color back to solid theme color"
+                      >
+                        Reset to Theme
+                      </button>
+                    )}
                   </div>
                 </div>
 

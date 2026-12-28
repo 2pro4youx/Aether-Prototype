@@ -643,12 +643,14 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
   const hitAreaRef = useRef<HTMLDivElement>(null);
   const pickerBarRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
+  const hoverRetryTimerRef = useRef<number | null>(null);
 
   useSmoothHoverHorizontalScroll(pickerBarRef, { enabled: isOpen });
 
   useEffect(() => {
     return () => {
       if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+      if (hoverRetryTimerRef.current) window.clearTimeout(hoverRetryTimerRef.current);
     };
   }, []);
 
@@ -692,7 +694,7 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
       const el = hitAreaRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const pad = 4;
+      const pad = 8;
       const inside =
         e.clientX >= rect.left - pad &&
         e.clientX <= rect.right + pad &&
@@ -737,25 +739,45 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
     };
   }, [isOpen]);
 
-  const handleMouseEnter = () => {
-    // Never expand or re-render in-between inserter lines while scrolling or drag-reordering
-    if (performance.now() - lastOneNoteCanvasScrollAt < 280) return;
+  const scheduleHoverActivation = () => {
     if (rootRef.current?.closest('[data-onenote-reordering="true"]')) return;
     if (leaveTimerRef.current) {
       window.clearTimeout(leaveTimerRef.current);
       leaveTimerRef.current = null;
     }
+    const elapsed = performance.now() - lastOneNoteCanvasScrollAt;
+    if (elapsed < 120) {
+      if (hoverRetryTimerRef.current) window.clearTimeout(hoverRetryTimerRef.current);
+      hoverRetryTimerRef.current = window.setTimeout(() => {
+        hoverRetryTimerRef.current = null;
+        if (rootRef.current?.closest('[data-onenote-reordering="true"]')) return;
+        if (hitAreaRef.current?.matches(':hover')) {
+          setIsHovered(true);
+        }
+      }, Math.max(16, 125 - elapsed));
+      return;
+    }
+    if (hoverRetryTimerRef.current) {
+      window.clearTimeout(hoverRetryTimerRef.current);
+      hoverRetryTimerRef.current = null;
+    }
     setIsHovered(true);
+  };
+
+  const handleMouseEnter = () => {
+    scheduleHoverActivation();
   };
 
   const handlePointerMoveHover = () => {
     if (isHovered || isOpen) return;
-    if (performance.now() - lastOneNoteCanvasScrollAt < 280) return;
-    if (rootRef.current?.closest('[data-onenote-reordering="true"]')) return;
-    setIsHovered(true);
+    scheduleHoverActivation();
   };
 
   const handleMouseLeave = () => {
+    if (hoverRetryTimerRef.current) {
+      window.clearTimeout(hoverRetryTimerRef.current);
+      hoverRetryTimerRef.current = null;
+    }
     if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
     leaveTimerRef.current = window.setTimeout(() => {
       setIsHovered(false);
@@ -802,17 +824,24 @@ const BlockInserterLine: React.FC<BlockInserterLineProps> = React.memo(({
         } as React.CSSProperties
       }
       className={`${pasteMode ? 'block pl-2 md:pl-[70px]' : 'hidden md:block pl-[70px]'} group/inserter relative w-full pr-2 select-none ${
-        isOpen ? 'z-40' : isHovered ? 'z-20' : ''
+        isOpen ? 'z-40' : isHovered ? 'z-20' : 'z-10'
       }`}
     >
       <div
         ref={hitAreaRef}
         onPointerEnter={handleMouseEnter}
+        onMouseEnter={handleMouseEnter}
         onPointerMove={handlePointerMoveHover}
         onPointerLeave={handleMouseLeave}
         onMouseLeave={handleMouseLeave}
         className="relative w-full"
       >
+        {/* Invisible expanded pointer seam buffer so hovered inter-block gap never misses cursor entry */}
+        <div
+          aria-hidden="true"
+          onClick={handleToggle}
+          className="absolute -top-1.5 -bottom-1.5 inset-x-0 cursor-pointer"
+        />
         {/* Sleek expanding hit strip: rests compact at 10px, smoothly opens to 28-30px on hover/open to consume breathing room without jitter during scroll */}
         <motion.div
           onClick={handleToggle}
@@ -14425,7 +14454,6 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       lastOneNoteCanvasScrollAt = performance.now();
     };
     const onContentScroll = () => {
-      lastOneNoteCanvasScrollAt = performance.now();
       if (
         isRestoringScrollRef.current ||
         syncedWorkspaceIdRef.current !== activeWorkspaceIdRef.current ||
@@ -14434,6 +14462,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       ) {
         return;
       }
+      lastOneNoteCanvasScrollAt = performance.now();
       setOneNotePageScroll(activeWorkspaceIdRef.current, activePageIdRef.current, contentEl.scrollTop);
     };
     const onPagesScroll = () => {
@@ -14544,7 +14573,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       let contentScrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
       let latestContentScrollSnapshot: { wsId?: string; pageId: string; scrollTop: number } | null = null;
       lenis.on('scroll', (e: { scroll: number }) => {
-        lastOneNoteCanvasScrollAt = performance.now();
+        if (Math.abs(lenis.velocity || 0) > 0.35) {
+          lastOneNoteCanvasScrollAt = performance.now();
+        }
         if (
           isRestoringScrollRef.current ||
           syncedWorkspaceIdRef.current !== activeWorkspaceIdRef.current
@@ -14788,7 +14819,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       {/* AETHER-NOTE FULLSCREEN SUITE CONTAINER */}
       <div
-        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative onenote-main-workspace bg-topo"
+        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative onenote-main-workspace bg-topo touch-pan-y md:touch-auto"
       >
         {/* COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) */}
         <header

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ColorPalette, CursorStyleId } from '../types';
-import { normalizeCursorStyle } from '../utils/cursorUtils';
+import { getCursorGradient, normalizeCursorStyle } from '../utils/cursorUtils';
 import { useLowEndMode } from '../utils/lowEndMode';
 
 interface SmoothCursorProps {
@@ -12,12 +12,25 @@ interface SmoothCursorProps {
 
 export const SmoothCursor: React.FC<SmoothCursorProps> = React.memo(({
   cursorStyle,
+  activePalette,
+  cursorColorAdapter = 70,
 }) => {
   const norm = normalizeCursorStyle(cursorStyle);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
 
   const cursorRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  const { color1: resolvedStop1, color2: resolvedStop2 } = useMemo(() => {
+    if (!activePalette) {
+      return {
+        color1: 'var(--cursor-color-1, #ffffff)',
+        color2: 'var(--cursor-color-2, #ffffff)',
+      };
+    }
+    const grad = getCursorGradient(activePalette, cursorColorAdapter);
+    return { color1: grad.color1, color2: grad.color2 };
+  }, [activePalette, cursorColorAdapter]);
 
   // Detect touch devices (custom overlay disabled on touch)
   useEffect(() => {
@@ -32,6 +45,15 @@ export const SmoothCursor: React.FC<SmoothCursorProps> = React.memo(({
 
   const [lowEndMode] = useLowEndMode();
   const isEnabled = !lowEndMode && !isTouchDevice && norm === 'chevron';
+
+  // Ensure SVG stop attributes always stay synced with active palette / custom cursor color
+  useEffect(() => {
+    if (!isEnabled || !activePalette) return;
+    const stop1 = document.getElementById('smoothCursorStop1');
+    const stop2 = document.getElementById('smoothCursorStop2');
+    if (stop1) stop1.setAttribute('stop-color', resolvedStop1);
+    if (stop2) stop2.setAttribute('stop-color', resolvedStop2);
+  }, [isEnabled, activePalette, resolvedStop1, resolvedStop2]);
 
   // Direct zero-lag GPU transform updates via pointermove — zero spring solver latency or React re-renders
   useEffect(() => {
@@ -133,8 +155,8 @@ export const SmoothCursor: React.FC<SmoothCursorProps> = React.memo(({
       >
         <defs>
           <linearGradient id="smoothCursorGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop id="smoothCursorStop1" offset="0%" stopColor="var(--cursor-color-1, #ffffff)" />
-            <stop id="smoothCursorStop2" offset="100%" stopColor="var(--cursor-color-2, #ffffff)" />
+            <stop id="smoothCursorStop1" offset="0%" stopColor={resolvedStop1} />
+            <stop id="smoothCursorStop2" offset="100%" stopColor={resolvedStop2} />
           </linearGradient>
         </defs>
 

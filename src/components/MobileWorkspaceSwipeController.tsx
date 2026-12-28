@@ -55,7 +55,7 @@ const SURFACE_META: Record<
   onenote: { shortLabel: 'Notes', Icon: FileText },
 };
 
-function hasScrollableHorizontalAncestor(el: Element | null): boolean {
+function hasScrollableHorizontalRoom(el: Element | null, dx: number): boolean {
   let cur: Element | null = el;
   while (cur && cur !== document.body) {
     if (cur.hasAttribute('data-workspace-swipe-header')) {
@@ -68,7 +68,31 @@ function hasScrollableHorizontalAncestor(el: Element | null): boolean {
     const ox = style.overflowX;
     if (
       (ox === 'auto' || ox === 'scroll') &&
-      cur.scrollWidth > cur.clientWidth + 6
+      cur.scrollWidth > cur.clientWidth + 10
+    ) {
+      if (dx > 0 && cur.scrollLeft > 2) return true;
+      if (dx < 0 && cur.scrollLeft + cur.clientWidth < cur.scrollWidth - 2) return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function hasScrollableVerticalRoomUp(el: Element | null): boolean {
+  let cur: Element | null = el;
+  while (cur && cur !== document.body) {
+    if (cur.hasAttribute('data-workspace-swipe-header')) {
+      return false;
+    }
+    if (cur.hasAttribute('data-no-workspace-swipe')) {
+      return true;
+    }
+    const style = window.getComputedStyle(cur);
+    const oy = style.overflowY;
+    if (
+      (oy === 'auto' || oy === 'scroll') &&
+      cur.scrollHeight > cur.clientHeight + 6 &&
+      cur.scrollTop > 3
     ) {
       return true;
     }
@@ -90,7 +114,7 @@ function hasScrollableVerticalRoomDown(el: Element | null): boolean {
     const oy = style.overflowY;
     if (
       (oy === 'auto' || oy === 'scroll') &&
-      cur.scrollHeight > cur.clientHeight + 4 &&
+      cur.scrollHeight > cur.clientHeight + 6 &&
       cur.scrollTop + cur.clientHeight < cur.scrollHeight - 4
     ) {
       return true;
@@ -102,11 +126,22 @@ function hasScrollableVerticalRoomDown(el: Element | null): boolean {
 
 function isInteractiveInputTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return Boolean(
+  if (
     target.closest(
-      'input, textarea, select, [contenteditable="true"], canvas, [data-drawing-canvas], [data-diagram-canvas], [data-no-workspace-swipe]'
+      'select, input[type="range"], canvas, [data-drawing-canvas], [data-diagram-canvas], [data-no-workspace-swipe]'
     )
-  );
+  ) {
+    return true;
+  }
+  const activeEditable = target.closest('input, textarea, [contenteditable="true"]');
+  if (
+    activeEditable &&
+    document.activeElement &&
+    (activeEditable === document.activeElement || activeEditable.contains(document.activeElement))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function detectTouchOrPenCapability(): boolean {
@@ -313,84 +348,84 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     triggerModeFlash,
   };
 
-  // Global non-mouse pointer/touch gesture handler (horizontal switch, top header pull-down Eclipse, bottom swipe-up exit)
+  // Global touch & pen gesture handler (supports middle-screen horizontal slides, middle/header pull-down Eclipse, and bottom/edge swipe-up back)
   useEffect(() => {
     if (!isActive || !gesturesEnabled || blocked || guideOpen) {
       setDragFeedback(null);
       return;
     }
 
-    let activePointerId: number | null = null;
+    let activeTouchId: number | null = null;
+    let activePenId: number | null = null;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
+    let startTarget: Element | null = null;
     let lock: 'none' | 'horizontal' | 'vertical-exit' | 'vertical-eclipse' | 'cancelled' = 'none';
-    let allowHorizontal = false;
+    let allowHorizontalBase = false;
     let allowVerticalExit = false;
     let allowVerticalEclipse = false;
 
     const reset = () => {
-      activePointerId = null;
+      activeTouchId = null;
+      activePenId = null;
+      startTarget = null;
       lock = 'none';
-      allowHorizontal = false;
+      allowHorizontalBase = false;
       allowVerticalExit = false;
       allowVerticalEclipse = false;
       setDragFeedback(null);
     };
 
-    const onPointerDown = (e: PointerEvent) => {
-      // Strictly ignore mouse events so desktop mouse dragging/selection never misfires
-      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-      if (latestRef.current.isEclipseOpen) return;
-      if (activePointerId !== null && activePointerId !== e.pointerId) {
-        reset();
-        return;
-      }
-
-      const target = e.target as Element | null;
+    const beginGesture = (clientX: number, clientY: number, target: Element | null) => {
       const onSwipeHeader = Boolean(target?.closest('[data-workspace-swipe-header="true"]'));
-
-      activePointerId = e.pointerId;
-      startX = e.clientX;
-      startY = e.clientY;
+      startX = clientX;
+      startY = clientY;
       startTime = performance.now();
+      startTarget = target;
       lock = 'none';
 
-      const interactiveHit = isInteractiveInputTarget(target);
-      const buttonHit = Boolean(target?.closest('button, a, [role="button"]'));
+      const blockedInput = isInteractiveInputTarget(target);
+      const inBottomExitZone = clientY >= window.innerHeight - 96;
 
-      allowVerticalEclipse = onSwipeHeader && latestRef.current.hasOpenEclipse;
+      allowVerticalEclipse =
+        latestRef.current.hasOpenEclipse &&
+        (onSwipeHeader || (!blockedInput && !hasScrollableVerticalRoomUp(target)));
 
       allowVerticalExit =
         onSwipeHeader ||
-        (!interactiveHit && !buttonHit && !hasScrollableVerticalRoomDown(target));
+        inBottomExitZone ||
+        (!blockedInput && !hasScrollableVerticalRoomDown(target));
 
-      allowHorizontal =
+      allowHorizontalBase =
         latestRef.current.workspaceMode !== 'onenote-only' &&
-        (onSwipeHeader ||
-          (!interactiveHit && !hasScrollableHorizontalAncestor(target)));
+        (onSwipeHeader || !blockedInput);
     };
 
-    const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerId !== activePointerId || lock === 'cancelled') return;
-      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
+    const moveGesture = (clientX: number, clientY: number): boolean => {
+      if (lock === 'cancelled') return false;
+      const dx = clientX - startX;
+      const dy = clientY - startY;
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
 
       if (lock === 'none') {
-        if (absX < 10 && absY < 10) return;
+        if (absX < 10 && absY < 10) return false;
 
         if (allowVerticalEclipse && dy > 10 && absY > absX * 1.15) {
           lock = 'vertical-eclipse';
         } else if (allowVerticalExit && dy < -10 && absY > absX * 1.15) {
           lock = 'vertical-exit';
-        } else if (allowHorizontal && absX > 12 && absX > absY * 1.32) {
+        } else if (
+          allowHorizontalBase &&
+          absX > 11 &&
+          absX > absY * 1.12 &&
+          !hasScrollableHorizontalRoom(startTarget, dx)
+        ) {
           lock = 'horizontal';
         } else {
           lock = 'cancelled';
-          return;
+          return false;
         }
       }
 
@@ -400,17 +435,23 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
           kind: 'vertical-eclipse',
           dx: 0,
           dy: clampedDy,
-          ready: dy >= 42,
+          ready: dy >= 40,
         });
-      } else if (lock === 'vertical-exit') {
+        return true;
+      }
+
+      if (lock === 'vertical-exit') {
         const clampedDy = Math.min(0, Math.max(-130, dy));
         setDragFeedback({
           kind: 'vertical-exit',
           dx: 0,
           dy: clampedDy,
-          ready: -dy >= 52,
+          ready: -dy >= 48,
         });
-      } else if (lock === 'horizontal') {
+        return true;
+      }
+
+      if (lock === 'horizontal') {
         const { activeIndex: curIdx, surfaceOrder: order } = latestRef.current;
         const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
         const targetSurface =
@@ -420,16 +461,18 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
           dx,
           dy: 0,
           targetSurface,
-          ready: Boolean(targetSurface) && absX >= 56,
+          ready: Boolean(targetSurface) && absX >= 48,
         });
+        return true;
       }
+
+      return false;
     };
 
-    const onPointerUp = (e: PointerEvent) => {
-      if (e.pointerId !== activePointerId) return;
+    const endGesture = (clientX: number, clientY: number) => {
       const currentLock = lock;
-      const dx = e.clientX - startX;
-      const dy = e.clientY - startY;
+      const dx = clientX - startX;
+      const dy = clientY - startY;
       const elapsed = Math.max(16, performance.now() - startTime);
       const velX = Math.abs(dx) / elapsed;
       const velYUp = -dy / elapsed;
@@ -438,24 +481,28 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       reset();
 
       if (currentLock === 'vertical-eclipse') {
-        if (dy >= 42 || (dy >= 24 && velYDown >= 0.34)) {
+        if (dy >= 40 || (dy >= 22 && velYDown >= 0.3)) {
           latestRef.current.triggerOpenEclipse();
         }
         return;
       }
 
       if (currentLock === 'vertical-exit') {
-        if (-dy >= 52 || (-dy >= 28 && velYUp >= 0.38)) {
+        if (-dy >= 48 || (-dy >= 26 && velYUp >= 0.32)) {
           latestRef.current.onExitWorkspace();
         }
         return;
       }
 
       if (currentLock === 'horizontal') {
-        const { activeIndex: curIdx, surfaceOrder: order, onSelectSurface: commitSurface, triggerModeFlash: flash } =
-          latestRef.current;
+        const {
+          activeIndex: curIdx,
+          surfaceOrder: order,
+          onSelectSurface: commitSurface,
+          triggerModeFlash: flash,
+        } = latestRef.current;
         const absX = Math.abs(dx);
-        if (absX >= 56 || (absX >= 30 && velX >= 0.4)) {
+        if (absX >= 48 || (absX >= 26 && velX >= 0.34)) {
           const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
           if (nextIdx >= 0 && nextIdx < order.length) {
             const nextSurface = order[nextIdx];
@@ -466,12 +513,84 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       }
     };
 
+    // Primary finger-touch path: non-passive touchmove prevents mobile browser pointercancel/pan hijacks mid-swipe
+    const onTouchStart = (e: TouchEvent) => {
+      if (latestRef.current.isEclipseOpen) return;
+      if (e.touches.length !== 1) {
+        if (activeTouchId !== null) reset();
+        return;
+      }
+      const touch = e.touches[0];
+      activeTouchId = touch.identifier;
+      activePenId = null;
+      beginGesture(touch.clientX, touch.clientY, e.target as Element | null);
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (activeTouchId === null || lock === 'cancelled') return;
+      if (e.touches.length !== 1) {
+        reset();
+        return;
+      }
+      let touch: Touch | null = null;
+      for (let i = 0; i < e.touches.length; i++) {
+        if (e.touches[i].identifier === activeTouchId) {
+          touch = e.touches[i];
+          break;
+        }
+      }
+      if (!touch) return;
+      const engaged = moveGesture(touch.clientX, touch.clientY);
+      if (engaged && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (activeTouchId === null) return;
+      let touch: Touch | null = null;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchId) {
+          touch = e.changedTouches[i];
+          break;
+        }
+      }
+      if (!touch) return;
+      endGesture(touch.clientX, touch.clientY);
+    };
+
+    // Stylus/pen fallback (keeps mouse untouched and avoids duplicate firing on touch)
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen' || latestRef.current.isEclipseOpen) return;
+      activePenId = e.pointerId;
+      activeTouchId = null;
+      beginGesture(e.clientX, e.clientY, e.target as Element | null);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen' || e.pointerId !== activePenId) return;
+      moveGesture(e.clientX, e.clientY);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen' || e.pointerId !== activePenId) return;
+      endGesture(e.clientX, e.clientY);
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false, capture: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+    window.addEventListener('touchcancel', reset, { passive: true, capture: true });
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerup', onPointerUp, { passive: true });
     window.addEventListener('pointercancel', reset, { passive: true });
 
     return () => {
+      window.removeEventListener('touchstart', onTouchStart, true);
+      window.removeEventListener('touchmove', onTouchMove, true);
+      window.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('touchcancel', reset, true);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -861,7 +980,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
                         Swipe Between Modes
                       </h3>
                       <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                        Swipe left or right to switch across {geminiName}, Chat, and Notes.
+                        Swipe left or right across the middle of the screen to switch between {geminiName}, Chat, and Notes.
                       </p>
                     </div>
 
@@ -960,10 +1079,10 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
 
                     <div className="text-center space-y-1">
                       <h3 className="text-sm font-extrabold tracking-tight">
-                        Pull Header for {eclipseName}
+                        Pull Down for {eclipseName}
                       </h3>
                       <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                        Pull down the top workspace header bar to pop open {eclipseName} anytime.
+                        Pull down the top header—or slide down from the middle when at the top—to open {eclipseName}.
                       </p>
                     </div>
 
@@ -1041,10 +1160,10 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
 
                     <div className="text-center space-y-1">
                       <h3 className="text-sm font-extrabold tracking-tight">
-                        Swipe Up to Return
+                        Swipe Up or Back to Return
                       </h3>
                       <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
-                        Swipe up anywhere anytime to return to the main app.
+                        Swipe up from the bottom—or use your device back gesture—to return to the main app.
                       </p>
                     </div>
 
