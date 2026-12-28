@@ -115,6 +115,55 @@
 
           var tc = document.querySelector('meta[name="theme-color"]');
           if (tc) tc.setAttribute('content', bg);
+
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              var removedDevSw = false;
+              var tasks = [];
+              for (var i = 0; i < regs.length; i++) {
+                var r = regs[i];
+                var url =
+                  (r.active && r.active.scriptURL) ||
+                  (r.waiting && r.waiting.scriptURL) ||
+                  (r.installing && r.installing.scriptURL) ||
+                  '';
+                if (url.indexOf('dev-sw') !== -1) {
+                  removedDevSw = true;
+                  tasks.push(r.unregister());
+                }
+              }
+              if (removedDevSw && 'caches' in window) {
+                tasks.push(
+                  caches.keys().then(function (keys) {
+                    return Promise.all(
+                      keys
+                        .filter(function (k) {
+                          return k.indexOf('workbox') !== -1 || k.indexOf('vite-pwa') !== -1;
+                        })
+                        .map(function (k) {
+                          return caches.delete(k);
+                        })
+                    );
+                  })
+                );
+              }
+              if (removedDevSw && tasks.length > 0) {
+                Promise.all(tasks).then(function () {
+                  var ctrlUrl =
+                    navigator.serviceWorker.controller &&
+                    navigator.serviceWorker.controller.scriptURL;
+                  if (ctrlUrl && ctrlUrl.indexOf('dev-sw') !== -1) {
+                    try {
+                      if (!sessionStorage.getItem('aether_dev_sw_cleared_v1')) {
+                        sessionStorage.setItem('aether_dev_sw_cleared_v1', '1');
+                        window.location.reload();
+                      }
+                    } catch (e) {}
+                  }
+                });
+              }
+            }).catch(function () {});
+          }
         } catch (e) {}
       })();
     </script>
@@ -318,6 +367,49 @@
       </div>
     </div>
     <div id="root"></div>
+    <script>
+      (function () {
+        var timer = window.setTimeout(function () {
+          var mounted = document.documentElement.getAttribute('data-aether-mounted') === 'true';
+          var rootEl = document.getElementById('root');
+          if (mounted && rootEl && rootEl.childElementCount > 0) return;
+
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              return Promise.all(regs.map(function (r) { return r.unregister(); }));
+            }).catch(function () {});
+          }
+
+          try {
+            if (!sessionStorage.getItem('aether_boot_autoreload_v1')) {
+              sessionStorage.setItem('aether_boot_autoreload_v1', '1');
+              window.location.reload();
+              return;
+            }
+          } catch (e) {}
+
+          document.documentElement.removeAttribute('data-skip-boot-loader');
+          var loader = document.getElementById('aether-boot-loader');
+          if (loader) loader.remove();
+          if (rootEl && rootEl.childElementCount === 0) {
+            var wrap = document.createElement('div');
+            wrap.style.cssText = 'min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:Plus Jakarta Sans,system-ui,sans-serif;';
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = 'Reload Aether';
+            btn.style.cssText = 'padding:10px 20px;border-radius:12px;border:1px solid rgba(255,255,255,0.2);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:13px;font-weight:700;cursor:pointer;';
+            btn.onclick = function () { window.location.reload(); };
+            wrap.appendChild(btn);
+            rootEl.appendChild(wrap);
+          }
+        }, 6500);
+        window.addEventListener('DOMContentLoaded', function () {
+          if (document.documentElement.getAttribute('data-aether-mounted') === 'true') {
+            window.clearTimeout(timer);
+          }
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

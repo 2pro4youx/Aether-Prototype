@@ -111,6 +111,20 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec27-v253-major-mobile-eclipse-reload',
+    tag: 'Major Update',
+    title: 'Mobile Eclipse Comeback, Unified Workspace Headers & Reload Blank-Screen Fix',
+    summary:
+      'Pull down the top workspace header inside mobile workspaces to pop up Eclipse (with an on-screen mobile tutorial), enjoy right-aligned mode continuity across all 3 mobile headers, and reload reliably without empty screens.',
+    changes: [
+      'Pull-down top workspace header gesture pops open Eclipse across Aether Note, Aether Studio, and Gemini Workspace with an animated guide step and on-screen pull hint',
+      'Right-aligned the workspace mode switcher container across all mobile workspace headers for continuity while keeping desktop bars untouched',
+      'Decluttered mobile headers: moved Read & Search beside the sidebar dropdown and removed New Page & section strip in Aether Note; moved Sources & Studio near workspace name in Aether Studio; removed New Chat icon in Gemini Workspace',
+      'Fixed page-reload empty screen bug by disabling stale dev SW navigation caching, filtering asset fallbacks, and adding preload retry + root recovery boundaries',
+    ],
+    dateLabel: 'Dec 27, 2026',
+  },
+  {
     id: 'chg-dec27-v252-major-ui-swipe-bars-chatboxes',
     tag: 'Major UI',
     title: 'Swipe Mode Switching (Mobile + Pen/Touch), Compact Workspace Bars & Chatboxes',

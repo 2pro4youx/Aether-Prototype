@@ -28,7 +28,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /\/assets\//, /\/dev-sw\.js/, /\.[a-z0-9]{1,8}$/i],
         },
         manifest: {
           id: '/',
@@ -64,7 +64,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

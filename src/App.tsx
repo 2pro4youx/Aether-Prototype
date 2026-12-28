@@ -131,7 +131,10 @@ import { WorkspaceSelectorBar } from './components/WorkspaceSelectorBar';
 import { ReleaseChangelogModal } from './components/ReleaseChangelogModal';
 import { MonthlyRecapModal } from './components/analytics/MonthlyRecapModal';
 import { EclipseSuggestionToast } from './components/dashboard/EclipseSuggestionToast';
-import { useEclipseEnabled } from './utils/eclipseSuggestions';
+import {
+  OPEN_ECLIPSE_ASSISTANT_EVENT,
+  useEclipseEnabled,
+} from './utils/eclipseSuggestions';
 import {
   getDaysRemainingInMonthInclusive,
   getMonthlyRecapMonthKey,
@@ -581,7 +584,7 @@ if (typeof window !== 'undefined') {
   initializeLowEndModeFromHardware();
 }
 
-const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec25_seen_v1';
+const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec27_v253_seen_v1';
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
@@ -660,6 +663,11 @@ export default function App() {
   const [lowEndMode, setLowEndMode] = useLowEndMode();
   const [isOneNoteOpen, setIsOneNoteOpen] = useState(false);
   const [isGeminiWorkspaceOpen, setIsGeminiWorkspaceOpen] = useState(false);
+  const [isMobileEclipseOpen, setIsMobileEclipseOpen] = useState(false);
+  const handleOpenEclipseFromHeader = useCallback(() => {
+    setIsMobileEclipseOpen(true);
+    window.dispatchEvent(new CustomEvent(OPEN_ECLIPSE_ASSISTANT_EVENT));
+  }, []);
   const [surfaceTransitionMode, setSurfaceTransitionMode] = useState<'slide' | 'frost'>('frost');
 
   // Unified smooth blur-out -> hold -> blur-in state machine for every window & studio change
@@ -12788,7 +12796,7 @@ export default function App() {
               activePalette={activePalette}
               darkMode={darkMode}
               hidden={
-                isGeminiWorkspaceOpen ||
+                (isGeminiWorkspaceOpen && !isMobileEclipseOpen) ||
                 isWorkspaceSelectorOpen ||
                 isCreateModalOpen ||
                 activeTab === 'lander' ||
@@ -12798,7 +12806,10 @@ export default function App() {
               windowKey={`${activeTab}:${activeWorkspace?.id || ''}:${
                 isOneNoteOpen ? 'onenote' : isGeminiWorkspaceOpen ? 'gemini' : 'main'
               }`}
-              settingsHiddenOnMobile={activeTab === 'notebooklm' || isOneNoteOpen}
+              settingsHiddenOnMobile={
+                activeTab === 'notebooklm' || isOneNoteOpen || isGeminiWorkspaceOpen
+              }
+              onOpenChange={setIsMobileEclipseOpen}
               messages={activeFloatingChatMessages}
               onUpdateMessages={handleUpdateActiveFloatingMessages}
               userName={activeUserName}
@@ -13000,8 +13011,11 @@ export default function App() {
             : 'notebooklm')
         }
         geminiName={geminiPersonalization.geminiName?.trim() || 'Gemini'}
+        eclipseName={geminiPersonalization.eclipseName?.trim() || 'Eclipse'}
+        isEclipseOpen={isMobileEclipseOpen}
         onSelectSurface={handleSelectStudioSurface}
         onExitWorkspace={handleSlideExitWorkspace}
+        onOpenEclipse={isEclipseEnabled ? handleOpenEclipseFromHeader : undefined}
       />
 
       {/* Floating Dynamic Glow Opacity HUD & Slider */}

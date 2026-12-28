@@ -14790,49 +14790,112 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       <div
         className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative onenote-main-workspace bg-topo"
       >
-        {/* COMPACT FLOATING LIQUID-GLASS TOP BAR + SECTION STRIP (< 768px ONLY) */}
+        {/* COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) */}
         <header
           data-workspace-swipe-header="true"
-          className={`md:hidden shrink-0 mx-2 mt-[calc(0.35rem+env(safe-area-inset-top,0px))] mb-1 rounded-2xl liquid-glass no-lift border z-[150] shadow-lg overflow-hidden ${
+          className={`md:hidden touch-none shrink-0 mx-2 mt-[calc(0.35rem+env(safe-area-inset-top,0px))] mb-1 rounded-2xl liquid-glass no-lift border z-[150] shadow-lg overflow-hidden ${
             darkMode
               ? 'bg-slate-950/75 border-white/12 text-slate-100'
               : 'bg-white/85 border-slate-200/90 text-slate-900'
           }`}
         >
           {/* Single-row compact 38px Mobile Bar */}
-          <div className="h-[38px] px-1.5 flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileNavTab('pages');
-                setMobilePagesOpen(true);
-              }}
-              className={`flex-1 min-w-0 h-7 px-2 rounded-lg border flex items-center gap-1.5 text-left transition active:scale-[0.98] ${
-                darkMode
-                  ? 'bg-white/[0.05] border-white/10 active:bg-white/10'
-                  : 'bg-white/80 border-slate-200/90 active:bg-slate-100'
-              }`}
-              aria-label="Open Notebooks and Pages navigator"
-            >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{
-                  backgroundColor: currentSection?.color || activePalette.primary,
+          <div className="h-[38px] px-1.5 flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavTab('pages');
+                  setMobilePagesOpen(true);
                 }}
-              />
-              <span
-                className={`text-[12px] font-bold truncate flex-1 ${
-                  darkMode ? 'text-white' : 'text-slate-900'
+                className={`flex-1 min-w-0 h-7 px-2 rounded-lg border flex items-center gap-1.5 text-left transition active:scale-[0.98] ${
+                  darkMode
+                    ? 'bg-white/[0.05] border-white/10 active:bg-white/10'
+                    : 'bg-white/80 border-slate-200/90 active:bg-slate-100'
                 }`}
+                aria-label="Open Notebooks and Pages navigator"
               >
-                {currentSection?.title || currentNotebook?.title || 'Notes'}
-              </span>
-              <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
-            </button>
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: currentSection?.color || activePalette.primary,
+                  }}
+                />
+                <span
+                  className={`text-[12px] font-bold truncate flex-1 ${
+                    darkMode ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  {currentSection?.title || currentNotebook?.title || 'Notes'}
+                </span>
+                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleReadMode}
+                className={`w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${
+                  isReadMode
+                    ? darkMode
+                      ? 'text-white'
+                      : 'text-slate-950'
+                    : darkMode
+                    ? 'bg-white/[0.05] border-white/10 text-slate-300'
+                    : 'bg-white/80 border-slate-200/90 text-slate-700'
+                }`}
+                style={
+                  isReadMode
+                    ? {
+                        backgroundColor: `${activePalette.primary}25`,
+                        borderColor: `${activePalette.primary}60`,
+                        color: darkMode ? '#ffffff' : activePalette.primary,
+                        boxShadow: `0 0 12px ${activePalette.primary}30`,
+                      }
+                    : undefined
+                }
+                aria-label={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
+                aria-pressed={isReadMode}
+                title={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
+              >
+                <Eye
+                  className={`w-3 h-3 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    isReadMode ? 'scale-110' : 'scale-100'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleSearch}
+                disabled={!currentNotebook}
+                className={`w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40 ${
+                  isSearchOpen
+                    ? darkMode
+                      ? 'text-white'
+                      : 'text-slate-950'
+                    : darkMode
+                    ? 'bg-white/[0.05] border-white/10 text-slate-300'
+                    : 'bg-white/80 border-slate-200/90 text-slate-700'
+                }`}
+                style={
+                  isSearchOpen
+                    ? {
+                        backgroundColor: `${activePalette.primary}25`,
+                        borderColor: `${activePalette.primary}60`,
+                        color: darkMode ? '#ffffff' : activePalette.primary,
+                      }
+                    : undefined
+                }
+                aria-label="Search sections and pages"
+                title="Search sections & pages"
+              >
+                <Search className="w-3 h-3" />
+              </button>
+            </div>
 
             {!standalone && onSelectStudioSurface && (
               <div
-                className={`inline-flex items-center gap-1 px-1 py-0.5 rounded-full border shrink-0 ${
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
                   darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
                 }`}
                 role="group"
@@ -14865,164 +14928,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 })}
               </div>
             )}
-
-            <button
-              type="button"
-              onClick={handleToggleReadMode}
-              className={`w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-92 ${
-                isReadMode
-                  ? darkMode
-                    ? 'text-white'
-                    : 'text-slate-950'
-                  : darkMode
-                  ? 'bg-white/[0.05] border-white/10 text-slate-300'
-                  : 'bg-white/80 border-slate-200/90 text-slate-700'
-              }`}
-              style={
-                isReadMode
-                  ? {
-                      backgroundColor: `${activePalette.primary}25`,
-                      borderColor: `${activePalette.primary}60`,
-                      color: darkMode ? '#ffffff' : activePalette.primary,
-                      boxShadow: `0 0 12px ${activePalette.primary}30`,
-                    }
-                  : undefined
-              }
-              aria-label={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
-              aria-pressed={isReadMode}
-              title={isReadMode ? 'Exit Read Mode' : 'Read Mode'}
-            >
-              <Eye
-                className={`w-3 h-3 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  isReadMode ? 'scale-110' : 'scale-100'
-                }`}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleSearch}
-              disabled={!currentNotebook}
-              className={`w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40 ${
-                isSearchOpen
-                  ? darkMode
-                    ? 'text-white'
-                    : 'text-slate-950'
-                  : darkMode
-                  ? 'bg-white/[0.05] border-white/10 text-slate-300'
-                  : 'bg-white/80 border-slate-200/90 text-slate-700'
-              }`}
-              style={
-                isSearchOpen
-                  ? {
-                      backgroundColor: `${activePalette.primary}25`,
-                      borderColor: `${activePalette.primary}60`,
-                      color: darkMode ? '#ffffff' : activePalette.primary,
-                    }
-                  : undefined
-              }
-              aria-label="Search sections and pages"
-              title="Search sections & pages"
-            >
-              <Search className="w-3 h-3" />
-            </button>
-
-            <div
-              className="onenote-rm-slot-x"
-              data-collapsed={isReadMode ? 'true' : 'false'}
-              aria-hidden={isReadMode}
-            >
-              <div className="onenote-rm-slot-inner">
-                <button
-                  type="button"
-                  onClick={handleAddPage}
-                  disabled={!currentNotebook || !currentSection}
-                  tabIndex={isReadMode ? -1 : undefined}
-                  className="w-7 h-7 rounded-lg border shrink-0 flex items-center justify-center transition active:scale-95 disabled:opacity-40"
-                  style={{
-                    backgroundColor: `${activePalette.primary}20`,
-                    borderColor: `${activePalette.primary}45`,
-                    color: darkMode ? '#ffffff' : activePalette.primary,
-                  }}
-                  aria-label="New Page"
-                  title="New Page"
-                >
-                  <FilePlus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
           </div>
-
-          {/* Slim Native-Scroll Section Pills Strip (no Reorder.Group fighting touch swipe) */}
-          {currentNotebook && (
-            <div
-              key={currentNotebook.id}
-              className={`px-2 pb-1.5 pt-0 flex items-center gap-1 overflow-x-auto no-scrollbar ${
-                lastTransition === 'notebook' ? 'onenote-sidebar-blur-load' : ''
-              }`}
-            >
-              {(currentNotebook.sections || []).map((section) => {
-                const isSelected = section.id === (pendingNavHighlight?.sectionId ?? selectedSectionId);
-                return (
-                  <button
-                    key={section.id}
-                    type="button"
-                    onClick={() => handleSelectSection(section)}
-                    className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-[transform,background-color,border-color,box-shadow,color] duration-200 ease-out active:scale-[0.94] ${
-                      isSelected ? 'onenote-card-click-pop' : ''
-                    } ${
-                      isSelected
-                        ? darkMode
-                          ? 'text-white font-bold shadow-sm'
-                          : 'text-slate-950 font-bold shadow-sm'
-                        : darkMode
-                        ? 'bg-white/[0.03] border-white/10 text-slate-400'
-                        : 'bg-slate-100/70 border-slate-200 text-slate-600'
-                    }`}
-                    style={
-                      isSelected
-                        ? {
-                            backgroundColor: `${section.color || activePalette.primary}24`,
-                            borderColor: `${section.color || activePalette.primary}75`,
-                            boxShadow: `0 0 12px ${section.color || activePalette.primary}30`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: section.color || activePalette.primary }}
-                    />
-                    <span className="max-w-[130px] truncate">{section.title}</span>
-                  </button>
-                );
-              })}
-
-              <div
-                className="onenote-rm-slot-x"
-                data-collapsed={isReadMode ? 'true' : 'false'}
-                aria-hidden={isReadMode}
-              >
-                <div className="onenote-rm-slot-inner">
-                  <button
-                    type="button"
-                    onClick={handleAddSection}
-                    tabIndex={isReadMode ? -1 : undefined}
-                    className={`adaptive-icon-btn h-7 px-2 rounded-lg border text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap transition active:scale-95 ${
-                      darkMode
-                        ? 'bg-white/[0.03] border-white/12 text-slate-300'
-                        : 'bg-white border-slate-200 text-slate-700'
-                    }`}
-                    title="Add new section"
-                    aria-label="Add new section"
-                  >
-                    <Plus className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
-                    <span className="mobile-hide-icon-text">Section</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
         </header>
 
         {/* Desktop Top OneNote App Bar & Section Tabs (>= 768px ONLY) */}

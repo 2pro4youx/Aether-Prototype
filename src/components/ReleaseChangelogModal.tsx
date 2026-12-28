@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v253-major-mobile-eclipse-comeback-reload',
+    category: 'navigation',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 27, 2026 · v2.53',
+    tag: 'Major Update',
+    title: 'Mobile Eclipse Comeback, Unified Right-Anchored Studio Headers & Reload Fix',
+    summary:
+      'A major mobile and reliability release bringing Eclipse back inside mobile workspaces via an interactive top-header pull-down gesture, unifying every mobile workspace header with consistent right-aligned mode controls, and fixing empty screens on page reload.',
+    bullets: [
+      'Comeback of Eclipse on Mobile (Pull Header Down + On-Screen Tutorial) — Pull down on the compact top header bar inside Gemini Workspace, Aether Studio, or Aether Note to pop open Eclipse anytime, guided by an animated mobile gesture slide and dismissible on-screen pull hint.',
+      'Unified Mobile Workspace Headers — Anchored the workspace mode switcher container consistently on the right across every studio window while preserving desktop toolbars.',
+      'Focused Header Ergonomics per Window — Moved Read Mode and Search beside the section dropdown in Aether Note (removing the mobile header New Page button and section strip), grouped Sources and Studio beside the workspace name in Aether Studio, and removed the New Chat icon from Gemini Workspace mobile headers.',
+      'Reload Blank-Screen Fix & Recovery — Disabled stale dev service worker navigation caching, hardened PWA asset fallback rules, added automatic chunk preload error retries, and wrapped the root app in a recovery boundary so reloads never render an empty screen.',
+    ],
+  },
+  {
     id: 'rel-v252-major-ui-swipe-compact-bars',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -543,7 +559,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 27 · v2.51 · UI Update
+                        Dec 27 · v2.53 · Major Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

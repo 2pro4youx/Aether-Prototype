@@ -2582,7 +2582,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
             {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
             <header
               data-workspace-swipe-header="true"
-              className={`md:hidden absolute top-[calc(0.45rem+env(safe-area-inset-top,0px))] left-2 right-2 w-auto box-border overflow-hidden rounded-2xl liquid-glass no-lift border px-1.5 py-1 shadow-lg flex items-center justify-between gap-1 z-50 ${
+              className={`md:hidden touch-none absolute top-[calc(0.45rem+env(safe-area-inset-top,0px))] left-2 right-2 w-auto box-border overflow-hidden rounded-2xl liquid-glass no-lift border px-1.5 py-1 shadow-lg flex items-center justify-between gap-1.5 z-50 ${
                 darkMode
                   ? 'border-white/12 bg-slate-950/78 text-slate-100'
                   : 'border-slate-200/90 bg-white/88 text-slate-900'
@@ -2624,55 +2624,41 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                 <ChevronDown className="w-2.5 h-2.5 shrink-0 opacity-55" />
               </button>
 
-              <div className="flex items-center gap-1 shrink-0">
-                {onSelectStudioSurface && (
-                  <div
-                    className={`inline-flex items-center gap-1 px-1 py-0.5 rounded-full border shrink-0 ${
-                      darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
-                    }`}
-                    role="group"
-                    aria-label="Workspace mode"
-                  >
-                    {(['gemini', 'notebooklm', 'onenote'] as const).map((surf) => {
-                      const isCur = surf === 'gemini';
-                      return (
-                        <button
-                          key={surf}
-                          type="button"
-                          onClick={() => onSelectStudioSurface(surf)}
-                          aria-label={surf === 'gemini' ? geminiName : surf === 'notebooklm' ? 'Chat' : 'Notes'}
-                          className="p-0.5 rounded-full transition cursor-pointer"
-                        >
-                          <span
-                            className={`block rounded-full transition-all ${
-                              isCur ? 'w-3 h-1.5' : 'w-1.5 h-1.5 opacity-40'
-                            }`}
-                            style={{
-                              backgroundColor: isCur
-                                ? activePalette.primary
-                                : darkMode
-                                ? '#cbd5e1'
-                                : '#475569',
-                            }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleCreateNewChat}
-                  className={`w-7 h-7 rounded-lg border flex items-center justify-center active:scale-95 transition ${
-                    darkMode ? 'border-white/10 bg-white/[0.05] text-slate-100' : 'border-slate-200 bg-white/80 text-slate-800 shadow-xs'
+              {onSelectStudioSurface && (
+                <div
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
+                    darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
                   }`}
-                  aria-label="New conversation"
-                  title="New chat"
+                  role="group"
+                  aria-label="Workspace mode"
                 >
-                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" style={{ color: activePalette.primary }} />
-                </button>
-              </div>
+                  {(['gemini', 'notebooklm', 'onenote'] as const).map((surf) => {
+                    const isCur = surf === 'gemini';
+                    return (
+                      <button
+                        key={surf}
+                        type="button"
+                        onClick={() => onSelectStudioSurface(surf)}
+                        aria-label={surf === 'gemini' ? geminiName : surf === 'notebooklm' ? 'Chat' : 'Notes'}
+                        className="p-0.5 rounded-full transition cursor-pointer"
+                      >
+                        <span
+                          className={`block rounded-full transition-all ${
+                            isCur ? 'w-3 h-1.5' : 'w-1.5 h-1.5 opacity-40'
+                          }`}
+                          style={{
+                            backgroundColor: isCur
+                              ? activePalette.primary
+                              : darkMode
+                              ? '#cbd5e1'
+                              : '#475569',
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </header>
 
             {/* ================= DESKTOP COMPACT FLOATING LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}

@@ -68,6 +68,7 @@ import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   OPEN_ECLIPSE_WITH_PROMPT_EVENT,
+  OPEN_ECLIPSE_ASSISTANT_EVENT,
   useEclipseAutoConfirm,
 } from '../utils/eclipseSuggestions';
 import { useLowEndMode } from '../utils/lowEndMode';
@@ -178,6 +179,7 @@ interface FloatingGeminiChatProps {
   onOpenSettings?: () => void;
   eclipseControlContext?: EclipseAppControlContext;
   onExecuteEclipseAction?: (proposal: EclipseProposedAction) => Promise<{ ok: boolean; summary: string }>;
+  onOpenChange?: (isOpen: boolean) => void;
 }
 
 type Message = FloatingChatMessage;
@@ -845,6 +847,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   onOpenSettings,
   eclipseControlContext,
   onExecuteEclipseAction,
+  onOpenChange,
 }) => {
   const isOnline = useOnlineStatus();
   const [lowEndMode] = useLowEndMode();
@@ -1562,9 +1565,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         setInput(prompt.trim());
       }
     };
+    const handleOpenAssistant = () => {
+      setIsTucked(false);
+      setIsOpen(true);
+    };
     window.addEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
-    return () => window.removeEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
+    window.addEventListener(OPEN_ECLIPSE_ASSISTANT_EVENT, handleOpenAssistant);
+    return () => {
+      window.removeEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
+      window.removeEventListener(OPEN_ECLIPSE_ASSISTANT_EVENT, handleOpenAssistant);
+    };
   }, []);
+
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  useEffect(() => {
+    onOpenChangeRef.current?.(isOpen);
+  }, [isOpen]);
   const [loadingByWorkspace, setLoadingByWorkspace] = useState<Record<string, boolean>>({});
   const isLoading = Boolean(loadingByWorkspace[activeWsKey]);
   const abortControllersByWsRef = useRef<Record<string, AbortController>>({});
@@ -3115,7 +3132,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
               isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
             }`
-      } z-[60] ${
+      } ${isOpen ? 'z-[210] md:z-[60]' : 'z-[60]'} ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
       } flex-col items-end transition-[right,bottom] duration-300 ease-[cubic-bezier(0.22,1.2,0.36,1)] ${
         hidden ? 'select-none' : ''

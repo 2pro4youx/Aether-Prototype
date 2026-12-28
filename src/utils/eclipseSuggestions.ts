@@ -8,6 +8,7 @@ export const ECLIPSE_SUGGESTIONS_ENABLED_KEY = 'aether_eclipse_suggestions_enabl
 export const ECLIPSE_SUGGESTION_LAST_SHOWN_KEY = 'aether_eclipse_suggestion_last_shown_v1';
 export const ECLIPSE_SUGGESTIONS_CHANGE_EVENT = 'aether-eclipse-suggestions-change';
 export const OPEN_ECLIPSE_WITH_PROMPT_EVENT = 'aether-open-eclipse-with-prompt';
+export const OPEN_ECLIPSE_ASSISTANT_EVENT = 'aether-open-eclipse-assistant';
 
 export interface EclipseSuggestionTip {
   id: string;

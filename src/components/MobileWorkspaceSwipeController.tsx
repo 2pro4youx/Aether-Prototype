@@ -1,19 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDown,
   BookOpen,
   Bot,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   FileText,
   Home,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { ColorPalette } from '../types';
 import { StudioSurface } from './Header';
 
-export const MOBILE_WORKSPACE_GUIDE_STORAGE_KEY = 'aether_mobile_workspace_gestures_seen_v2';
+export const MOBILE_WORKSPACE_GUIDE_STORAGE_KEY = 'aether_mobile_workspace_gestures_seen_v3';
+export const MOBILE_ECLIPSE_PULL_HINT_STORAGE_KEY = 'aether_mobile_eclipse_pull_hint_seen_v1';
 export const REPLAY_MOBILE_WORKSPACE_GUIDE_EVENT = 'aether-replay-mobile-workspace-guide';
 
 interface MobileWorkspaceSwipeControllerProps {
@@ -24,17 +29,22 @@ interface MobileWorkspaceSwipeControllerProps {
   workspaceMode: 'full' | 'onenote-only';
   activeSurface: StudioSurface;
   geminiName?: string;
+  eclipseName?: string;
+  isEclipseOpen?: boolean;
   onSelectSurface: (surface: StudioSurface) => void;
   onExitWorkspace: () => void;
+  onOpenEclipse?: () => void;
 }
 
 interface DragFeedbackState {
-  kind: 'horizontal' | 'vertical-exit';
+  kind: 'horizontal' | 'vertical-exit' | 'vertical-eclipse';
   dx: number;
   dy: number;
   targetSurface?: StudioSurface;
   ready: boolean;
 }
+
+type GuideSlideId = 'horizontal' | 'eclipse' | 'exit';
 
 const SURFACE_META: Record<
   StudioSurface,
@@ -120,8 +130,11 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
   workspaceMode,
   activeSurface,
   geminiName = 'Gemini',
+  eclipseName = 'Eclipse',
+  isEclipseOpen = false,
   onSelectSurface,
   onExitWorkspace,
+  onOpenEclipse,
 }) => {
   const [gesturesEnabled, setGesturesEnabled] = useState<boolean>(() =>
     detectTouchOrPenCapability()
@@ -129,8 +142,15 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
   const [dragFeedback, setDragFeedback] = useState<DragFeedbackState | null>(null);
   const [flashModePill, setFlashModePill] = useState<StudioSurface | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
-  const [guideStep, setGuideStep] = useState<0 | 1>(0);
+  const [guideStepIdx, setGuideStepIdx] = useState<number>(0);
   const [guideAnimBeat, setGuideAnimBeat] = useState(0);
+  const [pullHintDismissed, setPullHintDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MOBILE_ECLIPSE_PULL_HINT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const flashTimerRef = useRef<number | null>(null);
   const guideOpenedOnceRef = useRef(false);
@@ -138,7 +158,36 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
   const surfaceOrder: StudioSurface[] =
     workspaceMode === 'onenote-only' ? ['onenote'] : ['gemini', 'notebooklm', 'onenote'];
 
+  const guideSlides = useMemo<GuideSlideId[]>(() => {
+    const slides: GuideSlideId[] = [];
+    if (workspaceMode !== 'onenote-only') {
+      slides.push('horizontal');
+    }
+    if (onOpenEclipse) {
+      slides.push('eclipse');
+    }
+    slides.push('exit');
+    return slides;
+  }, [workspaceMode, onOpenEclipse]);
+
+  const activeGuideSlide: GuideSlideId =
+    guideSlides[Math.min(guideStepIdx, guideSlides.length - 1)] || 'exit';
+
   const activeIndex = Math.max(0, surfaceOrder.indexOf(activeSurface));
+
+  const markPullHintSeen = useCallback(() => {
+    setPullHintDismissed(true);
+    try {
+      localStorage.setItem(MOBILE_ECLIPSE_PULL_HINT_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, []);
+
+  const triggerOpenEclipse = useCallback(() => {
+    markPullHintSeen();
+    onOpenEclipse?.();
+  }, [markPullHintSeen, onOpenEclipse]);
 
   // Track viewport size, coarse pointer capability, AND live touch/pen input on tablet/desktop
   useEffect(() => {
@@ -179,25 +228,25 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
 
     const timer = window.setTimeout(() => {
       guideOpenedOnceRef.current = true;
-      setGuideStep(workspaceMode === 'onenote-only' ? 1 : 0);
+      setGuideStepIdx(0);
       setGuideOpen(true);
     }, 340);
 
     return () => window.clearTimeout(timer);
-  }, [isActive, gesturesEnabled, blocked, workspaceMode]);
+  }, [isActive, gesturesEnabled, blocked]);
 
   // Listen for manual replay trigger
   useEffect(() => {
     const handleReplay = () => {
       if (!isActive || !gesturesEnabled) return;
-      setGuideStep(workspaceMode === 'onenote-only' ? 1 : 0);
+      setGuideStepIdx(0);
       setGuideOpen(true);
     };
     window.addEventListener(REPLAY_MOBILE_WORKSPACE_GUIDE_EVENT, handleReplay);
     return () => window.removeEventListener(REPLAY_MOBILE_WORKSPACE_GUIDE_EVENT, handleReplay);
-  }, [isActive, gesturesEnabled, workspaceMode]);
+  }, [isActive, gesturesEnabled]);
 
-  // Narrative choreography beat inside overlay (animates Act 1 showcase cards cleanly)
+  // Narrative choreography beat inside overlay
   useEffect(() => {
     if (!guideOpen) return;
     setGuideAnimBeat(0);
@@ -205,18 +254,10 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       setGuideAnimBeat((b) => (b + 1) % 3);
     }, 1450);
 
-    let autoAdvance: number | null = null;
-    if (guideStep === 0 && workspaceMode !== 'onenote-only') {
-      autoAdvance = window.setTimeout(() => {
-        setGuideStep(1);
-      }, 4800);
-    }
-
     return () => {
       window.clearInterval(interval);
-      if (autoAdvance !== null) window.clearTimeout(autoAdvance);
     };
-  }, [guideOpen, guideStep, workspaceMode]);
+  }, [guideOpen, guideStepIdx]);
 
   const dismissGuide = useCallback(() => {
     setGuideOpen(false);
@@ -252,8 +293,11 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     activeIndex,
     surfaceOrder,
     workspaceMode,
+    isEclipseOpen,
     onSelectSurface,
     onExitWorkspace,
+    triggerOpenEclipse,
+    hasOpenEclipse: Boolean(onOpenEclipse),
     triggerModeFlash,
   });
   latestRef.current = {
@@ -261,13 +305,15 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     activeIndex,
     surfaceOrder,
     workspaceMode,
+    isEclipseOpen,
     onSelectSurface,
     onExitWorkspace,
+    triggerOpenEclipse,
+    hasOpenEclipse: Boolean(onOpenEclipse),
     triggerModeFlash,
   };
 
-  // Global mobile touch gesture handler for horizontal mode switch + bottom swipe-up exit
-  // Global non-mouse pointer/touch gesture handler (supports finger touch & drawing pen on mobile/tablet/desktop)
+  // Global non-mouse pointer/touch gesture handler (horizontal switch, top header pull-down Eclipse, bottom swipe-up exit)
   useEffect(() => {
     if (!isActive || !gesturesEnabled || blocked || guideOpen) {
       setDragFeedback(null);
@@ -278,23 +324,25 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     let startX = 0;
     let startY = 0;
     let startTime = 0;
-    let lock: 'none' | 'horizontal' | 'vertical-exit' | 'cancelled' = 'none';
+    let lock: 'none' | 'horizontal' | 'vertical-exit' | 'vertical-eclipse' | 'cancelled' = 'none';
     let allowHorizontal = false;
     let allowVerticalExit = false;
+    let allowVerticalEclipse = false;
 
     const reset = () => {
       activePointerId = null;
       lock = 'none';
       allowHorizontal = false;
       allowVerticalExit = false;
+      allowVerticalEclipse = false;
       setDragFeedback(null);
     };
 
     const onPointerDown = (e: PointerEvent) => {
       // Strictly ignore mouse events so desktop mouse dragging/selection never misfires
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      if (latestRef.current.isEclipseOpen) return;
       if (activePointerId !== null && activePointerId !== e.pointerId) {
-        // Multi-touch pinch/zoom -> cancel single-finger/pen swipe
         reset();
         return;
       }
@@ -310,6 +358,8 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
 
       const interactiveHit = isInteractiveInputTarget(target);
       const buttonHit = Boolean(target?.closest('button, a, [role="button"]'));
+
+      allowVerticalEclipse = onSwipeHeader && latestRef.current.hasOpenEclipse;
 
       allowVerticalExit =
         onSwipeHeader ||
@@ -332,8 +382,9 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       if (lock === 'none') {
         if (absX < 10 && absY < 10) return;
 
-        // Full-screen swipe-up exit when not scrolling a tall container, or horizontal mode switch
-        if (allowVerticalExit && dy < -10 && absY > absX * 1.15) {
+        if (allowVerticalEclipse && dy > 10 && absY > absX * 1.15) {
+          lock = 'vertical-eclipse';
+        } else if (allowVerticalExit && dy < -10 && absY > absX * 1.15) {
           lock = 'vertical-exit';
         } else if (allowHorizontal && absX > 12 && absX > absY * 1.32) {
           lock = 'horizontal';
@@ -343,7 +394,15 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
         }
       }
 
-      if (lock === 'vertical-exit') {
+      if (lock === 'vertical-eclipse') {
+        const clampedDy = Math.max(0, Math.min(130, dy));
+        setDragFeedback({
+          kind: 'vertical-eclipse',
+          dx: 0,
+          dy: clampedDy,
+          ready: dy >= 42,
+        });
+      } else if (lock === 'vertical-exit') {
         const clampedDy = Math.min(0, Math.max(-130, dy));
         setDragFeedback({
           kind: 'vertical-exit',
@@ -373,12 +432,20 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
       const dy = e.clientY - startY;
       const elapsed = Math.max(16, performance.now() - startTime);
       const velX = Math.abs(dx) / elapsed;
-      const velY = -dy / elapsed;
+      const velYUp = -dy / elapsed;
+      const velYDown = dy / elapsed;
 
       reset();
 
+      if (currentLock === 'vertical-eclipse') {
+        if (dy >= 42 || (dy >= 24 && velYDown >= 0.34)) {
+          latestRef.current.triggerOpenEclipse();
+        }
+        return;
+      }
+
       if (currentLock === 'vertical-exit') {
-        if (-dy >= 52 || (-dy >= 28 && velY >= 0.38)) {
+        if (-dy >= 52 || (-dy >= 28 && velYUp >= 0.38)) {
           latestRef.current.onExitWorkspace();
         }
         return;
@@ -424,6 +491,21 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
     dragFeedback?.kind === 'vertical-exit'
       ? Math.max(-52, dragFeedback.dy * 0.45)
       : 0;
+
+  const isEclipsePullReady = dragFeedback?.kind === 'vertical-eclipse' && dragFeedback.ready;
+  const eclipsePullPx =
+    dragFeedback?.kind === 'vertical-eclipse'
+      ? Math.min(48, dragFeedback.dy * 0.42)
+      : 0;
+
+  const showOnScreenPullTutorial =
+    !blocked &&
+    !guideOpen &&
+    !isEclipseOpen &&
+    !pullHintDismissed &&
+    !dragFeedback &&
+    !flashModePill &&
+    Boolean(onOpenEclipse);
 
   return createPortal(
     <>
@@ -516,6 +598,104 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
         )}
       </AnimatePresence>
 
+      {/* 1b. Live Pull-Down Header HUD for Eclipse Popup */}
+      <AnimatePresence>
+        {!blocked && dragFeedback?.kind === 'vertical-eclipse' && (
+          <motion.div
+            key="mobile-swipe-eclipse-hud"
+            initial={{ opacity: 0, y: -12, scale: 0.92 }}
+            animate={{ opacity: 1, y: eclipsePullPx * 0.45, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.94 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed top-[calc(3.4rem+env(safe-area-inset-top,0px))] inset-x-0 z-[225] flex justify-center pointer-events-none px-4"
+          >
+            <div
+              className={`px-3.5 py-1.5 rounded-full border liquid-glass shadow-xl flex items-center gap-1.5 text-[11px] font-bold ${
+                darkMode
+                  ? 'bg-slate-950/92 text-slate-100 border-white/15'
+                  : 'bg-white/95 text-slate-900 border-slate-200'
+              }`}
+              style={
+                isEclipsePullReady
+                  ? {
+                      borderColor: activePalette.primary,
+                      boxShadow: `0 6px 22px -4px ${activePalette.primary}55`,
+                    }
+                  : undefined
+              }
+            >
+              <Sparkles
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: activePalette.primary }}
+              />
+              <span>
+                {isEclipsePullReady
+                  ? `Release for ${eclipseName}`
+                  : `Pull down for ${eclipseName}`}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  isEclipsePullReady ? 'translate-y-0.5' : ''
+                }`}
+                style={{ color: activePalette.primary }}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 1c. On-Screen Mobile Header Pull-Down Tutorial Pill */}
+      <AnimatePresence>
+        {showOnScreenPullTutorial && (
+          <motion.div
+            key="mobile-eclipse-pull-hint"
+            initial={{ opacity: 0, y: -8, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.95 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="md:hidden fixed top-[calc(3.4rem+env(safe-area-inset-top,0px))] inset-x-0 z-[190] flex justify-center pointer-events-none px-4"
+          >
+            <div
+              className={`pointer-events-auto inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full border liquid-glass shadow-lg text-[11px] font-semibold ${
+                darkMode
+                  ? 'bg-slate-950/88 text-slate-100 border-white/15'
+                  : 'bg-white/95 text-slate-900 border-slate-200'
+              }`}
+              style={{
+                borderColor: `${activePalette.primary}55`,
+                boxShadow: `0 8px 24px -6px ${activePalette.primary}40`,
+              }}
+            >
+              <button
+                type="button"
+                onClick={triggerOpenEclipse}
+                className="flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+              >
+                <motion.span
+                  animate={{ y: [0, 2.5, 0] }}
+                  transition={{ duration: 1.4, repeat: Infinity, ease: 'easeInOut' }}
+                  className="inline-flex items-center justify-center"
+                  style={{ color: activePalette.primary }}
+                >
+                  <ArrowDown className="w-3 h-3" />
+                </motion.span>
+                <span>Pull down top bar for {eclipseName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={markPullHintSeen}
+                aria-label={`Dismiss ${eclipseName} hint`}
+                className={`w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
+                  darkMode ? 'hover:bg-white/10 text-slate-400' : 'hover:bg-slate-200/70 text-slate-500'
+                }`}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* 2. Live Swipe-Up-to-Return Pull HUD (only visible during active full-screen swipe up; zero persistent bar) */}
       <AnimatePresence>
         {!blocked && dragFeedback?.kind === 'vertical-exit' && (
@@ -581,13 +761,13 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
               }}
             >
               {/* Top Step Progress Track */}
-              {workspaceMode !== 'onenote-only' && (
+              {guideSlides.length > 1 && (
                 <div className="flex items-center gap-1.5 mb-4">
-                  {[0, 1].map((idx) => (
+                  {guideSlides.map((slideId, idx) => (
                     <button
-                      key={idx}
+                      key={slideId}
                       type="button"
-                      onClick={() => setGuideStep(idx as 0 | 1)}
+                      onClick={() => setGuideStepIdx(idx)}
                       className="flex-1 h-1 rounded-full overflow-hidden bg-white/12 cursor-pointer"
                       aria-label={`Step ${idx + 1}`}
                     >
@@ -595,8 +775,8 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
                         className="h-full rounded-full"
                         initial={false}
                         animate={{
-                          width: guideStep === idx ? '100%' : guideStep > idx ? '100%' : '0%',
-                          opacity: guideStep >= idx ? 1 : 0.25,
+                          width: guideStepIdx === idx ? '100%' : guideStepIdx > idx ? '100%' : '0%',
+                          opacity: guideStepIdx >= idx ? 1 : 0.25,
                         }}
                         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
                         style={{ backgroundColor: activePalette.primary }}
@@ -607,7 +787,7 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
               )}
 
               <AnimatePresence mode="wait">
-                {guideStep === 0 && workspaceMode !== 'onenote-only' ? (
+                {activeGuideSlide === 'horizontal' ? (
                   <motion.div
                     key="guide-act-horizontal"
                     initial={{ opacity: 0, x: 12 }}
@@ -697,7 +877,109 @@ export const MobileWorkspaceSwipeController: React.FC<MobileWorkspaceSwipeContro
                       </button>
                       <button
                         type="button"
-                        onClick={() => setGuideStep(1)}
+                        onClick={() => setGuideStepIdx((i) => Math.min(guideSlides.length - 1, i + 1))}
+                        className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 flex items-center gap-1 cursor-pointer active:scale-95 transition"
+                        style={{
+                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                        }}
+                      >
+                        <span>Next</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </motion.div>
+                ) : activeGuideSlide === 'eclipse' ? (
+                  <motion.div
+                    key="guide-act-eclipse"
+                    initial={{ opacity: 0, x: 12 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -12 }}
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className="space-y-4"
+                  >
+                    {/* Animated Miniature WebUI Stage: Pull Down Header to Reveal Eclipse */}
+                    <div
+                      className={`h-32 rounded-2xl border relative overflow-hidden flex flex-col items-center pt-2.5 px-3 ${
+                        darkMode
+                          ? 'bg-slate-900/75 border-white/10'
+                          : 'bg-slate-100/90 border-slate-200'
+                      }`}
+                    >
+                      {/* Mock Top Workspace Header Pulling Down Slightly */}
+                      <motion.div
+                        animate={{ y: [0, 8, 0] }}
+                        transition={{ duration: 2.3, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
+                        className={`w-full h-7 rounded-xl border px-2 flex items-center justify-between ${
+                          darkMode ? 'bg-slate-950/90 border-white/15' : 'bg-white border-slate-200 shadow-xs'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full"
+                            style={{ backgroundColor: activePalette.primary }}
+                          />
+                          <span className="text-[9px] font-bold opacity-80">Header</span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="w-1 h-1 rounded-full bg-current opacity-35" />
+                          <span className="w-2.5 h-1 rounded-full" style={{ backgroundColor: activePalette.primary }} />
+                          <span className="w-1 h-1 rounded-full bg-current opacity-35" />
+                        </div>
+                      </motion.div>
+
+                      {/* Animated Pull-Down Arrow Cue */}
+                      <motion.div
+                        animate={{ y: [-2, 6, -2], opacity: [0.5, 1, 0.5] }}
+                        transition={{ duration: 2.3, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
+                        className="my-1"
+                        style={{ color: activePalette.primary }}
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </motion.div>
+
+                      {/* Emerging Eclipse Floating Panel Card */}
+                      <motion.div
+                        animate={{
+                          scale: [0.88, 1.02, 0.88],
+                          opacity: [0.45, 1, 0.45],
+                          y: [-4, 0, -4],
+                        }}
+                        transition={{ duration: 2.3, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
+                        className={`w-4/5 rounded-xl border px-3 py-2 flex items-center justify-center gap-2 shadow-lg ${
+                          darkMode ? 'bg-slate-950/95 border-white/15' : 'bg-white border-slate-200'
+                        }`}
+                        style={{
+                          borderColor: `${activePalette.primary}65`,
+                          boxShadow: `0 6px 18px -4px ${activePalette.primary}45`,
+                        }}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                        <span className="text-[11px] font-bold">{eclipseName} Assistant</span>
+                      </motion.div>
+                    </div>
+
+                    <div className="text-center space-y-1">
+                      <h3 className="text-sm font-extrabold tracking-tight">
+                        Pull Header for {eclipseName}
+                      </h3>
+                      <p className={`text-xs leading-relaxed ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                        Pull down the top workspace header bar to pop open {eclipseName} anytime.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={dismissGuide}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                          darkMode ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                      >
+                        Skip
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGuideStepIdx((i) => Math.min(guideSlides.length - 1, i + 1))}
                         className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 flex items-center gap-1 cursor-pointer active:scale-95 transition"
                         style={{
                           background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,

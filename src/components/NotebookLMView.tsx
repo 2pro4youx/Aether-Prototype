@@ -2368,7 +2368,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       {/* ================= COMPACT FLOATING LIQUID-GLASS TOP BAR (< 768px ONLY) ================= */}
       <header
         data-workspace-swipe-header="true"
-        className={`md:hidden shrink-0 mx-2 mt-[calc(0.35rem+env(safe-area-inset-top,0px))] mb-1 rounded-2xl liquid-glass no-lift border flex items-center justify-between gap-1.5 px-2 py-1 shadow-lg relative z-30 ${
+        className={`md:hidden touch-none shrink-0 mx-2 mt-[calc(0.35rem+env(safe-area-inset-top,0px))] mb-1 rounded-2xl liquid-glass no-lift border flex items-center justify-between gap-1.5 px-2 py-1 shadow-lg relative z-30 ${
           darkMode
             ? 'bg-slate-950/75 border-white/12 text-slate-100'
             : 'bg-white/85 border-slate-200/90 text-slate-900'
@@ -2386,111 +2386,113 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           <h1 className="text-[12px] font-bold tracking-tight truncate min-w-0">
             {workspaceName?.trim() || 'Studio'}
           </h1>
-          {onSelectStudioSurface && (
-            <div
-              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
-                darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
+
+          {/* Quick Pane Toggles (Sources & Studio/Generator) grouped near workspace name */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setMobileActivePane((prev) => (prev === 'sources' ? 'chat' : 'sources'))
+              }
+              style={
+                mobileActivePane === 'sources'
+                  ? {
+                      backgroundColor: `${activePalette.primary}24`,
+                      borderColor: `${activePalette.primary}65`,
+                      color: darkMode ? '#ffffff' : activePalette.primary,
+                    }
+                  : undefined
+              }
+              className={`adaptive-icon-btn relative h-7 px-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition active:scale-95 ${
+                mobileActivePane === 'sources'
+                  ? ''
+                  : darkMode
+                  ? 'bg-white/[0.05] border-white/10 text-slate-100'
+                  : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
               }`}
-              role="group"
-              aria-label="Workspace mode"
+              aria-label="Toggle Sources Deck"
+              title="Sources Deck"
             >
-              {(['gemini', 'notebooklm', 'onenote'] as const).map((surf) => {
-                const isCur = surf === 'notebooklm';
-                return (
-                  <button
-                    key={surf}
-                    type="button"
-                    onClick={() => onSelectStudioSurface(surf)}
-                    aria-label={surf === 'gemini' ? 'Gemini' : surf === 'notebooklm' ? 'Chat' : 'Notes'}
-                    className="p-0.5 rounded-full transition cursor-pointer"
-                  >
-                    <span
-                      className={`block rounded-full transition-all ${
-                        isCur ? 'w-3 h-1.5' : 'w-1.5 h-1.5 opacity-40'
-                      }`}
-                      style={{
-                        backgroundColor: isCur
-                          ? activePalette.primary
-                          : darkMode
-                          ? '#cbd5e1'
-                          : '#475569',
-                      }}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          )}
+              <BookOpen className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
+              <span className="mobile-hide-icon-text">Sources</span>
+              {sources.length > 0 && (
+                <span
+                  className="min-w-[14px] h-3.5 px-1 rounded-full text-[8.5px] font-mono font-bold flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: activePalette.primary,
+                    color: '#0f172a',
+                  }}
+                >
+                  {sources.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setMobileActivePane((prev) => (prev === 'studio' ? 'chat' : 'studio'))
+              }
+              style={
+                mobileActivePane === 'studio'
+                  ? {
+                      backgroundColor: `${activePalette.accent}24`,
+                      borderColor: `${activePalette.accent}65`,
+                      color: darkMode ? '#ffffff' : activePalette.accent,
+                    }
+                  : undefined
+              }
+              className={`adaptive-icon-btn h-7 px-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition active:scale-95 ${
+                mobileActivePane === 'studio'
+                  ? ''
+                  : darkMode
+                  ? 'bg-white/[0.05] border-white/10 text-slate-100'
+                  : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
+              }`}
+              aria-label="Toggle Studio Generators"
+              title="Studio"
+            >
+              <Sparkles className="w-3 h-3 shrink-0" style={{ color: activePalette.accent }} />
+              <span className="mobile-hide-icon-text">Studio</span>
+            </button>
+          </div>
         </div>
 
-        {/* Right Quick Pane Toggles (Sources & Studio) */}
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              setMobileActivePane((prev) => (prev === 'sources' ? 'chat' : 'sources'))
-            }
-            style={
-              mobileActivePane === 'sources'
-                ? {
-                    backgroundColor: `${activePalette.primary}24`,
-                    borderColor: `${activePalette.primary}65`,
-                    color: darkMode ? '#ffffff' : activePalette.primary,
-                  }
-                : undefined
-            }
-            className={`adaptive-icon-btn relative h-7 px-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition active:scale-95 ${
-              mobileActivePane === 'sources'
-                ? ''
-                : darkMode
-                ? 'bg-white/[0.05] border-white/10 text-slate-100'
-                : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
+        {/* Right-aligned Workspace Mode Switcher Container */}
+        {onSelectStudioSurface && (
+          <div
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0 ${
+              darkMode ? 'bg-white/[0.04] border-white/10' : 'bg-slate-100/80 border-slate-200/80'
             }`}
-            aria-label="Toggle Sources Deck"
-            title="Sources Deck"
+            role="group"
+            aria-label="Workspace mode"
           >
-            <BookOpen className="w-3 h-3 shrink-0" style={{ color: activePalette.primary }} />
-            <span className="mobile-hide-icon-text">Sources</span>
-            {sources.length > 0 && (
-              <span
-                className="min-w-[14px] h-3.5 px-1 rounded-full text-[8.5px] font-mono font-bold flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: activePalette.primary,
-                  color: '#0f172a',
-                }}
-              >
-                {sources.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setMobileActivePane((prev) => (prev === 'studio' ? 'chat' : 'studio'))
-            }
-            style={
-              mobileActivePane === 'studio'
-                ? {
-                    backgroundColor: `${activePalette.accent}24`,
-                    borderColor: `${activePalette.accent}65`,
-                    color: darkMode ? '#ffffff' : activePalette.accent,
-                  }
-                : undefined
-            }
-            className={`adaptive-icon-btn h-7 px-1.5 rounded-lg border text-[10.5px] font-bold flex items-center gap-1 transition active:scale-95 ${
-              mobileActivePane === 'studio'
-                ? ''
-                : darkMode
-                ? 'bg-white/[0.05] border-white/10 text-slate-100'
-                : 'bg-white/80 border-slate-200 text-slate-800 shadow-xs'
-            }`}
-            aria-label="Toggle Studio Generators"
-            title="Studio"
-          >
-            <Sparkles className="w-3 h-3 shrink-0" style={{ color: activePalette.accent }} />
-            <span className="mobile-hide-icon-text">Studio</span>
-          </button>
-        </div>
+            {(['gemini', 'notebooklm', 'onenote'] as const).map((surf) => {
+              const isCur = surf === 'notebooklm';
+              return (
+                <button
+                  key={surf}
+                  type="button"
+                  onClick={() => onSelectStudioSurface(surf)}
+                  aria-label={surf === 'gemini' ? 'Gemini' : surf === 'notebooklm' ? 'Chat' : 'Notes'}
+                  className="p-0.5 rounded-full transition cursor-pointer"
+                >
+                  <span
+                    className={`block rounded-full transition-all ${
+                      isCur ? 'w-3 h-1.5' : 'w-1.5 h-1.5 opacity-40'
+                    }`}
+                    style={{
+                      backgroundColor: isCur
+                        ? activePalette.primary
+                        : darkMode
+                        ? '#cbd5e1'
+                        : '#475569',
+                    }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
       </header>
 
       {/* ================= DESKTOP COMPACT LIQUID-GLASS TOP BAR (>= 768px ONLY) ================= */}
