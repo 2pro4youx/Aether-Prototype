@@ -190,7 +190,7 @@ export function usePointerSpotlightEngine({
             el instanceof HTMLInputElement ||
             el.tagName === 'INPUT' ||
             el.tagName === 'TEXTAREA' ||
-            el.closest('.onenote-editor-canvas, .gemini-chat-canvas')
+            el.closest('.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]')
           ) {
             return false;
           }
@@ -464,7 +464,7 @@ export function usePointerSpotlightEngine({
           if (
             tileUnderCursor &&
             !tileUnderCursor.classList.contains('no-lift') &&
-            !tileUnderCursor.closest('.onenote-editor-canvas, .gemini-chat-canvas')
+            !tileUnderCursor.closest('.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]')
           ) {
             tileUnderCursor.classList.add('card-pressed');
             pressedTileRef.current = tileUnderCursor;
@@ -524,8 +524,24 @@ export function usePointerSpotlightEngine({
       }
       if (
         document.documentElement.hasAttribute('data-cards-dragging') ||
+        document.documentElement.hasAttribute('data-eclipse-scrolling') ||
         windowBlurPhaseRef.current === 'out' ||
         windowBlurPhaseRef.current === 'hold'
+      ) {
+        return;
+      }
+
+      // Skip pointerover & spotlight calculation inside message canvases and Eclipse scroll surface
+      if (
+        targetElem?.closest?.(
+          '.eclipse-scroll-surface, [data-eclipse-scroll="true"], [data-eclipse-scrolling="true"]'
+        )
+      ) {
+        return;
+      }
+      if (
+        e.type === 'pointerover' &&
+        targetElem?.closest?.('.onenote-editor-canvas, .gemini-chat-canvas')
       ) {
         return;
       }
@@ -540,7 +556,12 @@ export function usePointerSpotlightEngine({
       if (!pointerRafRef.current) {
         pointerRafRef.current = requestAnimationFrame(() => {
           pointerRafRef.current = null;
-          if (document.documentElement.hasAttribute('data-cards-dragging')) return;
+          if (
+            document.documentElement.hasAttribute('data-cards-dragging') ||
+            document.documentElement.hasAttribute('data-eclipse-scrolling')
+          ) {
+            return;
+          }
           const pos = lastPointerPosRef.current;
           if (!pos) return;
 
@@ -571,6 +592,13 @@ export function usePointerSpotlightEngine({
 
     const resolveEligibleGlowChain = (targetEl: HTMLElement | null): HTMLElement[] => {
       if (!targetEl) return [];
+      if (
+        targetEl.closest?.(
+          '.eclipse-scroll-surface, [data-eclipse-scroll="true"], [data-eclipse-scrolling="true"]'
+        )
+      ) {
+        return [];
+      }
       const chain: HTMLElement[] = [];
       let cursor: HTMLElement | null = targetEl;
 
@@ -581,6 +609,7 @@ export function usePointerSpotlightEngine({
         if (!rawTile) break;
 
         const isDisallowed =
+          rawTile.classList.contains('eclipse-chat-window') ||
           rawTile.classList.contains('gemini-conv-tile') ||
           rawTile.classList.contains('notebook-deck-panel') ||
           rawTile.classList.contains('creation-frost-panel') ||
@@ -588,7 +617,11 @@ export function usePointerSpotlightEngine({
           rawTile.dataset.sizeAnimating === 'true' ||
           rawTile.classList.contains('onenote-editor-canvas') ||
           rawTile.classList.contains('gemini-chat-canvas') ||
-          (Boolean(rawTile.closest('.onenote-editor-canvas, .gemini-chat-canvas')) &&
+          (Boolean(
+            rawTile.closest(
+              '.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]'
+            )
+          ) &&
             !rawTile.classList.contains('onenote-page-tile') &&
             !rawTile.classList.contains('onenote-section-tile') &&
             !rawTile.classList.contains('gemini-chat-tile') &&
@@ -799,7 +832,13 @@ export function usePointerSpotlightEngine({
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (document.documentElement.hasAttribute('data-cards-dragging')) return;
       const targetEl = resolveTargetElement(e.target);
-      if (targetEl?.closest?.('[data-onenote-canvas="true"]')) return;
+      if (
+        targetEl?.closest?.(
+          '[data-onenote-canvas="true"], [data-eclipse-scroll="true"], .eclipse-chat-window'
+        )
+      ) {
+        return;
+      }
       if (e.clientX !== 0 || e.clientY !== 0) {
         lastPointerPosRef.current = {
           clientX: e.clientX,

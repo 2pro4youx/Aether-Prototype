@@ -3183,30 +3183,11 @@ html:not(.lenis) {
     0 24px 60px -12px rgba(0, 0, 0, 0.72) !important;
 }
 .eclipse-chat-window::before {
-  inset: auto;
-  top: -360px;
-  left: -360px;
-  width: 720px;
-  height: 720px;
-  border-radius: 50% !important;
-  z-index: 1;
-  background: radial-gradient(
-    circle closest-side at center,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) var(--glow-shift-a, 86%), var(--button-glow-end, var(--palette-accent))) 64%, transparent) 0%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 80%, var(--button-glow-end, var(--palette-accent))) 61%, transparent) 10%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 72%, var(--button-glow-end, var(--palette-accent))) 54%, transparent) 20%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 60%, var(--button-glow-end, var(--palette-accent))) 45%, transparent) 31%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 44%, var(--button-glow-end, var(--palette-accent))) 35%, transparent) 42%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 26%, var(--button-glow-end, var(--palette-accent))) 25%, transparent) 53%,
-    color-mix(in srgb, color-mix(in srgb, var(--button-glow-start, var(--palette-primary)) 12%, var(--button-glow-end, var(--palette-accent))) 16%, transparent) 64%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 9%, transparent) 75%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 4.2%, transparent) 85%,
-    color-mix(in srgb, var(--button-glow-end, var(--palette-accent)) 1.3%, transparent) 94%,
-    transparent 100%
-  );
-  transform: translate3d(var(--pointer-x, -9999px), var(--pointer-y, -9999px), 0);
-  will-change: transform;
-  contain: strict;
+  display: none !important;
+}
+.eclipse-chat-window::after,
+.eclipse-chat-window:hover::after {
+  display: none !important;
 }
 .eclipse-chat-window:hover {
   box-shadow:
@@ -3234,7 +3215,13 @@ html:not(.lenis) {
   isolation: isolate;
   overflow-anchor: none;
   transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
   will-change: scroll-position;
+}
+.eclipse-scroll-surface[data-eclipse-scrolling="true"] .perf-virtual-msg,
+.eclipse-scroll-surface[data-eclipse-scrolling="true"] .perf-virtual-msg * {
+  pointer-events: none !important;
+  transition: none !important;
 }
 
 /* Pure GPU-composited idle voice waveform bar animation (zero JS RAF ticks) */

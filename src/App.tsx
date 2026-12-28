@@ -3452,6 +3452,8 @@ export default function App() {
 
   useEffect(() => {
     if (
+      !isAuthenticated ||
+      activeTab !== 'dashboard' ||
       hasAnsweredGpuPrompt() ||
       isAuthModalOpen ||
       isCreateModalOpen ||

@@ -111,8 +111,19 @@ export function attachOnDemandLenisRaf(
     }
   };
 
+  const onWheelWake = (e: WheelEvent) => {
+    if (
+      target === window &&
+      e.target instanceof Element &&
+      e.target.closest('.aether-notebook-root, [data-chat-scroll-container="true"], [data-lenis-prevent]')
+    ) {
+      return;
+    }
+    wake();
+  };
+
   // Capture phase ensures wake() syncs the clock BEFORE Lenis's bubble-phase VirtualScroll listener runs
-  target.addEventListener('wheel', wake, { capture: true, passive: true });
+  target.addEventListener('wheel', onWheelWake as EventListener, { capture: true, passive: true });
   target.addEventListener('touchstart', wake, { capture: true, passive: true });
   target.addEventListener('touchmove', wake, { capture: true, passive: true });
   target.addEventListener('scroll', wake, { passive: true });
@@ -128,7 +139,7 @@ export function attachOnDemandLenisRaf(
         cancelAnimationFrame(rafId);
         rafId = null;
       }
-      target.removeEventListener('wheel', wake, { capture: true });
+      target.removeEventListener('wheel', onWheelWake as EventListener, { capture: true });
       target.removeEventListener('touchstart', wake, { capture: true });
       target.removeEventListener('touchmove', wake, { capture: true });
       target.removeEventListener('scroll', wake);

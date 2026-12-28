@@ -9956,7 +9956,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
     const handlePointerMove = (e: PointerEvent) => {
       const targetEl = e.target instanceof Element ? e.target : null;
-      if (targetEl?.closest?.('[data-drawing-block], [data-diagram-block]')) return;
+      if (targetEl?.closest?.('[data-drawing-block], [data-diagram-block], .floating-gemini-tile')) return;
       lastEvent = { clientX: e.clientX, clientY: e.clientY, target: e.target };
       if (rafId === null) {
         rafId = requestAnimationFrame(flush);

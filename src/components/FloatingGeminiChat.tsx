@@ -1870,9 +1870,38 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     if (!isOpen || hidden || !chatScrollNode) return;
     const wsKeySnapshot = activeWsKey;
     let rafId: number | null = null;
+    let scrollIdleTimer: number | null = null;
+    let isMarkedScrolling = false;
     let lastFlushTs = 0;
 
-    const recordScroll = (scrollTopVal: number, forcePersist: boolean) => {
+    const clearActiveScrollMark = () => {
+      if (scrollIdleTimer !== null) {
+        window.clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = null;
+      }
+      if (isMarkedScrolling) {
+        isMarkedScrolling = false;
+        chatScrollNode.removeAttribute('data-eclipse-scrolling');
+        document.documentElement.removeAttribute('data-eclipse-scrolling');
+      }
+    };
+
+    const markActiveScroll = () => {
+      if (!isMarkedScrolling) {
+        isMarkedScrolling = true;
+        chatScrollNode.setAttribute('data-eclipse-scrolling', 'true');
+        document.documentElement.setAttribute('data-eclipse-scrolling', 'true');
+      }
+      if (scrollIdleTimer !== null) {
+        window.clearTimeout(scrollIdleTimer);
+      }
+      scrollIdleTimer = window.setTimeout(clearActiveScrollMark, 130);
+    };
+
+    const recordScroll = (scrollTopVal: number, forcePersist: boolean, fromScrollTick = false) => {
+      if (fromScrollTick && !isRestoringScrollRef.current) {
+        markActiveScroll();
+      }
       const lenis = chatLenisRef.current;
       const maxScroll = lenis
         ? Math.max(0, lenis.limit)
@@ -1881,26 +1910,38 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       setIsAwayFromBottom((prev) => (prev === away ? prev : away));
 
       const now = performance.now();
-      if (!isRestoringScrollRef.current && !viewModeScrollAnchorRef.current && (forcePersist || now - lastFlushTs >= 180)) {
+      if (!isRestoringScrollRef.current && !viewModeScrollAnchorRef.current && (forcePersist || now - lastFlushTs >= 240)) {
         lastFlushTs = now;
         patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(scrollTopVal)) });
+        scheduleWorkspaceViewMemoryFlush(650);
       }
     };
 
+    const onWheelActivity = () => {
+      markActiveScroll();
+    };
+
+    const onPointerDownClear = () => {
+      clearActiveScrollMark();
+    };
+
     const onNativeScroll = () => {
+      markActiveScroll();
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
-        recordScroll(chatScrollNode.scrollTop, false);
+        recordScroll(chatScrollNode.scrollTop, false, false);
       });
     };
 
     const lenis = chatLenisRef.current;
     // Lenis emits 'scroll' inside its own RAF tick, so read directly without nesting another requestAnimationFrame
     const unsubLenis = lenis
-      ? lenis.on('scroll', (e: { scroll: number }) => recordScroll(e.scroll, false))
+      ? lenis.on('scroll', (e: { scroll: number }) => recordScroll(e.scroll, false, true))
       : undefined;
 
+    chatScrollNode.addEventListener('wheel', onWheelActivity, { passive: true });
+    chatScrollNode.addEventListener('pointerdown', onPointerDownClear, { passive: true, capture: true });
     if (!lenis) {
       chatScrollNode.addEventListener('scroll', onNativeScroll, { passive: true });
     }
@@ -1908,15 +1949,18 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     rafId = requestAnimationFrame(() => {
       rafId = null;
       const top = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
-      recordScroll(top, true);
+      recordScroll(top, true, false);
     });
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
+      clearActiveScrollMark();
+      chatScrollNode.removeEventListener('wheel', onWheelActivity);
+      chatScrollNode.removeEventListener('pointerdown', onPointerDownClear, { capture: true });
       if (!isRestoringScrollRef.current) {
         const finalTop = chatLenisRef.current ? chatLenisRef.current.scroll : chatScrollNode.scrollTop;
         patchEclipseViewMemory(wsKeySnapshot, { chatScrollTop: Math.max(0, Math.round(finalTop)) });
-        scheduleWorkspaceViewMemoryFlush();
+        scheduleWorkspaceViewMemoryFlush(650);
       }
       if (!lenis) {
         chatScrollNode.removeEventListener('scroll', onNativeScroll);
