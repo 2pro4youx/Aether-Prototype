@@ -20,9 +20,11 @@ import {
   WeekdayShort,
   Workspace,
   EclipseReminder,
+  BoardState,
 } from '../types';
 import type { FloatingChatMessage } from './firebaseSync';
 import { normalizeReminderList } from './eclipseReminders';
+import { normalizeBoardState } from './boardState';
 import {
   sanitizePersonalizationConfig,
   type GeminiPersonalizationConfig,
@@ -98,6 +100,7 @@ export interface AetherBackupData {
     tasks: TaskItem[];
     planners: PlannerEntry[];
     scratchpadNotes?: ScratchpadNote[];
+    board?: BoardState;
     syllabusCourses: SyllabusCourse[];
     examSchedules: ExamScheduleEntry[];
     timetableSlots: TimetableSlot[];
@@ -819,6 +822,9 @@ export function parseAndValidateBackupFile(rawText: string):
       scratchpadNotes: Array.isArray(rawDash.scratchpadNotes)
         ? (rawDash.scratchpadNotes as ScratchpadNote[])
         : [],
+      ...(rawDash.board && typeof rawDash.board === 'object'
+        ? { board: normalizeBoardState(rawDash.board) }
+        : {}),
       syllabusCourses: Array.isArray(rawDash.syllabusCourses)
         ? (rawDash.syllabusCourses as SyllabusCourse[])
         : [],

@@ -114,6 +114,20 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec28-v268-board-reminders-glimpse',
+    tag: 'v2.68 Update',
+    title: 'Kanban Board Card, Eclipse Timed Reminders & 3s Auto-Dismiss Glimpse Bubble',
+    summary:
+      'Update v2.68 introduces the Trello & Notion-inspired Board card on Dashboard with color-coded categories and progressive stage advancement, alongside Eclipse timed reminders and a 3-second auto-dismissing minimized reply glimpse bubble.',
+    changes: [
+      'New Dashboard Board Card: Create, rename, reorder, and color-code Kanban categories (defaulting to To-Do, In Progress, Done) with smooth spring animations and category header glow styling',
+      'Progressive Stage Advancement: Click Done on any Board task card to advance it seamlessly to the next stage (e.g., To-Do → In Progress → Done) or drag cards across columns, with inline checklists and quick card colors',
+      'Eclipse Timed Reminders: Ask Eclipse to set reminders in natural language (e.g., in 15m or at 6 PM) and receive timed inside-widget and due alert notifications with quick snooze or mark-done actions',
+      'Eclipse Minimized Popup Glimpse (3s Auto-Dismiss): New Eclipse replies and due reminders surface in a sleek expanding glimpse bubble on the launcher and automatically collapse after 3 seconds',
+    ],
+    dateLabel: 'Dec 28, 2026',
+  },
+  {
     id: 'chg-dec28-v265-minor-camera-pdf-analytics',
     tag: 'v2.65 Minor Update',
     title: 'Mobile Camera Multi-Photo Attach, Gemini Image-to-PDF & Most Used Workspace Analytics',

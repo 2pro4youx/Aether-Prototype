@@ -19,6 +19,7 @@ import {
   GripHorizontal,
   RotateCcw,
   LayoutGrid,
+  Columns3,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -50,6 +51,7 @@ import {
   WeekdayShort,
   CalendarEventEntry,
   ScratchpadNote,
+  BoardState,
 } from '../types';
 import { TasksCard } from './dashboard/TasksCard';
 import { StudyPlannerCard } from './dashboard/StudyPlannerCard';
@@ -58,6 +60,8 @@ import { ExamScheduleCard } from './dashboard/ExamScheduleCard';
 import { TimetableCard } from './dashboard/TimetableCard';
 import { CalendarCard } from './dashboard/CalendarCard';
 import { ScratchpadCard } from './dashboard/ScratchpadCard';
+import { BoardCard } from './dashboard/BoardCard';
+import { BOARD_STORAGE_KEY, createDefaultBoardState, normalizeBoardState } from '../utils/boardState';
 import { StudyTimelineGraph } from './analytics/StudyTimelineGraph';
 import { DashboardModal } from './dashboard/DashboardModal';
 import { generateCalendarYearStudyData } from '../data/mockData';
@@ -122,6 +126,8 @@ interface DashboardProps {
   onUpdateLocalCalendarEvents?: (events: CalendarEventEntry[]) => void;
   scratchpadNotes?: ScratchpadNote[];
   onUpdateScratchpadNotes?: (notes: ScratchpadNote[]) => void;
+  boardState?: BoardState;
+  onUpdateBoardState?: (next: BoardState) => void;
   userName?: string;
   isActive?: boolean;
 }
@@ -136,6 +142,7 @@ const DEFAULT_CARD_TITLES: Record<DashboardCardType, string> = {
   timetable: 'Timetable',
   calendar: 'Calendar',
   scratchpad: 'Scratchpad',
+  board: 'Board',
 };
 
 export function isCardPinned(card: Pick<DashboardCardInstance, 'type' | 'pinned'>): boolean {
@@ -249,6 +256,15 @@ const CARD_CATALOG: Array<{
     defaultWidthPct: 50,
     defaultHeight: 500,
     icon: Calendar,
+  },
+  {
+    type: 'board',
+    title: 'Board',
+    description: 'Color-coded Kanban board to organize and advance tasks through stages.',
+    defaultColSpan: 12,
+    defaultWidthPct: 100,
+    defaultHeight: 480,
+    icon: Columns3,
   },
 ];
 
@@ -526,6 +542,7 @@ interface CardContentHandlers {
   setMatrixYear: (yr: number) => void;
   setMatrixYearMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setScratchpadNotes: (next: ScratchpadNote[]) => void;
+  setBoardState: (next: BoardState) => void;
   onToggleTask: (taskId: string) => void;
   onAddTask: DashboardProps['onAddTask'];
   onUpdateTask: DashboardProps['onUpdateTask'];
@@ -558,6 +575,7 @@ interface MemoizedDashboardCardContentProps {
   matrixYearBtnRef: React.RefObject<HTMLDivElement | null>;
   dailyStudySeconds: Record<string, number>;
   scratchpadNotes: ScratchpadNote[];
+  boardState: BoardState;
   tasks: TaskItem[];
   planners: PlannerEntry[];
   syllabusCourses: SyllabusCourse[];
@@ -573,6 +591,7 @@ const EMPTY_TASKS: TaskItem[] = [];
 const EMPTY_STUDY_DAYS: StudyDay[] = [];
 const EMPTY_DAILY_SECONDS: Record<string, number> = {};
 const EMPTY_SCRATCHPAD: ScratchpadNote[] = [];
+const EMPTY_BOARD_STATE: BoardState = createDefaultBoardState();
 const EMPTY_PLANNERS: PlannerEntry[] = [];
 const EMPTY_SYLLABUS: SyllabusCourse[] = [];
 const EMPTY_EXAMS: ExamScheduleEntry[] = [];
@@ -596,6 +615,7 @@ const MemoizedDashboardCardContent = React.memo<MemoizedDashboardCardContentProp
     matrixYearBtnRef,
     dailyStudySeconds,
     scratchpadNotes,
+    boardState,
     tasks,
     planners,
     syllabusCourses,
@@ -873,6 +893,27 @@ const MemoizedDashboardCardContent = React.memo<MemoizedDashboardCardContentProp
             />
           </div>
         </div>
+      );
+    }
+
+    if (card.type === 'board') {
+      return (
+        <BoardCard
+          boardState={card.isolated ? card.boardState ?? createDefaultBoardState() : boardState}
+          onChangeBoardState={
+            card.isolated
+              ? (nextBoard) =>
+                  handlersRef.current.updateIsolatedCard(card.id, (c) => ({
+                    ...c,
+                    boardState: nextBoard,
+                  }))
+              : (nextBoard) => handlersRef.current.setBoardState(nextBoard)
+          }
+          activePalette={activePalette}
+          darkMode={darkMode}
+          cardTitle={handlersRef.current.getCardDisplayTitle(card)}
+          onEditTitle={() => handlersRef.current.handleOpenEditTitle(card)}
+        />
       );
     }
 
@@ -1162,6 +1203,10 @@ const MemoizedDashboardCardContent = React.memo<MemoizedDashboardCardContentProp
         return next.card.isolated
           ? prev.card.scratchpadNotes === next.card.scratchpadNotes
           : prev.scratchpadNotes === next.scratchpadNotes;
+      case 'board':
+        return next.card.isolated
+          ? prev.card.boardState === next.card.boardState
+          : prev.boardState === next.boardState;
       case 'tasks':
         return next.card.isolated
           ? prev.card.tasks === next.card.tasks
@@ -1233,6 +1278,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
   onUpdateLocalCalendarEvents,
   scratchpadNotes: controlledScratchpadNotes,
   onUpdateScratchpadNotes,
+  boardState: controlledBoardState,
+  onUpdateBoardState,
   userName,
   isActive = true,
 }) => {
@@ -1264,6 +1311,28 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       setInternalScratchpadNotes(next);
       try {
         localStorage.setItem('aether_scratchpad_notes_v1', JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+    }
+  };
+  const [internalBoardState, setInternalBoardState] = useState<BoardState>(() => {
+    try {
+      const saved = localStorage.getItem(BOARD_STORAGE_KEY);
+      return saved ? normalizeBoardState(JSON.parse(saved)) : createDefaultBoardState();
+    } catch {
+      return createDefaultBoardState();
+    }
+  });
+  const boardState = controlledBoardState !== undefined ? controlledBoardState : internalBoardState;
+  const setBoardState = (next: BoardState) => {
+    const normalized = normalizeBoardState(next);
+    if (onUpdateBoardState) {
+      onUpdateBoardState(normalized);
+    } else {
+      setInternalBoardState(normalized);
+      try {
+        localStorage.setItem(BOARD_STORAGE_KEY, JSON.stringify(normalized));
       } catch {
         // ignore quota errors
       }
@@ -2836,6 +2905,13 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
       } catch {
         // ignore storage restrictions
       }
+    } else if (type === 'board') {
+      setBoardState(createDefaultBoardState());
+      try {
+        localStorage.removeItem(BOARD_STORAGE_KEY);
+      } catch {
+        // ignore storage restrictions
+      }
     }
   };
 
@@ -2871,6 +2947,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
             ...(type === 'timetable' ? { timetableSlots: [] } : {}),
             ...(type === 'calendar' ? { calendarEvents: [] } : {}),
             ...(type === 'scratchpad' ? { scratchpadNotes: [] } : {}),
+            ...(type === 'board' ? { boardState: createDefaultBoardState() } : {}),
           }
         : {}),
     };
@@ -3000,6 +3077,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
           ...(c.isolated && c.type === 'timetable' ? { timetableSlots: [] } : {}),
           ...(c.isolated && c.type === 'calendar' ? { calendarEvents: [] } : {}),
           ...(c.isolated && c.type === 'scratchpad' ? { scratchpadNotes: [] } : {}),
+          ...(c.isolated && c.type === 'board' ? { boardState: createDefaultBoardState() } : {}),
         };
         return resetCard;
       })
@@ -3061,6 +3139,8 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         setLocalCalendarEvents([]);
       } else if (target.type === 'scratchpad') {
         setScratchpadNotes([]);
+      } else if (target.type === 'board') {
+        setBoardState(createDefaultBoardState());
       }
     }
   };
@@ -3137,6 +3217,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
     setMatrixYear,
     setMatrixYearMenuOpen,
     setScratchpadNotes,
+    setBoardState,
     onToggleTask,
     onAddTask,
     onUpdateTask,
@@ -4190,6 +4271,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                       card.type === 'scratchpad' && !card.isolated
                         ? scratchpadNotes
                         : EMPTY_SCRATCHPAD
+                    }
+                    boardState={
+                      card.type === 'board' && !card.isolated
+                        ? boardState
+                        : EMPTY_BOARD_STATE
                     }
                     tasks={
                       (card.type === 'tasks' || card.type === 'timetable' || card.type === 'calendar') &&

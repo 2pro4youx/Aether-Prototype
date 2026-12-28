@@ -902,6 +902,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const [panelTab, setPanelTab] = useState<'chat' | 'reminders'>('chat');
   const [dismissedGlimpseToken, setDismissedGlimpseToken] = useState<string | null>(null);
   const [isGlimpsePeekForced, setIsGlimpsePeekForced] = useState(false);
+  const [isGlimpseHovered, setIsGlimpseHovered] = useState(false);
   const [minimizedClockTick, setMinimizedClockTick] = useState<number>(() => Date.now());
   const [eclipseName, setEclipseName] = useState<string>(
     () => getAgentDisplayNames(getGeminiPersonalization()).eclipseName
@@ -3307,13 +3308,41 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return '';
   }, [primaryDueReminder, dueReminders, isLoading, activeWsKey, messages.length, latestGeneratedMsg, nextScheduledReminder]);
 
+  const baselineMsgIdByWsRef = useRef<Record<string, string | null>>({});
+  if (!(activeWsKey in baselineMsgIdByWsRef.current)) {
+    baselineMsgIdByWsRef.current[activeWsKey] = latestGeneratedMsg?.id || null;
+  }
+  const hasNewSessionReply = Boolean(
+    latestGeneratedMsg && baselineMsgIdByWsRef.current[activeWsKey] !== latestGeneratedMsg.id
+  );
+
   const hasAvailableGlimpse = Boolean(glimpseSnippetText && currentGlimpseToken);
   const showMinimizedGlimpse =
     hasAvailableGlimpse &&
-    (Boolean(primaryDueReminder) ||
-      isLoading ||
+    (isLoading ||
       isGlimpsePeekForced ||
-      (Boolean(latestGeneratedMsg) && dismissedGlimpseToken !== currentGlimpseToken));
+      ((Boolean(primaryDueReminder) || hasNewSessionReply) &&
+        dismissedGlimpseToken !== currentGlimpseToken));
+
+  // Auto-collapse minimized popup bubble after 3 seconds so it never sticks on top
+  useEffect(() => {
+    if (isOpen) {
+      setIsGlimpseHovered(false);
+      setIsGlimpsePeekForced(false);
+      if (currentGlimpseToken) {
+        setDismissedGlimpseToken(currentGlimpseToken);
+      }
+      return;
+    }
+    if (isTucked || !showMinimizedGlimpse || isLoading || isGlimpseHovered || !currentGlimpseToken) {
+      return;
+    }
+    const timerId = window.setTimeout(() => {
+      setIsGlimpsePeekForced(false);
+      setDismissedGlimpseToken(currentGlimpseToken);
+    }, 3000);
+    return () => window.clearTimeout(timerId);
+  }, [isOpen, isTucked, showMinimizedGlimpse, isLoading, isGlimpseHovered, currentGlimpseToken]);
 
   const minimizedSurfaceSpring = lowEndMode
     ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const }
@@ -3443,6 +3472,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               pointerEvents: hidden ? 'none' : 'auto',
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
+            onMouseEnter={() => {
+              if (showMinimizedGlimpse) setIsGlimpseHovered(true);
+            }}
+            onMouseLeave={() => setIsGlimpseHovered(false)}
             className={`eclipse-motion-surface acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl origin-top-right md:origin-bottom-right transition-[box-shadow,border-color,background-color] duration-300 ${
               showMinimizedGlimpse
                 ? 'flex flex-col w-[min(324px,calc(100vw-5.25rem))] md:w-[324px]'
@@ -3567,7 +3600,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               <div
                 className={
                   showMinimizedGlimpse
-                    ? 'w-full flex items-center gap-2.5 px-3 py-2.5 pr-14'
+                    ? 'w-full flex items-center gap-2.5 px-3 py-2.5 pr-16'
                     : 'flex items-center gap-2.5'
                 }
               >
@@ -3698,7 +3731,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   : 'relative z-10 flex items-stretch'
               }
             >
-              {showMinimizedGlimpse && !primaryDueReminder && !isLoading ? (
+              {showMinimizedGlimpse && !isLoading ? (
                 <button
                   type="button"
                   onClick={(e) => {

@@ -29,6 +29,7 @@ import {
   LibraryItem,
   PlannerEntry,
   ScratchpadNote,
+  BoardState,
   SyllabusCourse,
   TaskItem,
   TimetableSlot,
@@ -89,6 +90,7 @@ export interface DashboardStatePayload {
   tasks: TaskItem[];
   planners: PlannerEntry[];
   scratchpadNotes?: ScratchpadNote[];
+  board?: BoardState;
   syllabusCourses: SyllabusCourse[];
   examSchedules: ExamScheduleEntry[];
   timetableSlots: TimetableSlot[];

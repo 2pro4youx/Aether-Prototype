@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v268-board-eclipse-reminders',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 28, 2026 · v2.68',
+    tag: 'v2.68 Update',
+    title: 'Kanban Board Card, Eclipse Timed Reminders & 3s Auto-Dismiss Glimpse Bubble',
+    summary:
+      'Moving Aether to v2.68 with a tactile Trello & Notion-inspired Dashboard Board featuring color-coded categories and one-click progression across columns, plus Eclipse timed reminders and a 3-second auto-dismissing minimized reply glimpse bubble.',
+    bullets: [
+      'New Dashboard Board Card — Organize tasks across custom color-coded categories (defaulting to To-Do, In Progress, Done) with header glow accents, column reordering, checklists, notes, and fluid drag-and-drop.',
+      'One-Click Stage Progression — Clicking Done on a Board card advances it smoothly into the next category column (To-Do → In Progress → Done) with spring layout motion and celebration feedback upon reaching the final stage.',
+      'Eclipse Timed Reminders — Ask Eclipse to schedule timed reminders directly in chat; track active countdowns inside the Eclipse popup header and acknowledge or snooze alerts when they fire.',
+      'Minimized Eclipse Glimpse Bubble (3s Auto-Dismiss) — Fresh Eclipse responses and triggered reminders expand cleanly inside the minimized Eclipse launcher bubble and automatically collapse after 3 seconds unless hovered.',
+    ],
+  },
+  {
     id: 'rel-v265-minor-camera-pdf-analytics-sidebar',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -591,7 +607,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 28 · v2.65 · Minor Update
+                        Dec 28 · v2.68 · Feature Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

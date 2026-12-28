@@ -16,6 +16,7 @@ import {
   TaskItem,
   TimetableSlot,
   Workspace,
+  BoardState,
 } from '../types';
 import {
   formatReminderClockTime,
@@ -32,6 +33,7 @@ export interface EclipseAppControlContext {
   dashboardCards: DashboardCardInstance[];
   reminders?: EclipseReminder[];
   scratchpadNotes?: ScratchpadNote[];
+  board?: BoardState;
   planners?: PlannerEntry[];
   syllabusCourses?: SyllabusCourse[];
   examSchedules?: ExamScheduleEntry[];
@@ -134,7 +136,7 @@ export function detectExplicitWorkspaceActionIntent(userQuery: string): boolean 
       q
     );
   const hasTarget =
-    /\b(task|tasks|todo|to-do|chore|reminder|reminders|alarm|alarms|timer|countdown|notification|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|appearance|dark\s*mode|light\s*mode|dark|light|back|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell|recap|wrapped)\b/i.test(
+    /\b(task|tasks|todo|to-do|chore|board|kanban|reminder|reminders|alarm|alarms|timer|countdown|notification|timetable|slot|slots|schedule|class|lecture|session|time\s*table|dashboard|block|blocks|card|cards|widget|widgets|matrix|planner|syllabus|exam\s*schedule|scratchpad|calendar|workspace|workspaces|folder|folders|directory|library|analytics|stats|settings|preferences|home|lander|notifications|shortcuts|command\s*palette|aether\s*studio|aether\s*note|gemini\s*workspace|gemini\s*personalization|personalization|personalisation|custom\s*instructions|instructions|memory|memories|agent\s*name|eclipse\s*name|gemini\s*name|my\s*name|theme|appearance|dark\s*mode|light\s*mode|dark|light|back|palette|color|colour|solid|gradient|oled|titanium|texture|topographic|dots|icon\s*pack|low\s*end|low-end|smooth\s*scroll|cursor|blur\s*speed|transition\s*speed|glow|glow\s*opacity|archiv|source\s*archiving|model|thinking|nightcore|dwell|recap|wrapped)\b/i.test(
       q
     );
 
@@ -300,6 +302,11 @@ export function buildLiveAppControlContextPrompt(
             } else {
               extra = ' | pads: (empty)';
             }
+          } else if (c.type === 'board') {
+            const b = c.isolated ? c.boardState : ctx.board;
+            const colCount = b?.columns?.length || 3;
+            const itemCount = b?.items?.length || 0;
+            extra = ` | categories: ${colCount}, tasks: ${itemCount}`;
           } else if (c.type === 'tasks') {
             const list = c.isolated ? c.tasks || [] : ctx.tasks;
             extra = ` | items: ${list.length}`;
@@ -508,7 +515,7 @@ Supported \`type\` values and exact JSON schemas:
 6. \`delete_timetable_slot\`:
    { "type": "delete_timetable_slot", "title": "Delete Timetable Slot: ...", "summary": "...", "details": ["..."], "payload": { "slotId": string } }
 7. \`create_dashboard_card\`:
-   { "type": "create_dashboard_card", "title": "Add Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardType": "study_matrix"|"tasks"|"planner"|"syllabus"|"exam_schedule"|"timetable"|"study_graph"|"scratchpad"|"calendar", "title"?: string, "colSpan"?: number (3-12), "height"?: number (200-820), "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "content"?: string, "padTitle"?: string, "tasks"?: [{ "title": string, "category"?: string, "priority"?: "low"|"medium"|"high", "dueAt"?: string|null, "highlighted"?: boolean, "repeatDays"?: string[], "repeatTimes"?: Record<string,string> }], "planners"?: [{ "title": string, "subject"?: string, "timeSlot"?: string, "date"?: string, "milestone"?: string, "progress"?: number }], "syllabusCourses"?: [{ "name": string, "code"?: string, "topics"?: string[] }], "examSchedules"?: [{ "course": string, "title": string, "date"?: string, "time"?: string, "venue"?: string, "notes"?: string }], "timetableSlots"?: [{ "day": string, "startTime": "HH:MM", "endTime": "HH:MM", "subject": string, "room"?: string, "kind"?: string }], "calendarEvents"?: [{ "title": string, "date": "YYYY-MM-DD", "time"?: string, "endTime"?: string, "allDay"?: boolean, "location"?: string, "description"?: string }] } }
+   { "type": "create_dashboard_card", "title": "Add Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardType": "study_matrix"|"tasks"|"planner"|"syllabus"|"exam_schedule"|"timetable"|"study_graph"|"scratchpad"|"calendar"|"board", "title"?: string, "colSpan"?: number (3-12), "height"?: number (200-820), "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "content"?: string, "padTitle"?: string, "tasks"?: [{ "title": string, "category"?: string, "priority"?: "low"|"medium"|"high", "dueAt"?: string|null, "highlighted"?: boolean, "repeatDays"?: string[], "repeatTimes"?: Record<string,string> }], "planners"?: [{ "title": string, "subject"?: string, "timeSlot"?: string, "date"?: string, "milestone"?: string, "progress"?: number }], "syllabusCourses"?: [{ "name": string, "code"?: string, "topics"?: string[] }], "examSchedules"?: [{ "course": string, "title": string, "date"?: string, "time"?: string, "venue"?: string, "notes"?: string }], "timetableSlots"?: [{ "day": string, "startTime": "HH:MM", "endTime": "HH:MM", "subject": string, "room"?: string, "kind"?: string }], "calendarEvents"?: [{ "title": string, "date": "YYYY-MM-DD", "time"?: string, "endTime"?: string, "allDay"?: boolean, "location"?: string, "description"?: string }] } }
    IMPORTANT: ONLY use \`create_dashboard_card\` when NO card of that \`cardType\` exists yet OR the user explicitly requests a brand-new/duplicate card. When used with content, include FULL verbatim content inside \`payload\`.
 8. \`update_dashboard_card\`:
    { "type": "update_dashboard_card", "title": "Update Dashboard Block: ...", "summary": "...", "details": ["..."], "payload": { "cardId": string, "updates": { "title"?: string, "colSpan"?: number, "widthPct"?: number, "height"?: number, "pinned"?: boolean, "scratchpadNotes"?: [{ "title": string, "content": string, "pinned"?: boolean }], "appendScratchpadNote"?: { "title"?: string, "content": string, "targetPadTitle"?: string }, "content"?: string, "padTitle"?: string, "addTasks"?: any[], "addPlanners"?: any[], "addSyllabusCourses"?: any[], "addExamSchedules"?: any[], "addTimetableSlots"?: any[], "addCalendarEvents"?: any[] } } }

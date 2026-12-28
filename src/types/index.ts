@@ -137,6 +137,35 @@ export interface ScratchpadNote {
   pinned?: boolean;
 }
 
+export interface BoardChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface BoardColumn {
+  id: string;
+  title: string;
+  color: string; // hex accent color (e.g. #f43f5e, #38bdf8, #10b981)
+  order: number;
+}
+
+export interface BoardTaskItem {
+  id: string;
+  columnId: string;
+  title: string;
+  notes?: string;
+  color?: string; // optional override color bar; inherits column color if unset
+  createdAt: number;
+  order: number;
+  checklist?: BoardChecklistItem[];
+}
+
+export interface BoardState {
+  columns: BoardColumn[];
+  items: BoardTaskItem[];
+}
+
 export type DashboardCardType =
   | 'study_matrix'
   | 'study_graph'
@@ -146,7 +175,8 @@ export type DashboardCardType =
   | 'exam_schedule'
   | 'timetable'
   | 'calendar'
-  | 'scratchpad';
+  | 'scratchpad'
+  | 'board';
 
 export interface DashboardCardInstance {
   id: string;
@@ -168,6 +198,7 @@ export interface DashboardCardInstance {
   timetableSlots?: TimetableSlot[];
   calendarEvents?: CalendarEventEntry[];
   scratchpadNotes?: ScratchpadNote[];
+  boardState?: BoardState;
 }
 
 export interface SyllabusTopic {

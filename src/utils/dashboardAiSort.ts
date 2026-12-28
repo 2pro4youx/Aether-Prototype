@@ -37,6 +37,7 @@ function getIdealColSpanForType(type: DashboardCardType): number {
   switch (type) {
     case 'study_matrix':
     case 'study_graph':
+    case 'board':
       return 12;
     case 'calendar':
       return 7;
@@ -201,6 +202,7 @@ function computeHeuristicCardOrder(signals: DashboardAiSortSignals): DashboardCa
   const basePriority: Record<DashboardCardType, number> = {
     study_matrix: 100,
     tasks: 90 + Math.min(18, pendingTasks * 2 + highPriorityTasks * 4),
+    board: 86,
     timetable: 84 + Math.min(18, todaySlots * 4 + (signals.timetableSlots.length > 0 ? 4 : 0)),
     exam_schedule: 78 + (upcomingExamsSoon > 0 ? 18 : signals.examSchedules.length > 0 ? 5 : 0),
     planner: 72 + Math.min(12, activePlanners * 3),

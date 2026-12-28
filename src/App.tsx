@@ -92,8 +92,15 @@ import {
   CalendarEventEntry,
   EclipseProposedAction,
   EclipseReminder,
+  BoardState,
   SyllabusTopic,
 } from './types';
+import {
+  BOARD_STORAGE_KEY,
+  createDefaultBoardState,
+  normalizeBoardState,
+  mergeBoardStates,
+} from './utils/boardState';
 import {
   syncSingleTaskIntoTimetable,
   removeTaskFromTimetable,
@@ -594,7 +601,7 @@ if (typeof window !== 'undefined') {
   initializeLowEndModeFromHardware();
 }
 
-const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec28_v265_seen_v1';
+const RELEASE_CHANGELOG_SEEN_KEY = 'aether_release_changelog_dec28_v268_seen_v1';
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
@@ -2025,6 +2032,18 @@ export default function App() {
   useEffect(() => {
     safeSetLocalStorage('aether_scratchpad_notes_v1', JSON.stringify(scratchpadNotes));
   }, [scratchpadNotes]);
+
+  const [boardState, setBoardState] = useState<BoardState>(() => {
+    try {
+      const saved = localStorage.getItem(BOARD_STORAGE_KEY);
+      return saved ? normalizeBoardState(JSON.parse(saved)) : createDefaultBoardState();
+    } catch {
+      return createDefaultBoardState();
+    }
+  });
+  useEffect(() => {
+    safeSetLocalStorage(BOARD_STORAGE_KEY, JSON.stringify(boardState));
+  }, [boardState]);
 
   // Lifted Dashboard Card Layout, Curriculum & Calendar states for unified cross-device cloud sync
   const [dashboardCards, setDashboardCards] = useState<DashboardCardInstance[]>(() => {
@@ -3924,6 +3943,8 @@ export default function App() {
   plannersRef.current = planners;
   const scratchpadNotesRef = useRef(scratchpadNotes);
   scratchpadNotesRef.current = scratchpadNotes;
+  const boardStateRef = useRef(boardState);
+  boardStateRef.current = boardState;
   const syllabusCoursesRef = useRef(syllabusCourses);
   syllabusCoursesRef.current = syllabusCourses;
   const examSchedulesRef = useRef(examSchedules);
@@ -3943,6 +3964,7 @@ export default function App() {
       tasks,
       planners,
       scratchpadNotes,
+      board: boardState,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -3997,6 +4019,7 @@ export default function App() {
       tasks,
       planners,
       scratchpadNotes,
+      board: boardState,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -4059,6 +4082,10 @@ export default function App() {
     const scratchpadChanged =
       Array.isArray(d.scratchpadNotes) &&
       stableStringify(d.scratchpadNotes) !== stableStringify(cur.scratchpadNotes || []);
+    const incomingBoard = d.board && typeof d.board === 'object' ? normalizeBoardState(d.board) : null;
+    const boardChanged =
+      Boolean(incomingBoard) &&
+      stableStringify(incomingBoard) !== stableStringify(cur.board || createDefaultBoardState());
     const syllabusChanged =
       Array.isArray(d.syllabusCourses) &&
       stableStringify(d.syllabusCourses) !== stableStringify(cur.syllabusCourses);
@@ -4077,6 +4104,7 @@ export default function App() {
       !tasksChanged &&
       !plannersChanged &&
       !scratchpadChanged &&
+      !boardChanged &&
       !syllabusChanged &&
       !examsChanged &&
       !timetableChanged &&
@@ -4091,6 +4119,9 @@ export default function App() {
     if (plannersChanged && Array.isArray(d.planners)) setPlanners([...d.planners]);
     if (scratchpadChanged && Array.isArray(d.scratchpadNotes)) {
       setScratchpadNotes([...d.scratchpadNotes]);
+    }
+    if (boardChanged && incomingBoard) {
+      setBoardState(incomingBoard);
     }
     if (syllabusChanged && Array.isArray(d.syllabusCourses)) {
       setSyllabusCourses([...d.syllabusCourses]);
@@ -4716,6 +4747,14 @@ export default function App() {
                 localD.scratchpadNotes || []
               )
             : [...(cloudD.scratchpadNotes || [])];
+          const nextBoardState = localWins
+            ? normalizeBoardState(localD.board || createDefaultBoardState())
+            : isDashDirty || isGuestMigration
+            ? mergeBoardStates(
+                cloudD.board || createDefaultBoardState(),
+                localD.board || createDefaultBoardState()
+              )
+            : normalizeBoardState(cloudD.board || createDefaultBoardState());
           finalDashboard = {
             cards:
               localWins && localD.cards.length > 0
@@ -4726,6 +4765,7 @@ export default function App() {
             tasks: pickDashList(localD.tasks || [], cloudD.tasks || []),
             planners: pickDashList(localD.planners || [], cloudD.planners || []),
             scratchpadNotes: nextScratchpadNotes,
+            board: nextBoardState,
             syllabusCourses: pickDashList(
               localD.syllabusCourses || [],
               cloudD.syllabusCourses || []
@@ -5828,6 +5868,7 @@ export default function App() {
     tasks,
     planners,
     scratchpadNotes,
+    boardState,
     syllabusCourses,
     examSchedules,
     timetableSlots,
@@ -6074,6 +6115,7 @@ export default function App() {
       prev.tasks !== tasks ||
       prev.planners !== planners ||
       prev.scratchpadNotes !== scratchpadNotes ||
+      prev.boardState !== boardState ||
       prev.syllabusCourses !== syllabusCourses ||
       prev.examSchedules !== examSchedules ||
       prev.timetableSlots !== timetableSlots ||
@@ -6083,6 +6125,7 @@ export default function App() {
       tasks,
       planners,
       scratchpadNotes,
+      boardState,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -6104,6 +6147,7 @@ export default function App() {
       tasks,
       planners,
       scratchpadNotes,
+      board: boardState,
       syllabusCourses,
       examSchedules,
       timetableSlots,
@@ -6171,6 +6215,7 @@ export default function App() {
     tasks,
     planners,
     scratchpadNotes,
+    boardState,
     syllabusCourses,
     examSchedules,
     timetableSlots,
@@ -6989,6 +7034,17 @@ export default function App() {
       scratchpadNotesRef.current = nextNotes;
       setScratchpadNotes(nextNotes);
       safeSetLocalStorage('aether_scratchpad_notes_v1', JSON.stringify(nextNotes));
+      markSliceDirty('dashboard');
+    },
+    [markSliceDirty]
+  );
+
+  const handleUpdateBoardStateImmediate = useCallback(
+    (nextBoard: BoardState) => {
+      const normalized = normalizeBoardState(nextBoard);
+      boardStateRef.current = normalized;
+      setBoardState(normalized);
+      safeSetLocalStorage(BOARD_STORAGE_KEY, JSON.stringify(normalized));
       markSliceDirty('dashboard');
     },
     [markSliceDirty]
@@ -8633,6 +8689,7 @@ export default function App() {
         dashboard: {
           ...latestSlicesRef.current.dashboard,
           scratchpadNotes: latestSlicesRef.current.dashboard.scratchpadNotes || [],
+          board: boardStateRef.current,
           studyMatrixDeleted,
           ...(calendarViewMode ? { calendarViewMode } : {}),
           ...(timetableLunchWindow ? { timetableLunchWindow } : {}),
@@ -8777,6 +8834,9 @@ export default function App() {
           scratchpadNotes: isMerge
             ? mergeById(curDash.scratchpadNotes || [], incomingScratchpad)
             : [...incomingScratchpad],
+          board: isMerge
+            ? mergeBoardStates(curDash.board || createDefaultBoardState(), incoming.dashboard.board)
+            : normalizeBoardState(incoming.dashboard.board || createDefaultBoardState()),
           syllabusCourses: isMerge
             ? mergeById(curDash.syllabusCourses, incoming.dashboard.syllabusCourses)
             : [...incoming.dashboard.syllabusCourses],
@@ -9003,6 +9063,10 @@ export default function App() {
           'aether_scratchpad_notes_v1',
           JSON.stringify(nextDashboard.scratchpadNotes || [])
         );
+        safeSetLocalStorage(
+          BOARD_STORAGE_KEY,
+          JSON.stringify(nextDashboard.board || createDefaultBoardState())
+        );
         safeSetLocalStorage('aether_syllabus_v1', JSON.stringify(nextDashboard.syllabusCourses));
         safeSetLocalStorage('aether_exam_schedule_v1', JSON.stringify(nextDashboard.examSchedules));
         safeSetLocalStorage('aether_timetable_v1', JSON.stringify(nextDashboard.timetableSlots));
@@ -9198,6 +9262,7 @@ export default function App() {
         setTasks(nextDashboard.tasks);
         setPlanners(nextDashboard.planners);
         setScratchpadNotes(nextDashboard.scratchpadNotes || []);
+        setBoardState(nextDashboard.board || createDefaultBoardState());
         setSyllabusCourses(nextDashboard.syllabusCourses);
         setExamSchedules(nextDashboard.examSchedules);
         setTimetableSlots(nextDashboard.timetableSlots);
@@ -10444,6 +10509,7 @@ export default function App() {
       timetableSlots,
       reminders: eclipseReminders,
       scratchpadNotes,
+      board: boardState,
       planners,
       syllabusCourses,
       examSchedules,
@@ -10502,6 +10568,7 @@ export default function App() {
       timetableSlots,
       eclipseReminders,
       scratchpadNotes,
+      boardState,
       planners,
       syllabusCourses,
       examSchedules,
@@ -10591,6 +10658,7 @@ export default function App() {
         study_graph: { colSpan: 6, widthPct: 50, height: 320 },
         scratchpad: { colSpan: 6, widthPct: 50, height: 380 },
         calendar: { colSpan: 6, widthPct: 50, height: 500 },
+        board: { colSpan: 12, widthPct: 100, height: 480 },
       };
 
       try {
@@ -10882,6 +10950,13 @@ export default function App() {
                 handleUpdateScratchpadNotesImmediate([]);
                 try {
                   localStorage.removeItem('aether_scratchpad_notes_v1');
+                } catch {
+                  // ignore
+                }
+              } else if (cardType === 'board') {
+                handleUpdateBoardStateImmediate(createDefaultBoardState());
+                try {
+                  localStorage.removeItem(BOARD_STORAGE_KEY);
                 } catch {
                   // ignore
                 }
@@ -11237,6 +11312,9 @@ export default function App() {
                     ...(validType === 'calendar' ? { calendarEvents: initialEvents } : {}),
                     ...(validType === 'scratchpad'
                       ? { scratchpadNotes: initialScratchpadNotes }
+                      : {}),
+                    ...(validType === 'board'
+                      ? { boardState: createDefaultBoardState() }
                       : {}),
                   }
                 : {}),
@@ -11619,6 +11697,13 @@ export default function App() {
                 handleUpdateScratchpadNotesImmediate([]);
                 try {
                   localStorage.removeItem('aether_scratchpad_notes_v1');
+                } catch {
+                  // ignore
+                }
+              } else if (match.type === 'board') {
+                handleUpdateBoardStateImmediate(createDefaultBoardState());
+                try {
+                  localStorage.removeItem(BOARD_STORAGE_KEY);
                 } catch {
                   // ignore
                 }
@@ -12956,6 +13041,8 @@ export default function App() {
                     onUpdateLocalCalendarEvents={handleUpdateLocalCalendarEventsImmediate}
                     scratchpadNotes={scratchpadNotes}
                     onUpdateScratchpadNotes={handleUpdateScratchpadNotesImmediate}
+                    boardState={boardState}
+                    onUpdateBoardState={handleUpdateBoardStateImmediate}
                     userName={activeUserName}
                   />
                 </div>
