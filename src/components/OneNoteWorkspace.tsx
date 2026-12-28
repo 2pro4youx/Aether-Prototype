@@ -14780,7 +14780,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       {!standalone && (
         <div className="hidden md:block relative group shrink-0 z-50">
           <button
-            onClick={onCloseBack}
+            onClick={() => {
+              window.dispatchEvent(new Event('aether-suppress-workspace-header-peek'));
+              onCloseBack();
+            }}
             aria-label="Return to Primary Workspace"
             className={`h-full w-11 sm:w-12 border-r flex flex-col items-center justify-center gap-3.5 opacity-70 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group ${
               darkMode

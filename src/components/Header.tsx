@@ -160,6 +160,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   const prevHiddenRef = useRef(false);
   const prevStudioModeRef = useRef(false);
   const lastPeekedSurfaceKeyRef = useRef<string | null>(null);
+  const suppressNextSurfacePeekUntilRef = useRef<number>(0);
   const popOutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoExitTimerRef = useRef<number | null>(null);
   const autoExitGraceRef = useRef(false);
@@ -342,6 +343,24 @@ export const Header: React.FC<HeaderProps> = React.memo(({
     };
   }, [autoHideOnTopEdge]);
 
+  useEffect(() => {
+    const handleSuppressPeek = () => {
+      suppressNextSurfacePeekUntilRef.current = Date.now() + 1800;
+      if (autoExitTimerRef.current !== null) {
+        window.clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
+      autoExitGraceRef.current = false;
+      if (!navHoveredRef.current && !draggingExitRef.current) {
+        setIsEdgeRevealed(false);
+      }
+    };
+    window.addEventListener('aether-suppress-workspace-header-peek', handleSuppressPeek);
+    return () => {
+      window.removeEventListener('aether-suppress-workspace-header-peek', handleSuppressPeek);
+    };
+  }, []);
+
   // Show header showcase peek when entering a workspace, switching workspaces,
   // or switching workspace windows (Aether Studio <-> Aether Notes <-> Gemini Workspace)
   useEffect(() => {
@@ -364,6 +383,19 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 
     if (isStudioMode) {
       setShowLegacyBar(false);
+    }
+
+    if (Date.now() <= suppressNextSurfacePeekUntilRef.current) {
+      suppressNextSurfacePeekUntilRef.current = 0;
+      if (autoExitTimerRef.current !== null) {
+        window.clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
+      autoExitGraceRef.current = false;
+      if (!navHoveredRef.current && !draggingExitRef.current) {
+        setIsEdgeRevealed(false);
+      }
+      return;
     }
 
     if (autoExitTimerRef.current !== null) {

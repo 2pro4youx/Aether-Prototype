@@ -4048,7 +4048,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         className="hidden md:block fixed left-0 top-1/2 -translate-y-1/2 z-40 group pointer-events-auto"
       >
         <button
-          onClick={onOpenGeminiWorkspace}
+          onClick={() => {
+            window.dispatchEvent(new Event('aether-suppress-workspace-header-peek'));
+            onOpenGeminiWorkspace?.();
+          }}
           aria-label="Open Fullscreen Gemini AI Workspace"
           className={`h-56 sm:h-64 w-9 sm:w-11 rounded-r-2xl border-r border-y flex flex-col items-center justify-center gap-2.5 opacity-60 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group hover:translate-x-1 ${
             darkMode
@@ -4091,7 +4094,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         className="hidden md:block fixed right-0 top-1/2 -translate-y-1/2 z-40 group pointer-events-auto"
       >
         <button
-          onClick={onOpenOneNoteNotes}
+          onClick={() => {
+            window.dispatchEvent(new Event('aether-suppress-workspace-header-peek'));
+            onOpenOneNoteNotes();
+          }}
           aria-label="Open Fullscreen Aether-Note Multi-Tab Workspace"
           className={`h-56 sm:h-64 w-9 sm:w-11 rounded-l-2xl border-l border-y flex flex-col items-center justify-center gap-2.5 opacity-60 hover:opacity-100 transition-all duration-300 cursor-pointer shadow-2xl backdrop-blur-md group hover:-translate-x-1 ${
             darkMode
