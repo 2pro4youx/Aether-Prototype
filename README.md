@@ -21,10 +21,10 @@
 
 ## 🚀 Recent Update — `v2.74`
 
-### ✨ December 29, 2026 — **Per-Block 2D Aether-Note Glides, Library Folder Nesting & Header Drop, and Linux Desktop Typography** (`v2.74`)
-* **Per-Block 2D Aether-Note Spring Glides:** Upgraded the Aether-Note dock transition engine to per-block 2D GPU FLIP spring choreography (`dx` & `dy`) matched to Eclipse Agent's view-mode springs so note blocks glide smoothly across Default, Vertical, and Horizontal modes without snapping.
-* **Library Workspace-Studio Physics & Folder/Header Drag-and-Drop:** Matched Library folder and workspace card spring physics (`stiffness: 220`, `damping: 26`, hover lift) to Workspace Studio, and added live drag-and-drop nesting directly into other folders or ancestor directory breadcrumbs (plus Back button / Library root) in the header bar.
-* **Desktop OS Detection & Linux Aesthetic Font Mapping:** Added desktop OS identification (`windows` / `linux` / `macos`, excluding mobile Android) and mapped UI, monospace, serif, code editor, and Aether-Note font tokens on Linux desktops to crisp installed equivalents (`Ubuntu`, `Cantarell`, `Adwaita Sans`, `Noto Sans`, `Ubuntu Mono`, `Noto Sans Mono`, `Liberation Serif/Sans`) so the app retains its visual design cleanly.
+### ✨ December 29, 2026 — **Library Folder Nesting, Header Directory Drag-and-Drop, Studio Spring Physics & Linux Desktop Fonts** (`v2.74`)
+* **Workspaces Studio Spring Physics in Library:** Aligned Library folder, branch, and workspace grid reordering and hover lifts (`y: -4`, `scale: 1.015`, `stiffness: 220`, `damping: 26`, `mass: 0.9`) directly with **Workspaces Studio** feel and physics.
+* **Folder-in-Folder & Header Directory Drag-and-Drop:** Drag custom folders onto the center of another folder to nest or re-parent branches (edges still reorder siblings seamlessly), drop workspaces onto folders, or drag items/folders onto the header **Back** button, **Library** root, and ancestor breadcrumbs.
+* **PC OS Detection & Linux Aesthetic Font Parity:** Detects desktop OS (`windows` vs. `linux`, strictly excluding Android/mobile) before first paint and applies closely matched pre-installed Linux system font stacks (`Ubuntu`, `Cantarell`, `Adwaita Sans`, `Noto Sans`, `Liberation Sans/Serif`, `Ubuntu Mono`, `Noto Sans Mono`, `DejaVu Sans Mono`) across UI, Aether-Note, analytics, and code blocks so visual typography stays sharp on Linux desktops.
 
 ### 🧭 Quick Navigation
 
@@ -119,10 +119,10 @@ This software and its accompanying source files are made viewable strictly for *
 > Synchronized with the in-app **What's New in Aether** changelog (`ReleaseChangelogModal`).
 
 ### ✨ December 29, 2026 — **Silky Aether-Note Spring Glides, COD Clock Telemetry, Mobile Vertical Workspace Studio & Scroll Locks** (`v2.73`)
-* **Buttery Aether-Note ⇄ Eclipse Mode Transitions (`v2.73`):** Eliminated dock transition snap and 1-frame jitter via synchronous pre-paint `translate3d` anchoring paired with matched spring physics across **Default**, **Vertical**, and **Horizontal** Eclipse view modes.
+* **Buttery Aether-Note ⇄ Eclipse Mode Transitions (`v2.73`):** Eliminated dock transition snap and 1-frame jitter via synchronous pre-paint `translate3d` anchoring paired with matched spring physics across Default, Vertical, and Horizontal Eclipse view modes.
 * **Pre-Clock Eclipse Open/Close & Bottom-Pinned View-Mode Scroll (`v2.73`):** Rolled back Eclipse open/close animations to stutter-free GPU springs, configured chats to always open scrolled to the very bottom, and kept the bottom-most message pinned across every frame of view-mode resizing.
-* **Full-Height COD Clock HUD & Liquid Glass Settings Popup (`v2.73`):** Removed the Clock Hub Back button so the tactical COD monospace time readout with live **seconds (`:ss`)** fills the top container cleanly, featuring a top-right **Settings** icon opening a Liquid Glass **12hr / 24hr** & **System / Custom Timezone** switcher.
-* **Mobile +15% Font Scale & Vertical Workspace Studio (`v2.73`):** Scaled main container fonts up by **15%** on mobile screens for sharper readability and redesigned mobile **Workspace Studio** into a smooth vertical up/down stack with **hold-to-drag** card reordering.
+* **Full-Height COD Clock HUD & Liquid Glass Settings Popup (`v2.73`):** Removed the Clock Hub Back button so the tactical COD monospace time readout with live seconds (`:ss`) fills the top container cleanly, featuring a top-right Settings icon opening a Liquid Glass 12hr / 24hr & System / Custom Timezone switcher.
+* **Mobile +15% Font Scale & Vertical Workspace Studio (`v2.73`):** Scaled main container fonts up by 15% on mobile screens for sharper readability and redesigned mobile Workspace Studio into a smooth vertical up/down stack with hold-to-drag card reordering.
 
 ### 🔧 December 29, 2026 — **12hr Timer Dial, Percentage & Loop Clocks, Drag-Reorder Board Categories & Launcher Polish** (`v2.72` — Minor Fix)
 * **12hr Timer Dial, Percentage Countdown & Clockwise Stopwatch Loop (`v2.72`):** Extended the Eclipse radial Timer dial to 12 hours, switched circular arcs strictly to remaining percentage while removing extra second dots, looped Stopwatch clockwise fills every minute, and expanded Clock Hub 2×2 options to fill the full container.

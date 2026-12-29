@@ -3349,7 +3349,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 />
               </span>
               <span
-                style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
+                style={{ fontFamily: "var(--font-serif, 'Cormorant Garamond', 'Noto Serif', 'Liberation Serif', Georgia, serif)" }}
                 className={`text-lg md:text-[22px] font-semibold italic tracking-[0.04em] leading-none ${
                   darkMode ? 'text-slate-400/75' : 'text-slate-500/80'
                 }`}

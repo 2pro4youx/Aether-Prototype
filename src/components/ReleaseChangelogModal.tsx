@@ -47,18 +47,18 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
-    id: 'rel-v274-smooth-blocks-library-dnd-linux-fonts',
+    id: 'rel-v274-library-dnd-linux-fonts',
     category: 'workspace',
     releaseGroup: 'dec25-late',
     dateLabel: 'Dec 29, 2026 · v2.74',
     tag: 'v2.74 Update',
-    title: 'Per-Block 2D Aether-Note Glides, Library Folder Nesting & Header Drop, and Linux Desktop Typography',
+    title: 'Library Folder Nesting, Header Directory Drag-and-Drop, Studio Spring Physics & Linux Desktop Fonts',
     summary:
-      'Update (v2.74): upgrades Aether-Note to per-block 2D GPU FLIP spring gliding so every block transitions smoothly instead of snapping when Eclipse changes view modes, brings Workspace Studio card spring physics and drag-into-folder / header-directory dropping to Library, and detects PC Windows vs. Linux systems to map native-installed Linux fonts that preserve Aether aesthetics.',
+      'Update (v2.74): aligns Library card hover & reordering animations with Workspaces Studio spring physics, enables dragging folders into other folders or ancestor directories via header breadcrumbs and the Back button (plus workspace folder moves), and adds desktop OS detection (Windows vs. Linux) to apply native installed Linux fonts preserving Aether’s typography aesthetics.',
     bullets: [
-      'Per-Block 2D Aether-Note Spring Glides — Every note block, heading, metadata bar, and inserter now tracks its exact horizontal and vertical 2D coordinates across Eclipse Default, Vertical, and Horizontal view-mode shifts so blocks glide seamlessly on the compositor instead of snapping.',
-      'Library Workspace-Studio Physics & Folder Drag Nesting — Adopted Workspace Studio card spring physics (stiffness 220, damping 26) across Library folders and cards; drop custom folders into sibling folders via their center zone or onto header directory breadcrumbs/Back button to re-nest or promote them, or reorder along outer edges.',
-      'PC OS Detection & Linux Desktop Aesthetic Fonts — Accurately detects desktop Windows vs. Linux (without misclassifying Android devices) and automatically configures generally installed Linux system font fallbacks (Ubuntu, Cantarell, Noto Sans, Adwaita Sans, Liberation Sans/Serif, Ubuntu Mono, Noto Sans Mono) across UI surfaces, code blocks, and Aether-Note presets.',
+      'Workspaces Studio Physics & Library Card Hover — Matched Library folder and item grid reordering to Workspaces Studio springs (stiffness 220, damping 26, mass 0.9) with lifted hover scaling and 1.025x acrylic drag ghost preview.',
+      'Folder-to-Folder & Header Directory Drag-and-Drop — Drag folders onto the center of another folder to create/re-parent nested branches (outer edges reorder siblings smoothly), drop workspaces directly onto folders, or drag onto the header Back button, Library root, and ancestor breadcrumbs.',
+      'Desktop Windows / Linux Detection & Linux Font Parity — Automatically identifies desktop PC OS before first paint (`windows` / `linux`, excluding Android mobile devices) and maps UI, serif, monospace, code blocks, graphs, and Aether-Note font stacks to visually similar installed Linux fonts (`Ubuntu`, `Cantarell`, `Adwaita Sans`, `Noto Sans`, `Liberation Sans/Serif`, `Ubuntu Mono`, `Noto Sans Mono`, `DejaVu Sans Mono`).',
     ],
   },
   {

@@ -18,7 +18,7 @@ export function detectDesktopOs(): DesktopOs {
   if (
     navAny.userAgentData?.mobile ||
     /android|iphone|ipad|ipod|blackberry|iemobile|opera mini|mobile/i.test(ua) ||
-    platform.includes('arm') && ua.includes('android') ||
+    (platform.includes('arm') && ua.includes('android')) ||
     (navigator.maxTouchPoints > 1 && /macintosh/i.test(ua))
   ) {
     return 'other';
@@ -66,7 +66,7 @@ export function applyDesktopOsAttribute(): DesktopOs {
 
 export function getUiFontFamilyForOs(os: DesktopOs = detectDesktopOs()): string {
   if (os === 'linux') {
-    return "'Plus Jakarta Sans', 'Ubuntu', 'Cantarell', 'Noto Sans', 'Adwaita Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif";
+    return "'Plus Jakarta Sans', 'Ubuntu', 'Cantarell', 'Adwaita Sans', 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif";
   }
   return "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif";
 }

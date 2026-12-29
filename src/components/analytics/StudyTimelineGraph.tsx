@@ -414,7 +414,7 @@ export const StudyTimelineGraph: React.FC<StudyTimelineGraphProps> = ({
       ? `${MONTH_FULL[selectedMonth]} ${selectedYear} · Daily hours`
       : `${availableYears[availableYears.length - 1] ?? currentYear}–${availableYears[0] ?? currentYear} · Yearly hours`;
 
-  const modernSans = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+  const modernSans = 'var(--font-sans, "Plus Jakarta Sans", Inter, Ubuntu, Cantarell, "Noto Sans", "Liberation Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif)';
 
   return (
     <div className="flex flex-col h-full min-h-0 w-full select-none font-sans">

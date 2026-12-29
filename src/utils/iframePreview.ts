@@ -206,7 +206,7 @@ export function buildStyledHtmlIframeDoc(
     padding: 0;
     background: ${bg};
     color: ${text};
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: Inter, Ubuntu, Cantarell, "Noto Sans", "Liberation Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     line-height: 1.7;
     font-size: 14.5px;
   }
@@ -376,7 +376,7 @@ export function buildGeneratedMarkdownIframeDoc(
     padding: 0;
     background: ${bg};
     color: ${text};
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: Inter, Ubuntu, Cantarell, "Noto Sans", "Liberation Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     line-height: 1.7;
     font-size: 14px;
   }
@@ -429,7 +429,7 @@ export function buildGeneratedMarkdownIframeDoc(
     border-radius: 0 8px 8px 0;
   }
   code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: "JetBrains Mono", "Ubuntu Mono", "Noto Sans Mono", "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
     background: ${surface};
     padding: 2px 6px;

@@ -138,6 +138,12 @@ const librarySessionState: LibrarySessionState = {
 
 const ROOT_DROP_SENTINEL = '__ROOT__';
 
+interface DropTargetFolderState {
+  targetPath: string;
+  label: string;
+  via: 'card' | 'header';
+}
+
 interface ActiveLibraryDrag {
   scope: LibraryDragScope;
   id: string;
@@ -153,15 +159,14 @@ interface ActiveLibraryDrag {
   initialY: number;
 }
 
-interface ActiveLibraryDropTarget {
-  path: string;
-  label: string;
-  viaHeader: boolean;
-}
-
-// Match Workspaces Studio card reordering spring physics & hover settle
 const CARD_LAYOUT_SPRING = {
   layout: { type: 'spring' as const, stiffness: 220, damping: 26, mass: 0.9 },
+};
+
+const CARD_HOVER_MOTION = {
+  y: -4,
+  scale: 1.015,
+  transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] as const },
 };
 
 const LIBRARY_SORT_OPTIONS: Array<{
@@ -356,10 +361,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     };
   }, [isSortMenuOpen]);
 
-  // Smooth 2D pointer-driven drag-to-rearrange state (folders, branch folders & workspace/asset cards)
+  // Smooth 2D pointer-driven drag-to-rearrange + folder/header drop state
   const [activeDrag, setActiveDrag] = useState<ActiveLibraryDrag | null>(null);
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
-  const [dropTargetFolder, setDropTargetFolder] = useState<ActiveLibraryDropTarget | null>(null);
+  const [dropTargetFolder, setDropTargetFolder] = useState<DropTargetFolderState | null>(null);
   // Delay Framer Motion layout projection until after mount/window blur-in settles,
   // and keep drag layout active briefly after drop so cards glide smoothly without ever jumping on tab switch
   const [isLayoutProjectionReady, setIsLayoutProjectionReady] = useState(false);
@@ -367,7 +372,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const postDragSettleTimerRef = useRef<number | null>(null);
   const activeDragRef = useRef<ActiveLibraryDrag | null>(null);
   const dragOrderRef = useRef<string[] | null>(null);
-  const dropTargetFolderRef = useRef<ActiveLibraryDropTarget | null>(null);
+  const dropTargetFolderRef = useRef<DropTargetFolderState | null>(null);
   const floatingDragCardRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef(false);
   const justDraggedTimerRef = useRef<number | null>(null);
@@ -1060,6 +1065,31 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     [onReorderFolders, onReorderItems, normalizedCustomFolders, allDisplayItems]
   );
 
+  const canAcceptDropTarget = useCallback(
+    (drag: ActiveLibraryDrag, targetPath: string): boolean => {
+      if (!targetPath) return false;
+      if (drag.scope === 'root-folder' || drag.scope === 'branch-folder') {
+        if (!onRenameFolder) return false;
+        const currentParent = getParentFolderPath(drag.id);
+        if (targetPath === ROOT_DROP_SENTINEL) {
+          return currentParent !== '';
+        }
+        if (isReservedFolder(targetPath)) return false;
+        if (targetPath === drag.id || targetPath === currentParent) return false;
+        if (isDescendantFolder(targetPath, drag.id)) return false;
+        return true;
+      }
+      if (drag.scope === 'item' && drag.kind === 'workspace' && drag.workspaceId) {
+        if (!onAssignWorkspaceToFolder || targetPath === ROOT_DROP_SENTINEL) return false;
+        if (targetPath === STARRED_FOLDER) return activeFolder !== STARRED_FOLDER;
+        if (targetPath === ASSORTED_FOLDER) return activeFolder !== ASSORTED_FOLDER;
+        return !isReservedFolder(targetPath) && targetPath !== activeFolder;
+      }
+      return false;
+    },
+    [onRenameFolder, onAssignWorkspaceToFolder, activeFolder]
+  );
+
   // Sync live refs for pointer listeners
   activeDragRef.current = activeDrag;
   dragOrderRef.current = dragOrder;
@@ -1067,101 +1097,55 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
   const commitReorderRef = useRef(commitReorder);
   commitReorderRef.current = commitReorder;
+  const canAcceptDropTargetRef = useRef(canAcceptDropTarget);
+  canAcceptDropTargetRef.current = canAcceptDropTarget;
   const onRenameFolderRef = useRef(onRenameFolder);
   onRenameFolderRef.current = onRenameFolder;
   const onAssignWorkspaceToFolderRef = useRef(onAssignWorkspaceToFolder);
   onAssignWorkspaceToFolderRef.current = onAssignWorkspaceToFolder;
-  const onRemoveWorkspaceFromFolderRef = useRef(onRemoveWorkspaceFromFolder);
-  onRemoveWorkspaceFromFolderRef.current = onRemoveWorkspaceFromFolder;
-  const activeFolderRef = useRef(activeFolder);
-  activeFolderRef.current = activeFolder;
 
-  // Global pointer tracking for silky 120fps Workspace-Studio drag-to-rearrange + folder/header nesting
+  const updateDropTarget = (next: DropTargetFolderState | null) => {
+    const prev = dropTargetFolderRef.current;
+    if (
+      prev?.targetPath === next?.targetPath &&
+      prev?.via === next?.via &&
+      prev?.label === next?.label
+    ) {
+      return;
+    }
+    dropTargetFolderRef.current = next;
+    setDropTargetFolder(next);
+  };
+
+  // Global pointer tracking for silky 120fps drag-to-rearrange, folder-in-folder drops & header directory drops
   useEffect(() => {
-    const setNextDropTarget = (next: ActiveLibraryDropTarget | null) => {
-      const prev = dropTargetFolderRef.current;
-      if (
-        prev?.path === next?.path &&
-        prev?.viaHeader === next?.viaHeader &&
-        prev?.label === next?.label
-      ) {
-        return;
-      }
-      dropTargetFolderRef.current = next;
-      setDropTargetFolder(next);
-    };
-
-    const isValidDropTargetForDrag = (
-      drag: ActiveLibraryDrag,
-      targetPath: string
-    ): boolean => {
-      if (!targetPath) return false;
-      if (drag.scope === 'root-folder' || drag.scope === 'branch-folder') {
-        if (!onRenameFolderRef.current) return false;
-        const curParent = getParentFolderPath(drag.id);
-        if (targetPath === ROOT_DROP_SENTINEL) {
-          // Only valid if folder is currently a nested branch (has a non-empty parent)
-          return Boolean(curParent);
-        }
-        if (isReservedFolder(targetPath)) return false;
-        if (targetPath === drag.id) return false;
-        if (isDescendantFolder(targetPath, drag.id)) return false;
-        if (targetPath === curParent) return false;
-        return true;
-      }
-      if (drag.scope === 'item' && drag.workspaceId) {
-        const curFolder = activeFolderRef.current;
-        if (targetPath === ROOT_DROP_SENTINEL || targetPath === ASSORTED_FOLDER) {
-          return (
-            Boolean(onRemoveWorkspaceFromFolderRef.current || onAssignWorkspaceToFolderRef.current) &&
-            curFolder !== ASSORTED_FOLDER
-          );
-        }
-        if (!onAssignWorkspaceToFolderRef.current) return false;
-        return targetPath !== curFolder;
-      }
-      return false;
-    };
-
     const finishDrag = (shouldCommit: boolean) => {
       const currentDrag = activeDragRef.current;
       const currentOrder = dragOrderRef.current;
-      const currentDrop = dropTargetFolderRef.current;
+      const currentDropTarget = dropTargetFolderRef.current;
       pendingDragRef.current = null;
 
       if (currentDrag) {
-        if (shouldCommit && currentDrop) {
+        if (shouldCommit && currentDropTarget) {
           if (currentDrag.scope === 'root-folder' || currentDrag.scope === 'branch-folder') {
-            const renameFn = onRenameFolderRef.current;
-            if (renameFn) {
-              const targetParent =
-                currentDrop.path === ROOT_DROP_SENTINEL ? '' : currentDrop.path;
-              renameFn(currentDrag.id, getFolderLeafName(currentDrag.id), targetParent);
-            }
+            const nextParent =
+              currentDropTarget.targetPath === ROOT_DROP_SENTINEL
+                ? ''
+                : currentDropTarget.targetPath;
+            onRenameFolderRef.current?.(
+              currentDrag.id,
+              getFolderLeafName(currentDrag.id),
+              nextParent
+            );
           } else if (currentDrag.scope === 'item' && currentDrag.workspaceId) {
-            if (
-              currentDrop.path === ROOT_DROP_SENTINEL ||
-              currentDrop.path === ASSORTED_FOLDER
-            ) {
-              if (onRemoveWorkspaceFromFolderRef.current) {
-                onRemoveWorkspaceFromFolderRef.current(currentDrag.workspaceId);
-              } else {
-                onAssignWorkspaceToFolderRef.current?.(
-                  currentDrag.workspaceId,
-                  ASSORTED_FOLDER
-                );
-              }
-            } else {
-              onAssignWorkspaceToFolderRef.current?.(
-                currentDrag.workspaceId,
-                currentDrop.path
-              );
-            }
+            onAssignWorkspaceToFolderRef.current?.(
+              currentDrag.workspaceId,
+              currentDropTarget.targetPath
+            );
           }
         } else if (shouldCommit && currentOrder && currentOrder.length >= 2) {
           commitReorderRef.current(currentDrag.scope, currentOrder);
         }
-
         document.body.style.userSelect = '';
         document.body.style.cursor = '';
         activeDragRef.current = null;
@@ -1244,98 +1228,73 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
       const els = document.elementsFromPoint(e.clientX, e.clientY);
 
-      // 1) Check Header Breadcrumb / Directory drop targets first (move dragged folder or workspace to parent/root dir)
-      let headerDropEl: HTMLElement | null = null;
+      // 1. Header directory drop targets (Back button, Library root, and ancestor breadcrumbs)
       for (let i = 0; i < els.length; i++) {
-        const candidate = (els[i] as HTMLElement).closest?.(
-          '[data-lib-drop-folder][data-lib-drop-via="header"]'
-        ) as HTMLElement | null;
-        if (candidate && candidate.dataset.libDropFolder) {
-          headerDropEl = candidate;
-          break;
-        }
-      }
-
-      if (headerDropEl) {
-        const headerTargetPath = headerDropEl.dataset.libDropFolder || '';
-        const headerLabel =
-          headerDropEl.dataset.libDropLabel ||
-          (headerTargetPath === ROOT_DROP_SENTINEL
-            ? 'Library'
-            : getFolderLeafName(headerTargetPath));
-        if (isValidDropTargetForDrag(drag, headerTargetPath)) {
-          setNextDropTarget({
-            path: headerTargetPath,
-            label: headerLabel,
-            viaHeader: true,
+        const el = els[i] as HTMLElement;
+        const headerDropEl = el.closest?.('[data-lib-drop-folder][data-lib-drop-via="header"]') as HTMLElement | null;
+        const targetPath = headerDropEl?.dataset.libDropFolder;
+        if (headerDropEl && targetPath && canAcceptDropTargetRef.current(drag, targetPath)) {
+          updateDropTarget({
+            targetPath,
+            label: headerDropEl.dataset.libDropLabel || (targetPath === ROOT_DROP_SENTINEL ? 'Library' : getFolderLeafName(targetPath)),
+            via: 'header',
           });
           return;
         }
       }
 
-      // 2) Check Folder Cards (center zone nests folder/item inside folder; outer edges reorder siblings smoothly)
-      let cardEl: HTMLElement | null = null;
-      let folderDropEl: HTMLElement | null = null;
+      // 2. Folder card drop target (center zone when reordering folders; full card for workspaces)
+      let armedCardDrop = false;
       for (let i = 0; i < els.length; i++) {
         const el = els[i] as HTMLElement;
-        if (!folderDropEl) {
-          const dropCandidate = el.closest?.(
-            '[data-lib-drop-folder]:not([data-lib-drop-via="header"])'
-          ) as HTMLElement | null;
-          if (dropCandidate && dropCandidate.dataset.libDropFolder) {
-            folderDropEl = dropCandidate;
-          }
-        }
-        if (!cardEl) {
-          const dragCard = el.closest?.('[data-lib-drag-id]') as HTMLElement | null;
-          if (dragCard && dragCard.dataset.libDragScope === drag.scope && dragCard.dataset.libDragId) {
-            cardEl = dragCard;
-          }
-        }
-        if (folderDropEl && cardEl) break;
-      }
+        const folderCard = el.closest?.('[data-lib-drop-folder]') as HTMLElement | null;
+        if (!folderCard || folderCard.dataset.libDropVia === 'header') continue;
+        const dropPath = folderCard.dataset.libDropFolder;
+        if (!dropPath || !canAcceptDropTargetRef.current(drag, dropPath)) continue;
 
-      if (folderDropEl) {
-        const folderPath = folderDropEl.dataset.libDropFolder || '';
-        const validNest = isValidDropTargetForDrag(drag, folderPath);
-        if (validNest) {
-          // If pointer is hovering a different-scope card (e.g. workspace item -> branch folder), whole card accepts drop;
-          // if dragging a sibling folder over another folder card, center ~56% nests into folder, outer edges reorder!
-          const sameScopeCard =
-            cardEl &&
-            cardEl.dataset.libDragScope === drag.scope &&
-            cardEl.dataset.libDragId === folderPath;
-          let shouldNestIntoCard = true;
-          if (sameScopeCard && drag.scope !== 'item') {
-            const rect = folderDropEl.getBoundingClientRect();
-            const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
-            const relY = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
-            shouldNestIntoCard =
-              relX >= 0.22 && relX <= 0.78 && relY >= 0.14 && relY <= 0.88;
-          }
-
-          if (shouldNestIntoCard) {
-            setNextDropTarget({
-              path: folderPath,
-              label:
-                folderDropEl.dataset.libDropLabel || getFolderLeafName(folderPath),
-              viaHeader: false,
+        if (drag.scope === 'root-folder' || drag.scope === 'branch-folder') {
+          const rect = folderCard.getBoundingClientRect();
+          const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
+          const relY = (e.clientY - rect.top) / Math.max(rect.height, 1);
+          if (relX >= 0.22 && relX <= 0.78 && relY >= 0.14 && relY <= 0.88) {
+            updateDropTarget({
+              targetPath: dropPath,
+              label: folderCard.dataset.libDropLabel || getFolderLeafName(dropPath),
+              via: 'card',
             });
-            return;
+            armedCardDrop = true;
           }
+        } else if (drag.scope === 'item') {
+          updateDropTarget({
+            targetPath: dropPath,
+            label: folderCard.dataset.libDropLabel || getFolderLeafName(dropPath),
+            via: 'card',
+          });
+          armedCardDrop = true;
         }
+        break;
       }
 
-      setNextDropTarget(null);
+      if (armedCardDrop) return;
+      updateDropTarget(null);
 
-      // 3) Live 2D grid hit-test with anti-jitter cooldown for Workspace Studio sibling reordering
+      // 3. Live 2D grid sibling swap with anti-jitter cooldown
       const now = performance.now();
       if (now - lastSwapTimeRef.current < 135) return;
 
-      const targetId = cardEl?.dataset.libDragId || null;
+      let targetId: string | null = null;
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i] as HTMLElement;
+        const card = el.closest?.('[data-lib-drag-id]') as HTMLElement | null;
+        if (card && card.dataset.libDragScope === drag.scope && card.dataset.libDragId) {
+          targetId = card.dataset.libDragId;
+          break;
+        }
+      }
+
       if (!targetId || targetId === drag.id) return;
       const curOrder = dragOrderRef.current;
-      if (!curOrder) return;
+      if (!curOrder || curOrder.length < 2) return;
       const fromIdx = curOrder.indexOf(drag.id);
       const toIdx = curOrder.indexOf(targetId);
       if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
@@ -1383,7 +1342,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       initialOrder: string[];
     }
   ) => {
-    if (e.button !== 0 || params.initialOrder.length === 0) return;
+    if (e.button !== 0 || params.initialOrder.length < 1) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a, input, select, textarea, [data-no-drag]')) return;
     // On touch screens, only start drag from the explicit drag grip so normal page scrolling stays effortless
@@ -1534,13 +1493,15 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     const siblingOrder = isBranchCard
       ? displayedChildFolders
       : displayedRootFolders.filter((f) => !isReservedFolder(f));
-    const canDragFolder = !isReserved && (Boolean(onReorderFolders) || Boolean(onRenameFolder));
+    const canDragFolder =
+      !isReserved &&
+      (Boolean(onReorderFolders) || Boolean(onRenameFolder)) &&
+      siblingOrder.length > 0;
     const isBeingDragged = activeDrag?.scope === dragScope && activeDrag.id === folderName;
-    const isFolderDropHighlighted =
-      Boolean(activeDrag) &&
-      !dropTargetFolder?.viaHeader &&
-      dropTargetFolder?.path === folderName &&
-      !isBeingDragged;
+    const isDropHighlighted =
+      dropTargetFolder?.via === 'card' && dropTargetFolder.targetPath === folderName;
+    const canReceiveActiveDrag =
+      activeDrag !== null && canAcceptDropTarget(activeDrag, folderName);
     const folderSubtitle = `${
       branchCount > 0 ? `${branchCount} branch${branchCount !== 1 ? 'es' : ''} · ` : ''
     }${folderWorkspaces.length} workspace${folderWorkspaces.length !== 1 ? 's' : ''} · ${
@@ -1554,23 +1515,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       <motion.div
         layout={enableFolderLayout ? 'position' : false}
         transition={CARD_LAYOUT_SPRING}
-        whileHover={
-          !activeDrag && !isBeingDragged
-            ? {
-                y: -4,
-                scale: 1.015,
-                transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
-              }
-            : undefined
-        }
+        whileHover={!activeDrag ? CARD_HOVER_MOTION : undefined}
+        animate={{ scale: isDropHighlighted ? 1.02 : 1 }}
         key={folderName}
         data-lib-drag-scope={canDragFolder ? dragScope : undefined}
         data-lib-drag-id={canDragFolder ? folderName : undefined}
-        data-lib-drop-folder={
-          !isReserved || (activeDrag?.scope === 'item' && activeDrag.kind === 'workspace')
-            ? folderName
-            : undefined
-        }
+        data-lib-drop-folder={folderName}
         data-lib-drop-label={displayName}
         onPointerDown={
           canDragFolder
@@ -1589,18 +1539,20 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
           if (justDraggedRef.current) return;
           handleSelectFolder(folderName);
         }}
-        className={`liquid-glass no-tilt relative overflow-hidden rounded-2xl md:rounded-3xl p-3 md:p-6 shadow-xl flex flex-col justify-between group transition-[opacity,box-shadow,border-color,background-color] duration-200 ${
+        className={`liquid-glass no-tilt overflow-hidden rounded-2xl md:rounded-3xl p-3 md:p-6 shadow-xl flex flex-col justify-between group transition-[opacity,box-shadow,border-color,background-color] duration-200 ${
           isBeingDragged
             ? 'border-2 border-dashed opacity-30 scale-[0.985] cursor-grabbing'
-            : isFolderDropHighlighted
-            ? 'border-2 cursor-copy scale-[1.02]'
-            : 'border cursor-pointer'
+            : isDropHighlighted
+            ? 'border-2 cursor-grabbing'
+            : `border cursor-pointer`
         }`}
         style={{
           borderColor: isBeingDragged
             ? `${activePalette.primary}90`
-            : isFolderDropHighlighted
+            : isDropHighlighted
             ? activePalette.primary
+            : canReceiveActiveDrag
+            ? `${activePalette.primary}55`
             : isStarred
             ? `${activePalette.primary}50`
             : isBranchCard
@@ -1608,36 +1560,12 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             : darkMode
             ? 'rgba(255, 255, 255, 0.12)'
             : 'rgba(148, 163, 184, 0.38)',
-          ...(isFolderDropHighlighted
-            ? {
-                boxShadow: `0 18px 42px -10px rgba(0,0,0,0.45), 0 0 28px ${activePalette.primary}42`,
-              }
-            : {}),
+          boxShadow: isDropHighlighted
+            ? `0 0 28px -4px ${activePalette.primary}55, inset 0 0 18px ${activePalette.primary}22`
+            : undefined,
+          backgroundColor: isDropHighlighted ? `${activePalette.primary}14` : undefined,
         }}
       >
-        {isFolderDropHighlighted && (
-          <div
-            className="absolute inset-0 pointer-events-none z-10 transition-opacity duration-150"
-            style={{
-              background: `radial-gradient(circle at center, ${activePalette.primary}26 0%, ${activePalette.primary}0b 65%, transparent 100%)`,
-            }}
-          />
-        )}
-        {isFolderDropHighlighted && (
-          <div
-            className="mb-2 inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide border relative z-30 shadow-sm"
-            style={{
-              backgroundColor: `${activePalette.primary}26`,
-              borderColor: `${activePalette.primary}75`,
-              color: getReadableAccentTextColor(activePalette.primary, darkMode),
-            }}
-          >
-            <ArrowRight className="w-3 h-3" />
-            <span>
-              {activeDrag?.kind === 'workspace' ? `Move into ${displayName}` : `Drop inside ${displayName}`}
-            </span>
-          </div>
-        )}
         <div className="space-y-2 md:space-y-3 relative z-20">
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -1645,7 +1573,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 <span
                   data-drag-handle
                   className="p-0.5 -ml-1 rounded-md text-slate-400/75 hover:text-slate-200 opacity-55 md:opacity-0 md:group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing shrink-0 touch-none"
-                  title="Drag to rearrange folder"
+                  title="Drag to rearrange or nest folder"
                   aria-label={`Drag ${displayName} folder`}
                 >
                   <GripVertical className="w-3.5 h-3.5 md:w-4 md:h-4" />
@@ -1795,8 +1723,21 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             darkMode ? 'border-white/10 text-slate-400' : 'border-slate-300/65 text-slate-500'
           }`}
         >
-          <span className="font-mono text-[11px]">
-            {isStarred ? 'Pinned starred projects' : isBranchCard ? 'Open branch folder' : 'Click to view contents'}
+          <span
+            className="font-mono text-[11px] font-semibold"
+            style={
+              isDropHighlighted
+                ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
+                : undefined
+            }
+          >
+            {isDropHighlighted
+              ? `Drop inside "${displayName}"`
+              : isStarred
+              ? 'Pinned starred projects'
+              : isBranchCard
+              ? 'Open branch folder'
+              : 'Click to view contents'}
           </span>
           <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
         </div>
@@ -1886,7 +1827,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
 
       {/* Breadcrumb Navigation & Folder Actions Bar */}
       <div
-        data-lib-header-drop-zone="true"
         className={`flex flex-wrap items-center justify-between gap-3 border-b pb-4 ${
           darkMode ? 'border-white/10' : 'border-slate-300/65'
         }`}
@@ -1894,44 +1834,45 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         {activeFolder !== 'all' ? (
           <div className="flex items-center gap-2 flex-wrap min-w-0">
             {(() => {
-              const parentDropPath = isReservedFolder(activeFolder)
+              const backTargetPath = isReservedFolder(activeFolder)
                 ? ROOT_DROP_SENTINEL
                 : getParentFolderPath(activeFolder) || ROOT_DROP_SENTINEL;
-              const parentDropLabel =
-                parentDropPath === ROOT_DROP_SENTINEL
-                  ? activeDrag?.scope === 'item'
-                    ? ASSORTED_FOLDER
-                    : 'Library Root'
-                  : getFolderLeafName(parentDropPath);
-              const isBackDropTargeted =
-                Boolean(activeDrag) &&
-                dropTargetFolder?.viaHeader &&
-                dropTargetFolder.path === parentDropPath;
+              const backTargetLabel =
+                backTargetPath === ROOT_DROP_SENTINEL
+                  ? 'Library'
+                  : getFolderLeafName(backTargetPath);
+              const isBackDropArmed =
+                dropTargetFolder?.via === 'header' &&
+                dropTargetFolder.targetPath === backTargetPath;
+              const canDropOnBack =
+                activeDrag !== null && canAcceptDropTarget(activeDrag, backTargetPath);
               return (
                 <button
                   type="button"
-                  data-lib-drop-folder={parentDropPath}
-                  data-lib-drop-label={parentDropLabel}
-                  data-lib-drop-via="header"
                   onClick={handleNavigateBack}
-                  className={`p-2 rounded-xl border transition-all duration-150 cursor-pointer flex items-center justify-center shrink-0 ${
-                    isBackDropTargeted
-                      ? 'scale-105'
-                      : darkMode
+                  data-lib-drop-folder={backTargetPath}
+                  data-lib-drop-label={backTargetLabel}
+                  data-lib-drop-via="header"
+                  style={
+                    isBackDropArmed
+                      ? {
+                          borderColor: activePalette.primary,
+                          backgroundColor: `${activePalette.primary}28`,
+                          color: getReadableAccentTextColor(activePalette.primary, darkMode),
+                          boxShadow: `0 0 18px ${activePalette.primary}45`,
+                        }
+                      : canDropOnBack
+                      ? { borderColor: `${activePalette.primary}55`, borderStyle: 'dashed' }
+                      : undefined
+                  }
+                  className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-center shrink-0 ${
+                    darkMode
                       ? 'bg-slate-900/60 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
                       : 'bg-white/90 border-slate-300 text-slate-700 hover:bg-white hover:text-slate-950 shadow-sm'
                   }`}
-                  style={
-                    isBackDropTargeted
-                      ? {
-                          backgroundColor: `${activePalette.primary}28`,
-                          borderColor: activePalette.primary,
-                          color: getReadableAccentTextColor(activePalette.primary, darkMode),
-                          boxShadow: `0 0 18px ${activePalette.primary}40`,
-                        }
-                      : undefined
+                  title={
+                    canDropOnBack ? `Drop here to move into ${backTargetLabel}` : 'Back'
                   }
-                  title={`Back (or drop here to move into ${parentDropLabel})`}
                   aria-label="Back to parent folder"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -1939,53 +1880,39 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               );
             })()}
 
-            {/* Clickable + Drag-Accepting Header Directory Breadcrumbs */}
+            {/* Clickable Folder Breadcrumbs (also live drop targets for folders & workspaces) */}
             <div className="flex items-center gap-1 text-sm font-bold flex-wrap min-w-0">
               {(() => {
-                const isRootHeaderTargeted =
-                  Boolean(activeDrag) &&
-                  dropTargetFolder?.viaHeader &&
-                  dropTargetFolder.path === ROOT_DROP_SENTINEL;
-                const showRootDropCue =
-                  activeDrag !== null &&
-                  ((activeDrag.scope === 'branch-folder' &&
-                    Boolean(getParentFolderPath(activeDrag.id))) ||
-                    (activeDrag.scope === 'item' && activeDrag.kind === 'workspace'));
+                const isRootDropArmed =
+                  dropTargetFolder?.via === 'header' &&
+                  dropTargetFolder.targetPath === ROOT_DROP_SENTINEL;
+                const canDropOnRoot =
+                  activeDrag !== null && canAcceptDropTarget(activeDrag, ROOT_DROP_SENTINEL);
                 return (
                   <button
                     type="button"
-                    data-lib-drop-folder={ROOT_DROP_SENTINEL}
-                    data-lib-drop-label={
-                      activeDrag?.scope === 'item' ? ASSORTED_FOLDER : 'Library Root'
-                    }
-                    data-lib-drop-via="header"
                     onClick={() => handleSelectFolder('all', true)}
-                    className={`text-xs font-semibold px-2 py-1 rounded-lg transition-all duration-150 cursor-pointer border ${
-                      isRootHeaderTargeted
-                        ? 'scale-105'
-                        : showRootDropCue
-                        ? darkMode
-                          ? 'border-dashed border-white/25 bg-white/[0.04] text-slate-200'
-                          : 'border-dashed border-slate-300 bg-slate-100/80 text-slate-800'
-                        : darkMode
-                        ? 'border-transparent text-slate-400 hover:text-white hover:bg-white/5'
-                        : 'border-transparent text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                    }`}
+                    data-lib-drop-folder={ROOT_DROP_SENTINEL}
+                    data-lib-drop-label="Library"
+                    data-lib-drop-via="header"
                     style={
-                      isRootHeaderTargeted
+                      isRootDropArmed
                         ? {
-                            backgroundColor: `${activePalette.primary}28`,
                             borderColor: activePalette.primary,
+                            backgroundColor: `${activePalette.primary}28`,
                             color: getReadableAccentTextColor(activePalette.primary, darkMode),
-                            boxShadow: `0 0 16px ${activePalette.primary}38`,
+                            boxShadow: `0 0 16px ${activePalette.primary}40`,
                           }
+                        : canDropOnRoot
+                        ? { borderColor: `${activePalette.primary}55`, borderStyle: 'dashed' }
                         : undefined
                     }
-                    title={
-                      showRootDropCue
-                        ? 'Drop here to move to top-level Library'
-                        : 'Return to Library overview'
-                    }
+                    className={`text-xs font-semibold px-2 py-0.5 rounded-md border border-transparent transition cursor-pointer ${
+                      darkMode
+                        ? 'text-slate-400 hover:text-white hover:bg-white/5'
+                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                    }`}
+                    title={canDropOnRoot ? 'Drop here to move folder to top-level Library' : 'All Library folders'}
                   >
                     Library
                   </button>
@@ -1993,61 +1920,50 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
               })()}
               {activeBreadcrumbs.map((crumb, idx) => {
                 const isLast = idx === activeBreadcrumbs.length - 1;
-                const isCrumbTargeted =
+                const isCrumbDropArmed =
                   !isLast &&
-                  Boolean(activeDrag) &&
-                  dropTargetFolder?.viaHeader &&
-                  dropTargetFolder.path === crumb.path;
-                const showCrumbDropCue =
+                  dropTargetFolder?.via === 'header' &&
+                  dropTargetFolder.targetPath === crumb.path;
+                const canDropOnCrumb =
                   !isLast &&
                   activeDrag !== null &&
-                  !isReservedFolder(crumb.path) &&
-                  ((activeDrag.scope === 'branch-folder' &&
-                    getParentFolderPath(activeDrag.id) !== crumb.path &&
-                    activeDrag.id !== crumb.path) ||
-                    (activeDrag.scope === 'item' && activeDrag.kind === 'workspace'));
+                  canAcceptDropTarget(activeDrag, crumb.path);
                 return (
                   <React.Fragment key={crumb.path}>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <button
                       type="button"
                       data-lib-drop-folder={!isLast ? crumb.path : undefined}
-                      data-lib-drop-label={crumb.label}
+                      data-lib-drop-label={!isLast ? crumb.label : undefined}
                       data-lib-drop-via={!isLast ? 'header' : undefined}
                       onClick={() => {
                         if (!isLast) {
                           handleSelectFolder(crumb.path, true);
                         }
                       }}
-                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg transition-all duration-150 border ${
-                        isLast
-                          ? darkMode
-                            ? 'border-transparent text-slate-100 cursor-default'
-                            : 'border-transparent text-slate-900 cursor-default'
-                          : isCrumbTargeted
-                          ? 'scale-105 text-xs font-semibold cursor-copy'
-                          : showCrumbDropCue
-                          ? darkMode
-                            ? 'border-dashed border-white/25 bg-white/[0.04] text-slate-200 cursor-pointer text-xs font-semibold'
-                            : 'border-dashed border-slate-300 bg-slate-100/80 text-slate-800 cursor-pointer text-xs font-semibold'
-                          : darkMode
-                          ? 'border-transparent text-slate-400 hover:text-white hover:bg-white/5 cursor-pointer text-xs font-semibold'
-                          : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer text-xs font-semibold'
-                      }`}
                       style={
-                        isCrumbTargeted
+                        isCrumbDropArmed
                           ? {
-                              backgroundColor: `${activePalette.primary}28`,
                               borderColor: activePalette.primary,
+                              backgroundColor: `${activePalette.primary}28`,
                               color: getReadableAccentTextColor(activePalette.primary, darkMode),
-                              boxShadow: `0 0 16px ${activePalette.primary}38`,
+                              boxShadow: `0 0 16px ${activePalette.primary}40`,
                             }
+                          : canDropOnCrumb
+                          ? { borderColor: `${activePalette.primary}55`, borderStyle: 'dashed' }
                           : undefined
                       }
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-transparent transition ${
+                        isLast
+                          ? darkMode
+                            ? 'text-slate-100 cursor-default'
+                            : 'text-slate-900 cursor-default'
+                          : darkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/5 cursor-pointer text-xs font-semibold'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer text-xs font-semibold'
+                      }`}
                       title={
-                        !isLast
-                          ? `Open ${crumb.label} (or drop dragged item here)`
-                          : crumb.label
+                        canDropOnCrumb ? `Drop here to move into "${crumb.label}"` : undefined
                       }
                     >
                       {isLast && (
@@ -2444,8 +2360,8 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                     const wsData = isWorkspace && workspaces.find((w) => w.id === item.workspaceId || w.name === item.title);
                     const isItemExported = exportedKey === `item:${item.id}`;
                     const canDragItem =
-                      Boolean(onReorderItems) ||
-                      Boolean(isWorkspace && item.workspaceId && onAssignWorkspaceToFolder);
+                      (Boolean(onReorderItems) || Boolean(onAssignWorkspaceToFolder)) &&
+                      displayedItems.length > 0;
                     const isBeingDragged = activeDrag?.scope === 'item' && activeDrag.id === item.id;
                     const itemSubtitle =
                       isWorkspace && wsData
@@ -2459,17 +2375,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                       <motion.div
                         layout={enableItemLayout ? 'position' : false}
                         transition={CARD_LAYOUT_SPRING}
+                        whileHover={!activeDrag ? CARD_HOVER_MOTION : undefined}
                         initial={{ opacity: 0, scale: 0.96 }}
                         animate={{ opacity: isBeingDragged ? 0.3 : 1, scale: isBeingDragged ? 0.985 : 1 }}
-                        whileHover={
-                          !activeDrag && !isBeingDragged
-                            ? {
-                                y: -4,
-                                scale: 1.015,
-                                transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
-                              }
-                            : undefined
-                        }
                         exit={{
                           opacity: 0,
                           scale: 0.85,
@@ -2488,7 +2396,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                                   title: item.title,
                                   subtitle: itemSubtitle,
                                   kind: isWorkspace ? 'workspace' : 'asset',
-                                  workspaceId: isWorkspace ? item.workspaceId : undefined,
+                                  workspaceId: item.workspaceId,
                                   initialOrder: displayedItems.map((it) => it.id),
                                 })
                             : undefined
@@ -4141,7 +4049,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             style={{
               width: activeDrag.width,
               minHeight: Math.min(activeDrag.height, 148),
-              transform: `translate3d(${activeDrag.initialX}px, ${activeDrag.initialY}px, 0) scale(1.03)`,
+              transform: `translate3d(${activeDrag.initialX}px, ${activeDrag.initialY}px, 0) scale(1.025)`,
               willChange: 'transform',
               borderColor: `${activePalette.primary}95`,
               boxShadow: darkMode
@@ -4172,11 +4080,20 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                   <div className="text-sm font-bold truncate">{activeDrag.title}</div>
                   <div
                     className={`text-[11px] font-mono truncate mt-0.5 ${
-                      darkMode ? 'text-slate-400' : 'text-slate-600'
+                      dropTargetFolder
+                        ? 'font-semibold'
+                        : darkMode
+                        ? 'text-slate-400'
+                        : 'text-slate-600'
                     }`}
+                    style={
+                      dropTargetFolder
+                        ? { color: getReadableAccentTextColor(activePalette.primary, darkMode) }
+                        : undefined
+                    }
                   >
                     {dropTargetFolder
-                      ? `Drop to move into "${dropTargetFolder.label}"`
+                      ? `Move into "${dropTargetFolder.label}"`
                       : activeDrag.subtitle}
                   </div>
                 </div>
