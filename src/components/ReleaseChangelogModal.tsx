@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v272-clock-board-polish-fix',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 29, 2026 · v2.72',
+    tag: 'v2.72 Minor Fix',
+    title: '12hr Timer Dial, Percentage & Loop Clocks, Drag-Reorder Board Categories & Launcher Polish',
+    summary:
+      'Minor Fix (v2.72): extends the Eclipse radial Timer dial to 12 hours, calculates countdown progress by remaining percentage while removing extra second dots, loops Stopwatch fills clockwise every minute, enlarges clock graphics and expands Clock Hub 2×2 options to fill the container, adds Workspace Studio drag-reordering & direct delete on Board categories, and removes the extra launcher utility button.',
+    bullets: [
+      '12hr Timer Dial, Percentage Countdown & Clockwise Stopwatch Loop — Timer setup hour hand now scales cleanly up to 12hr; circular countdown arcs drain strictly by remaining percentage without redundant second indicators across clock modes; Stopwatch sweeps clockwise from 0 to 12 per completed minute and loops seamlessly; and clock graphics are larger with Clock Hub 2×2 options filling the full container.',
+      'Board Category Drag-Reorder & Direct Delete — Reorder Board category columns via horizontal drag-and-drop powered by Workspace Studio card spring physics, and delete Board categories directly from each column header.',
+      'Minimized Launcher Utility Cleanup — Removed the redundant utility chevron button from the minimized Eclipse capsule.',
+      'Changelog & Documentation Reorganization — Updated changelog and README to v2.72 (Minor Fix) with only the latest update above Overview, a quick-jump navigation table, and synced previous updates archived below.',
+    ],
+  },
+  {
     id: 'rel-v271-board-presets-clock-reminders-fix',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -639,7 +655,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 28 · v2.71 · Bug Fixes &amp; Enhancements
+                        Dec 29 · v2.72 · Minor Fix
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

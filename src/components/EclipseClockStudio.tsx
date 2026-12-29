@@ -159,8 +159,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
     const h24 = d.getHours();
     const h12 = h24 % 12 || 12;
     const min = String(d.getMinutes()).padStart(2, '0');
-    const sec = String(d.getSeconds()).padStart(2, '0');
-    const timeDigits = `${String(h12).padStart(2, '0')}:${min}:${sec}`;
+    const timeDigits = `${String(h12).padStart(2, '0')}:${min}`;
     const meridiem = h24 >= 12 ? 'PM' : 'AM';
     const dateStr = d.toLocaleDateString([], {
       weekday: 'short',
@@ -219,8 +218,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
 
   const isHorizontalWide = isWideLayout && viewMode === 'horizontal';
   const isVerticalMode = viewMode === 'vertical';
-  const dialSize = isHorizontalWide ? 196 : isDesktop ? 210 : 196;
-  const hubGridWidthPx = isHorizontalWide ? 276 : isVerticalMode ? 248 : isDesktop ? 196 : 154;
+  const dialSize = isHorizontalWide ? 228 : isDesktop ? 236 : 216;
 
   return (
     <div
@@ -332,13 +330,12 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
               </div>
             </div>
 
-            {/* 2x2 Square Subcards (Timer, Stopwatch, Alarm, Reminders) — Fits Zero Scrollbar */}
-            <div className="flex-1 min-h-0 flex items-center justify-center">
+            {/* 2x2 Options (Timer, Stopwatch, Alarm, Reminders) — Fills Container Evenly With Zero Scrollbar */}
+            <div className="flex-1 min-h-0 flex flex-col">
               <div
-                className={`grid grid-cols-2 w-full mx-auto ${
+                className={`grid grid-cols-2 grid-rows-2 w-full h-full flex-1 min-h-0 ${
                   isHorizontalWide || isVerticalMode ? 'gap-2.5' : 'gap-2'
                 }`}
-                style={{ maxWidth: `${hubGridWidthPx}px` }}
               >
                 {[
                   {
@@ -394,17 +391,17 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                   },
                 ].map((card) => {
                   const Icon = card.icon;
-                  const roomySquare = isHorizontalWide || isVerticalMode;
+                  const roomyCard = isHorizontalWide || isVerticalMode;
                   return (
                     <motion.button
                       key={card.id}
-                      whileHover={{ y: -1.5, scale: 1.02 }}
-                      whileTap={{ scale: 0.96 }}
+                      whileHover={{ y: -1.5, scale: 1.015 }}
+                      whileTap={{ scale: 0.97 }}
                       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                       type="button"
                       onClick={() => openSubContainer(card.id)}
-                      className={`aspect-square w-full rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between relative overflow-hidden ${
-                        roomySquare ? 'p-3' : isDesktop ? 'p-2.5' : 'p-2'
+                      className={`w-full h-full min-h-0 rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between relative overflow-hidden ${
+                        roomyCard ? 'p-3.5' : isDesktop ? 'p-3' : 'p-2.5'
                       } ${glassCardClass}`}
                       style={
                         card.lit
@@ -419,7 +416,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                       <div className="flex items-start justify-between gap-1.5 w-full">
                         <div
                           className={`${
-                            roomySquare ? 'w-8 h-8' : 'w-7 h-7'
+                            roomyCard ? 'w-9 h-9' : 'w-8 h-8'
                           } rounded-xl border flex items-center justify-center shrink-0`}
                           style={{
                             backgroundColor: `${activePalette.primary}${card.lit ? '24' : '14'}`,
@@ -427,7 +424,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                             color: activePalette.primary,
                           }}
                         >
-                          <Icon className={roomySquare ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+                          <Icon className={roomyCard ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
                         </div>
 
                         {card.badgeCount > 0 ? (
@@ -449,13 +446,13 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                       <div className="min-w-0 w-full">
                         <p
                           className={`${
-                            roomySquare ? 'text-xs' : 'text-[11px]'
+                            roomyCard ? 'text-[13px]' : 'text-xs'
                           } font-bold tracking-tight truncate leading-tight`}
                         >
                           {card.title}
                         </p>
                         <p
-                          className={`text-[9.5px] font-mono tabular-nums truncate mt-0.5 ${
+                          className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
                             darkMode ? 'text-slate-400' : 'text-slate-500'
                           }`}
                         >
@@ -580,7 +577,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                         totalMs={tm.totalMs}
                         nowMs={nowMs}
                         isCompleted={isDone}
-                        sizeOverridePx={dialSize - 16}
+                        sizeOverridePx={dialSize - 4}
                       />
                       <div className="flex items-center justify-center gap-2">
                         {!isDone ? (
@@ -698,7 +695,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                 isStopwatch
                 stopwatchMs={stopwatchElapsed}
                 isStopwatchPaused={clockState.stopwatch.status === 'paused' && stopwatchElapsed > 0}
-                sizeOverridePx={dialSize - 16}
+                sizeOverridePx={dialSize - 4}
               />
 
               <div className="flex items-center justify-center gap-2">
@@ -832,7 +829,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                 onChangeMeridiem={setAlarmMeridiem}
                 activePalette={activePalette}
                 darkMode={darkMode}
-                sizePx={dialSize - 10}
+                sizePx={dialSize - 2}
               />
 
               <div className="flex items-center justify-center gap-2 w-full max-w-[235px]">

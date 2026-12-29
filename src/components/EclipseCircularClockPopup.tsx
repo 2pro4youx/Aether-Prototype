@@ -51,35 +51,38 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
   const safeTotal = Math.max(1000, totalMs);
   const clampedRemaining = Math.max(0, Math.min(safeTotal, remainingMs));
 
-  // Progress ratio depends on mode (timer countdown vs stopwatch 60s sweep vs alarm ring)
-  const swCycleRatio = isStopwatch ? ((stopwatchMs % 60_000) / 60_000) : 0;
+  // Percentage remaining drains smoothly from 100% -> 0% in Timer mode;
+  // Stopwatch sweeps clockwise 0 -> 12 every completed minute (0..60_000ms) and loops.
+  const remainingPct = isCompleted
+    ? 0
+    : Math.max(0, Math.min(100, (clampedRemaining / safeTotal) * 100));
   const elapsedRatio = isAlarm
     ? 0.88
     : isStopwatch
+    ? (stopwatchMs % 60_000) / 60_000
+    : Math.max(0, Math.min(1, 1 - remainingPct / 100));
+  const swCycleRatio = isStopwatch ? (stopwatchMs % 60_000) / 60_000 : 0;
+  const arcRatio = isAlarm
+    ? 1
+    : isStopwatch
     ? swCycleRatio
     : isCompleted
-    ? 1
-    : Math.max(0, Math.min(1, 1 - clampedRemaining / safeTotal));
-  const arcRatio = isAlarm ? 1 : isStopwatch ? swCycleRatio : Math.max(0, Math.min(1, 1 - elapsedRatio));
+    ? 0
+    : remainingPct / 100;
 
-  const sizePx = sizeOverridePx ?? (compact ? 124 : 138);
+  const sizePx = sizeOverridePx ?? (compact ? 148 : 168);
   const cx = 60;
   const cy = 60;
   const r = 49;
   const circumference = 2 * Math.PI * r;
   const progressOffset = circumference * (1 - arcRatio);
 
-  // Orbiting tick dot synced cleanly
-  const currentTickIndex = isStopwatch
-    ? Math.floor(stopwatchMs / 1000) % 60
-    : Math.floor(nowMs / 1000) % 60;
-  const tickAngleDeg = isStopwatch ? swCycleRatio * 360 - 90 : currentTickIndex * 6 - 90;
-  const secRad = (tickAngleDeg * Math.PI) / 180;
-  const tickDotX = cx + r * Math.cos(secRad);
-  const tickDotY = cy + r * Math.sin(secRad);
-
   // Dim Moon overlay behind center time scales smoothly as time passes
-  const moonScale = isAlarm ? 0.92 : isStopwatch ? 0.72 + Math.sin(swCycleRatio * Math.PI) * 0.14 : 0.54 + elapsedRatio * 0.5;
+  const moonScale = isAlarm
+    ? 0.92
+    : isStopwatch
+    ? 0.72 + Math.sin(swCycleRatio * Math.PI) * 0.14
+    : 0.54 + elapsedRatio * 0.5;
   const moonRadius = 30 * moonScale;
   const shadowOffsetX = 11 * (1 - elapsedRatio * 0.85);
 
@@ -110,11 +113,11 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
       ? `.${swDigits.centis} · PAUSED`
       : `.${swDigits.centis}`
     : isCompleted
-    ? 'DONE'
-    : `${Math.round(elapsedRatio * 100)}%`;
+    ? '0%'
+    : `${Math.round(remainingPct)}%`;
 
   return (
-    <div className="w-full flex flex-col items-center justify-center py-3 px-4 select-none">
+    <div className="w-full flex flex-col items-center justify-center py-2.5 px-3 select-none">
       {/* Centered Circular Clock Graphic with Dim Scaling Moon Behind Time */}
       <div
         className="relative flex items-center justify-center shrink-0"
@@ -177,11 +180,10 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
             strokeDasharray="1.5 4.5"
           />
 
-          {/* 60 circular ticking clock marks */}
+          {/* 60 clean circular clock marks (cardinal & 5-unit architectural reticle) */}
           {Array.from({ length: 60 }).map((_, idx) => {
             const isMajor = idx % 5 === 0;
             const isCardinal = idx % 15 === 0;
-            const isCurrentTick = !isCompleted && !isStopwatchPaused && idx === currentTickIndex;
             const angle = ((idx * 6 - 90) * Math.PI) / 180;
             const rOuter = 56;
             const rInner = isCardinal ? 50.6 : isMajor ? 52 : 53.7;
@@ -196,15 +198,9 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
                 y1={y1}
                 x2={x2}
                 y2={y2}
-                stroke={
-                  isCurrentTick
-                    ? activePalette.primary
-                    : darkMode
-                    ? '#ffffff'
-                    : '#0f172a'
-                }
-                strokeOpacity={isCurrentTick ? 0.95 : isCardinal ? 0.4 : isMajor ? 0.25 : 0.11}
-                strokeWidth={isCurrentTick ? 1.8 : isCardinal ? 1.4 : isMajor ? 1.15 : 0.75}
+                stroke={darkMode ? '#ffffff' : '#0f172a'}
+                strokeOpacity={isCardinal ? 0.4 : isMajor ? 0.25 : 0.11}
+                strokeWidth={isCardinal ? 1.4 : isMajor ? 1.15 : 0.75}
                 strokeLinecap="round"
               />
             );
@@ -238,42 +234,30 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
             r={r}
             fill="none"
             stroke={darkMode ? 'rgba(255,255,255,0.1)' : 'rgba(15,23,42,0.1)'}
-            strokeWidth="2.5"
+            strokeWidth="2.6"
           />
 
-          {/* Progress arc */}
+          {/* Percentage / Clockwise Loop Progress Arc */}
           <circle
             cx={cx}
             cy={cy}
             r={r}
             fill="none"
             stroke={`url(#${ringGradId})`}
-            strokeWidth="3.1"
+            strokeWidth="3.2"
             strokeLinecap="round"
             strokeDasharray={circumference}
-            strokeDashoffset={isCompleted || isAlarm ? 0 : progressOffset}
+            strokeDashoffset={isCompleted ? circumference : isAlarm ? 0 : progressOffset}
             transform={`rotate(-90 ${cx} ${cy})`}
-            style={{ transition: 'stroke-dashoffset 0.25s linear' }}
+            style={isStopwatch ? undefined : { transition: 'stroke-dashoffset 0.25s linear' }}
           />
-
-          {/* Orbiting live tick dot */}
-          {!isCompleted && !isAlarm && (
-            <circle
-              cx={tickDotX}
-              cy={tickDotY}
-              r="3"
-              fill={activePalette.accent}
-              stroke={darkMode ? '#090d16' : '#ffffff'}
-              strokeWidth="1.2"
-            />
-          )}
         </svg>
 
         {/* Centered Time Digits Right Between Moon & Circle */}
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 px-2 text-center">
           <span
             className={`font-mono font-bold tabular-nums tracking-tight leading-none ${
-              mainDigits.length > 5 ? 'text-[15px]' : 'text-[18.5px]'
+              mainDigits.length > 5 ? 'text-[16.5px]' : 'text-[20.5px]'
             } ${darkMode ? 'text-white' : 'text-slate-950'}`}
             style={{
               textShadow: darkMode
@@ -284,7 +268,7 @@ export const EclipseCircularClockPopup: React.FC<EclipseCircularClockPopupProps>
             {mainDigits}
           </span>
           <span
-            className="mt-1 text-[9px] font-mono font-semibold uppercase tracking-widest tabular-nums"
+            className="mt-1 text-[9.5px] font-mono font-semibold uppercase tracking-widest tabular-nums"
             style={{ color: isCompleted || isAlarm || isStopwatchPaused ? activePalette.primary : undefined }}
           >
             {subTag}

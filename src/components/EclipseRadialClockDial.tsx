@@ -6,7 +6,7 @@ export type RadialActiveField = 'hour' | 'minute';
 
 interface EclipseRadialClockDialProps {
   mode: RadialClockMode;
-  hours12: number; // 0-11 for timer duration hours (or 1-12 for alarm clock)
+  hours12: number; // 0-12 for timer duration hours (or 1-12 for alarm clock)
   minutes: number; // 0-59
   meridiem?: 'AM' | 'PM'; // used in alarm-setup mode
   onChangeHours12: (hours: number) => void;
@@ -19,7 +19,7 @@ interface EclipseRadialClockDialProps {
 
 /**
  * Minimal iOS + tactical monospace 12-hour circular radial clock dial.
- * - Drag or tap anywhere along the circular ring to scrub Hours (12hr circle) or Minutes (00-59).
+ * - Drag or tap anywhere along the circular ring to scrub Hours (0-12hr circle) or Minutes (00-59).
  * - Tap centered HH or MM digits inside the ring to switch active scrubbing axis smoothly.
  */
 export const EclipseRadialClockDial: React.FC<EclipseRadialClockDialProps> = ({
@@ -49,7 +49,7 @@ export const EclipseRadialClockDial: React.FC<EclipseRadialClockDialProps> = ({
 
   // Map pointer coordinates relative to dial center -> exact snapped hour or minute value
   const applyPointerAngle = useCallback(
-    (clientX: number, clientY: number) => {
+    (clientX: number, clientY: number, isInitialPress = false) => {
       const svg = svgRef.current;
       if (!svg) return;
       const rect = svg.getBoundingClientRect();
@@ -68,15 +68,26 @@ export const EclipseRadialClockDial: React.FC<EclipseRadialClockDialProps> = ({
         const step = Math.round(deg / 30) % 12; // 0..11
         if (mode === 'alarm-setup') {
           onChangeHours12(step === 0 ? 12 : step); // 1..12 on 12hr clock
+        } else if (step === 0) {
+          // Support full 0..12hr timer selection smoothly without oscillation during drag
+          if (isInitialPress) {
+            onChangeHours12(hours12 === 12 ? 0 : 12);
+          } else if (hours12 >= 7 && hours12 <= 11) {
+            onChangeHours12(12);
+          } else if (hours12 >= 1 && hours12 <= 5) {
+            onChangeHours12(0);
+          } else {
+            onChangeHours12(hours12 === 12 ? 12 : 0);
+          }
         } else {
-          onChangeHours12(step); // 0..11 hours for timer setup
+          onChangeHours12(step); // 1..11 hours
         }
       } else {
         const minuteVal = Math.round(deg / 6) % 60; // 0..59
         onChangeMinutes(minuteVal);
       }
     },
-    [activeField, mode, onChangeHours12, onChangeMinutes]
+    [activeField, hours12, mode, onChangeHours12, onChangeMinutes]
   );
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -88,12 +99,12 @@ export const EclipseRadialClockDial: React.FC<EclipseRadialClockDialProps> = ({
     if (Math.hypot(dx, dy) < rect.width * 0.18) return;
     svg.setPointerCapture(e.pointerId);
     setIsDragging(true);
-    applyPointerAngle(e.clientX, e.clientY);
+    applyPointerAngle(e.clientX, e.clientY, true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!isDragging) return;
-    applyPointerAngle(e.clientX, e.clientY);
+    applyPointerAngle(e.clientX, e.clientY, false);
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -106,10 +117,12 @@ export const EclipseRadialClockDial: React.FC<EclipseRadialClockDialProps> = ({
     }
   };
 
-  // Current angle for handle & glowing arc sweep (12hr circular scale)
+  // Current angle for handle & glowing arc sweep (0..12hr circular scale for timer, 12hr for alarm)
   const activeStepFraction =
     activeField === 'hour'
-      ? (mode === 'alarm-setup' ? hours12 % 12 : hours12 % 12) / 12
+      ? mode === 'timer-setup' && hours12 === 12
+        ? 1
+        : (hours12 % 12) / 12
       : minutes / 60;
   const activeDeg = activeStepFraction * 360;
   const activeRad = ((activeDeg - 90) * Math.PI) / 180;
@@ -127,16 +140,15 @@ export const EclipseRadialClockDial: React.FC<EclipseRadialClockDialProps> = ({
       : activeStepFraction;
   const arcDashOffset = circumference * (1 - sweepFraction);
 
-  const hourDisplay = String(
-    mode === 'alarm-setup' ? (hours12 === 0 ? 12 : hours12) : hours12
-  ).padStart(2, '0');
+  const clampedHours = mode === 'alarm-setup' ? (hours12 === 0 ? 12 : hours12) : Math.max(0, Math.min(12, hours12));
+  const hourDisplay = String(clampedHours).padStart(2, '0');
   const minuteDisplay = String(minutes).padStart(2, '0');
 
   const markerLabels =
     activeField === 'hour'
       ? mode === 'alarm-setup'
         ? ['12', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']
-        : ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']
+        : [hours12 >= 6 ? '12' : '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']
       : ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 
   // Subtle Moon behind centered readout scales gently with selected angle

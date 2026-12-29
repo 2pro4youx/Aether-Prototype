@@ -3809,7 +3809,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       (isGlimpsePeekForced || !dismissedGlimpseTokens[stopwatchRunToken]);
     const id = window.setInterval(() => {
       setMinimizedClockTick(Date.now());
-    }, fastStopwatchPreview ? 160 : 1000);
+    }, fastStopwatchPreview ? 50 : 1000);
     return () => window.clearInterval(id);
   }, [
     isOpen,
@@ -4388,7 +4388,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             className={`eclipse-motion-surface acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl origin-top-right md:origin-bottom-right transition-[box-shadow,border-color,background-color] duration-300 ${
               isGlimpseShellExpanded
                 ? effectiveGlimpseIsClock
-                  ? 'flex flex-col w-[min(264px,calc(100vw-5.25rem))] md:w-[264px]'
+                  ? 'flex flex-col w-[min(276px,calc(100vw-5.25rem))] md:w-[276px]'
                   : 'flex flex-col w-[min(324px,calc(100vw-5.25rem))] md:w-[324px]'
                 : 'inline-flex items-stretch'
             } ${darkMode ? 'text-slate-100' : 'text-slate-900'}`}
@@ -4536,7 +4536,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               <div
                 className={
                   isGlimpseShellExpanded
-                    ? 'w-full flex items-center gap-2.5 px-3 py-2.5 pr-16'
+                    ? 'w-full flex items-center gap-2.5 px-3 py-2.5 pr-10'
                     : 'flex items-center gap-2.5'
                 }
               >
@@ -4845,7 +4845,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               )}
             </AnimatePresence>
 
-            {/* Trailing Utility Controls (Glimpse Peek/Collapse + Hide-to-Edge Arrow) */}
+            {/* Trailing Utility Control (Hide-to-Edge Arrow) */}
             <div
               className={
                 isGlimpseShellExpanded
@@ -4855,59 +4855,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   : 'relative z-10 flex items-stretch'
               }
             >
-              {showMinimizedGlimpse && !isLoading ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsGlimpsePeekForced(false);
-                    if (currentGlimpseToken) {
-                      setDismissedGlimpseTokens((prev) => ({
-                        ...prev,
-                        [currentGlimpseToken]: true,
-                      }));
-                    }
-                    if (activeMinimizedClockPopup?.kind === 'checkpoint') {
-                      setActiveMilestoneAlert(null);
-                    }
-                  }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.06]'
-                  }`}
-                  title="Collapse preview"
-                  aria-label="Collapse preview"
-                >
-                  {isDesktop ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-                </button>
-              ) : !showMinimizedGlimpse && hasAvailableGlimpse ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (currentGlimpseToken) {
-                      setDismissedGlimpseTokens((prev) => {
-                        if (!prev[currentGlimpseToken]) return prev;
-                        const copy = { ...prev };
-                        delete copy[currentGlimpseToken];
-                        return copy;
-                      });
-                    }
-                    setIsGlimpsePeekForced(true);
-                  }}
-                  className={`hidden md:flex items-center justify-center px-1.5 border-l transition-colors cursor-pointer ${
-                    darkMode
-                      ? 'border-white/10 text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'border-slate-300/70 text-slate-500 hover:text-slate-900 hover:bg-slate-900/5'
-                  }`}
-                  title="Peek latest preview"
-                  aria-label="Peek latest preview"
-                >
-                  <ChevronUp className="w-3.5 h-3.5" />
-                </button>
-              ) : null}
-
               <button
                 type="button"
                 onClick={(e) => {
