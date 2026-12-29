@@ -157,6 +157,7 @@ function schedulePendingCaret(elId: string, rawOffset: number) {
 // Single-pass batched textarea height syncer: collapses O(N^2) ResizeObserver reflows
 // into 1 write-collapse sweep -> 1 read-scrollHeight layout pass -> 1 write-height sweep.
 const queuedBatchTextareas = new Set<HTMLTextAreaElement>();
+const observedTextareaWidths = new WeakMap<HTMLTextAreaElement, number>();
 let batchedTextareaRafId = 0;
 
 function runBatchedTextareaPass(list: HTMLTextAreaElement[]) {
@@ -165,6 +166,7 @@ function runBatchedTextareaPass(list: HTMLTextAreaElement[]) {
     el: HTMLTextAreaElement;
     parent: HTMLElement | null;
     prevHeight: number;
+    width: number;
     isFocused: boolean;
     prevStart: number | null;
     prevEnd: number | null;
@@ -176,11 +178,13 @@ function runBatchedTextareaPass(list: HTMLTextAreaElement[]) {
     if (!el.isConnected) continue;
     const prevHeight = el.offsetHeight;
     if (el.offsetWidth === 0 && prevHeight === 0) continue;
+    const width = el.clientWidth;
     const isFocused = document.activeElement === el;
     active.push({
       el,
       parent: el.parentElement,
       prevHeight,
+      width,
       isFocused,
       prevStart: isFocused ? el.selectionStart : null,
       prevEnd: isFocused ? el.selectionEnd : null,
@@ -191,6 +195,7 @@ function runBatchedTextareaPass(list: HTMLTextAreaElement[]) {
 
   for (let i = 0; i < active.length; i++) {
     const item = active[i];
+    observedTextareaWidths.set(item.el, item.width);
     if (item.parent && item.prevHeight > 0) {
       item.parent.style.minHeight = `${item.prevHeight}px`;
     }
@@ -287,12 +292,12 @@ const AutoExpandingTextarea: React.FC<{
   readOnly = false,
 }) => {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const lastObservedWidthRef = useRef<number>(0);
 
   const syncHeight = useCallback(() => {
     const el = ref.current;
     if (!el || !el.isConnected) return;
     if (el.offsetWidth === 0 && el.offsetHeight === 0) return;
+    observedTextareaWidths.set(el, el.clientWidth);
     const isFocused = document.activeElement === el;
     const prevStart = isFocused ? el.selectionStart : null;
     const prevEnd = isFocused ? el.selectionEnd : null;
@@ -387,11 +392,13 @@ const AutoExpandingTextarea: React.FC<{
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    lastObservedWidthRef.current = el.clientWidth;
+    observedTextareaWidths.set(el, el.clientWidth);
     const ro = new ResizeObserver((entries) => {
       const nextW = entries[0]?.contentRect?.width ?? el.clientWidth;
-      if (Math.abs(nextW - lastObservedWidthRef.current) > 1) {
-        lastObservedWidthRef.current = nextW;
+      const prevW = observedTextareaWidths.get(el) ?? 0;
+      if (Math.abs(nextW - prevW) > 1) {
+        observedTextareaWidths.set(el, nextW);
+        if (el.closest('[data-dock-animating="true"]')) return;
         scheduleBatchedTextareaSync(el);
       }
     });
@@ -9411,6 +9418,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const eclip5eModeBlurActiveRef = useRef(false);
   const dockShiftXRef = useRef<number>(0);
   const dockAnimControlsRef = useRef<ReturnType<typeof animate> | null>(null);
+  const dockWaapiAnimRef = useRef<Animation | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -9427,17 +9435,57 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       return (inner.firstElementChild as HTMLElement | null) || inner;
     };
 
+    const stopActiveDockAnim = () => {
+      if (dockWaapiAnimRef.current) {
+        try {
+          dockWaapiAnimRef.current.cancel();
+        } catch {
+          // ignore
+        }
+        dockWaapiAnimRef.current = null;
+      }
+      if (dockAnimControlsRef.current) {
+        dockAnimControlsRef.current.stop();
+        dockAnimControlsRef.current = null;
+      }
+    };
+
     const setColShiftX = (col: HTMLElement, x: number, active: boolean) => {
       dockShiftXRef.current = x;
       if (!active || Math.abs(x) < 0.05) {
         col.style.transform = '';
-        col.style.willChange = '';
         delete col.dataset.dockAnimating;
       } else {
         col.dataset.dockAnimating = 'true';
-        col.style.willChange = 'transform';
         col.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
       }
+    };
+
+    // Sample exact damped spring ODE (stiffness: 250, damping: 29, mass: 0.82) into compositor keyframes
+    const buildCompositorSpringKeyframes = (startDx: number, durationMs: number): Keyframe[] => {
+      const steps = 32;
+      const dt = 0.001;
+      const totalSec = durationMs / 1000;
+      const stepSec = totalSec / steps;
+      const k = 250;
+      const c = 29;
+      const m = 0.82;
+      let pos = startDx;
+      let vel = 0;
+      const frames: Keyframe[] = [{ transform: `translate3d(${startDx.toFixed(2)}px, 0, 0)` }];
+      let simTime = 0;
+      for (let i = 1; i < steps; i++) {
+        const targetTime = i * stepSec;
+        while (simTime < targetTime) {
+          const acc = (-k * pos - c * vel) / m;
+          vel += acc * dt;
+          pos += vel * dt;
+          simTime += dt;
+        }
+        frames.push({ transform: `translate3d(${pos.toFixed(2)}px, 0, 0)` });
+      }
+      frames.push({ transform: 'translate3d(0px, 0, 0)' });
+      return frames;
     };
 
     const findAnchorBlock = (scroller: HTMLElement) => {
@@ -9475,7 +9523,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         anchorBlockTop = null;
         return;
       }
-      // Measure live visual rect (including any active mid-spring translate3d) for seamless interruption
+      // Measure live visual rect (including any active mid-spring WAAPI / GPU transform) for seamless interruption
       const rect = col.getBoundingClientRect();
       beforeCenterX = rect.width > 0 ? rect.left + rect.width / 2 : null;
       beforeLeft = rect.width > 0 ? rect.left : null;
@@ -9483,10 +9531,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const anchor = scroller ? findAnchorBlock(scroller) : null;
       anchorBlockId = anchor?.id ?? null;
       anchorBlockTop = anchor?.top ?? null;
-      if (dockAnimControlsRef.current) {
-        dockAnimControlsRef.current.stop();
-        dockAnimControlsRef.current = null;
-      }
+      stopActiveDockAnim();
     };
 
     const handleAfterDock = () => {
@@ -9501,10 +9546,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         anchorBlockTop = null;
         return;
       }
-      if (dockAnimControlsRef.current) {
-        dockAnimControlsRef.current.stop();
-        dockAnimControlsRef.current = null;
-      }
+      stopActiveDockAnim();
       if (eclip5eModeBlurActiveRef.current) {
         beforeCenterX = null;
         beforeLeft = null;
@@ -9578,12 +9620,42 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         return;
       }
 
-      // Write initial GPU offset synchronously BEFORE browser paint so Frame 0 never flashes at target position
-      setColShiftX(col, dx, true);
-
       const isLowEnd =
         typeof document !== 'undefined' &&
         document.documentElement.hasAttribute('data-low-end-mode');
+
+      if (typeof col.animate === 'function') {
+        col.dataset.dockAnimating = 'true';
+        col.style.transform = '';
+        dockShiftXRef.current = 0;
+        const duration = isLowEnd ? 240 : 400;
+        const keyframes = isLowEnd
+          ? [{ transform: `translate3d(${dx.toFixed(2)}px, 0, 0)` }, { transform: 'translate3d(0px, 0, 0)' }]
+          : buildCompositorSpringKeyframes(dx, duration);
+        const waapiAnim = col.animate(keyframes, {
+          duration,
+          easing: isLowEnd ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'linear',
+          fill: 'none',
+        });
+        dockWaapiAnimRef.current = waapiAnim;
+        const cleanupWaapi = () => {
+          if (dockWaapiAnimRef.current === waapiAnim) {
+            dockWaapiAnimRef.current = null;
+          }
+          delete col.dataset.dockAnimating;
+          contentLenisRef.current?.resize();
+        };
+        waapiAnim.onfinish = cleanupWaapi;
+        waapiAnim.oncancel = () => {
+          if (dockWaapiAnimRef.current === waapiAnim) {
+            dockWaapiAnimRef.current = null;
+          }
+          delete col.dataset.dockAnimating;
+        };
+        return;
+      }
+
+      setColShiftX(col, dx, true);
       const controls = animate(dx, 0, {
         ...(isLowEnd
           ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const }
@@ -9614,10 +9686,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     return () => {
       window.removeEventListener('aether-eclip5e-before-dock', handleBeforeDock);
       window.removeEventListener('aether-eclip5e-after-dock', handleAfterDock);
-      if (dockAnimControlsRef.current) {
-        dockAnimControlsRef.current.stop();
-        dockAnimControlsRef.current = null;
-      }
+      stopActiveDockAnim();
       const col = getColumnEl();
       if (col) setColShiftX(col, 0, false);
     };
@@ -14560,7 +14629,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         naiveDimensions: true,
         allowNestedScroll: false,
         infinite: false,
-        autoResize: true,
+        autoResize: false,
         overscroll: false,
         respectReducedMotion: false,
         virtualScroll: ({ deltaX, deltaY, event }) => {
@@ -14642,7 +14711,11 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         if (resizeRaf !== null) return;
         resizeRaf = requestAnimationFrame(() => {
           resizeRaf = null;
-          if (dockAnimControlsRef.current || dockShiftColRef.current?.dataset.dockAnimating === 'true') {
+          if (
+            dockWaapiAnimRef.current ||
+            dockAnimControlsRef.current ||
+            dockShiftColRef.current?.dataset.dockAnimating === 'true'
+          ) {
             return;
           }
           // Preserve active smooth scroll animations by only updating dimension limits while gliding
@@ -14699,7 +14772,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         naiveDimensions: true,
         allowNestedScroll: false,
         infinite: false,
-        autoResize: true,
+        autoResize: false,
         overscroll: false,
         respectReducedMotion: false,
       });
@@ -17403,7 +17476,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                 <div
                   ref={dockShiftColRef}
                   key={`${selectedNotebookId}-${selectedSectionId}-${selectedPageId}`}
-                  className="space-y-2 md:space-y-4"
+                  className="onenote-dock-col space-y-2 md:space-y-4"
                 >
                   {!currentNotebook ? (
                     <div className="flex flex-col items-center justify-center py-20 text-center px-4">

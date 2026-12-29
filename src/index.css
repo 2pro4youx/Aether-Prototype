@@ -3286,27 +3286,14 @@ html:not(.lenis) {
 }
 .eclipse-chat-window[data-size-animating="true"] .eclipse-spotlight-orb {
   opacity: 0 !important;
-  transition: opacity 0.12s ease-out !important;
+  transition: none !important;
 }
 .eclipse-chat-window[data-size-animating="true"],
 .eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: rgba(248, 250, 252, 0.90) !important;
+  transition: none !important;
   contain: layout style paint !important;
-  will-change: width, height, transform;
-  box-shadow: 0 14px 32px -12px rgba(15, 23, 42, 0.24) !important;
-}
-.dark .eclipse-chat-window[data-size-animating="true"],
-.dark .eclipse-chat-window[data-size-animating="true"].acrylic-glass-panel {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: rgba(11, 17, 34, 0.90) !important;
-  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.54) !important;
 }
 .eclipse-chat-window[data-size-animating="true"] .gemini-prompt-dock {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
   transition: none !important;
 }
 .eclipse-chat-window[data-size-animating="true"] .eclipse-scroll-surface {
@@ -4199,11 +4186,15 @@ html:not(.lenis) {
     padding-left: var(--eclip5e-open-half);
     padding-right: calc(var(--aether-eclip5e-inset, 398px) + var(--eclip5e-open-half));
   }
+
+  .onenote-dock-col {
+    will-change: transform;
+    backface-visibility: hidden;
+  }
 }
 
 [data-dock-animating="true"] {
   contain: layout style;
-  backface-visibility: hidden;
   pointer-events: none !important;
 }
 
@@ -4225,6 +4216,8 @@ html:not(.lenis) {
    ========================================================================= */
 .perf-virtual-msg {
   contain: layout style paint;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
   overflow-anchor: none;
 }
 

@@ -1429,7 +1429,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   const dockFormRef = useRef<HTMLFormElement | null>(null);
   const dockHeightRef = useRef<number>(84);
   const chatScrollWrapperRef = useRef<HTMLDivElement | null>(null);
-  const viewModeScrollAnchorRef = useRef<{ distFromBottom: number; activeUntil: number } | null>(null);
+  const viewModeScrollAnchorRef = useRef<{
+    distFromBottom: number;
+    activeUntil: number;
+    contentHeight?: number;
+    chromeHeight?: number;
+  } | null>(null);
+  const prevPanelWidthRef = useRef<number>(DEFAULT_PANEL_WIDTH);
   const sizeAnimTimerRef = useRef<number | null>(null);
   const orientationPhaseTimersRef = useRef<number[]>([]);
   const captureViewModeAnchorRef = useRef<() => void>(() => {});
@@ -1845,6 +1851,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
     sizeAnimTimerRef.current = window.setTimeout(() => {
       sizeAnimTimerRef.current = null;
+      if (chatContentRef.current) {
+        chatContentRef.current.style.width = '';
+        chatContentRef.current.style.maxWidth = '';
+      }
       if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
     }, 560);
   }, []);
@@ -2162,6 +2172,34 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     [chatScrollRef, chatLenisRef]
   );
 
+  // Zero-layout-read scroll-bottom pin driven directly by Framer Motion's current panel height
+  const syncScrollAnchorByPanelHeight = useCallback(
+    (livePanelH: number) => {
+      const anchor = viewModeScrollAnchorRef.current;
+      const el = chatScrollRef.current;
+      if (
+        !anchor ||
+        !el ||
+        typeof anchor.contentHeight !== 'number' ||
+        typeof anchor.chromeHeight !== 'number'
+      ) {
+        return;
+      }
+      const liveClientH = Math.max(40, livePanelH - anchor.chromeHeight);
+      const liveMaxScroll = Math.max(0, anchor.contentHeight - liveClientH);
+      const targetTop = Math.max(0, liveMaxScroll - anchor.distFromBottom);
+      if (Math.abs(el.scrollTop - targetTop) > 0.5) {
+        el.scrollTop = targetTop;
+      }
+      const lenis = chatLenisRef.current;
+      if (lenis) {
+        lenis.animatedScroll = targetTop;
+        lenis.targetScroll = targetTop;
+      }
+    },
+    [chatScrollRef, chatLenisRef]
+  );
+
   const captureViewModeScrollAnchor = useCallback(() => {
     const el = chatScrollRef.current;
     if (!el) return;
@@ -2169,9 +2207,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const currentTop = lenis ? lenis.scroll : el.scrollTop;
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
     const rawDist = Math.max(0, maxScroll - currentTop);
+    const panelH = panelRef.current?.offsetHeight ?? 0;
     viewModeScrollAnchorRef.current = {
       distFromBottom: rawDist <= 28 ? 0 : rawDist,
       activeUntil: performance.now() + 750,
+      contentHeight: el.scrollHeight,
+      chromeHeight: panelH > 0 ? Math.max(0, panelH - el.clientHeight) : undefined,
     };
   }, [chatScrollRef, chatLenisRef]);
   captureViewModeAnchorRef.current = captureViewModeScrollAnchor;
@@ -2880,11 +2921,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
   }, [isOpen, hidden, chatScrollNode, chatContentRef, chatLenisRef, applyViewModeScrollAnchor, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
 
-  // Keep Eclipse Agent bottom-most message pinned cleanly across viewMode transitions using a single RAF-coalesced pass
+  // Pin Eclipse thread width once BEFORE size animation when panel width changes (zero mid-glide text re-wrap),
+  // and measure final scrollHeight/chromeHeight once so frames 1..N require 0 ResizeObserver or DOM reflow reads.
   useLayoutEffect(() => {
-    if (!isOpen || hidden || !chatScrollNode || !viewModeScrollAnchorRef.current) return;
-    applyViewModeScrollAnchor(false);
-  }, [viewMode, activeHeight, activeWidth, isOpen, hidden, chatScrollNode, applyViewModeScrollAnchor]);
+    const prevW = prevPanelWidthRef.current;
+    prevPanelWidthRef.current = activeWidth;
+    if (!isOpen || hidden || !chatScrollNode) return;
+    const contentEl = chatContentRef.current;
+    const panelEl = panelRef.current;
+    if (contentEl && panelEl && Math.abs(prevW - activeWidth) > 2) {
+      const scrollbarW = Math.max(0, chatScrollNode.offsetWidth - chatScrollNode.clientWidth);
+      // px-3.5 padding is 14px left + 14px right + 2px outer border
+      const targetInnerW = Math.max(180, Math.round(activeWidth - 30 - scrollbarW));
+      contentEl.style.width = `${targetInnerW}px`;
+      contentEl.style.maxWidth = `${targetInnerW}px`;
+    }
+    const anchor = viewModeScrollAnchorRef.current;
+    if (anchor) {
+      const panelH = panelEl?.offsetHeight ?? 0;
+      anchor.contentHeight = chatScrollNode.scrollHeight;
+      if (panelH > 0) {
+        anchor.chromeHeight = Math.max(0, panelH - chatScrollNode.clientHeight);
+      }
+      applyViewModeScrollAnchor(false);
+    }
+  }, [viewMode, activeHeight, activeWidth, isOpen, hidden, chatScrollNode, chatContentRef, applyViewModeScrollAnchor]);
 
   useEffect(() => {
     if (!isOpen || hidden || !chatScrollNode) return;
@@ -2901,9 +2962,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
+        if (panelRef.current?.dataset.sizeAnimating === 'true') return;
         if (!viewModeScrollAnchorRef.current || roRaf !== null) return;
         roRaf = requestAnimationFrame(() => {
           roRaf = null;
+          if (panelRef.current?.dataset.sizeAnimating === 'true') return;
           if (viewModeScrollAnchorRef.current) {
             applyViewModeScrollAnchor(false);
           }
@@ -4903,11 +4966,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     height: activeHeight,
                     transition: {
                       opacity: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
-                      scale: { type: 'spring', stiffness: 280, damping: 27, mass: 0.8 },
-                      x: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
-                      y: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
-                      width: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
-                      height: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
+                      scale: { type: 'spring', stiffness: 300, damping: 29, mass: 0.74 },
+                      x: { type: 'spring', stiffness: 280, damping: 30, mass: 0.76 },
+                      y: { type: 'spring', stiffness: 280, damping: 30, mass: 0.76 },
+                      width: { type: 'spring', stiffness: 300, damping: 31, mass: 0.74 },
+                      height: { type: 'spring', stiffness: 300, damping: 31, mass: 0.74 },
                     },
                   }
                 : {
@@ -4937,6 +5000,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     transition: { duration: 0.15, ease: [0.32, 0, 0.24, 1] },
                   }
             }
+            onUpdate={(latest) => {
+              if (!viewModeScrollAnchorRef.current) return;
+              const rawH = latest.height;
+              const liveH =
+                typeof rawH === 'number'
+                  ? rawH
+                  : typeof rawH === 'string'
+                  ? parseFloat(rawH)
+                  : NaN;
+              if (Number.isFinite(liveH) && liveH > 0) {
+                syncScrollAnchorByPanelHeight(liveH);
+              }
+            }}
             onAnimationStart={() => {
               eclipseOrbRectRef.current = null;
               if (panelRef.current) panelRef.current.dataset.sizeAnimating = 'true';
@@ -4947,6 +5023,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               if (sizeAnimTimerRef.current !== null) {
                 window.clearTimeout(sizeAnimTimerRef.current);
                 sizeAnimTimerRef.current = null;
+              }
+              if (chatContentRef.current) {
+                chatContentRef.current.style.width = '';
+                chatContentRef.current.style.maxWidth = '';
               }
               if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
               if (viewModeScrollAnchorRef.current) {
@@ -4975,7 +5055,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               }
             }}
             data-over-onenote={isOneNoteVisible ? 'true' : undefined}
-            className={`eclipse-motion-surface eclipse-chat-window group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[border-color,background-color] duration-200 acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
+            className={`eclipse-motion-surface eclipse-chat-window group/eclipse pointer-events-auto no-lift flex flex-col overflow-hidden relative transition-[border-color] duration-200 acrylic-glass-panel liquid-glass liquid-glass-tile floating-gemini-tile border ${
               isDockedInOneNote ? 'rounded-2xl md:rounded-[26px]' : 'rounded-3xl'
             } shadow-2xl origin-top-right md:origin-bottom-right w-[calc(100vw-1.5rem)] max-w-sm md:max-w-none h-[440px] max-h-[calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] md:max-h-none border-white/20`}
             style={{
@@ -5202,14 +5282,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       aria-label="View mode"
                       aria-pressed={targetViewMode !== 'default'}
                     >
-                      <AnimatePresence mode="wait" initial={false}>
+                      <AnimatePresence mode="popLayout" initial={false}>
                         {targetViewMode === 'vertical' ? (
                           <motion.span
                             key="eclipse-view-vertical"
                             initial={{ opacity: 0, scale: 0.72 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.72 }}
-                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
                             className="flex items-center justify-center"
                           >
                             <svg
@@ -5233,7 +5313,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             initial={{ opacity: 0, scale: 0.72 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.72 }}
-                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
                             className="flex items-center justify-center"
                           >
                             <svg
@@ -5258,7 +5338,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             initial={{ opacity: 0, scale: 0.72 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.72 }}
-                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
                             className="flex items-center justify-center"
                           >
                             <Maximize2 className="w-3.5 h-3.5" />

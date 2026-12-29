@@ -622,7 +622,7 @@ export function useChatSmoothScroll<
       lerp: 0.14,
       naiveDimensions: true,
       infinite: false,
-      autoResize: true,
+      autoResize: false,
       overscroll: false,
       respectReducedMotion: false,
       prevent: (node: HTMLElement) => {
@@ -648,9 +648,11 @@ export function useChatSmoothScroll<
       lenis.resize();
     });
     const scheduleResize = () => {
+      if (wrapper.closest('[data-size-animating="true"]')) return;
       if (resizeRaf !== null) return;
       resizeRaf = requestAnimationFrame(() => {
         resizeRaf = null;
+        if (wrapper.closest('[data-size-animating="true"]')) return;
         if (
           lenis.isScrolling === 'smooth' ||
           Math.abs(lenis.targetScroll - lenis.animatedScroll) > 0.5
