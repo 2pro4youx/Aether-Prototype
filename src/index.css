@@ -3884,6 +3884,189 @@ html:not(.lenis) {
   .dashboard-card-cq {
     padding: 0.75rem !important;
   }
+
+  /* Mobile Main-Container +15% Typography Scale (boosts readability in Dashboard, Studios, Notes, Library, Analytics & Eclipse without crowding Header) */
+  [data-window-blur-stage="main"],
+  [data-onenote-root="true"],
+  [data-gemini-workspace-root="true"],
+  .workspace-studio-panel {
+    --mobile-font-mult: 1.15;
+  }
+
+  [data-window-blur-stage="main"] [data-dashboard-scroll="true"],
+  [data-onenote-root="true"] .onenote-editor-canvas,
+  [data-gemini-workspace-root="true"] {
+    font-size: calc(1rem * 1.15);
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[9px]"], .text-\[9px\]) {
+    font-size: calc(9px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[9.5px]"], .text-\[9\.5px\]) {
+    font-size: calc(9.5px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[10px]"], .text-\[10px\]) {
+    font-size: calc(10px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[10.5px]"], .text-\[10\.5px\]) {
+    font-size: calc(10.5px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[11px]"], .text-\[11px\]) {
+    font-size: calc(11px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-xs"], .text-xs) {
+    font-size: calc(0.75rem * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[13px]"], .text-\[13px\]) {
+    font-size: calc(13px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-sm"], .text-sm) {
+    font-size: calc(0.875rem * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-[15px]"], .text-\[15px\]) {
+    font-size: calc(15px * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-base"], .text-base) {
+    font-size: calc(1rem * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-lg"], .text-lg) {
+    font-size: calc(1.125rem * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-xl"], .text-xl) {
+    font-size: calc(1.25rem * 1.15) !important;
+  }
+
+  :is(
+      [data-window-blur-stage="main"],
+      [data-onenote-root="true"],
+      [data-gemini-workspace-root="true"],
+      .workspace-studio-panel,
+      .eclipse-chat-window
+    )
+    :is([class*="text-2xl"], .text-2xl) {
+    font-size: calc(1.5rem * 1.15) !important;
+  }
+
+  /* Keep Aether-Note custom block font scale multiplier intact on top of the +15% mobile boost */
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-xs"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(0.75rem * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-[13px]"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(13px * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-sm"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(0.875rem * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-[15px]"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(15px * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-base"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(1rem * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-lg"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(1.125rem * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-xl"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(1.25rem * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
+  [data-onenote-root="true"] .onenote-scaled-canvas [class*="text-2xl"]:not([data-onenote-inserter="true"] *) {
+    font-size: calc(1.5rem * 1.15 * var(--onenote-font-scale, 1)) !important;
+  }
 }
 
 /* Prevent sticky hover spotlight halos lingering after touch taps on Android */

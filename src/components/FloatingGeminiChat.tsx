@@ -69,6 +69,7 @@ import {
 import {
   EclipseClockAlarm,
   EclipseClockMilestoneAlert,
+  EclipseClockPreferences,
   EclipseClockState,
   EclipseClockTab,
   EclipseClockTimer,
@@ -1851,7 +1852,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       if (typeof document !== 'undefined') {
         document.documentElement.removeAttribute('data-eclip5e-resizing');
       }
-    }, 520);
+    }, 780);
   }, []);
 
   // GPU-only pointer spotlight orb tracker for Eclipse (zero CSS var cascades, zero backdrop-filter repaints)
@@ -2170,9 +2171,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const lenis = chatLenisRef.current;
     const currentTop = lenis ? lenis.scroll : el.scrollTop;
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const rawDist = Math.max(0, maxScroll - currentTop);
     viewModeScrollAnchorRef.current = {
-      distFromBottom: Math.max(0, maxScroll - currentTop),
-      activeUntil: performance.now() + 850,
+      distFromBottom: rawDist <= 28 ? 0 : rawDist,
+      activeUntil: performance.now() + 1200,
     };
   }, [chatScrollRef, chatLenisRef]);
   captureViewModeAnchorRef.current = captureViewModeScrollAnchor;
@@ -2314,30 +2316,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     );
   };
 
-  // Restore saved Eclipse scroll position the instant the real chat list mounts (including after AnimatePresence mode="wait"),
-  // untucks, unhides, or switches workspaces; when no scroll state is stored yet, default to the bottom (latest response).
+  // Always open Eclipse chats scrolled all the way down to the bottom (latest message)
+  // unless an active view-mode anchor is currently preserving offset across a size transition.
   useLayoutEffect(() => {
-    if (!isOpen || hidden || !chatScrollNode) return;
-    const savedTop = getWorkspaceViewMemory(activeWsKey).eclipse?.chatScrollTop;
-    const hasSavedScroll = typeof savedTop === 'number' && Number.isFinite(savedTop) && savedTop >= 0;
+    if (!isOpen || hidden || !chatScrollNode || isClockViewOpen) return;
+    if (viewModeScrollAnchorRef.current) return;
 
     isRestoringScrollRef.current = true;
     let cancelled = false;
     let raf2 = 0;
 
     const apply = (forceLenisSync: boolean = false) => {
-      if (cancelled) return;
-      if (hasSavedScroll) {
-        if (forceLenisSync || Math.abs(chatScrollNode.scrollTop - savedTop) > 2) {
-          chatScrollNode.scrollTop = savedTop;
-          scrollToPosition(savedTop, true);
-        }
-      } else {
-        const bottomGap = Math.max(0, chatScrollNode.scrollHeight - chatScrollNode.clientHeight - chatScrollNode.scrollTop);
-        if (forceLenisSync || bottomGap > 2) {
-          chatScrollNode.scrollTop = chatScrollNode.scrollHeight;
-          scrollToBottom(true);
-        }
+      if (cancelled || viewModeScrollAnchorRef.current) return;
+      const bottomGap = Math.max(
+        0,
+        chatScrollNode.scrollHeight - chatScrollNode.clientHeight - chatScrollNode.scrollTop
+      );
+      if (forceLenisSync || bottomGap > 1) {
+        chatScrollNode.scrollTop = chatScrollNode.scrollHeight;
+        scrollToBottom(true);
       }
     };
 
@@ -2352,15 +2349,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     apply(true);
     const raf1 = requestAnimationFrame(() => {
-      apply(false);
+      apply(true);
       raf2 = requestAnimationFrame(() => {
         apply(false);
       });
     });
     const settleTimer = window.setTimeout(() => {
-      apply(false);
+      apply(true);
       isRestoringScrollRef.current = false;
-    }, 150);
+    }, 160);
 
     return () => {
       cancelled = true;
@@ -2372,7 +2369,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       chatScrollNode.removeEventListener('pointerdown', cancelOnUserScroll);
       isRestoringScrollRef.current = false;
     };
-  }, [isOpen, hidden, chatScrollNode, activeWsKey, scrollToPosition, scrollToBottom, smoothScroll]);
+  }, [isOpen, hidden, chatScrollNode, isClockViewOpen, activeWsKey, scrollToBottom, smoothScroll]);
 
   const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);
 
@@ -2875,7 +2872,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => ro.disconnect();
   }, [isOpen, hidden, chatScrollNode, chatContentRef, chatLenisRef, applyViewModeScrollAnchor, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
 
-  // Keep Eclipse Agent scroll position locked relative to the bottom while viewMode resizes & text reflows
+  // Keep Eclipse Agent bottom-most message pinned cleanly throughout every frame of viewMode resizing & reflow
   useLayoutEffect(() => {
     if (!isOpen || hidden || !chatScrollNode || !viewModeScrollAnchorRef.current) return;
     applyViewModeScrollAnchor(true);
@@ -2893,29 +2890,48 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     let ro: ResizeObserver | null = null;
     let roRaf: number | null = null;
+    let syncLoopRaf: number | null = null;
+
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
-        if (!viewModeScrollAnchorRef.current || roRaf !== null) return;
-        if (panelRef.current?.dataset.sizeAnimating === 'true') return;
-        roRaf = requestAnimationFrame(() => {
-          roRaf = null;
-          if (viewModeScrollAnchorRef.current && panelRef.current?.dataset.sizeAnimating !== 'true') {
-            applyViewModeScrollAnchor(false);
-          }
-        });
+        if (!viewModeScrollAnchorRef.current) return;
+        applyViewModeScrollAnchor(true);
+        if (roRaf === null) {
+          roRaf = requestAnimationFrame(() => {
+            roRaf = null;
+            if (viewModeScrollAnchorRef.current) {
+              applyViewModeScrollAnchor(true);
+            }
+          });
+        }
       });
       ro.observe(chatScrollNode);
       if (contentEl) ro.observe(contentEl);
     }
 
+    const tickLock = () => {
+      syncLoopRaf = null;
+      const anchor = viewModeScrollAnchorRef.current;
+      if (!anchor || performance.now() > anchor.activeUntil) {
+        viewModeScrollAnchorRef.current = null;
+        return;
+      }
+      applyViewModeScrollAnchor(true);
+      syncLoopRaf = requestAnimationFrame(tickLock);
+    };
+    if (viewModeScrollAnchorRef.current) {
+      syncLoopRaf = requestAnimationFrame(tickLock);
+    }
+
     return () => {
       if (roRaf !== null) cancelAnimationFrame(roRaf);
+      if (syncLoopRaf !== null) cancelAnimationFrame(syncLoopRaf);
       chatScrollNode.removeEventListener('wheel', cancelAnchor);
       chatScrollNode.removeEventListener('touchstart', cancelAnchor);
       chatScrollNode.removeEventListener('pointerdown', cancelAnchor);
       ro?.disconnect();
     };
-  }, [isOpen, hidden, chatScrollNode, chatContentRef, applyViewModeScrollAnchor]);
+  }, [isOpen, hidden, chatScrollNode, chatContentRef, viewMode, activeWidth, activeHeight, applyViewModeScrollAnchor]);
 
   useEffect(() => {
     return () => {
@@ -4295,38 +4311,32 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }`
       } ${isOpen ? 'z-[210] md:z-[60]' : 'z-[60]'} ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end transition-[right,bottom] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      } flex-col items-end transition-[right,bottom] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         hidden ? 'select-none' : ''
       }`}
     >
       {/* SVG Chromatic Aberration & Liquid Glass Displacement Shader Filter Definition */}
       <LiquidGlassSvgFilter />
 
-      <AnimatePresence mode="popLayout" initial={false}>
+      <AnimatePresence mode="wait" initial={false}>
         {/* Tucked Edge Reveal Tab (when hidden via arrow) */}
         {!isOpen && isTucked ? (
           <motion.button
             key="gemini-tucked-tab"
             type="button"
-            initial={lowEndMode ? { x: 14, opacity: 0, scale: 0.95 } : { x: 16, opacity: 0, scale: 0.94, filter: 'blur(10px)' }}
+            initial={{ x: 14, opacity: 0, scale: 0.94 }}
             animate={{
               x: 0,
               opacity: 1,
               scale: 1,
-              ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
-              transition: { duration: lowEndMode ? 0.2 : blurTimings.eclipseInSec, ease: [0.22, 1, 0.36, 1] },
+              transition: { duration: lowEndMode ? 0.18 : 0.22, ease: [0.22, 1, 0.36, 1] },
             }}
-            exit={
-              lowEndMode
-                ? { x: 14, opacity: 0, scale: 0.95, transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] } }
-                : {
-                    x: 16,
-                    opacity: 0,
-                    scale: 0.94,
-                    filter: 'blur(10px)',
-                    transition: { duration: blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
-                  }
-            }
+            exit={{
+              x: 14,
+              opacity: 0,
+              scale: 0.94,
+              transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] },
+            }}
             onClick={() => toggleTucked(false)}
             style={{
               borderColor: `${activePalette.primary}55`,
@@ -4345,32 +4355,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             />
           </motion.button>
         ) : !isOpen ? (
-          /* Floating Minimized Container: expands smoothly without layout-scale stretching */
+          /* Floating Minimized Container: smooth pre-clock GPU entrance & exit without backdrop blur stutter */
           <motion.div
             key="gemini-trigger-btn"
-            initial={
-              lowEndMode
-                ? { scale: 0.92, opacity: 0, y: isDesktop ? 8 : -8 }
-                : { scale: 0.9, opacity: 0, y: isDesktop ? 10 : -8, filter: 'blur(8px)' }
-            }
+            initial={{ scale: 0.9, opacity: 0, y: isDesktop ? 8 : -8 }}
             animate={{
               scale: 1,
               opacity: 1,
               x: 0,
               y: 0,
-              ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
               transition: minimizedSurfaceSpring,
             }}
-            exit={
-              lowEndMode
-                ? { scale: 1.03, opacity: 0, transition: { duration: 0.14, ease: [0.32, 0, 0.24, 1] } }
-                : {
-                    scale: 1.04,
-                    opacity: 0,
-                    filter: 'blur(6px)',
-                    transition: { duration: Math.min(0.16, blurTimings.eclipseOutSec), ease: [0.32, 0, 0.24, 1] },
-                  }
-            }
+            exit={{
+              scale: 0.94,
+              opacity: 0,
+              y: isDesktop ? 4 : -4,
+              transition: { duration: 0.11, ease: [0.32, 0, 0.24, 1] },
+            }}
             style={{
               borderColor:
                 activeMinimizedClockPopup || primaryDueReminder
@@ -4884,7 +4885,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             </div>
           </motion.div>
         ) : (
-          /* Floating / Split-Docked Chat Window (seamless origin-anchored spring expansion) */
+          /* Floating / Split-Docked Chat Window (silky GPU origin-anchored spring matching pre-clock feel) */
           <motion.div
             ref={panelRef}
             key="gemini-chat-window"
@@ -4892,60 +4893,55 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               isDesktop
                 ? {
                     opacity: 0,
-                    ...(lowEndMode ? {} : { filter: 'blur(8px)' }),
-                    scale: 0.86,
-                    y: 14,
+                    scale: 0.92,
+                    y: 12,
                     width: activeWidth,
                     height: activeHeight,
                   }
-                : { scale: 0.88, opacity: 0, ...(lowEndMode ? {} : { filter: 'blur(8px)' }), y: -10 }
+                : { scale: 0.92, opacity: 0, y: -10 }
             }
             animate={
               isDesktop
                 ? {
                     opacity: 1,
-                    ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
                     scale: 1,
                     x: 0,
                     y: 0,
                     width: activeWidth,
                     height: activeHeight,
                     transition: {
-                      opacity: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-                      scale: { type: 'spring', stiffness: 360, damping: 29, mass: 0.72 },
-                      y: { type: 'spring', stiffness: 360, damping: 29, mass: 0.72 },
-                      width: { type: 'spring', stiffness: 330, damping: 32, mass: 0.76 },
-                      height: { type: 'spring', stiffness: 330, damping: 32, mass: 0.76 },
+                      opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                      scale: { type: 'spring', stiffness: 280, damping: 27, mass: 0.8 },
+                      y: { type: 'spring', stiffness: 280, damping: 27, mass: 0.8 },
+                      width: { type: 'spring', stiffness: 210, damping: 27, mass: 0.9 },
+                      height: { type: 'spring', stiffness: 210, damping: 27, mass: 0.9 },
                     },
                   }
                 : {
                     scale: 1,
                     opacity: 1,
-                    ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
                     x: 0,
                     y: 0,
                     transition: {
-                      opacity: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-                      scale: { type: 'spring', stiffness: 360, damping: 30, mass: 0.72 },
-                      y: { type: 'spring', stiffness: 360, damping: 30, mass: 0.72 },
+                      opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                      scale: { type: 'spring', stiffness: 290, damping: 28, mass: 0.78 },
+                      y: { type: 'spring', stiffness: 290, damping: 28, mass: 0.78 },
                     },
                   }
             }
             exit={
               isDockedInOneNote
                 ? {
-                    x: 20,
+                    x: 16,
                     opacity: 0,
-                    ...(lowEndMode ? {} : { filter: 'blur(8px)' }),
-                    scale: 0.94,
-                    transition: { duration: lowEndMode ? 0.14 : blurTimings.eclipseOutSec, ease: [0.32, 0, 0.24, 1] },
+                    scale: 0.96,
+                    transition: { duration: 0.15, ease: [0.32, 0, 0.24, 1] },
                   }
                 : {
-                    scale: 0.88,
+                    scale: 0.92,
                     opacity: 0,
-                    ...(lowEndMode ? {} : { filter: 'blur(8px)' }),
-                    y: isDesktop ? 12 : -8,
-                    transition: { duration: lowEndMode ? 0.14 : Math.min(0.18, blurTimings.eclipseOutSec), ease: [0.32, 0, 0.24, 1] },
+                    y: isDesktop ? 10 : -8,
+                    transition: { duration: 0.15, ease: [0.32, 0, 0.24, 1] },
                   }
             }
             onAnimationStart={() => {
@@ -5647,6 +5643,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         onToggleAlarm={handleToggleClockAlarm}
                         onDismissAlarm={handleDismissClockAlarm}
                         onDeleteAlarm={handleDeleteClockAlarm}
+                        onUpdatePreferences={(patch: Partial<EclipseClockPreferences>) =>
+                          updateClockState((prev) => ({
+                            ...prev,
+                            preferences: {
+                              ...prev.preferences,
+                              ...patch,
+                            },
+                          }))
+                        }
                         onBackToChat={() => setIsClockViewOpen(false)}
                       />
                     </motion.div>
@@ -5680,13 +5685,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         ref={handleChatScrollRef}
                         data-chat-scroll-container="true"
                         data-eclipse-scroll="true"
-                        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
+                        className="flex-1 min-h-0 overflow-y-auto overscroll-contain [overflow-anchor:none] px-3.5 pt-3.5 text-xs leading-relaxed custom-scrollbar eclipse-scroll-surface"
                       >
                         <div
                           ref={chatContentRef}
                           key={`${activeWsKey}:${chatResetNonceByWs[activeWsKey] || 0}:${syncSwitchNonce}`}
                           style={{ paddingBottom: `${dockHeightRef.current + 8}px` }}
-                          className="space-y-3"
+                          className="space-y-3 [overflow-anchor:none]"
                         >
                           {renderedEclipseMessages}
 

@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v273-mobile-cod-clock-smooth-eclipse',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 29, 2026 · v2.73',
+    tag: 'v2.73 Update',
+    title: 'Silky Aether-Note Spring Glides, COD Clock Telemetry, Mobile Vertical Workspace Studio & Scroll Locks',
+    summary:
+      'Update (v2.73): removes Aether-Note dock transition jitter via synchronous pre-paint spring interpolation, rolls back Eclipse open/close animations to stutter-free GPU springs, locks bottom-most message scroll across view-mode shifts, always opens Eclipse chats at the bottom, redesigns Clock Hub in full-height COD HUD style with seconds and a Liquid Glass format/timezone Settings popup, scales mobile container fonts +15%, and converts mobile Workspace Studio to vertical scroll with hold-to-drag reordering.',
+    bullets: [
+      'Buttery Aether-Note ⇄ Eclipse Mode Glides — Synchronized Aether-Note block canvas transforms directly before browser paint and matched spring stiffness/damping across Default, Vertical, and Horizontal Eclipse view modes with zero 1-frame snap.',
+      'Pre-Clock Eclipse Open/Close & Bottom-Locked Chats — Removed heavy backdrop blur open/close stutter in favor of crisp GPU springs, always opens chats scrolled to the bottom, and keeps the bottom-most message pinned cleanly across every frame of view-mode resizing.',
+      'Full-Height COD Clock HUD & Liquid Glass Settings — Removed the Clock Hub Back button so the tactical COD time container fills the top space with live seconds and a top-right Settings gear launching a Liquid Glass 12hr/24hr and system/custom timezone switcher.',
+      'Mobile +15% Font Scale & Vertical Workspace Studio — Boosted container typography readability by 15% on mobile viewports and upgraded mobile Workspace Studio to smooth up/down vertical scrolling with press-and-hold card reordering.',
+    ],
+  },
+  {
     id: 'rel-v272-clock-board-polish-fix',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -655,7 +671,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 29 · v2.72 · Minor Fix
+                        Dec 29 · v2.73 · Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

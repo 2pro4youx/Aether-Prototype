@@ -49,11 +49,18 @@ export interface EclipseClockMilestoneAlert {
   kind: 'checkpoint' | 'completed' | 'alarm';
 }
 
+export interface EclipseClockPreferences {
+  hourFormat: '12' | '24';
+  timezoneMode: 'system' | 'custom';
+  customTimeZone: string;
+}
+
 export interface EclipseClockState {
   timers: EclipseClockTimer[];
   stopwatch: EclipseClockStopwatch;
   alarms: EclipseClockAlarm[];
   activeTool: EclipseClockTab;
+  preferences: EclipseClockPreferences;
 }
 
 export const ECLIPSE_CLOCK_STORAGE_KEY = 'aether_eclipse_clock_v1';
@@ -61,6 +68,34 @@ export const ECLIPSE_CLOCK_CHANGE_EVENT = 'aether-eclipse-clock-changed';
 
 export const SMALL_TIMER_THRESHOLD_MS = 3 * 60_000; // <= 3 minutes stays visible while running
 export const FINAL_STRETCH_THRESHOLD_MS = 60_000; // pop back up in last 60s of long timers
+
+export function getSystemTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+export function resolveEffectiveTimeZone(prefs?: Partial<EclipseClockPreferences>): string {
+  if (prefs?.timezoneMode === 'custom' && typeof prefs.customTimeZone === 'string' && prefs.customTimeZone.trim()) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: prefs.customTimeZone.trim() }).format(new Date());
+      return prefs.customTimeZone.trim();
+    } catch {
+      return getSystemTimeZone();
+    }
+  }
+  return getSystemTimeZone();
+}
+
+export function createDefaultEclipseClockPreferences(): EclipseClockPreferences {
+  return {
+    hourFormat: '12',
+    timezoneMode: 'system',
+    customTimeZone: getSystemTimeZone(),
+  };
+}
 
 export function createDefaultEclipseClockState(): EclipseClockState {
   return {
@@ -73,6 +108,7 @@ export function createDefaultEclipseClockState(): EclipseClockState {
     },
     alarms: [],
     activeTool: 'timer',
+    preferences: createDefaultEclipseClockPreferences(),
   };
 }
 
@@ -176,7 +212,18 @@ export function normalizeEclipseClockState(raw: unknown): EclipseClockState {
   const activeTool: EclipseClockTab =
     obj.activeTool === 'stopwatch' || obj.activeTool === 'alarm' ? obj.activeTool : 'timer';
 
-  return { timers, stopwatch, alarms, activeTool };
+  const rawPrefs =
+    obj.preferences && typeof obj.preferences === 'object' ? obj.preferences : base.preferences;
+  const preferences: EclipseClockPreferences = {
+    hourFormat: rawPrefs.hourFormat === '24' ? '24' : '12',
+    timezoneMode: rawPrefs.timezoneMode === 'custom' ? 'custom' : 'system',
+    customTimeZone:
+      typeof rawPrefs.customTimeZone === 'string' && rawPrefs.customTimeZone.trim()
+        ? rawPrefs.customTimeZone.trim()
+        : getSystemTimeZone(),
+  };
+
+  return { timers, stopwatch, alarms, activeTool, preferences };
 }
 
 export function loadEclipseClockState(): EclipseClockState {
@@ -242,10 +289,18 @@ export function formatStopwatchDigits(ms: number): { main: string; centis: strin
   };
 }
 
-export function formatAlarmTimeLabel(hour: number, minute: number): string {
-  const d = new Date();
-  d.setHours(hour, minute, 0, 0);
-  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export function formatAlarmTimeLabel(
+  hour: number,
+  minute: number,
+  hourFormat: '12' | '24' = '12'
+): string {
+  const h24 = Math.max(0, Math.min(23, Math.floor(hour)));
+  const min = Math.max(0, Math.min(59, Math.floor(minute)));
+  if (hourFormat === '24') {
+    return `${String(h24).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
+  const h12 = h24 % 12 || 12;
+  return `${String(h12).padStart(2, '0')}:${String(min).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
 }
 
 export function isSmallTimerDuration(totalMs: number): boolean {

@@ -14,7 +14,7 @@ import {
   Sparkles,
   GripHorizontal,
 } from 'lucide-react';
-import { motion, AnimatePresence, Reorder } from 'motion/react';
+import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import { Workspace, ColorPalette } from '../types';
 import { useSmoothHoverHorizontalScroll } from '../hooks/useSmoothHoverHorizontalScroll';
 import { useLowEndMode } from '../utils/lowEndMode';
@@ -35,6 +35,366 @@ interface WorkspaceSelectorBarProps {
   darkMode: boolean;
 }
 
+interface WorkspaceStudioItemProps {
+  ws: Workspace;
+  wsIdx: number;
+  isDesktop: boolean;
+  isOpen: boolean;
+  isActive: boolean;
+  isHighlighted: boolean;
+  isDragged: boolean;
+  darkMode: boolean;
+  lowEndMode: boolean;
+  activePalette: ColorPalette;
+  justDraggedRef: React.MutableRefObject<boolean>;
+  onDragStartItem: (wsId: string) => void;
+  onDragEndItem: () => void;
+  onSelectWorkspace: (wsId: string) => void;
+  onHoverEnter: (wsId: string) => void;
+  onHoverLeave: () => void;
+  onStartEdit: (ws: Workspace) => void;
+  onCloseCard: (e: React.MouseEvent, wsId: string) => void;
+  registerCardRef: (wsId: string, el: HTMLDivElement | null) => void;
+}
+
+const WorkspaceStudioItem: React.FC<WorkspaceStudioItemProps> = React.memo(({
+  ws,
+  wsIdx,
+  isDesktop,
+  isOpen,
+  isActive,
+  isHighlighted,
+  isDragged,
+  darkMode,
+  lowEndMode,
+  activePalette,
+  justDraggedRef,
+  onDragStartItem,
+  onDragEndItem,
+  onSelectWorkspace,
+  onHoverEnter,
+  onHoverLeave,
+  onStartEdit,
+  onCloseCard,
+  registerCardRef,
+}) => {
+  const dragControls = useDragControls();
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const [isHoldArmed, setIsHoldArmed] = useState(false);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearHoldTimer, []);
+
+  return (
+    <Reorder.Item
+      value={ws}
+      layout="position"
+      dragListener={isDesktop}
+      dragControls={dragControls}
+      exit={{
+        opacity: 0,
+        scale: 0.92,
+        transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+      }}
+      transition={{
+        layout: {
+          type: 'spring',
+          stiffness: 220,
+          damping: 26,
+          mass: 0.9,
+        },
+      }}
+      dragTransition={{
+        bounceStiffness: 240,
+        bounceDamping: 26,
+        power: 0.18,
+        timeConstant: 240,
+      }}
+      whileHover={
+        isDesktop
+          ? {
+              y: -4,
+              scale: 1.015,
+              transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+            }
+          : undefined
+      }
+      whileDrag={{
+        scale: 1.025,
+        y: isDesktop ? -6 : 0,
+        zIndex: 60,
+        transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
+      }}
+      onPointerDown={(e) => {
+        pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+        justDraggedRef.current = false;
+        if (!isDesktop) {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('[data-ws-card-action="true"], button')) return;
+          clearHoldTimer();
+          holdTimerRef.current = window.setTimeout(() => {
+            holdTimerRef.current = null;
+            justDraggedRef.current = true;
+            setIsHoldArmed(true);
+            try {
+              if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                navigator.vibrate(14);
+              }
+            } catch {
+              // ignore haptic restrictions
+            }
+            dragControls.start(e);
+          }, 280);
+        }
+      }}
+      onPointerMove={(e) => {
+        if (!isDesktop && holdTimerRef.current !== null && pointerDownPosRef.current) {
+          const dist = Math.hypot(
+            e.clientX - pointerDownPosRef.current.x,
+            e.clientY - pointerDownPosRef.current.y
+          );
+          if (dist > 8) {
+            clearHoldTimer();
+          }
+        }
+      }}
+      onPointerUp={() => {
+        clearHoldTimer();
+        setIsHoldArmed(false);
+        if (justDraggedRef.current) {
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 120);
+        }
+      }}
+      onPointerCancel={() => {
+        clearHoldTimer();
+        setIsHoldArmed(false);
+      }}
+      onDragStart={() => {
+        onDragStartItem(ws.id);
+      }}
+      onDrag={(_e, info) => {
+        if (
+          !justDraggedRef.current &&
+          Math.hypot(info.offset.x, info.offset.y) >= 8
+        ) {
+          justDraggedRef.current = true;
+        }
+      }}
+      onDragEnd={() => {
+        clearHoldTimer();
+        setIsHoldArmed(false);
+        onDragEndItem();
+        if (justDraggedRef.current) {
+          window.setTimeout(() => {
+            justDraggedRef.current = false;
+          }, 100);
+        }
+      }}
+      style={{ willChange: 'transform' }}
+      className={`relative group shrink-0 select-none ${
+        !isDesktop ? (isHoldArmed || isDragged ? 'w-full touch-none z-50' : 'w-full touch-pan-y') : ''
+      } ${isDragged || isHoldArmed ? 'cursor-grabbing z-50' : 'cursor-grab active:cursor-grabbing'}`}
+      onClick={(e) => {
+        const downPos = pointerDownPosRef.current;
+        pointerDownPosRef.current = null;
+        const movedFar =
+          downPos !== null &&
+          Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) >= 8;
+        if (justDraggedRef.current || isHoldArmed || movedFar || !isOpen) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-ws-card-action="true"], button')) return;
+        onSelectWorkspace(ws.id);
+      }}
+      onMouseEnter={() => {
+        if (isDesktop && isOpen && !isDragged) {
+          onHoverEnter(ws.id);
+        }
+      }}
+      onMouseLeave={onHoverLeave}
+    >
+      <div
+        ref={(el) => {
+          registerCardRef(ws.id, el);
+        }}
+        onPointerLeave={onHoverLeave}
+        data-active={isActive ? 'true' : 'false'}
+        data-focused={isHighlighted ? 'true' : 'false'}
+        style={{
+          borderColor:
+            isHoldArmed || isDragged
+              ? activePalette.primary
+              : isHighlighted
+              ? activePalette.primary
+              : isActive
+              ? `${activePalette.primary}75`
+              : darkMode
+              ? 'rgba(255,255,255,0.12)'
+              : 'rgba(148,163,184,0.38)',
+          boxShadow: lowEndMode
+            ? isHighlighted || isHoldArmed
+              ? `0 0 0 1px ${activePalette.primary}`
+              : undefined
+            : isHoldArmed || isDragged
+            ? `0 0 28px -2px ${activePalette.primary}85, 0 0 0 1.5px ${activePalette.primary}, 0 14px 32px -10px rgba(0,0,0,0.55)`
+            : isHighlighted
+            ? `0 0 26px -3px ${activePalette.primary}68, 0 0 0 1px ${activePalette.primary}90, 0 12px 30px -10px rgba(0,0,0,0.48)`
+            : isActive
+            ? `0 0 16px -6px ${activePalette.primary}34`
+            : undefined,
+        }}
+        className={`${
+          isDesktop ? 'w-84 h-full' : 'w-full'
+        } rounded-2xl md:rounded-3xl p-3.5 md:p-5 border transition-[border-color,box-shadow,background-color,transform] duration-200 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
+          isHighlighted ? 'shadow-xl' : 'shadow-sm'
+        } ${isHoldArmed && !isDesktop ? 'scale-[1.015]' : ''}`}
+      >
+        {/* Liquid Glass Chromatic Specular Layer */}
+        <div className="liquidglass pointer-events-none" aria-hidden="true" />
+
+        <div className="space-y-1.5 md:space-y-2 relative z-20 isolate">
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex items-center gap-1.5 text-[10px] md:text-[11px] font-mono text-slate-400 relative z-20 min-w-0">
+              <GripHorizontal className="w-3.5 h-3.5 opacity-55 group-hover:opacity-90 transition-opacity shrink-0" />
+              <Folder className="w-3 h-3 shrink-0" />
+              <span className="truncate max-w-[140px] md:max-w-[100px]">{ws.folder || 'Assorted Workspaces'}</span>
+            </div>
+
+            {/* Actions: Edit pencil, Close tab, and Active Badge */}
+            <div
+              data-ws-card-action="true"
+              className="flex items-center gap-0.5 md:gap-1 relative z-20 shrink-0"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => onStartEdit(ws)}
+                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                title="Edit workspace name & description"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => onCloseCard(e, ws.id)}
+                className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                title="Remove workspace from studio (saved in My Library)"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+
+              {isActive && (
+                <span
+                  className="flex items-center gap-0.5 md:gap-1 text-[9px] md:text-[10px] font-bold uppercase tracking-wider px-1.5 md:px-2 py-0.5 rounded-full ml-0.5 md:ml-1"
+                  style={{
+                    backgroundColor: `${activePalette.primary}25`,
+                    color: activePalette.primary,
+                  }}
+                >
+                  <Check className="w-2.5 h-2.5 md:w-3 md:h-3 stroke-[3]" />
+                  <span>Active</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <h3
+            className={`text-sm font-bold truncate transition relative z-20 ${
+              isActive
+                ? darkMode
+                  ? 'text-white'
+                  : 'text-slate-950'
+                : darkMode
+                ? 'text-slate-200 group-hover:text-white'
+                : 'text-slate-800 group-hover:text-slate-950'
+            }`}
+          >
+            {ws.name}
+          </h3>
+
+          <p
+            className={`text-xs line-clamp-1 md:line-clamp-2 leading-relaxed relative z-20 ${
+              darkMode ? 'text-slate-400' : 'text-slate-600'
+            }`}
+          >
+            {ws.description || 'Dedicated workspace with independent sources, Aether-Note canvas, and AI chats.'}
+          </p>
+        </div>
+
+        {/* Synchronized Components Metrics */}
+        <div
+          className={`mt-2.5 pt-2 md:mt-4 md:pt-3 border-t flex items-center justify-between text-[10.5px] md:text-[11px] font-medium relative z-20 isolate ${
+            darkMode ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-600'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 md:gap-3 relative z-20">
+            {ws.mode !== 'onenote-only' ? (
+              <span className="flex items-center gap-1" title="Exclusive sources in Aether Studio">
+                <BookOpen className="w-3 h-3" style={{ color: activePalette.primary }} />
+                <span>{ws.sources?.length || 0}</span>
+              </span>
+            ) : (
+              <span
+                className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
+                style={{
+                  borderColor: `${activePalette.primary}40`,
+                  color: activePalette.primary,
+                  backgroundColor: `${activePalette.primary}15`,
+                }}
+              >
+                Aether-Note Only
+              </span>
+            )}
+            <span className="flex items-center gap-1" title="Exclusive notebooks in Aether-Note">
+              <FileText className="w-3 h-3 text-cyan-400" />
+              <span>{ws.notebooks?.length || 0}</span>
+            </span>
+            {ws.mode !== 'onenote-only' && (
+              <span className="flex items-center gap-1" title="Exclusive Gemini conversations">
+                <Bot className="w-3 h-3 text-emerald-400" />
+                <span>{ws.conversations?.length || 0}</span>
+              </span>
+            )}
+          </div>
+
+          <span className="flex items-center gap-2 relative z-20">
+            {wsIdx < 9 && (
+              <span
+                className={`hidden md:inline font-mono text-[9.5px] tabular-nums ${
+                  isHighlighted
+                    ? darkMode
+                      ? 'text-slate-200 font-semibold'
+                      : 'text-slate-800 font-semibold'
+                    : darkMode
+                    ? 'text-slate-500'
+                    : 'text-slate-400'
+                }`}
+              >
+                Alt+{wsIdx + 1}
+              </span>
+            )}
+            <span className="adaptive-icon-btn text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5 md:gap-1">
+              <span className="mobile-hide-icon-text">Open</span>
+              <ArrowRight className="w-3 h-3 shrink-0" />
+            </span>
+          </span>
+        </div>
+      </div>
+    </Reorder.Item>
+  );
+});
+
 export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.memo(({
   isOpen,
   onClose,
@@ -51,6 +411,9 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   darkMode,
 }) => {
   const [lowEndMode] = useLowEndMode();
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<string | null>(null);
   const [focusedWorkspaceId, setFocusedWorkspaceId] = useState<string | null>(null);
   const [keyboardPreviewId, setKeyboardPreviewId] = useState<string | null>(null);
@@ -59,12 +422,18 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
   const [editDesc, setEditDesc] = useState('');
   const [draggedWorkspaceId, setDraggedWorkspaceId] = useState<string | null>(null);
   const justDraggedRef = useRef(false);
-  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsDesktop(window.innerWidth >= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   useSmoothHoverHorizontalScroll(carouselRef, {
-    enabled: isOpen,
+    enabled: isOpen && isDesktop,
     edgeZoneRatio: 0.14,
     maxHoverSpeed: 5.5,
     wheelMultiplier: 1.2,
@@ -339,9 +708,9 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
         {/* Liquid Glass Chromatic Specular Layer */}
         <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
 
-        <div className="max-w-[1720px] mx-auto px-3 md:px-8 py-2.5 md:py-4 space-y-2 md:space-y-4 relative z-20 isolate max-h-[78dvh] overflow-y-auto md:max-h-none md:overflow-visible">
+        <div className="max-w-[1720px] mx-auto px-3 md:px-8 py-2.5 md:py-4 flex flex-col max-h-[78dvh] md:block md:max-h-none space-y-2 md:space-y-4 relative z-20 isolate">
           {/* Bar Header */}
-          <div className="flex flex-nowrap md:flex-wrap items-center justify-between gap-2 relative z-20">
+          <div className="flex flex-nowrap md:flex-wrap items-center justify-between gap-2 relative z-20 shrink-0">
             <div className="flex items-center gap-2 md:gap-3 min-w-0 relative z-20">
               <div
                 className="w-7 h-7 md:w-8 md:h-8 rounded-lg md:rounded-xl flex items-center justify-center shadow-sm shrink-0"
@@ -365,6 +734,11 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                   >
                     Independent Workspaces
                   </span>
+                  {!isDesktop && openWorkspaces.length > 1 && (
+                    <span className={`text-[9.5px] font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Hold card to reorder
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -399,20 +773,28 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
             </div>
           </div>
 
-          {/* Workspace Cards Carousel / Grid with Drag-and-Drop Reorder, Smooth Horizontal Scroll & Removal Animation */}
+          {/* Workspace Cards Carousel (Desktop Horizontal) / Stack (Mobile Vertical Up-Down Scroll + Hold-to-Drag) */}
           <div
             ref={carouselRef}
             data-lenis-prevent
             data-lenis-prevent-wheel
-            className="pt-1 pb-2 px-1 md:pt-14 md:pb-16 md:px-12 overflow-x-auto no-scrollbar [scroll-behavior:auto] [overflow-anchor:none] overscroll-x-contain"
+            className={
+              isDesktop
+                ? 'pt-14 pb-16 px-12 overflow-x-auto no-scrollbar [scroll-behavior:auto] [overflow-anchor:none] overscroll-x-contain'
+                : 'flex-1 min-h-0 pt-1 pb-2 px-0.5 overflow-y-auto overflow-x-hidden custom-scrollbar [overflow-anchor:none] overscroll-y-contain touch-pan-y'
+            }
           >
             {openWorkspaces.length > 0 && (
               <Reorder.Group
-                axis="x"
+                axis={isDesktop ? 'x' : 'y'}
                 values={openWorkspaces}
                 onReorder={(newOrder) => onReorderWorkspaces?.(newOrder)}
                 layoutScroll
-                className="flex items-stretch gap-3 md:gap-6 w-max min-w-full"
+                className={
+                  isDesktop
+                    ? 'flex items-stretch gap-6 w-max min-w-full'
+                    : 'flex flex-col items-stretch gap-2.5 w-full'
+                }
               >
                 <AnimatePresence mode="popLayout" initial={false}>
                   {openWorkspaces.map((ws, wsIdx) => {
@@ -423,255 +805,36 @@ export const WorkspaceSelectorBar: React.FC<WorkspaceSelectorBarProps> = React.m
                     const isDragged = draggedWorkspaceId === ws.id;
 
                     return (
-                      <Reorder.Item
+                      <WorkspaceStudioItem
                         key={ws.id}
-                        value={ws}
-                        layout="position"
-                        exit={{
-                          opacity: 0,
-                          scale: 0.92,
-                          transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                        ws={ws}
+                        wsIdx={wsIdx}
+                        isDesktop={isDesktop}
+                        isOpen={isOpen}
+                        isActive={isActive}
+                        isHighlighted={isHighlighted}
+                        isDragged={isDragged}
+                        darkMode={darkMode}
+                        lowEndMode={lowEndMode}
+                        activePalette={activePalette}
+                        justDraggedRef={justDraggedRef}
+                        onDragStartItem={(id) => setDraggedWorkspaceId(id)}
+                        onDragEndItem={() => setDraggedWorkspaceId(null)}
+                        onSelectWorkspace={onSelectWorkspace}
+                        onHoverEnter={(id) => {
+                          setHoveredWorkspaceId(id);
+                          setFocusedWorkspaceId(id);
+                          setKeyboardPreviewId(null);
                         }}
-                        transition={{
-                          layout: {
-                            type: 'spring',
-                            stiffness: 220,
-                            damping: 26,
-                            mass: 0.9,
-                          },
+                        onHoverLeave={() => setHoveredWorkspaceId(null)}
+                        onStartEdit={handleStartEdit}
+                        onCloseCard={handleCloseCard}
+                        registerCardRef={(id, el) => {
+                          cardRefs.current[id] = el;
                         }}
-                        dragTransition={{
-                          bounceStiffness: 240,
-                          bounceDamping: 26,
-                          power: 0.18,
-                          timeConstant: 240,
-                        }}
-                        whileHover={{
-                          y: -4,
-                          scale: 1.015,
-                          transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
-                        }}
-                        whileDrag={{
-                          scale: 1.03,
-                          y: -6,
-                          zIndex: 60,
-                          transition: { duration: 0.18, ease: [0.16, 1, 0.3, 1] },
-                        }}
-                        onPointerDown={(e) => {
-                          pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
-                          justDraggedRef.current = false;
-                        }}
-                        onDragStart={() => {
-                          setDraggedWorkspaceId(ws.id);
-                        }}
-                        onDrag={(_e, info) => {
-                          if (
-                            !justDraggedRef.current &&
-                            Math.hypot(info.offset.x, info.offset.y) >= 8
-                          ) {
-                            justDraggedRef.current = true;
-                          }
-                        }}
-                        onDragEnd={() => {
-                          setDraggedWorkspaceId(null);
-                          if (justDraggedRef.current) {
-                            window.setTimeout(() => {
-                              justDraggedRef.current = false;
-                            }, 80);
-                          }
-                        }}
-                        style={{ willChange: 'transform' }}
-                        className={`relative group shrink-0 select-none ${
-                          isDragged ? 'cursor-grabbing z-50' : 'cursor-grab active:cursor-grabbing'
-                        }`}
-                        onClick={(e) => {
-                          const downPos = pointerDownPosRef.current;
-                          pointerDownPosRef.current = null;
-                          const movedFar =
-                            downPos !== null &&
-                            Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) >= 8;
-                          if (justDraggedRef.current || movedFar || !isOpen) return;
-                          const target = e.target as HTMLElement | null;
-                          if (target?.closest('[data-ws-card-action="true"], button')) return;
-                          onSelectWorkspace(ws.id);
-                        }}
-                        onMouseEnter={() => {
-                          if (isOpen && !draggedWorkspaceId) {
-                            setHoveredWorkspaceId(ws.id);
-                            setFocusedWorkspaceId(ws.id);
-                            setKeyboardPreviewId(null);
-                          }
-                        }}
-                        onMouseLeave={() => setHoveredWorkspaceId(null)}
-                      >
-                        <div
-                          ref={(el) => {
-                            cardRefs.current[ws.id] = el;
-                          }}
-                          onPointerLeave={() => {
-                            setHoveredWorkspaceId(null);
-                          }}
-                          data-active={isActive ? 'true' : 'false'}
-                          data-focused={isHighlighted ? 'true' : 'false'}
-                          style={{
-                            borderColor: isHighlighted
-                              ? activePalette.primary
-                              : isActive
-                              ? `${activePalette.primary}75`
-                              : darkMode
-                              ? 'rgba(255,255,255,0.12)'
-                              : 'rgba(148,163,184,0.38)',
-                            boxShadow: lowEndMode
-                              ? isHighlighted
-                                ? `0 0 0 1px ${activePalette.primary}`
-                                : undefined
-                              : isHighlighted
-                              ? `0 0 26px -3px ${activePalette.primary}68, 0 0 0 1px ${activePalette.primary}90, 0 12px 30px -10px rgba(0,0,0,0.48)`
-                              : isActive
-                              ? `0 0 16px -6px ${activePalette.primary}34`
-                              : undefined,
-                          }}
-                          className={`w-[220px] sm:w-[250px] md:w-84 md:max-w-none h-full rounded-2xl md:rounded-3xl p-3 md:p-5 border transition-[border-color,box-shadow,background-color] duration-200 flex flex-col justify-between relative overflow-hidden workspace-studio-subcard liquid-glass-tile no-lift ${
-                            isHighlighted ? 'shadow-xl' : 'shadow-sm'
-                          }`}
-                        >
-                          {/* Liquid Glass Chromatic Specular Layer */}
-                          <div className="liquidglass pointer-events-none" aria-hidden="true" />
-
-                  <div className="space-y-1.5 md:space-y-2 relative z-20 isolate">
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="flex items-center gap-1 md:gap-1.5 text-[10px] md:text-[11px] font-mono text-slate-400 relative z-20 min-w-0">
-                            <GripHorizontal className="w-3 h-3 md:w-3.5 md:h-3.5 opacity-45 group-hover:opacity-90 transition-opacity shrink-0" />
-                            <Folder className="w-3 h-3 shrink-0" />
-                            <span className="truncate max-w-[74px] md:max-w-[100px]">{ws.folder || 'Assorted Workspaces'}</span>
-                          </div>
-
-                          {/* Actions: Edit pencil, Close tab, and Active Badge */}
-                          <div
-                            data-ws-card-action="true"
-                            className="flex items-center gap-0.5 md:gap-1 relative z-20 shrink-0"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleStartEdit(ws)}
-                              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-                              title="Edit workspace name & description"
-                            >
-                              <Pencil className="w-3 h-3 md:w-3.5 md:h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={(e) => handleCloseCard(e, ws.id)}
-                              className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
-                              title="Remove workspace from studio (saved in My Library)"
-                            >
-                              <X className="w-3 h-3 md:w-3.5 md:h-3.5" />
-                            </button>
-
-                        {isActive && (
-                          <span
-                            className="flex items-center gap-0.5 md:gap-1 text-[9px] md:text-[10px] font-bold uppercase tracking-wider px-1.5 md:px-2 py-0.5 rounded-full ml-0.5 md:ml-1"
-                            style={{
-                              backgroundColor: `${activePalette.primary}25`,
-                              color: activePalette.primary,
-                            }}
-                          >
-                            <Check className="w-2.5 h-2.5 md:w-3 md:h-3 stroke-[3]" />
-                            <span className="hidden md:inline">Active</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <h3
-                      className={`text-xs md:text-sm font-bold truncate transition relative z-20 ${
-                        isActive
-                          ? darkMode
-                            ? 'text-white'
-                            : 'text-slate-950'
-                          : darkMode
-                          ? 'text-slate-200 group-hover:text-white'
-                          : 'text-slate-800 group-hover:text-slate-950'
-                      }`}
-                    >
-                      {ws.name}
-                    </h3>
-
-                    <p
-                      className={`hidden md:block text-xs line-clamp-2 leading-relaxed relative z-20 ${
-                        darkMode ? 'text-slate-400' : 'text-slate-600'
-                      }`}
-                    >
-                      {ws.description || 'Dedicated workspace with independent sources, Aether-Note canvas, and AI chats.'}
-                    </p>
-                  </div>
-
-                  {/* Synchronized Components Metrics */}
-                  <div
-                    className={`mt-2.5 pt-2 md:mt-4 md:pt-3 border-t flex items-center justify-between text-[10px] md:text-[11px] font-medium relative z-20 isolate ${
-                      darkMode ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 md:gap-3 relative z-20">
-                      {ws.mode !== 'onenote-only' ? (
-                        <span className="flex items-center gap-1" title="Exclusive sources in Aether Studio">
-                          <BookOpen className="w-3 h-3" style={{ color: activePalette.primary }} />
-                          <span>{ws.sources?.length || 0}</span>
-                        </span>
-                      ) : (
-                        <span
-                          className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
-                          style={{
-                            borderColor: `${activePalette.primary}40`,
-                            color: activePalette.primary,
-                            backgroundColor: `${activePalette.primary}15`,
-                          }}
-                        >
-                          Aether-Note Only
-                        </span>
-                      )}
-                      <span className="flex items-center gap-1" title="Exclusive notebooks in Aether-Note">
-                        <FileText className="w-3 h-3 text-cyan-400" />
-                        <span>{ws.notebooks?.length || 0}</span>
-                      </span>
-                      {ws.mode !== 'onenote-only' && (
-                        <span className="flex items-center gap-1" title="Exclusive Gemini conversations">
-                          <Bot className="w-3 h-3 text-emerald-400" />
-                          <span>{ws.conversations?.length || 0}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <span className="flex items-center gap-2 relative z-20">
-                      {wsIdx < 9 && (
-                        <span
-                          className={`hidden md:inline font-mono text-[9.5px] tabular-nums ${
-                            isHighlighted
-                              ? darkMode
-                                ? 'text-slate-200 font-semibold'
-                                : 'text-slate-800 font-semibold'
-                              : darkMode
-                              ? 'text-slate-500'
-                              : 'text-slate-400'
-                          }`}
-                        >
-                          Alt+{wsIdx + 1}
-                        </span>
-                      )}
-                      <span className="adaptive-icon-btn text-[10px] text-slate-400 group-hover:translate-x-0.5 transition-transform flex items-center gap-0.5 md:gap-1">
-                        <span className="mobile-hide-icon-text">Open</span>
-                        <ArrowRight className="w-3 h-3 shrink-0" />
-                      </span>
-                    </span>
-                  </div>
-                </div>
-              </Reorder.Item>
-            );
-          })}
+                      />
+                    );
+                  })}
                 </AnimatePresence>
               </Reorder.Group>
             )}

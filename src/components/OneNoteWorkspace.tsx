@@ -9317,8 +9317,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const contentInnerRef = useRef<HTMLDivElement>(null);
+  const dockShiftColRef = useRef<HTMLDivElement>(null);
   const eclip5eModeBlurActiveRef = useRef(false);
-  const dockShiftX = useMotionValue(0);
+  const dockShiftXRef = useRef<number>(0);
   const dockAnimControlsRef = useRef<ReturnType<typeof animate> | null>(null);
 
   useEffect(() => {
@@ -9330,9 +9331,21 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     let anchorBlockTop: number | null = null;
 
     const getColumnEl = () => {
+      if (dockShiftColRef.current) return dockShiftColRef.current;
       const inner = contentInnerRef.current;
       if (!inner) return null;
       return (inner.firstElementChild as HTMLElement | null) || inner;
+    };
+
+    const setColShiftX = (col: HTMLElement, x: number, active: boolean) => {
+      dockShiftXRef.current = x;
+      if (!active || Math.abs(x) < 0.05) {
+        col.style.transform = '';
+        col.style.willChange = '';
+      } else {
+        col.style.willChange = 'transform';
+        col.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+      }
     };
 
     const findAnchorBlock = (scroller: HTMLElement) => {
@@ -9360,7 +9373,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         anchorBlockTop = null;
         return;
       }
-      // Measure live visual rect (including any active mid-spring dockShiftX) for seamless interruption
+      // Measure live visual rect (including any active mid-spring translate3d) for seamless interruption
       const rect = col.getBoundingClientRect();
       beforeCenterX = rect.width > 0 ? rect.left + rect.width / 2 : null;
       beforeLeft = rect.width > 0 ? rect.left : null;
@@ -9396,12 +9409,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         beforeWidth = null;
         anchorBlockId = null;
         anchorBlockTop = null;
-        dockShiftX.jump(0);
+        setColShiftX(col, 0, false);
         return;
       }
 
-      // Snap offset to resting 0 before measuring target layout coordinates
-      dockShiftX.jump(0);
+      // Synchronously clear transform in-place before measuring true target layout coordinates (zero async RAF flash)
+      setColShiftX(col, 0, false);
 
       // Preserve reading scroll position if responsive padding re-wrapped lines above viewport
       if (scroller && anchorBlockId && anchorBlockTop !== null) {
@@ -9412,9 +9425,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         const anchoredEl = scroller.querySelector<HTMLElement>(`[data-block-id="${escapedId}"]`);
         if (anchoredEl) {
           const afterTop = anchoredEl.getBoundingClientRect().top;
-          const dyScroll = Math.round(afterTop - anchorBlockTop);
+          const dyScroll = afterTop - anchorBlockTop;
           if (Math.abs(dyScroll) >= 2) {
-            scroller.scrollTop += dyScroll;
+            scroller.scrollTop += Math.round(dyScroll);
           }
         }
       }
@@ -9423,14 +9436,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       const afterRect = col.getBoundingClientRect();
       const afterCenterX = afterRect.left + afterRect.width / 2;
-      const centerDx = Math.round(beforeCenterX - afterCenterX);
-      const leftDx = Math.round(beforeLeft - afterRect.left);
+      const centerDx = beforeCenterX - afterCenterX;
+      const leftDx = beforeLeft - afterRect.left;
 
       let dx = centerDx;
       if (afterRect.width < beforeWidth - 3 && beforeLeft < 64) {
         dx = leftDx;
       } else if (afterRect.width > beforeWidth + 3) {
-        const minSafeDx = Math.round(Math.min(beforeLeft, 16) - afterRect.left);
+        const minSafeDx = Math.min(beforeLeft, 16) - afterRect.left;
         if (centerDx < minSafeDx) {
           dx = minSafeDx;
         }
@@ -9440,30 +9453,41 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       beforeLeft = null;
       beforeWidth = null;
 
-      if (Math.abs(dx) < 1) {
-        dockShiftX.jump(0);
+      if (Math.abs(dx) < 0.75) {
+        setColShiftX(col, 0, false);
         contentLenisRef.current?.resize();
         return;
       }
 
-      dockShiftX.jump(dx);
+      // Write initial offset synchronously BEFORE browser paint so Frame 0 never flashes at target position
+      setColShiftX(col, dx, true);
+
       const isLowEnd =
         typeof document !== 'undefined' &&
         document.documentElement.hasAttribute('data-low-end-mode');
-      const controls = animate(
-        dockShiftX,
-        0,
-        isLowEnd
-          ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
-          : { type: 'spring', stiffness: 330, damping: 32, mass: 0.76 }
-      );
-      dockAnimControlsRef.current = controls;
-      Promise.resolve(controls).then(() => {
-        if (dockAnimControlsRef.current === controls) {
-          dockAnimControlsRef.current = null;
-        }
-        contentLenisRef.current?.resize();
+      const controls = animate(dx, 0, {
+        ...(isLowEnd
+          ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const }
+          : {
+              type: 'spring' as const,
+              stiffness: 210,
+              damping: 27,
+              mass: 0.9,
+              restDelta: 0.05,
+              restSpeed: 0.05,
+            }),
+        onUpdate: (latest) => {
+          setColShiftX(col, latest, true);
+        },
+        onComplete: () => {
+          if (dockAnimControlsRef.current === controls) {
+            dockAnimControlsRef.current = null;
+          }
+          setColShiftX(col, 0, false);
+          contentLenisRef.current?.resize();
+        },
       });
+      dockAnimControlsRef.current = controls;
     };
 
     window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
@@ -9475,9 +9499,10 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         dockAnimControlsRef.current.stop();
         dockAnimControlsRef.current = null;
       }
-      dockShiftX.jump(0);
+      const col = getColumnEl();
+      if (col) setColShiftX(col, 0, false);
     };
-  }, [isOpen, dockShiftX]);
+  }, [isOpen]);
   const pagesScrollRef = useRef<HTMLDivElement>(null);
   const pagesInnerRef = useRef<HTMLDivElement>(null);
   const insertBlockBarRef = useRef<HTMLDivElement>(null);
@@ -17250,12 +17275,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     : ''
                 }`}
               >
-                <motion.div
+                <div
+                  ref={dockShiftColRef}
                   key={`${selectedNotebookId}-${selectedSectionId}-${selectedPageId}`}
-                  style={{ x: dockShiftX }}
-                  transformTemplate={(_latest, generated) =>
-                    generated === 'translateX(0px)' || generated === 'none' ? 'none' : generated
-                  }
                   className="space-y-2 md:space-y-4"
                 >
                   {!currentNotebook ? (
@@ -17506,7 +17528,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   Select or create a page to begin drafting.
                 </div>
               )}
-                </motion.div>
+                </div>
               </div>
               );
               })()}

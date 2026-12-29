@@ -5,7 +5,7 @@
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All_Rights_Reserved-dc2626?style=for-the-badge&logo=lock&logoColor=white)](#-license--legal-notice)
 [![Use Case: Educational & Local Only](https://img.shields.io/badge/Purpose-Educational_%26_Local_Only-f59e0b?style=for-the-badge&logo=bookstack&logoColor=white)](#-terms-of-use)
 [![Redistribution: Prohibited](https://img.shields.io/badge/Redistribution_%26_Hosting-Strictly_Prohibited-991b1b?style=for-the-badge&logo=probot&logoColor=white)](#-terms-of-use)
-[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Major_Pre--Beta_(v2.72)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v272-minor-fix)
+[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Major_Pre--Beta_(v2.73)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v273)
 
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -19,26 +19,26 @@
 
 ---
 
-## 🚀 Recent Update — `v2.72` (Minor Fix)
+## 🚀 Recent Update — `v2.73`
 
-### 🔧 December 29, 2026 — **12hr Timer Dial, Percentage & Loop Clocks, Drag-Reorder Board Categories & Launcher Polish** (`v2.72` — Minor Fix)
-* **12hr Radial Timer Dial, Percentage Drain & No Extra Second Indicators:** Extended the **Eclipse** radial Timer setup hour hand up to **12 hours** (`0–12hr`), switched circular timer progress strictly to remaining **percentage** (`100% → 0%`) so ring depletion matches exact completion percentage, and removed redundant live second dots and `:ss` counters across all clock modes.
-* **Clockwise Minute-Loop Stopwatch & Larger Clock Graphics:** In **Stopwatch** mode, the filled progress ring sweeps smoothly **clockwise from `0` to `12`** each completed minute and loops seamlessly without counter-clockwise rewind; enlarged circular clock graphics in both **Eclipse Clock Studio** and minimized popups, and expanded Clock Hub's **2×2** option grid (`Timer`, `Stopwatch`, `Alarm`, `Reminders`) to fill the container cleanly with zero scrollbar.
-* **Board Category Drag-and-Drop Reorder & Direct Delete:** Enabled horizontal drag-and-drop category reordering on **Board** cards using **Workspace Studio**'s exact card spring and hover/lift animation physics, and surfaced direct category **Delete** buttons right on each column header alongside the category customizer.
-* **Launcher Utility Cleanup & Documentation Structure:** Removed the redundant minimized launcher utility button, synced **Release Changelog** entries, and organized `README.md` with quick navigation and archived release notes below.
+### ✨ December 29, 2026 — **Silky Aether-Note Spring Glides, COD Clock Telemetry, Mobile Vertical Workspace Studio & Scroll Locks** (`v2.73`)
+* **Buttery Aether-Note ⇄ Eclipse Mode Transitions:** Eliminated dock transition snap and 1-frame jitter via synchronous pre-paint `translate3d` anchoring paired with matched spring physics across **Default**, **Vertical**, and **Horizontal** Eclipse view modes.
+* **Pre-Clock Eclipse Open/Close & Bottom-Pinned View-Mode Scroll:** Rolled back Eclipse open/close animations to stutter-free GPU springs, configured chats to always open scrolled to the very bottom, and kept the bottom-most message pinned across every frame of view-mode resizing.
+* **Full-Height COD Clock HUD & Liquid Glass Settings Popup:** Removed the Clock Hub Back button so the tactical COD monospace time readout with live **seconds (`:ss`)** fills the top container cleanly, featuring a top-right **Settings** icon opening a Liquid Glass **12hr / 24hr** & **System / Custom Timezone** switcher.
+* **Mobile +15% Font Scale & Vertical Workspace Studio:** Scaled main container fonts up by **15%** on mobile screens for sharper readability and redesigned mobile **Workspace Studio** into a smooth vertical up/down stack with **hold-to-drag** card reordering.
 
 ### 🧭 Quick Navigation
 
 | Section | Jump To | Summary |
 | :--- | :--- | :--- |
-| 🚀 **Recent Update (`v2.72`)** | [Recent Update](#-recent-update--v272-minor-fix) | Latest Minor Fix (Dec 29, 2026) |
+| 🚀 **Recent Update (`v2.73`)** | [Recent Update](#-recent-update--v273) | Latest Release (Dec 29, 2026) |
 | 📖 **Overview** | [Overview](#-overview) | Core mission & architecture summary |
 | ✨ **Key Modules & Features** | [Key Modules & Features](#-key-modules--features) | Dashboard, Aether Studio, Aether-Note, Eclipse & PWA |
 | 🛠️ **Tech Stack** | [Tech Stack](#-tech-stack) | Frontend, Express/Vite proxy & offline/cloud storage |
 | 💻 **Running Locally** | [Running Locally](#-running-locally-educational-use) | Setup instructions & environment variables |
 | 🚫 **Terms of Use** | [Terms of Use](#-terms-of-use) | Permitted educational study vs. prohibited redistribution |
 | 📜 **License & Legal Notice** | [License & Legal Notice](#-license--legal-notice) | Proprietary copyright notice |
-| 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.71` → Pre-Beta) |
+| 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.72` → Pre-Beta) |
 
 ---
 
@@ -118,6 +118,11 @@ This software and its accompanying source files are made viewable strictly for *
 ## 🗂️ Previous Updates & Release Archive
 
 > Synchronized with the in-app **What's New in Aether** changelog (`ReleaseChangelogModal`).
+
+### 🔧 December 29, 2026 — **12hr Timer Dial, Percentage & Loop Clocks, Drag-Reorder Board Categories & Launcher Polish** (`v2.72` — Minor Fix)
+* **12hr Timer Dial, Percentage Countdown & Clockwise Stopwatch Loop (`v2.72`):** Extended the Eclipse radial Timer dial to 12 hours, switched circular arcs strictly to remaining percentage while removing extra second dots, looped Stopwatch clockwise fills every minute, and expanded Clock Hub 2×2 options to fill the full container.
+* **Board Category Drag-Reorder & Direct Delete (`v2.72`):** Added horizontal drag-and-drop column reordering on Board cards powered by Workspace Studio card spring physics alongside direct column Delete actions.
+* **Launcher Utility Cleanup & Documentation Structure (`v2.72`):** Removed the redundant minimized launcher utility button and organized README updates into an archive below.
 
 ### 🛠️ December 28, 2026 — **Board & Dashboard Presets, Clock-Integrated Reminders & Popup Retract Fixes** (`v2.71` — Bug Fixes & Content Addition Enhancement)
 * **Board & Dashboard Presets (`v2.71`):** Added Kanban Command and Sprint Flow Board Dashboard presets, plus Agile Sprint (*Backlog · To-Do · In Progress · Review · Done*) and Priority Horizon (*Now · Next · Later · Done*) category presets inside the Board header with smart item mapping.
