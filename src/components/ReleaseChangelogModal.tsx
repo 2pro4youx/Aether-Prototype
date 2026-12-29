@@ -47,18 +47,20 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
-    id: 'rel-v274-library-dnd-linux-fonts',
-    category: 'workspace',
+    id: 'rel-v274-studio-pdf-note-synthesis',
+    category: 'ai',
     releaseGroup: 'dec25-late',
     dateLabel: 'Dec 29, 2026 · v2.74',
-    tag: 'v2.74 Update',
-    title: 'Library Folder Nesting, Header Directory Drag-and-Drop, Studio Spring Physics & Linux Desktop Fonts',
+    tag: 'v2.74 Major Update',
+    title: 'Multi-Source Note Synthesis Algorithm, NotebookLM PDF Engine & Studio Generator Rework',
     summary:
-      'Update (v2.74): aligns Library card hover & reordering animations with Workspaces Studio spring physics, enables dragging folders into other folders or ancestor directories via header breadcrumbs and the Back button (plus workspace folder moves), and adds desktop OS detection (Windows vs. Linux) to apply native installed Linux fonts preserving Aether’s typography aesthetics.',
+      'Major Update (v2.74): introduces an intelligent multi-source note synthesis & interpretation algorithm across all three AIs (Essential Notes + automated Aether-Note Section/Page creation), upgrades PDF export to full Google NotebookLM Reference Book quality, reworks Studio Generators into a two-part layout with per-workspace Saved Studio Creations, upgrades Study Guides with all topics/subtopics and study times, temporarily disables Audio Overview (In Development), and adds Library folder nesting with Linux font parity.',
     bullets: [
-      'Workspaces Studio Physics & Library Card Hover — Matched Library folder and item grid reordering to Workspaces Studio springs (stiffness 220, damping 26, mass 0.9) with lifted hover scaling and 1.025x acrylic drag ghost preview.',
-      'Folder-to-Folder & Header Directory Drag-and-Drop — Drag folders onto the center of another folder to create/re-parent nested branches (outer edges reorder siblings smoothly), drop workspaces directly onto folders, or drag onto the header Back button, Library root, and ancestor breadcrumbs.',
-      'Desktop Windows / Linux Detection & Linux Font Parity — Automatically identifies desktop PC OS before first paint (`windows` / `linux`, excluding Android mobile devices) and maps UI, serif, monospace, code blocks, graphs, and Aether-Note font stacks to visually similar installed Linux fonts (`Ubuntu`, `Cantarell`, `Adwaita Sans`, `Noto Sans`, `Liberation Sans/Serif`, `Ubuntu Mono`, `Noto Sans Mono`, `DejaVu Sans Mono`).',
+      'Better Note Generation & Interpretation Algorithm (Essential Notes across All 3 AIs) — Fairly scans every active/attached source, retains authoritative bookish wording where clear, expands overly abstracted concepts into thorough pedagogical explanations, removes cross-source duplicates, merges complementary insights into unified Markdown, and can auto-create organized Aether-Note Sections & Pages.',
+      'NotebookLM-Grade Reference PDF Generation — Rebuilt in-app PDF generation across Aether Studio, Gemini Workspace, and Eclipse with a dual-stripe Cover Page, dynamic 2-pass Table of Contents with exact page numbers, running headers/footers, navy/amber typography hierarchy, bordered zebra tables with repeating headers on overflow, shaded callout blocks, code frames, and crisp WinAnsi typography.',
+      'Two-Part Studio Generator Rework & Saved Creations — Split Studio Generators cleanly into compact 1-click generators above (Essential Notes, Briefing Doc PDF, Study Guide, Topics Covered, Source FAQ) and a persisted Saved Studio Creations list below with 1-click Open, NotebookLM PDF Preview/Download, Aether-Note Export, and Delete.',
+      'All-Topics Time-Budgeted Study Guide & Exhaustive Briefing PDFs — Study Guide now lists every topic and subtopic across all sources with estimated study time required for each item; Briefing Doc covers every portion across all sources and auto-compiles an instant NotebookLM Reference PDF.',
+      'Audio Overview Paused (In Development) & Library Enhancements — Temporarily disabled Audio Overview with an In Dev badge while under active development, alongside Workspaces Studio spring physics in Library, folder-in-folder / header Back & breadcrumb drag-and-drop, and desktop Linux installed font parity.',
     ],
   },
   {

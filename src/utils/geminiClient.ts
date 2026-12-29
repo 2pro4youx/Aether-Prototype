@@ -2033,7 +2033,7 @@ export async function synthesizeStudyDocument(options: {
     '/api/gemini/synthesize',
     { type, sources, title, model },
     apiKey,
-    type === 'module_notes' ? 95000 : 60000
+    type === 'module_notes' || type === 'study_guide' || type === 'briefing_doc' ? 95000 : 60000
   );
 
   if (backendRes.status === 'ok') {
@@ -2060,9 +2060,16 @@ export async function synthesizeStudyDocument(options: {
       '3. Cross-check all sources for repeated/overlapping content, REMOVE duplicates, and MERGE complementary details cleanly.\n' +
       '4. Deliver the unified result as structured topic-by-topic Markdown (## Topic 1: ..., ## Topic 2: ..., ### Subtopics, tables, LaTeX math $...$/$$...$$) ready to learn topic by topic in Aether Studio or save straight into Aether-Note Sections & Pages:';
   } else if (type === 'study_guide') {
-    synthesisPrompt = 'Generate a comprehensive, structured Study Guide based on these sources. Include key concepts, core principles, vocabulary terms, and 3 review quiz questions with answers:';
+    synthesisPrompt =
+      `Generate an exhaustive Study Guide & Time-Budgeted Roadmap across ALL ${sources.length} provided sources:\n` +
+      '1. List ALL topics across all sources and EVERY subtopic under each topic (zero omissions).\n' +
+      '2. Provide realistic estimated study time for EVERY subtopic, each topic subtotal, and the grand total study time.\n' +
+      '3. Start with a Master Study Schedule Markdown table (`| Topic | Subtopics Covered | Est. Time | Mastery Focus |`), then detail each `# Topic N: ... (Est. X hr Y min)` and `## Subtopic (Est. Z min)` with clear explanations, key terms, formulas, examples, and checkpoint questions:';
   } else if (type === 'briefing_doc') {
-    synthesisPrompt = 'Generate an Executive Briefing Document synthesizing the primary findings, key quotes, and critical takeaways from these sources:';
+    synthesisPrompt =
+      `Generate an exhaustive, Google NotebookLM Reference Briefing Document formatted for book PDF export covering EVERY SINGLE PORTION of all ${sources.length} sources:\n` +
+      '1. Cover every section, mechanism, definition, evidence, nuance, and takeaway without omitting any source content.\n' +
+      '2. Organize cleanly with numbered `# Chapter 1: ...`, `# Chapter 2: ...` headings, `##` sections, `###` subsections, bordered Markdown comparison tables, `> **Key Principle:** ...` callouts, and worked examples:';
   } else if (type === 'faq') {
     synthesisPrompt = 'Generate a 5-question Frequently Asked Questions (FAQ) guide answering the most critical inquiries addressed in these sources:';
   } else if (type === 'audio_overview') {

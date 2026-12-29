@@ -53,7 +53,7 @@ import { ResponseLengthDropdown, useAiResponseLength } from './ResponseLengthDro
 import { ModeToggleButton, ModeStateIcon } from './ModeToggleButton';
 import { VoiceMicWaveformButton } from './VoiceMicWaveformButton';
 import { callGeminiChat, synthesizeStudyDocument, AVAILABLE_GEMINI_MODELS, getActiveGeminiApiKey } from '../utils/geminiClient';
-import { processAiMediaDirectives } from '../utils/aiMediaOutput';
+import { processAiMediaDirectives, buildTextPdfAttachment } from '../utils/aiMediaOutput';
 import { extractFirstName } from '../utils/personalization';
 import {
   formatSourceExpiryBadge,
@@ -117,6 +117,8 @@ import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
   scheduleWorkspaceViewMemoryFlush,
+  SavedStudioGeneratedItem,
+  StudioGeneratorKind,
 } from '../utils/workspaceViewMemory';
 
 interface NotebookLMViewProps {
@@ -947,7 +949,15 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
   }, [isLoading, scrollToBottom, scrollToElementTop]);
 
-  const [studioOutput, setStudioOutput] = useState<{ title: string; content: string } | null>(null);
+  const [studioOutput, setStudioOutput] = useState<{
+    title: string;
+    content: string;
+    type?: StudioGeneratorKind;
+    pdfAttachment?: ChatAttachment | null;
+  } | null>(null);
+  const [savedStudioItems, setSavedStudioItems] = useState<SavedStudioGeneratedItem[]>(
+    () => initialWsMem?.savedStudioItems || []
+  );
   const [savedStudioToSources, setSavedStudioToSources] = useState(false);
   const [savedStudioToOneNote, setSavedStudioToOneNote] = useState<SavedOneNotePageRef | null>(null);
 
@@ -1006,7 +1016,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     window.setTimeout(() => chatInputRef.current?.focus(), 40);
   }, []);
 
-  // Persist NotebookLM UI toggles & prompt draft per workspace
+  // Persist NotebookLM UI toggles, prompt draft & saved studio creations per workspace
   useEffect(() => {
     if (syncedWorkspaceIdRef.current !== workspaceId) return;
     patchNotebookLMViewMemory(workspaceId, {
@@ -1014,8 +1024,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
       isStudioMinimized,
       mobileActivePane,
       inputDraft: inputQuery,
+      savedStudioItems,
     });
-  }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery]);
+  }, [workspaceId, isSourcesMinimized, isStudioMinimized, mobileActivePane, inputQuery, savedStudioItems]);
 
   useEffect(() => {
     const map = deckOrbStateRef.current;
@@ -1109,6 +1120,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     wasLoadingRef.current = false;
     pendingPromptIdRef.current = null;
     setStudioOutput(null);
+    setSavedStudioItems(saved?.savedStudioItems || []);
     setSavedStudioToSources(false);
     setSavedStudioToOneNote(null);
     setReplyingTo(null);
@@ -2327,9 +2339,67 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
   };
 
+  const buildPdfForStudioItem = useCallback(
+    (item: {
+      title: string;
+      content: string;
+      type?: StudioGeneratorKind;
+      sourceNames?: string[];
+      modelUsed?: string;
+    }): ChatAttachment => {
+      const subtitleByType: Record<StudioGeneratorKind, string> = {
+        briefing_doc: 'Comprehensive Executive Briefing & Reference Manual',
+        study_guide: 'Master Study Guide, Topic Syllabus & Time Estimation',
+        module_notes: 'Unified Essential Notes & Synthesized Curriculum',
+        topics_covered: 'Complete Source Topic Audit & Conceptual Map',
+        faq: 'Essential Source Q&A & Conceptual Compendium',
+        audio_overview: 'Audio Overview Discussion Script',
+      };
+      const kind: StudioGeneratorKind = item.type || 'briefing_doc';
+      const sourceList =
+        item.sourceNames && item.sourceNames.length > 0
+          ? item.sourceNames.slice(0, 4).join(', ') + (item.sourceNames.length > 4 ? ` (+${item.sourceNames.length - 4} more)` : '')
+          : effectiveGroundingSources.slice(0, 4).map((s) => s.title).join(', ') || 'Active Studio Sources';
+
+      return buildTextPdfAttachment(item.title, item.content, 0, {
+        subtitle: subtitleByType[kind],
+        metadataLines: [
+          { label: 'Workspace', value: (workspaceName || 'Aether Studio').trim() },
+          { label: 'Sources Covered', value: sourceList },
+          { label: 'Synthesizer', value: item.modelUsed || activeModelObj.name },
+          {
+            label: 'Generated',
+            value: new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }),
+          },
+        ],
+        overviewBlurb:
+          kind === 'briefing_doc'
+            ? 'Exhaustive multi-source briefing covering every chapter, conceptual framework, analytical comparison, and practical takeaway.'
+            : kind === 'study_guide'
+            ? 'Complete curriculum inventory mapping all topics, subtopics, estimated study durations, and mastery checkpoints.'
+            : 'Structured knowledge synthesis compiled directly from grounded workspace sources in Aether Studio.',
+      });
+    },
+    [workspaceName, effectiveGroundingSources, activeModelObj.name]
+  );
+
+  const handleDownloadAttachmentPdf = useCallback((att: ChatAttachment) => {
+    const safeUrl = sanitizeSafeDownloadUrl(att.dataUrl);
+    if (!safeUrl || typeof document === 'undefined') return;
+    const a = document.createElement('a');
+    a.href = safeUrl;
+    a.download = att.name.endsWith('.pdf') ? att.name : `${att.name}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }, []);
+
   const handleStudioAction = async (
-    type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered' | 'module_notes'
+    type: StudioGeneratorKind
   ) => {
+    if (type === 'audio_overview') {
+      return;
+    }
     setSavedStudioToSources(false);
     setSavedStudioToOneNote(null);
     if (!isOnline) {
@@ -2342,7 +2412,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     if (!effectiveHasApiKey) {
       setStudioOutput({
         title: 'AI Studio Disabled · No API Key',
-        content: 'Add your Gemini API key in **Settings** to generate Study Guides, Briefing Docs, FAQs, Topic Breakdowns, Module Notes, and Audio Overviews.',
+        content: 'Add your Gemini API key in **Settings** to generate Essential Notes, Study Guides, Briefing Doc PDFs, FAQs, and Topic Breakdowns.',
       });
       return;
     }
@@ -2363,16 +2433,48 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         effectiveGroundingSources.map((s) => ({ title: s.title, content: s.content })),
         340_000
       ).packedSources;
+      const sourceNames = effectiveGroundingSources.map((s) => s.title);
       const data = await synthesizeStudyDocument({
         type,
         sources: packedStudioSources,
-        title: effectiveGroundingSources[0]?.title || 'Research Synthesis',
+        title: workspaceName?.trim() || effectiveGroundingSources[0]?.title || 'Research Synthesis',
         model: selectedModel,
+      });
+
+      const pdfAttachment =
+        type === 'briefing_doc'
+          ? buildPdfForStudioItem({
+              title: data.title,
+              content: data.content,
+              type,
+              sourceNames,
+              modelUsed: data.modelUsed,
+            })
+          : null;
+
+      const newSavedItem: SavedStudioGeneratedItem = {
+        id: `studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type,
+        title: data.title,
+        content: data.content,
+        createdAt: Date.now(),
+        sourceCount: effectiveGroundingSources.length,
+        sourceNames: sourceNames.slice(0, 8),
+        hasPdf: type === 'briefing_doc',
+        modelUsed: data.modelUsed || activeModelObj.name,
+      };
+
+      setSavedStudioItems((prev) => {
+        const next = [newSavedItem, ...prev].slice(0, 18);
+        patchNotebookLMViewMemory(workspaceId, { savedStudioItems: next });
+        return next;
       });
 
       setStudioOutput({
         title: data.title,
         content: data.content,
+        type,
+        pdfAttachment,
       });
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Synthesis failed';
@@ -4065,7 +4167,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
             </LiquidGlassTooltip>
           </motion.div>
 
-          {/* Expanded Studio Generators Deck (Animated Crossfade) */}
+          {/* Expanded Studio Generators Deck (2-Part Split: Generators Top + Saved Creations Bottom) */}
           <motion.div
             initial={false}
             animate={{
@@ -4073,9 +4175,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               pointerEvents: isStudioMinimized && !isMobileViewport ? 'none' : 'auto',
             }}
             transition={{ duration: 0.16 }}
-            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-5 flex flex-col min-h-0"
+            className="absolute inset-0 w-full md:w-[352px] p-3 md:p-4 flex flex-col min-h-0"
           >
-            <div className="flex items-center justify-between pb-2 md:pb-3 shrink-0 border-b border-white/5">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-2 shrink-0 border-b border-white/5">
               <div className="space-y-0.5">
                 <h3
                   className={`text-xs font-bold uppercase tracking-wide ${
@@ -4084,8 +4187,8 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 >
                   Studio Generators
                 </h3>
-                <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                  Synthesize active sources in 1 click
+                <p className={`text-[10.5px] ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Synthesize sources &amp; export NotebookLM PDFs
                 </p>
               </div>
 
@@ -4105,195 +4208,439 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               </button>
             </div>
 
-            {/* 5 Studio Generators — 2-column touch grid on mobile, vertical stack on desktop */}
-            <div ref={studioScrollRef} className="grid grid-cols-2 md:flex md:flex-col gap-2.5 md:gap-3 pt-3 pb-4 -mx-3 md:-mx-3.5 px-3 md:px-3.5 flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar content-start">
-              <button
-                disabled={isSynthesizing || !canUseAi}
-                title={
-                  !isOnline
-                    ? 'Offline — Studio Generators require an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to generate Audio Overview'
-                    : 'Generate a dual-host Audio Overview script'
-                }
-                onClick={() => handleStudioAction('audio_overview')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-amber-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-amber-500/15 text-amber-500 group-hover:scale-105 transition-transform shrink-0">
-                  <Headphones className="w-4 h-4" />
-                </div>
-                <div className="relative z-20 min-w-0">
-                  <p
-                    className={`font-bold md:font-semibold leading-snug ${
-                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-amber-300' : 'text-slate-900 group-hover:text-amber-600'
-                    } transition-colors`}
-                  >
-                    Audio Overview
-                  </p>
-                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Dual-host podcast script
-                  </p>
-                </div>
-              </button>
+            {/* PART 1 (TOP): Compact 2-Column Generators Grid */}
+            <div className="shrink-0 max-h-[56%] overflow-y-auto overscroll-contain no-scrollbar pt-2.5 pb-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                {/* Essential Notes */}
+                <button
+                  disabled={isSynthesizing || !canUseAi}
+                  title={
+                    !isOnline
+                      ? 'Offline — Studio Generators require an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to generate Essential Notes'
+                      : 'Scan all selected sources, expand abstracted concepts, remove duplicates, and synthesize Essential Notes in Markdown'
+                  }
+                  onClick={() => handleStudioAction('module_notes')}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-cyan-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-cyan-500/15 text-cyan-400 group-hover:scale-105 transition-transform shrink-0">
+                      <Layers className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-cyan-500/15 text-cyan-400 border border-cyan-500/25">
+                      Notes
+                    </span>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-cyan-300' : 'text-slate-900 group-hover:text-cyan-600'
+                      } transition-colors`}
+                    >
+                      Essential Notes
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Deduplicated synthesis
+                    </p>
+                  </div>
+                </button>
 
-              <button
-                disabled={isSynthesizing || !canUseAi}
-                title={
-                  !isOnline
-                    ? 'Offline — Studio Generators require an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to generate Study Guide'
-                    : 'Generate Study Guide from active sources'
-                }
-                onClick={() => handleStudioAction('study_guide')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-red-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-red-500/15 text-red-500 group-hover:scale-105 transition-transform shrink-0">
-                  <FileText className="w-4 h-4" />
-                </div>
-                <div className="relative z-20 min-w-0">
-                  <p
-                    className={`font-bold md:font-semibold leading-snug ${
-                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-red-300' : 'text-slate-900 group-hover:text-red-600'
-                    } transition-colors`}
-                  >
-                    Study Guide
-                  </p>
-                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Concepts, terms & quiz
-                  </p>
-                </div>
-              </button>
+                {/* Briefing Doc PDF */}
+                <button
+                  disabled={isSynthesizing || !canUseAi}
+                  title={
+                    !isOnline
+                      ? 'Offline — Studio Generators require an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to generate Briefing Doc PDF'
+                      : 'Generate an exhaustive NotebookLM-grade Reference PDF covering every portion of active sources'
+                  }
+                  onClick={() => handleStudioAction('briefing_doc')}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-blue-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-blue-500/15 text-blue-500 group-hover:scale-105 transition-transform shrink-0">
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-blue-500/15 text-blue-400 border border-blue-500/25">
+                      PDF Book
+                    </span>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-blue-300' : 'text-slate-900 group-hover:text-blue-600'
+                      } transition-colors`}
+                    >
+                      Briefing Doc
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      All portions · PDF
+                    </p>
+                  </div>
+                </button>
 
-              <button
-                disabled={isSynthesizing || !canUseAi}
-                title={
-                  !isOnline
-                    ? 'Offline — Studio Generators require an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to generate Briefing Doc'
-                    : 'Generate Briefing Doc from active sources'
-                }
-                onClick={() => handleStudioAction('briefing_doc')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-blue-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-blue-500/15 text-blue-500 group-hover:scale-105 transition-transform shrink-0">
-                  <FileSpreadsheet className="w-4 h-4" />
-                </div>
-                <div className="relative z-20 min-w-0">
-                  <p
-                    className={`font-bold md:font-semibold leading-snug ${
-                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-blue-300' : 'text-slate-900 group-hover:text-blue-600'
-                    } transition-colors`}
-                  >
-                    Briefing Doc
-                  </p>
-                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Key takeaways & findings
-                  </p>
-                </div>
-              </button>
+                {/* Study Guide */}
+                <button
+                  disabled={isSynthesizing || !canUseAi}
+                  title={
+                    !isOnline
+                      ? 'Offline — Studio Generators require an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to generate Study Guide'
+                      : 'Generate ALL topics, ALL subtopics, and estimated study time required to master active sources'
+                  }
+                  onClick={() => handleStudioAction('study_guide')}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-red-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-red-500/15 text-red-500 group-hover:scale-105 transition-transform shrink-0">
+                      <FileText className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-rose-500/15 text-rose-400 border border-rose-500/25 flex items-center gap-0.5">
+                      <Clock className="w-2.5 h-2.5" /> Time
+                    </span>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-red-300' : 'text-slate-900 group-hover:text-red-600'
+                      } transition-colors`}
+                    >
+                      Study Guide
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Topics, subtopics &amp; est.
+                    </p>
+                  </div>
+                </button>
 
-              <button
-                disabled={isSynthesizing || !canUseAi}
-                title={
-                  !isOnline
-                    ? 'Offline — Studio Generators require an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to generate Source FAQ'
-                    : 'Generate Source FAQ from active sources'
-                }
-                onClick={() => handleStudioAction('faq')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-purple-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-purple-500/15 text-purple-500 group-hover:scale-105 transition-transform shrink-0">
-                  <HelpCircle className="w-4 h-4" />
-                </div>
-                <div className="relative z-20 min-w-0">
-                  <p
-                    className={`font-bold md:font-semibold leading-snug ${
-                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-purple-300' : 'text-slate-900 group-hover:text-purple-600'
-                    } transition-colors`}
-                  >
-                    Source FAQ
-                  </p>
-                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Essential Q&amp;A synthesis
-                  </p>
-                </div>
-              </button>
+                {/* Topics Covered */}
+                <button
+                  disabled={isSynthesizing || !canUseAi}
+                  title={
+                    !isOnline
+                      ? 'Offline — Studio Generators require an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to generate Topics Covered'
+                      : 'Generate Topics Covered breakdown from active sources'
+                  }
+                  onClick={() => handleStudioAction('topics_covered')}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-emerald-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-emerald-500/15 text-emerald-500 group-hover:scale-105 transition-transform shrink-0">
+                      <ListChecks className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-emerald-300' : 'text-slate-900 group-hover:text-emerald-600'
+                      } transition-colors`}
+                    >
+                      Topics Covered
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Source theme map
+                    </p>
+                  </div>
+                </button>
 
-              <button
-                disabled={isSynthesizing || !canUseAi}
-                title={
-                  !isOnline
-                    ? 'Offline — Studio Generators require an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to generate Topics Covered'
-                    : 'Generate Topics Covered breakdown from active sources'
-                }
-                onClick={() => handleStudioAction('topics_covered')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-emerald-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-emerald-500/15 text-emerald-500 group-hover:scale-105 transition-transform shrink-0">
-                  <ListChecks className="w-4 h-4" />
-                </div>
-                <div className="relative z-20 min-w-0">
-                  <p
-                    className={`font-bold md:font-semibold leading-snug ${
-                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-emerald-300' : 'text-slate-900 group-hover:text-emerald-600'
-                    } transition-colors`}
-                  >
-                    Topics Covered
-                  </p>
-                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    All source themes &amp; map
-                  </p>
-                </div>
-              </button>
+                {/* Source FAQ */}
+                <button
+                  disabled={isSynthesizing || !canUseAi}
+                  title={
+                    !isOnline
+                      ? 'Offline — Studio Generators require an internet connection'
+                      : !effectiveHasApiKey
+                      ? 'Add a Gemini API key in Settings to generate Source FAQ'
+                      : 'Generate Source FAQ from active sources'
+                  }
+                  onClick={() => handleStudioAction('faq')}
+                  className="w-full p-2.5 rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-purple-400/50 flex flex-col items-start gap-1.5 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-purple-500/15 text-purple-500 group-hover:scale-105 transition-transform shrink-0">
+                      <HelpCircle className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p
+                      className={`font-bold text-[11.5px] leading-tight truncate ${
+                        darkMode ? 'text-slate-100 group-hover:text-purple-300' : 'text-slate-900 group-hover:text-purple-600'
+                      } transition-colors`}
+                    >
+                      Source FAQ
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Essential Q&amp;A
+                    </p>
+                  </div>
+                </button>
 
-              <button
-                disabled={isSynthesizing || !canUseAi}
-                title={
-                  !isOnline
-                    ? 'Offline — Studio Generators require an internet connection'
-                    : !effectiveHasApiKey
-                    ? 'Add a Gemini API key in Settings to generate Essential Notes'
-                    : 'Scan all selected sources, expand abstracted concepts, remove duplicates, and synthesize Essential Notes in Markdown'
-                }
-                onClick={() => handleStudioAction('module_notes')}
-                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-cyan-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-cyan-500/15 text-cyan-400 group-hover:scale-105 transition-transform shrink-0">
-                  <Layers className="w-4 h-4" />
+                {/* Audio Overview — Disabled (In Development) */}
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  title="Audio Overview is currently in development and temporarily disabled."
+                  className={`w-full p-2.5 rounded-xl border flex flex-col items-start gap-1.5 text-left text-xs font-medium liquid-glass-tile no-tilt opacity-50 cursor-not-allowed select-none ${
+                    darkMode ? 'border-white/10' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="w-full flex items-center justify-between gap-1.5">
+                    <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-500/80 shrink-0">
+                      <Headphones className="w-3.5 h-3.5" />
+                    </div>
+                    <span
+                      className={`text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md border ${
+                        darkMode
+                          ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                          : 'bg-amber-50 text-amber-700 border-amber-300'
+                      }`}
+                    >
+                      In Dev
+                    </span>
+                  </div>
+                  <div className="min-w-0 w-full">
+                    <p className={`font-bold text-[11.5px] leading-tight truncate ${darkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                      Audio Overview
+                    </p>
+                    <p className={`text-[9.5px] mt-0.5 line-clamp-1 ${darkMode ? 'text-slate-500' : 'text-slate-500'}`}>
+                      Podcast · In development
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {isSynthesizing && (
+                <div
+                  className={`p-2 rounded-xl border text-[11px] flex items-center gap-2 font-mono mt-2.5 ${
+                    darkMode
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      : 'bg-amber-100/90 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span className="truncate">Synthesizing document...</span>
                 </div>
-                <div className="relative z-20 min-w-0">
-                  <p
-                    className={`font-bold md:font-semibold leading-snug ${
-                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-cyan-300' : 'text-slate-900 group-hover:text-cyan-600'
-                    } transition-colors`}
-                  >
-                    Essential Notes
-                  </p>
-                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Deduplicated topic-by-topic synthesis
-                  </p>
-                </div>
-              </button>
+              )}
             </div>
 
-            {isSynthesizing && (
-              <div
-                className={`p-2.5 rounded-xl border text-[11px] flex items-center gap-2 font-mono shrink-0 mt-3 ${
-                  darkMode
-                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                    : 'bg-amber-100/90 border-amber-300 text-amber-900'
-                }`}
-              >
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Generating synthesis document...</span>
+            {/* PART 2 (BOTTOM): Saved Studio Creations Shelf */}
+            <div
+              className={`flex-1 min-h-0 flex flex-col border-t pt-2.5 ${
+                darkMode ? 'border-white/10' : 'border-slate-200/90'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: activePalette.primary }} />
+                  <h4
+                    className={`text-[11px] font-bold uppercase tracking-wide truncate ${
+                      darkMode ? 'text-slate-200' : 'text-slate-800'
+                    }`}
+                  >
+                    Saved Studio Creations
+                  </h4>
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md border shrink-0 ${
+                      darkMode
+                        ? 'bg-white/5 border-white/10 text-slate-300'
+                        : 'bg-slate-100 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {savedStudioItems.length}
+                  </span>
+                </div>
+                {savedStudioItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSavedStudioItems([])}
+                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded transition cursor-pointer shrink-0 ${
+                      darkMode
+                        ? 'text-slate-400 hover:text-rose-300 hover:bg-rose-500/10'
+                        : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'
+                    }`}
+                    title="Clear all saved creations in this workspace"
+                  >
+                    Clear
+                  </button>
+                )}
               </div>
-            )}
+
+              <div
+                ref={studioScrollRef}
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-0.5 pb-2"
+              >
+                {savedStudioItems.length === 0 ? (
+                  <div
+                    className={`rounded-xl border border-dashed p-3.5 text-center space-y-1 ${
+                      darkMode ? 'border-white/10 bg-white/[0.02] text-slate-400' : 'border-slate-200 bg-slate-50/70 text-slate-500'
+                    }`}
+                  >
+                    <p className="text-[11px] font-semibold">No saved creations yet</p>
+                    <p className="text-[10px] leading-relaxed opacity-85">
+                      Run any generator above — outputs and NotebookLM Briefing PDFs save automatically here.
+                    </p>
+                  </div>
+                ) : (
+                  savedStudioItems.map((item) => {
+                    const kindMeta: Record<
+                      StudioGeneratorKind,
+                      { label: string; color: string; bg: string }
+                    > = {
+                      module_notes: { label: 'Essential Notes', color: 'text-cyan-400', bg: 'bg-cyan-500/15' },
+                      briefing_doc: { label: 'Briefing PDF', color: 'text-blue-400', bg: 'bg-blue-500/15' },
+                      study_guide: { label: 'Study Guide', color: 'text-rose-400', bg: 'bg-rose-500/15' },
+                      topics_covered: { label: 'Topics Covered', color: 'text-emerald-400', bg: 'bg-emerald-500/15' },
+                      faq: { label: 'Source FAQ', color: 'text-purple-400', bg: 'bg-purple-500/15' },
+                      audio_overview: { label: 'Audio', color: 'text-amber-400', bg: 'bg-amber-500/15' },
+                    };
+                    const meta = kindMeta[item.type] || kindMeta.briefing_doc;
+                    const wordCount = item.content.trim().split(/\s+/).filter(Boolean).length;
+                    const dateText = new Date(item.createdAt).toLocaleString([], {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border p-2.5 transition-all group ${
+                          darkMode
+                            ? 'bg-slate-900/55 border-white/10 hover:border-white/25'
+                            : 'bg-white/85 border-slate-200 hover:border-slate-300 shadow-xs'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSavedStudioToSources(false);
+                              setSavedStudioToOneNote(null);
+                              const pdfAtt = item.hasPdf || item.type === 'briefing_doc'
+                                ? buildPdfForStudioItem(item)
+                                : null;
+                              setStudioOutput({
+                                title: item.title,
+                                content: item.content,
+                                type: item.type,
+                                pdfAttachment: pdfAtt,
+                              });
+                            }}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5 mb-1">
+                              <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${meta.bg} ${meta.color}`}>
+                                {meta.label}
+                              </span>
+                              <span className={`text-[9px] font-mono opacity-65 truncate`}>
+                                {dateText}
+                              </span>
+                            </div>
+                            <p
+                              className={`text-[11.5px] font-semibold leading-snug line-clamp-2 ${
+                                darkMode ? 'text-slate-100 group-hover:text-white' : 'text-slate-900'
+                              }`}
+                            >
+                              {item.title}
+                            </p>
+                            <p className={`text-[9.5px] mt-1 font-mono ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                              {wordCount.toLocaleString()} words
+                              {typeof item.sourceCount === 'number' && item.sourceCount > 0
+                                ? ` · ${item.sourceCount} src`
+                                : ''}
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSavedStudioItems((prev) => prev.filter((x) => x.id !== item.id))
+                            }
+                            className={`p-1 rounded-lg transition cursor-pointer shrink-0 ${
+                              darkMode
+                                ? 'text-slate-500 hover:text-rose-400 hover:bg-rose-500/10'
+                                : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                            }`}
+                            title="Delete saved creation"
+                            aria-label="Delete saved creation"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 mt-2 pt-1.5 border-t border-white/5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSavedStudioToSources(false);
+                              setSavedStudioToOneNote(null);
+                              const pdfAtt = item.hasPdf || item.type === 'briefing_doc'
+                                ? buildPdfForStudioItem(item)
+                                : null;
+                              setStudioOutput({
+                                title: item.title,
+                                content: item.content,
+                                type: item.type,
+                                pdfAttachment: pdfAtt,
+                              });
+                            }}
+                            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 border transition cursor-pointer ${
+                              darkMode
+                                ? 'bg-white/5 border-white/10 text-slate-200 hover:bg-white/10'
+                                : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                            }`}
+                            title="Open document preview"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Open</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const att = buildPdfForStudioItem(item);
+                              setViewingAttachment(att);
+                            }}
+                            className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 border transition cursor-pointer ${
+                              darkMode
+                                ? 'bg-blue-500/10 border-blue-500/25 text-blue-300 hover:bg-blue-500/20'
+                                : 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
+                            }`}
+                            title="Preview NotebookLM-formatted PDF"
+                          >
+                            <FileSpreadsheet className="w-3 h-3" />
+                            <span>PDF</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const att = buildPdfForStudioItem(item);
+                              handleDownloadAttachmentPdf(att);
+                            }}
+                            className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                              darkMode
+                                ? 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                                : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
+                            }`}
+                            title="Download NotebookLM PDF"
+                            aria-label="Download NotebookLM PDF"
+                          >
+                            <Download className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </motion.div>
         </motion.div>
       </div>
@@ -4507,10 +4854,62 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                 <MarkdownRenderer content={studioOutput.content} darkMode={darkMode} />
               </div>
               <div
-                className={`pt-3 border-t flex items-center justify-end gap-2.5 shrink-0 ${
+                className={`pt-3 border-t flex flex-wrap items-center justify-end gap-2 shrink-0 ${
                   darkMode ? 'border-white/10' : 'border-slate-200'
                 }`}
               >
+                {!studioOutput.title.startsWith('⚠️') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const att =
+                          studioOutput.pdfAttachment ||
+                          buildPdfForStudioItem({
+                            title: studioOutput.title,
+                            content: studioOutput.content,
+                            type: studioOutput.type,
+                          });
+                        setStudioOutput((prev) => (prev ? { ...prev, pdfAttachment: att } : prev));
+                        setViewingAttachment(att);
+                      }}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                        darkMode
+                          ? 'bg-blue-500/15 border-blue-500/30 text-blue-300 hover:bg-blue-500/25'
+                          : 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
+                      }`}
+                      title="Preview formatted NotebookLM Reference PDF"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Preview PDF</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const att =
+                          studioOutput.pdfAttachment ||
+                          buildPdfForStudioItem({
+                            title: studioOutput.title,
+                            content: studioOutput.content,
+                            type: studioOutput.type,
+                          });
+                        setStudioOutput((prev) => (prev ? { ...prev, pdfAttachment: att } : prev));
+                        handleDownloadAttachmentPdf(att);
+                      }}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                        darkMode
+                          ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
+                          : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                      }`}
+                      title="Download formatted NotebookLM Reference PDF"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download PDF</span>
+                    </button>
+                  </>
+                )}
+
                 {!studioOutput.title.startsWith('⚠️') && onUpdateOneNoteNotebooks && (() => {
                   const sourceHintStr =
                     selectedSources.map((s) => s.title).slice(0, 6).join(', ') || 'Aether Studio';
@@ -4552,7 +4951,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                           setSavedStudioToOneNote(savedPages[0]);
                         }
                       }}
-                      className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
                         savedStudioToOneNote
                           ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/30'
                           : darkMode
@@ -4584,7 +4983,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     type="button"
                     onClick={handleSaveStudioToSources}
                     disabled={savedStudioToSources}
-                    className={`adaptive-icon-btn px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    className={`adaptive-icon-btn px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
                       savedStudioToSources
                         ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
                         : darkMode
@@ -4617,7 +5016,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   }}
                   className="px-4 py-2 rounded-xl text-slate-950 font-bold text-xs shadow hover:opacity-90 transition cursor-pointer"
                 >
-                  Copy to Clipboard
+                  Copy
                 </button>
               </div>
             </div>

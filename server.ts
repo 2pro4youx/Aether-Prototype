@@ -2179,10 +2179,19 @@ app.post('/api/gemini/synthesize', async (req, res) => {
           `4. **TOPIC-BY-TOPIC MARKDOWN OUTPUT**: Sequence the output logically using top-level module headings (## Topic 1: ..., ## Topic 2: ..., ### Subtopics, comparison tables, KaTeX formulas $...$/$$...$$) so the user can study each topic sequentially in Aether Studio OR send directly into ordered Aether-Note Section & Pages:`;
         break;
       case 'study_guide':
-        synthesisPrompt = `Generate an exhaustive, Google NotebookLM-grade Comprehensive Study Guide grounded deeply in ALL provided sources (deduplicating overlapping points and merging insights across documents). Structure it cleanly with multi-level Markdown headings (##, ###, ####), detailed explanations of every core concept and underlying mechanism, exact terminology/glossary definitions, comparison tables where useful, LaTeX formulas ($...$/$$...$$) for any quantitative relationships, concrete examples directly from the sources, and a short-answer & essay review section with detailed model answers. Do NOT produce a brief high-level outline—be thorough and exam-ready:`;
+        synthesisPrompt =
+          `Generate an exhaustive, Google NotebookLM-grade Master Study Guide & Pacing Roadmap covering ALL ${boundedSources.length} provided sources (deduplicate repeated content while ensuring ZERO topics or subtopics are skipped):\n` +
+          `1. **COMPLETE TOPIC & SUBTOPIC INVENTORY**: Identify and list EVERY SINGLE topic across all sources, and under each topic list ALL subtopics needed for mastery.\n` +
+          `2. **ESTIMATED TIME REQUIRED FOR EVERY ITEM**: Assign a realistic estimated study duration (e.g., 15 min, 30 min, 45 min, 1 hr) to EVERY subtopic, compute each topic's total time (e.g., Total: 2 hr 15 min), and summarize the **Grand Total Estimated Study Time** at the top.\n` +
+          `3. **MASTER PACING TABLE**: Start with a clean Markdown summary table: \`| Topic | Subtopics Covered | Est. Time | Mastery Focus |\`, plus a Total row.\n` +
+          `4. **DETAILED TOPIC-BY-TOPIC STUDY BREAKDOWN**: Use \`# Topic N: Title (Est. X hr Y min)\` headings, \`## Subtopic (Est. Z min)\` sections with full explanations, key definitions, formulas ($...$), concrete examples, and quick self-check questions per topic:`;
         break;
       case 'briefing_doc':
-        synthesisPrompt = `Generate a deeply detailed, Google NotebookLM-grade Executive Briefing Document synthesizing EVERY major finding, argument, methodology, key evidence/quotes, nuances, trade-offs, and actionable takeaways across these sources using structured ##/###/#### headings, bulleted breakdowns, and comparison tables where helpful:`;
+        synthesisPrompt =
+          `Generate an exhaustive, publication-grade Google NotebookLM Reference Briefing Document designed for formatted book PDF export covering EVERY SINGLE PORTION across ALL ${boundedSources.length} provided sources:\n` +
+          `1. **100% PORTION COVERAGE (ZERO OMISSIONS)**: Audit every document thoroughly and ensure every chapter, section, theory, technical mechanism, quantitative example, edge case, and takeaway across all sources is covered completely.\n` +
+          `2. **NOTEBOOKLM BOOK HIERARCHY**: Structure cleanly into numbered chapters using single-hash headings (\`# Chapter 1: ...\`, \`# Chapter 2: ...\`, etc. so the Table of Contents indexes every chapter cleanly), \`##\` concept sections, and \`###\` deep dives.\n` +
+          `3. **TABLES, CALLOUTS & FORMATTING**: Include crisp Markdown comparison/reference tables (\`| Column | ...\`), \`> **Key Principle:** ...\` blockquote callout boxes for critical takeaways, monospace code/worked-example blocks where appropriate, and clean inline **bold** emphasis:`;
         break;
       case 'faq':
         synthesisPrompt = `Generate an exhaustive, deeply explained Frequently Asked Questions (FAQ) guide (8-12 high-value questions) thoroughly answering every critical conceptual, technical, and practical question raised by these sources, with rich multi-paragraph answers, definitions, examples, and source-grounded citations:`;

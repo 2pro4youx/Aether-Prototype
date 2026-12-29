@@ -22,6 +22,26 @@ export interface OneNoteViewMemory {
   isReadMode?: boolean;
 }
 
+export type StudioGeneratorKind =
+  | 'study_guide'
+  | 'briefing_doc'
+  | 'faq'
+  | 'audio_overview'
+  | 'topics_covered'
+  | 'module_notes';
+
+export interface SavedStudioGeneratedItem {
+  id: string;
+  type: StudioGeneratorKind;
+  title: string;
+  content: string;
+  createdAt: number;
+  sourceCount?: number;
+  sourceNames?: string[];
+  hasPdf?: boolean;
+  modelUsed?: string;
+}
+
 export interface NotebookLMViewMemory {
   chatScrollTop?: number;
   sourcesScrollTop?: number;
@@ -33,6 +53,7 @@ export interface NotebookLMViewMemory {
   includeOneNoteNotes?: boolean;
   oneNoteReadScope?: OneNoteReadScope;
   unhingedMode?: boolean;
+  savedStudioItems?: SavedStudioGeneratedItem[];
 }
 
 export interface GeminiViewMemory {
@@ -287,11 +308,18 @@ export function patchNotebookLMViewMemory(
   if (!workspaceId) return;
   const cache = loadCache();
   const prev = cache[workspaceId] || {};
+  const nextSavedStudioItems = Array.isArray(patch.savedStudioItems)
+    ? patch.savedStudioItems.slice(0, 18).map((item) => ({
+        ...item,
+        content: typeof item.content === 'string' ? item.content.slice(0, 140_000) : '',
+      }))
+    : prev.notebookLM?.savedStudioItems;
   cache[workspaceId] = {
     ...prev,
     notebookLM: {
       ...(prev.notebookLM || {}),
       ...patch,
+      savedStudioItems: nextSavedStudioItems,
     },
     updatedAt: Date.now(),
   };
