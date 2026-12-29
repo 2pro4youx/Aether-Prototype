@@ -1673,22 +1673,19 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     );
   }, []);
 
-  // Eagerly keep docked metrics accurate whenever Eclipse is open in Aether-Note so toggling
-  // vertical Maximize expands in ONE single fluid spring glide without any 2-step height jump.
+  // Eagerly keep docked metrics accurate whenever Eclipse is open in Aether-Note without causing mid-spring React re-renders
   useEffect(() => {
     if (!isOpen || hidden || !isDesktop || !isOneNoteVisible) return;
     measureDockedMetrics();
     const raf = requestAnimationFrame(measureDockedMetrics);
-    const t = window.setTimeout(measureDockedMetrics, 220);
     window.addEventListener('resize', measureDockedMetrics);
     window.addEventListener('aether-onenote-layout-change', measureDockedMetrics);
     return () => {
       cancelAnimationFrame(raf);
-      window.clearTimeout(t);
       window.removeEventListener('resize', measureDockedMetrics);
       window.removeEventListener('aether-onenote-layout-change', measureDockedMetrics);
     };
-  }, [isOpen, hidden, isDesktop, isOneNoteVisible, isDockedInOneNote, measureDockedMetrics]);
+  }, [isOpen, hidden, isDesktop, isOneNoteVisible, measureDockedMetrics]);
 
   // Compute dynamic resize bounds so Eclipse stays beneath the Insert Block bar
   // and always leaves enough room for Aether-Note notes to remain fully visible.
@@ -1795,19 +1792,21 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       ? Math.min(halfViewportMaxWidth, horizontalExpandedWidth)
       : DEFAULT_PANEL_WIDTH;
 
-  // Sync live CSS variable & docked attribute strictly from oneNoteDockedMode so
-  // Aether-Note orientation changes NEVER fire on the same frames as Eclipse Agent size springs.
+  // Sync live CSS variable & docked attribute strictly on the Aether-Note canvas container
+  // (avoids document-wide style invalidation on <html>) so Aether-Note glides smoothly alongside Eclipse.
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
-    const root = document.documentElement;
+    const canvasEl = document.querySelector<HTMLElement>('[data-onenote-canvas="true"]');
     window.dispatchEvent(new CustomEvent('aether-eclip5e-before-dock'));
-    if (isOneNoteOrientationDocked) {
-      const insetPx = Math.round(oneNoteOrientationWidth + DOCKED_EDGE_GAP);
-      root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
-      root.setAttribute('data-eclip5e-docked', 'true');
-    } else {
-      root.style.setProperty('--aether-eclip5e-inset', '0px');
-      root.removeAttribute('data-eclip5e-docked');
+    if (canvasEl) {
+      if (isOneNoteOrientationDocked) {
+        const insetPx = Math.round(oneNoteOrientationWidth + DOCKED_EDGE_GAP);
+        canvasEl.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
+        canvasEl.setAttribute('data-eclip5e-docked', 'true');
+      } else {
+        canvasEl.style.setProperty('--aether-eclip5e-inset', '0px');
+        canvasEl.removeAttribute('data-eclip5e-docked');
+      }
     }
     window.dispatchEvent(new CustomEvent('aether-eclip5e-after-dock'));
   }, [isOneNoteOrientationDocked, oneNoteOrientationWidth]);
@@ -1815,10 +1814,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
   useEffect(() => {
     return () => {
       if (typeof document === 'undefined') return;
-      const root = document.documentElement;
-      root.style.setProperty('--aether-eclip5e-inset', '0px');
-      root.removeAttribute('data-eclip5e-docked');
-      root.removeAttribute('data-eclip5e-resizing');
+      const canvasEl = document.querySelector<HTMLElement>('[data-onenote-canvas="true"]');
+      if (canvasEl) {
+        canvasEl.style.setProperty('--aether-eclip5e-inset', '0px');
+        canvasEl.removeAttribute('data-eclip5e-docked');
+      }
     };
   }, []);
 
@@ -1840,19 +1840,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     if (panelRef.current) {
       panelRef.current.dataset.sizeAnimating = 'true';
     }
-    if (typeof document !== 'undefined') {
-      document.documentElement.setAttribute('data-eclip5e-resizing', 'true');
-    }
     if (sizeAnimTimerRef.current !== null) {
       window.clearTimeout(sizeAnimTimerRef.current);
     }
     sizeAnimTimerRef.current = window.setTimeout(() => {
       sizeAnimTimerRef.current = null;
       if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
-      if (typeof document !== 'undefined') {
-        document.documentElement.removeAttribute('data-eclip5e-resizing');
-      }
-    }, 780);
+    }, 560);
   }, []);
 
   // GPU-only pointer spotlight orb tracker for Eclipse (zero CSS var cascades, zero backdrop-filter repaints)
@@ -2156,9 +2150,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       }
       const lenis = chatLenisRef.current;
       if (lenis) {
-        lenis.dimensions.resize();
-        if (forceSyncLenis || Math.abs(lenis.scroll - targetTop) > 0.5) {
+        if (forceSyncLenis) {
+          lenis.dimensions.resize();
           lenis.scrollTo(targetTop, { immediate: true, force: true });
+        } else {
+          lenis.animatedScroll = targetTop;
+          lenis.targetScroll = targetTop;
         }
       }
     },
@@ -2174,7 +2171,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const rawDist = Math.max(0, maxScroll - currentTop);
     viewModeScrollAnchorRef.current = {
       distFromBottom: rawDist <= 28 ? 0 : rawDist,
-      activeUntil: performance.now() + 1200,
+      activeUntil: performance.now() + 750,
     };
   }, [chatScrollRef, chatLenisRef]);
   captureViewModeAnchorRef.current = captureViewModeScrollAnchor;
@@ -2838,13 +2835,15 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
   };
 
-  // Track live visible floating dock height (excluding overlay top padding & floating "Latest" pill) directly on the DOM
+  // Track live visible floating dock height directly on the DOM (paused mid-resize to avoid layout thrash)
   useLayoutEffect(() => {
     if (!isOpen || hidden) return;
     const node = dockOverlayRef.current;
     const form = dockFormRef.current;
     if (!node) return;
+    let dockRaf: number | null = null;
     const updateDockHeight = () => {
+      if (panelRef.current?.dataset.sizeAnimating === 'true') return;
       const nodeRect = node.getBoundingClientRect();
       const formRect = form?.getBoundingClientRect();
       const next = formRect
@@ -2867,15 +2866,24 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
     updateDockHeight();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(updateDockHeight);
+    const ro = new ResizeObserver(() => {
+      if (dockRaf !== null) return;
+      dockRaf = requestAnimationFrame(() => {
+        dockRaf = null;
+        updateDockHeight();
+      });
+    });
     ro.observe(form || node);
-    return () => ro.disconnect();
+    return () => {
+      if (dockRaf !== null) cancelAnimationFrame(dockRaf);
+      ro.disconnect();
+    };
   }, [isOpen, hidden, chatScrollNode, chatContentRef, chatLenisRef, applyViewModeScrollAnchor, attachments.length, Boolean(replyingTo), hasGeminiApiKey]);
 
-  // Keep Eclipse Agent bottom-most message pinned cleanly throughout every frame of viewMode resizing & reflow
+  // Keep Eclipse Agent bottom-most message pinned cleanly across viewMode transitions using a single RAF-coalesced pass
   useLayoutEffect(() => {
     if (!isOpen || hidden || !chatScrollNode || !viewModeScrollAnchorRef.current) return;
-    applyViewModeScrollAnchor(true);
+    applyViewModeScrollAnchor(false);
   }, [viewMode, activeHeight, activeWidth, isOpen, hidden, chatScrollNode, applyViewModeScrollAnchor]);
 
   useEffect(() => {
@@ -2890,42 +2898,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
     let ro: ResizeObserver | null = null;
     let roRaf: number | null = null;
-    let syncLoopRaf: number | null = null;
 
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
-        if (!viewModeScrollAnchorRef.current) return;
-        applyViewModeScrollAnchor(true);
-        if (roRaf === null) {
-          roRaf = requestAnimationFrame(() => {
-            roRaf = null;
-            if (viewModeScrollAnchorRef.current) {
-              applyViewModeScrollAnchor(true);
-            }
-          });
-        }
+        if (!viewModeScrollAnchorRef.current || roRaf !== null) return;
+        roRaf = requestAnimationFrame(() => {
+          roRaf = null;
+          if (viewModeScrollAnchorRef.current) {
+            applyViewModeScrollAnchor(false);
+          }
+        });
       });
       ro.observe(chatScrollNode);
       if (contentEl) ro.observe(contentEl);
     }
 
-    const tickLock = () => {
-      syncLoopRaf = null;
-      const anchor = viewModeScrollAnchorRef.current;
-      if (!anchor || performance.now() > anchor.activeUntil) {
-        viewModeScrollAnchorRef.current = null;
-        return;
-      }
-      applyViewModeScrollAnchor(true);
-      syncLoopRaf = requestAnimationFrame(tickLock);
-    };
-    if (viewModeScrollAnchorRef.current) {
-      syncLoopRaf = requestAnimationFrame(tickLock);
-    }
-
     return () => {
       if (roRaf !== null) cancelAnimationFrame(roRaf);
-      if (syncLoopRaf !== null) cancelAnimationFrame(syncLoopRaf);
       chatScrollNode.removeEventListener('wheel', cancelAnchor);
       chatScrollNode.removeEventListener('touchstart', cancelAnchor);
       chatScrollNode.removeEventListener('pointerdown', cancelAnchor);
@@ -4304,14 +4293,16 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       className={`fixed ${
         isTucked && !isOpen
           ? 'top-[calc(0.85rem+env(safe-area-inset-top,0px))] right-0 md:top-auto md:bottom-7 md:right-0'
-          : isDockedInOneNote
+          : isOpenInOneNote
           ? 'top-[calc(0.75rem+env(safe-area-inset-top,0px))] right-3 md:top-auto md:bottom-[14px] md:right-[14px]'
           : `top-[calc(0.75rem+env(safe-area-inset-top,0px))] md:top-auto md:bottom-6 md:right-6 ${
               isOpen || settingsHiddenOnMobile ? 'right-3' : 'right-[4.25rem]'
             }`
       } ${isOpen ? 'z-[210] md:z-[60]' : 'z-[60]'} ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end transition-[right,bottom] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      } flex-col items-end ${
+        isOpenInOneNote ? '' : 'transition-[right,bottom] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+      } ${
         hidden ? 'select-none' : ''
       }`}
     >
@@ -4894,7 +4885,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 ? {
                     opacity: 0,
                     scale: 0.92,
-                    y: 12,
+                    x: isOpenInOneNote && !isDockedInOneNote ? -10 : 0,
+                    y: (isOpenInOneNote && !isDockedInOneNote ? -10 : 0) + 12,
                     width: activeWidth,
                     height: activeHeight,
                   }
@@ -4905,16 +4897,17 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 ? {
                     opacity: 1,
                     scale: 1,
-                    x: 0,
-                    y: 0,
+                    x: isOpenInOneNote && !isDockedInOneNote ? -10 : 0,
+                    y: isOpenInOneNote && !isDockedInOneNote ? -10 : 0,
                     width: activeWidth,
                     height: activeHeight,
                     transition: {
-                      opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                      opacity: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
                       scale: { type: 'spring', stiffness: 280, damping: 27, mass: 0.8 },
-                      y: { type: 'spring', stiffness: 280, damping: 27, mass: 0.8 },
-                      width: { type: 'spring', stiffness: 210, damping: 27, mass: 0.9 },
-                      height: { type: 'spring', stiffness: 210, damping: 27, mass: 0.9 },
+                      x: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
+                      y: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
+                      width: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
+                      height: { type: 'spring', stiffness: 250, damping: 29, mass: 0.82 },
                     },
                   }
                 : {
@@ -4956,9 +4949,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 sizeAnimTimerRef.current = null;
               }
               if (panelRef.current) delete panelRef.current.dataset.sizeAnimating;
-              if (typeof document !== 'undefined') {
-                document.documentElement.removeAttribute('data-eclip5e-resizing');
-              }
               if (viewModeScrollAnchorRef.current) {
                 applyViewModeScrollAnchor(true);
                 viewModeScrollAnchorRef.current = null;

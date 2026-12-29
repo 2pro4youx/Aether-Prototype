@@ -154,6 +154,98 @@ function schedulePendingCaret(elId: string, rawOffset: number) {
   pendingCaretByElementId.set(elId, Math.max(0, rawOffset));
 }
 
+// Single-pass batched textarea height syncer: collapses O(N^2) ResizeObserver reflows
+// into 1 write-collapse sweep -> 1 read-scrollHeight layout pass -> 1 write-height sweep.
+const queuedBatchTextareas = new Set<HTMLTextAreaElement>();
+let batchedTextareaRafId = 0;
+
+function runBatchedTextareaPass(list: HTMLTextAreaElement[]) {
+  if (list.length === 0) return;
+  const active: Array<{
+    el: HTMLTextAreaElement;
+    parent: HTMLElement | null;
+    prevHeight: number;
+    isFocused: boolean;
+    prevStart: number | null;
+    prevEnd: number | null;
+    prevDir: 'forward' | 'backward' | 'none' | null;
+  }> = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (!el.isConnected) continue;
+    const prevHeight = el.offsetHeight;
+    if (el.offsetWidth === 0 && prevHeight === 0) continue;
+    const isFocused = document.activeElement === el;
+    active.push({
+      el,
+      parent: el.parentElement,
+      prevHeight,
+      isFocused,
+      prevStart: isFocused ? el.selectionStart : null,
+      prevEnd: isFocused ? el.selectionEnd : null,
+      prevDir: isFocused ? el.selectionDirection : null,
+    });
+  }
+  if (active.length === 0) return;
+
+  for (let i = 0; i < active.length; i++) {
+    const item = active[i];
+    if (item.parent && item.prevHeight > 0) {
+      item.parent.style.minHeight = `${item.prevHeight}px`;
+    }
+    item.el.style.height = '0px';
+  }
+
+  const nextHeights = new Array<number>(active.length);
+  for (let i = 0; i < active.length; i++) {
+    nextHeights[i] = Math.max(24, active[i].el.scrollHeight + 4);
+  }
+
+  for (let i = 0; i < active.length; i++) {
+    const item = active[i];
+    item.el.style.height = `${nextHeights[i]}px`;
+    if (item.parent && item.prevHeight > 0) {
+      item.parent.style.minHeight = '';
+    }
+    if (
+      item.isFocused &&
+      item.prevStart !== null &&
+      item.prevEnd !== null &&
+      (item.el.selectionStart !== item.prevStart || item.el.selectionEnd !== item.prevEnd)
+    ) {
+      try {
+        item.el.setSelectionRange(item.prevStart, item.prevEnd, item.prevDir || 'none');
+      } catch {
+        // ignore selection errors
+      }
+    }
+  }
+}
+
+function flushBatchedTextareaSyncs() {
+  if (batchedTextareaRafId) {
+    cancelAnimationFrame(batchedTextareaRafId);
+    batchedTextareaRafId = 0;
+  }
+  if (queuedBatchTextareas.size === 0) return;
+  const list = Array.from(queuedBatchTextareas);
+  queuedBatchTextareas.clear();
+  runBatchedTextareaPass(list);
+}
+
+function scheduleBatchedTextareaSync(el: HTMLTextAreaElement) {
+  queuedBatchTextareas.add(el);
+  if (!batchedTextareaRafId && typeof requestAnimationFrame !== 'undefined') {
+    batchedTextareaRafId = requestAnimationFrame(() => {
+      batchedTextareaRafId = 0;
+      const list = Array.from(queuedBatchTextareas);
+      queuedBatchTextareas.clear();
+      runBatchedTextareaPass(list);
+    });
+  }
+}
+
 // Auto-expanding textarea with native crisp text editing (0px caret drift, single-pass height sync)
 const AutoExpandingTextarea: React.FC<{
   id?: string;
@@ -273,30 +365,25 @@ const AutoExpandingTextarea: React.FC<{
     syncHeight,
   ]);
 
-  // Re-calibrate immediately whenever page/block font scale, font family, margins, or loaded webfonts change
+  // Re-calibrate cleanly via batched single-pass scheduler when font metrics/scales change
   useEffect(() => {
-    let rafId = 0;
     const handleRecalibrate = () => {
-      syncHeight();
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        syncHeight();
-      });
+      const el = ref.current;
+      if (el) scheduleBatchedTextareaSync(el);
     };
     window.addEventListener(ONENOTE_RECALIBRATE_EVENT, handleRecalibrate);
     window.addEventListener(ONENOTE_FONTS_UPDATED_EVENT, handleRecalibrate);
     const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
     fontSet?.addEventListener?.('loadingdone', handleRecalibrate);
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+      if (ref.current) queuedBatchTextareas.delete(ref.current);
       window.removeEventListener(ONENOTE_RECALIBRATE_EVENT, handleRecalibrate);
       window.removeEventListener(ONENOTE_FONTS_UPDATED_EVENT, handleRecalibrate);
       fontSet?.removeEventListener?.('loadingdone', handleRecalibrate);
     };
-  }, [syncHeight]);
+  }, []);
 
-  // Only re-measure on WIDTH changes (container resize / split drag), never on height changes
+  // Only re-measure on WIDTH changes (container resize / Eclipse dock toggle), batched into 1 single DOM layout pass
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -305,12 +392,15 @@ const AutoExpandingTextarea: React.FC<{
       const nextW = entries[0]?.contentRect?.width ?? el.clientWidth;
       if (Math.abs(nextW - lastObservedWidthRef.current) > 1) {
         lastObservedWidthRef.current = nextW;
-        syncHeight();
+        scheduleBatchedTextareaSync(el);
       }
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [syncHeight]);
+    return () => {
+      queuedBatchTextareas.delete(el);
+      ro.disconnect();
+    };
+  }, []);
 
   const isFlex = /\bflex-1\b/.test(className || '');
   const cleanClass = (className || '').replace(/\bflex-1\b/g, '').trim();
@@ -9342,23 +9432,35 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       if (!active || Math.abs(x) < 0.05) {
         col.style.transform = '';
         col.style.willChange = '';
+        delete col.dataset.dockAnimating;
       } else {
+        col.dataset.dockAnimating = 'true';
         col.style.willChange = 'transform';
         col.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
       }
     };
 
     const findAnchorBlock = (scroller: HTMLElement) => {
-      const scrollerRect = scroller.getBoundingClientRect();
+      if (scroller.scrollTop <= 8) return null;
+      const scrollerTop = scroller.getBoundingClientRect().top + 8;
       const blocks = scroller.querySelectorAll<HTMLElement>('[data-block-id]');
-      for (let i = 0; i < blocks.length; i++) {
-        const b = blocks[i];
-        const r = b.getBoundingClientRect();
-        if (r.bottom >= scrollerRect.top + 8) {
-          return { id: b.dataset.blockId || null, top: r.top };
+      if (blocks.length === 0) return null;
+      let lo = 0;
+      let hi = blocks.length - 1;
+      let ansIdx = -1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = blocks[mid].getBoundingClientRect();
+        if (r.bottom >= scrollerTop) {
+          ansIdx = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
         }
       }
-      return null;
+      if (ansIdx === -1) return null;
+      const b = blocks[ansIdx];
+      return { id: b.dataset.blockId || null, top: b.getBoundingClientRect().top };
     };
 
     const handleBeforeDock = () => {
@@ -9413,8 +9515,25 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         return;
       }
 
-      // Synchronously clear transform in-place before measuring true target layout coordinates (zero async RAF flash)
+      // Synchronously clear transform in-place before measuring true target layout coordinates
       setColShiftX(col, 0, false);
+
+      // Flush queued textarea height syncs in ONE batch before measuring anchor & target bounds
+      // if the responsive column width changed, eliminating frame-1 ResizeObserver stutter.
+      const colWidthAfter = col.offsetWidth;
+      if (Math.abs(colWidthAfter - beforeWidth) > 1) {
+        const textareas = Array.from(col.querySelectorAll<HTMLTextAreaElement>('textarea'));
+        if (textareas.length > 0) {
+          runBatchedTextareaPass(textareas);
+        }
+        queuedBatchTextareas.clear();
+        if (batchedTextareaRafId) {
+          cancelAnimationFrame(batchedTextareaRafId);
+          batchedTextareaRafId = 0;
+        }
+      } else {
+        flushBatchedTextareaSyncs();
+      }
 
       // Preserve reading scroll position if responsive padding re-wrapped lines above viewport
       if (scroller && anchorBlockId && anchorBlockTop !== null) {
@@ -9459,7 +9578,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         return;
       }
 
-      // Write initial offset synchronously BEFORE browser paint so Frame 0 never flashes at target position
+      // Write initial GPU offset synchronously BEFORE browser paint so Frame 0 never flashes at target position
       setColShiftX(col, dx, true);
 
       const isLowEnd =
@@ -9470,9 +9589,9 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
           ? { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const }
           : {
               type: 'spring' as const,
-              stiffness: 210,
-              damping: 27,
-              mass: 0.9,
+              stiffness: 250,
+              damping: 29,
+              mass: 0.82,
               restDelta: 0.05,
               restSpeed: 0.05,
             }),
@@ -14517,9 +14636,15 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       let resizeRaf: number | null = null;
       const scheduleResize = () => {
+        if (dockAnimControlsRef.current || dockShiftColRef.current?.dataset.dockAnimating === 'true') {
+          return;
+        }
         if (resizeRaf !== null) return;
         resizeRaf = requestAnimationFrame(() => {
           resizeRaf = null;
+          if (dockAnimControlsRef.current || dockShiftColRef.current?.dataset.dockAnimating === 'true') {
+            return;
+          }
           // Preserve active smooth scroll animations by only updating dimension limits while gliding
           if (
             canvasGlideCleanupRef.current ||
