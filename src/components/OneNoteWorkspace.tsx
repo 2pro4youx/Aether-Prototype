@@ -9322,6 +9322,8 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   useEffect(() => {
     if (!isOpen) return;
     let beforeCenterX: number | null = null;
+    let anchorBlockId: string | null = null;
+    let anchorBlockTop: number | null = null;
     let glideTimer: number | null = null;
     let currentCleanup: (() => void) | null = null;
 
@@ -9331,15 +9333,34 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       return (inner.firstElementChild as HTMLElement | null) || inner;
     };
 
+    const findAnchorBlock = (scroller: HTMLElement) => {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const blocks = scroller.querySelectorAll<HTMLElement>('[data-block-id]');
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        const r = b.getBoundingClientRect();
+        if (r.bottom >= scrollerRect.top + 8) {
+          return { id: b.dataset.blockId || null, top: r.top };
+        }
+      }
+      return null;
+    };
+
     const handleBeforeDock = () => {
       const inner = contentInnerRef.current;
+      const scroller = contentScrollRef.current;
       const col = getColumnEl();
       if (!inner || !col) {
         beforeCenterX = null;
+        anchorBlockId = null;
+        anchorBlockTop = null;
         return;
       }
       const rect = col.getBoundingClientRect();
       beforeCenterX = rect.width > 0 ? rect.left + rect.width / 2 : null;
+      const anchor = scroller ? findAnchorBlock(scroller) : null;
+      anchorBlockId = anchor?.id ?? null;
+      anchorBlockTop = anchor?.top ?? null;
       if (glideTimer !== null) {
         window.clearTimeout(glideTimer);
         glideTimer = null;
@@ -9352,22 +9373,45 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
     const handleAfterDock = () => {
       const inner = contentInnerRef.current;
+      const scroller = contentScrollRef.current;
       const col = getColumnEl();
       if (beforeCenterX === null || !inner || !col) {
         beforeCenterX = null;
+        anchorBlockId = null;
+        anchorBlockTop = null;
         return;
       }
-      // If a full page-style mode-switch blur-out -> hold -> blur-in is already running, let it
-      // reposition cleanly during 'hold' with zero competing translate3d/offsetWidth reflow.
       if (eclip5eModeBlurActiveRef.current) {
         beforeCenterX = null;
+        anchorBlockId = null;
+        anchorBlockTop = null;
         inner.style.transition = '';
         inner.style.transform = '';
         inner.style.willChange = '';
         return;
       }
+
       inner.style.transition = 'none';
       inner.style.transform = 'none';
+
+      // Preserve reading scroll position if responsive padding re-wrapped lines above viewport
+      if (scroller && anchorBlockId && anchorBlockTop !== null) {
+        const escapedId =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(anchorBlockId)
+            : anchorBlockId.replace(/["\\]/g, '\\$&');
+        const anchoredEl = scroller.querySelector<HTMLElement>(`[data-block-id="${escapedId}"]`);
+        if (anchoredEl) {
+          const afterTop = anchoredEl.getBoundingClientRect().top;
+          const dyScroll = Math.round(afterTop - anchorBlockTop);
+          if (Math.abs(dyScroll) >= 2) {
+            scroller.scrollTop += dyScroll;
+          }
+        }
+      }
+      anchorBlockId = null;
+      anchorBlockTop = null;
+
       const afterRect = col.getBoundingClientRect();
       const afterCenterX = afterRect.left + afterRect.width / 2;
       const dx = Math.round(beforeCenterX - afterCenterX);
@@ -9377,13 +9421,14 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         inner.style.transition = '';
         inner.style.transform = '';
         inner.style.willChange = '';
+        contentLenisRef.current?.resize();
         return;
       }
 
       inner.style.willChange = 'transform';
       inner.style.transform = `translate3d(${dx}px, 0, 0)`;
       void inner.offsetWidth;
-      inner.style.transition = 'transform 420ms cubic-bezier(0.22, 1.24, 0.36, 1)';
+      inner.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
       inner.style.transform = 'translate3d(0px, 0, 0)';
 
       const clearGlide = () => {
@@ -9395,6 +9440,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
         inner.style.transform = '';
         inner.style.willChange = '';
         inner.removeEventListener('transitionend', onTransitionEnd);
+        contentLenisRef.current?.resize();
         if (currentCleanup === clearGlide) currentCleanup = null;
       };
       const onTransitionEnd = (ev: TransitionEvent) => {
@@ -9404,7 +9450,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       };
       currentCleanup = clearGlide;
       inner.addEventListener('transitionend', onTransitionEnd);
-      glideTimer = window.setTimeout(clearGlide, 450);
+      glideTimer = window.setTimeout(clearGlide, 390);
     };
 
     window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
@@ -9905,158 +9951,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     }
   }, [isOpen]);
 
-  // Real-time cursor spotlight & shine tracking for OneNote tiles (rAF-throttled + live during scroll)
-  useEffect(() => {
-    if (!isOpen) return;
-
-    let rafId: number | null = null;
-    let scrollRafId: number | null = null;
-    let lastEvent: { clientX: number; clientY: number; target: EventTarget | null } | null = null;
-    let cachedTile: HTMLElement | null = null;
-    let cachedRect: DOMRect | null = null;
-    let lastX = -9999;
-    let lastY = -9999;
-
-    const applyTileSpotlight = (
-      target: EventTarget | null,
-      clientX: number,
-      clientY: number,
-      forceFreshRect: boolean
-    ) => {
-      const tile = (target as HTMLElement | null)?.closest?.(
-        '.onenote-page-tile, .onenote-section-tile'
-      ) as HTMLElement | null;
-      if (!tile) {
-        cachedTile = null;
-        cachedRect = null;
-        return;
-      }
-      if (forceFreshRect || !cachedRect || cachedTile !== tile) {
-        cachedTile = tile;
-        cachedRect = tile.getBoundingClientRect();
-        if (!forceFreshRect) {
-          lastX = -9999;
-          lastY = -9999;
-        }
-      }
-      const x = Math.round(clientX - cachedRect.left);
-      const y = Math.round(clientY - cachedRect.top);
-      if (!forceFreshRect && x === lastX && y === lastY) return;
-      lastX = x;
-      lastY = y;
-      if (document.documentElement.hasAttribute('data-window-transitioning')) return;
-      tile.style.setProperty('--pointer-x', `${x}px`);
-      tile.style.setProperty('--pointer-y', `${y}px`);
-      if (cachedRect.width > 0 && cachedRect.height > 0) {
-        const nx = Math.max(0, Math.min(1, x / cachedRect.width));
-        const ny = Math.max(0, Math.min(1, y / cachedRect.height));
-        const shiftA = Math.round(
-          ((1 - nx) * (1 - ny) * 96 +
-            nx * (1 - ny) * 58 +
-            (1 - nx) * ny * 34 +
-            nx * ny * 6) / 6
-        ) * 6;
-        const shiftB = Math.round(
-          ((1 - nx) * (1 - ny) * 14 +
-            nx * (1 - ny) * 62 +
-            (1 - nx) * ny * 76 +
-            nx * ny * 98) / 6
-        ) * 6;
-        const angleDeg = Math.round(((Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90) / 10) * 10;
-        if (tile.dataset.lastShiftA !== String(shiftA)) {
-          tile.dataset.lastShiftA = String(shiftA);
-          tile.style.setProperty('--glow-shift-a', `${shiftA}%`);
-          tile.style.setProperty('--glow-shift-b', `${shiftB}%`);
-        }
-        if (tile.dataset.lastAngle !== String(angleDeg)) {
-          tile.dataset.lastAngle = String(angleDeg);
-          tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
-        }
-        tile.style.setProperty('--pointer-ratio', `${Math.round(nx * 100) / 100}`);
-      }
-    };
-
-    const flush = () => {
-      rafId = null;
-      const ev = lastEvent;
-      if (!ev) return;
-      applyTileSpotlight(ev.target, ev.clientX, ev.clientY, false);
-    };
-
-    const handlePointerMove = (e: PointerEvent) => {
-      const targetEl = e.target instanceof Element ? e.target : null;
-      if (targetEl?.closest?.('[data-drawing-block], [data-diagram-block], .floating-gemini-tile')) return;
-      lastEvent = { clientX: e.clientX, clientY: e.clientY, target: e.target };
-      if (rafId === null) {
-        rafId = requestAnimationFrame(flush);
-      }
-    };
-
-    const handlePointerOut = (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
-      const btn = target?.closest?.(
-        '.onenote-page-tile, .onenote-section-tile'
-      ) as HTMLElement | null;
-      if (btn && (!e.relatedTarget || !btn.contains(e.relatedTarget as Node))) {
-        if (cachedTile === btn) {
-          cachedTile = null;
-          cachedRect = null;
-        }
-        btn.style.setProperty('--pointer-x', '-999px');
-        btn.style.setProperty('--pointer-y', '-999px');
-      }
-    };
-
-    let lastScrollAt = 0;
-    const runScrollSpotlightFrame = () => {
-      scrollRafId = null;
-      const lastEv = lastEvent;
-      if (!lastEv) return;
-      cachedRect = null;
-      const hit = document.elementFromPoint(lastEv.clientX, lastEv.clientY);
-      if (hit) {
-        lastEv.target = hit;
-        applyTileSpotlight(hit, lastEv.clientX, lastEv.clientY, true);
-      }
-      if (performance.now() - lastScrollAt < 75) {
-        scrollRafId = requestAnimationFrame(runScrollSpotlightFrame);
-      }
-    };
-
-    const handleScroll = (ev: Event) => {
-      // Skip expensive synchronous elementFromPoint hit-testing while scrolling the blocks canvas or Eclipse chat
-      const targetEl = ev.target instanceof HTMLElement ? ev.target : null;
-      if (
-        targetEl &&
-        (targetEl.hasAttribute('data-onenote-canvas') ||
-          targetEl.closest?.('[data-onenote-canvas="true"], .floating-gemini-tile'))
-      ) {
-        return;
-      }
-      cachedRect = null;
-      lastScrollAt = performance.now();
-      if (scrollRafId === null) {
-        scrollRafId = requestAnimationFrame(runScrollSpotlightFrame);
-      }
-    };
-
-    const invalidateRect = () => {
-      cachedRect = null;
-    };
-
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('pointerout', handlePointerOut, { passive: true });
-    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
-    window.addEventListener('resize', invalidateRect, { passive: true });
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      if (scrollRafId !== null) cancelAnimationFrame(scrollRafId);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerout', handlePointerOut);
-      window.removeEventListener('scroll', handleScroll, true);
-      window.removeEventListener('resize', invalidateRect);
-    };
-  }, [isOpen]);
+  // (Cursor spotlight & scroll fade for OneNote tiles are handled centrally by usePointerSpotlightEngine)
 
   // Transition state for crisp, GPU-light blur-out -> hold -> blur-in on page, section & notebook switches
   const [blurTransitionSpeed] = useBlurTransitionSpeed();
@@ -10191,32 +10086,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     [clearCanvasTransitionTimers]
   );
 
-  // Trigger smooth blur-out -> hold -> blur-in transition on Aether-Note orientation changes independently from Eclipse Agent resize
-  useEffect(() => {
-    if (!isOpen) return;
-    let clearFlagTimer: number | null = null;
-    const handleEclipseModeSwitch = () => {
-      eclip5eModeBlurActiveRef.current = true;
-      setLastTransition('eclipse');
-      scheduleBlurOutCommit('eclipse', () => {});
-      if (clearFlagTimer !== null) window.clearTimeout(clearFlagTimer);
-      const t = blurTimingsRef.current;
-      const eclipseTotalMs =
-        Math.max(70, Math.round(t.outDelayMs * 0.72)) +
-        Math.round(Math.max(0.2, +(t.inSec * 0.56).toFixed(3)) * 1000) +
-        90;
-      clearFlagTimer = window.setTimeout(() => {
-        clearFlagTimer = null;
-        eclip5eModeBlurActiveRef.current = false;
-      }, eclipseTotalMs);
-    };
-    window.addEventListener('aether-eclip5e-mode-switch', handleEclipseModeSwitch);
-    return () => {
-      window.removeEventListener('aether-eclip5e-mode-switch', handleEclipseModeSwitch);
-      if (clearFlagTimer !== null) window.clearTimeout(clearFlagTimer);
-      eclip5eModeBlurActiveRef.current = false;
-    };
-  }, [isOpen, scheduleBlurOutCommit]);
+  // Eclipse mode switches use coupled GPU FLIP glides (handleBeforeDock/handleAfterDock) without blurring the canvas
 
   const triggerPagesSidebarBlur = useCallback((kind: 'section' | 'notebook') => {
     const key = ++fxNonceRef.current;

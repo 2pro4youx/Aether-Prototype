@@ -55,6 +55,8 @@ export function usePointerSpotlightEngine({
   const wasHoldTriggeredRef = useRef(false);
   const leftClickHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollGlowRafRef = useRef<number | null>(null);
+  const scrollFadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isGlobalScrollingRef = useRef(false);
   const clickedCardRef = useRef<HTMLElement | null>(null);
 
   const hudBadgeRef = useRef<HTMLSpanElement | null>(null);
@@ -442,8 +444,15 @@ export function usePointerSpotlightEngine({
       if (
         !isLander &&
         !isRightClickHeldRef.current &&
-        targetElem?.closest?.('[data-drawing-block], [data-diagram-block]')
+        targetElem?.closest?.('[data-drawing-block], [data-diagram-block], .eclipse-chat-window')
       ) {
+        if (activeGlowChain.length > 0 && targetElem?.closest?.('.eclipse-chat-window')) {
+          for (let i = 0; i < activeGlowChain.length; i++) {
+            activeGlowChain[i].classList.remove('glow-hover-active');
+          }
+          activeGlowChain = [];
+          activeHoverTileRef.current = null;
+        }
         return;
       }
 
@@ -523,6 +532,7 @@ export function usePointerSpotlightEngine({
         return;
       }
       if (
+        isGlobalScrollingRef.current ||
         document.documentElement.hasAttribute('data-cards-dragging') ||
         document.documentElement.hasAttribute('data-eclipse-scrolling') ||
         windowBlurPhaseRef.current === 'out' ||
@@ -531,14 +541,18 @@ export function usePointerSpotlightEngine({
         return;
       }
 
-      // Skip pointerover churn inside message canvases & Eclipse scroll surface, and skip all tracking during active scroll
-      if (targetElem?.closest?.('[data-eclipse-scrolling="true"]')) {
-        return;
-      }
+      // Fast-exit when pointer moves inside Aether-Note / Gemini editor canvases (except explicit hover tiles)
       if (
-        e.type === 'pointerover' &&
-        targetElem?.closest?.('.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]')
+        targetElem?.closest?.('.onenote-editor-canvas, .gemini-chat-canvas, .eclipse-scroll-surface, [data-eclipse-scroll="true"]') &&
+        !targetElem?.closest?.('.onenote-page-tile, .onenote-section-tile, .gemini-chat-tile, .gemini-button-tile')
       ) {
+        if (activeGlowChain.length > 0) {
+          for (let i = 0; i < activeGlowChain.length; i++) {
+            activeGlowChain[i].classList.remove('glow-hover-active');
+          }
+          activeGlowChain = [];
+          activeHoverTileRef.current = null;
+        }
         return;
       }
 
@@ -553,6 +567,7 @@ export function usePointerSpotlightEngine({
         pointerRafRef.current = requestAnimationFrame(() => {
           pointerRafRef.current = null;
           if (
+            isGlobalScrollingRef.current ||
             document.documentElement.hasAttribute('data-cards-dragging') ||
             document.documentElement.hasAttribute('data-eclipse-scrolling')
           ) {
@@ -581,14 +596,20 @@ export function usePointerSpotlightEngine({
       lastShiftA: number;
       lastShiftB: number;
       lastAngle: number;
+      cachedRect?: DOMRect;
+      cachedW?: number;
+      cachedH?: number;
+      rectTs?: number;
     };
     const lastWriteMap = new WeakMap<HTMLElement, LastPointerWrite>();
+    let rectEpoch = 0;
     let activeGlowChain: HTMLElement[] = [];
     let isTileTilted = false;
 
     const resolveEligibleGlowChain = (targetEl: HTMLElement | null): HTMLElement[] => {
       if (!targetEl) return [];
       if (
+        isGlobalScrollingRef.current ||
         document.documentElement.hasAttribute('data-eclipse-scrolling') ||
         targetEl.closest?.('[data-eclipse-scrolling="true"]')
       ) {
@@ -604,6 +625,7 @@ export function usePointerSpotlightEngine({
         if (!rawTile) break;
 
         const isDisallowed =
+          rawTile.classList.contains('eclipse-chat-window') ||
           rawTile.classList.contains('gemini-conv-tile') ||
           rawTile.classList.contains('notebook-deck-panel') ||
           rawTile.classList.contains('creation-frost-panel') ||
@@ -676,12 +698,52 @@ export function usePointerSpotlightEngine({
         y: number;
       }> = [];
 
+      const nowTs = performance.now();
       for (let i = 0; i < chain.length; i++) {
         const tile = chain[i];
         if (isTransitioning && tile.tagName !== 'NAV') continue;
-        const rect = tile.getBoundingClientRect();
-        const layoutW = tile.offsetWidth;
-        const layoutH = tile.offsetHeight;
+        let cachedEntry = lastWriteMap.get(tile);
+        const canReuseRect =
+          !forceFreshWrite &&
+          cachedEntry?.cachedRect &&
+          cachedEntry.rectTs !== undefined &&
+          cachedEntry.lastShiftA !== -2 &&
+          rectEpoch === cachedEntry.lastAngle &&
+          nowTs - cachedEntry.rectTs < 180;
+
+        let rect: DOMRect;
+        let layoutW: number;
+        let layoutH: number;
+        if (canReuseRect && cachedEntry?.cachedRect) {
+          rect = cachedEntry.cachedRect;
+          layoutW = cachedEntry.cachedW || rect.width || 1;
+          layoutH = cachedEntry.cachedH || rect.height || 1;
+        } else {
+          rect = tile.getBoundingClientRect();
+          layoutW = tile.offsetWidth || rect.width || 1;
+          layoutH = tile.offsetHeight || rect.height || 1;
+          if (!cachedEntry) {
+            cachedEntry = {
+              lastX: -9999,
+              lastY: -9999,
+              lastShiftA: -1,
+              lastShiftB: -1,
+              lastAngle: rectEpoch,
+              cachedRect: rect,
+              cachedW: layoutW,
+              cachedH: layoutH,
+              rectTs: nowTs,
+            };
+            lastWriteMap.set(tile, cachedEntry);
+          } else {
+            cachedEntry.cachedRect = rect;
+            cachedEntry.cachedW = layoutW;
+            cachedEntry.cachedH = layoutH;
+            cachedEntry.rectTs = nowTs;
+            cachedEntry.lastAngle = rectEpoch;
+          }
+        }
+
         const invScaleX = rect.width > 0 && layoutW > 0 ? layoutW / rect.width : 1;
         const invScaleY = rect.height > 0 && layoutH > 0 ? layoutH / rect.height : 1;
         const x = Math.round((clientX - rect.left) * invScaleX);
@@ -689,8 +751,8 @@ export function usePointerSpotlightEngine({
         measurements.push({
           tile,
           rect,
-          w: layoutW || rect.width || 1,
-          h: layoutH || rect.height || 1,
+          w: layoutW,
+          h: layoutH,
           x,
           y,
         });
@@ -705,7 +767,7 @@ export function usePointerSpotlightEngine({
             lastY: -9999,
             lastShiftA: -1,
             lastShiftB: -1,
-            lastAngle: -999,
+            lastAngle: rectEpoch,
           };
           lastWriteMap.set(tile, prev);
         }
@@ -715,7 +777,8 @@ export function usePointerSpotlightEngine({
           prev.lastY = y;
           tile.style.setProperty('--pointer-x', `${x}px`);
           tile.style.setProperty('--pointer-y', `${y}px`);
-          const glowBtnSpan = tile.classList.contains('glow-button')
+          const isGlowBtn = tile.classList.contains('glow-button');
+          const glowBtnSpan = isGlowBtn
             ? (tile.querySelector(':scope > span') as HTMLElement | null)
             : null;
           if (glowBtnSpan) {
@@ -723,8 +786,9 @@ export function usePointerSpotlightEngine({
             glowBtnSpan.style.setProperty('--pointer-y', `${y}px`);
           }
 
-          const canShiftColor = i === 0 || tile.childElementCount <= 8;
-          if (canShiftColor) {
+          // Only mutate gradient color-shift variables on compact .glow-button controls;
+          // larger glass panels & tiles keep a pre-rasterized gradient disc translated strictly via transform: translate3d
+          if (isGlowBtn) {
             const nx = Math.max(0, Math.min(1, x / w));
             const ny = Math.max(0, Math.min(1, y / h));
             const shiftA = Math.round(
@@ -738,9 +802,6 @@ export function usePointerSpotlightEngine({
                 nx * (1 - ny) * 62 +
                 (1 - nx) * ny * 76 +
                 nx * ny * 98
-            );
-            const angleDeg = Math.round(
-              (Math.atan2(ny - 0.5, nx - 0.5) * 180) / Math.PI + 90
             );
 
             if (
@@ -756,12 +817,8 @@ export function usePointerSpotlightEngine({
                 glowBtnSpan.style.setProperty('--glow-shift-a', `${shiftA}%`);
               }
             }
-            if (forceFreshWrite || Math.abs(angleDeg - prev.lastAngle) >= 10) {
-              prev.lastAngle = angleDeg;
-              tile.style.setProperty('--glow-angle', `${angleDeg}deg`);
-            }
 
-            if (tile.classList.contains('glow-button') && rect.width > 0) {
+            if (rect.width > 0) {
               const ratio = Math.round(nx * 100) / 100;
               tile.style.setProperty('--pointer-ratio', String(ratio));
             }
@@ -804,8 +861,10 @@ export function usePointerSpotlightEngine({
     };
 
     const invalidateCachedRects = () => {
+      rectEpoch += 1;
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (
+        isGlobalScrollingRef.current ||
         document.documentElement.hasAttribute('data-cards-dragging') ||
         windowBlurPhaseRef.current !== 'idle'
       ) {
@@ -823,6 +882,7 @@ export function usePointerSpotlightEngine({
     let clickGlowRaf1: number | null = null;
     let clickGlowSettleTimer: number | null = null;
     const handleClickInvalidateRect = (e: MouseEvent) => {
+      rectEpoch += 1;
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (document.documentElement.hasAttribute('data-cards-dragging')) return;
       const targetEl = resolveTargetElement(e.target);
@@ -842,7 +902,13 @@ export function usePointerSpotlightEngine({
         };
       }
       const refreshUnderPointer = () => {
-        if (windowBlurPhaseRef.current === 'out' || windowBlurPhaseRef.current === 'hold') return;
+        if (
+          isGlobalScrollingRef.current ||
+          windowBlurPhaseRef.current === 'out' ||
+          windowBlurPhaseRef.current === 'hold'
+        ) {
+          return;
+        }
         const pos = lastPointerPosRef.current;
         if (!pos) return;
         const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
@@ -867,6 +933,7 @@ export function usePointerSpotlightEngine({
       scrollGlowRafRef.current = null;
       if (activeTabRef.current === 'lander' || isLowEndActive()) return;
       if (
+        isGlobalScrollingRef.current ||
         document.documentElement.hasAttribute('data-cards-dragging') ||
         windowBlurPhaseRef.current !== 'idle'
       ) {
@@ -878,26 +945,32 @@ export function usePointerSpotlightEngine({
       const hitEl = document.elementFromPoint(pos.clientX, pos.clientY) as HTMLElement | null;
       if (hitEl) {
         pos.target = hitEl;
-        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, false);
+        updateSpotlightForTarget(hitEl, pos.clientX, pos.clientY, pos.buttons ?? 0, true);
       }
     };
 
-    const handleScrollGlow = (e: Event) => {
-      const scrollTarget = e.target instanceof HTMLElement ? e.target : null;
-      if (
-        scrollTarget &&
-        (scrollTarget.hasAttribute('data-onenote-canvas') ||
-          scrollTarget.hasAttribute('data-eclipse-scroll') ||
-          scrollTarget.hasAttribute('data-chat-scroll-container') ||
-          scrollTarget.closest?.('[data-onenote-editor-blocks="true"], [data-eclipse-scroll="true"]'))
-      ) {
-        return;
-      }
-      if (activeTabRef.current === 'lander' || isLowEndActive()) return;
-      if (!lastPointerPosRef.current) return;
+    const finishGlobalScrollFade = () => {
+      scrollFadeTimerRef.current = null;
+      if (!isGlobalScrollingRef.current) return;
+      isGlobalScrollingRef.current = false;
+      rectEpoch += 1;
+      document.documentElement.removeAttribute('data-aether-scrolling');
       if (scrollGlowRafRef.current === null) {
         scrollGlowRafRef.current = requestAnimationFrame(syncGlowAfterScrollSettle);
       }
+    };
+
+    const handleScrollGlow = () => {
+      if (activeTabRef.current === 'lander' || isLowEndActive()) return;
+      if (!isGlobalScrollingRef.current) {
+        isGlobalScrollingRef.current = true;
+        rectEpoch += 1;
+        document.documentElement.setAttribute('data-aether-scrolling', 'true');
+      }
+      if (scrollFadeTimerRef.current !== null) {
+        clearTimeout(scrollFadeTimerRef.current);
+      }
+      scrollFadeTimerRef.current = setTimeout(finishGlobalScrollFade, 240);
     };
 
     const handlePointerUp = (e: MouseEvent | PointerEvent) => {
@@ -1094,6 +1167,12 @@ export function usePointerSpotlightEngine({
       if (hudRafRef.current) cancelAnimationFrame(hudRafRef.current);
       if (leftClickHoldTimerRef.current) clearTimeout(leftClickHoldTimerRef.current);
       if (scrollGlowRafRef.current) cancelAnimationFrame(scrollGlowRafRef.current);
+      if (scrollFadeTimerRef.current) {
+        clearTimeout(scrollFadeTimerRef.current);
+        scrollFadeTimerRef.current = null;
+      }
+      isGlobalScrollingRef.current = false;
+      document.documentElement.removeAttribute('data-aether-scrolling');
       if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
       if (clickGlowRaf1) cancelAnimationFrame(clickGlowRaf1);
       if (clickGlowSettleTimer) window.clearTimeout(clickGlowSettleTimer);

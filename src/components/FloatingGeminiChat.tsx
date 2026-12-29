@@ -1419,6 +1419,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     defaultWidth: 416,
   });
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const eclipseOrbRef = useRef<HTMLDivElement | null>(null);
+  const eclipseOrbRectRef = useRef<DOMRect | null>(null);
+  const eclipseOrbRafRef = useRef<number | null>(null);
+  const eclipseOrbPosRef = useRef<{ x: number; y: number } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const dockOverlayRef = useRef<HTMLDivElement | null>(null);
   const dockFormRef = useRef<HTMLFormElement | null>(null);
@@ -1850,17 +1854,62 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }, 520);
   }, []);
 
-  const emitModeSwitchBlur = useCallback(() => {
-    if (typeof window === 'undefined' || !isOneNoteVisible) return;
-    window.dispatchEvent(new CustomEvent('aether-eclip5e-mode-switch'));
-  }, [isOneNoteVisible]);
+  // GPU-only pointer spotlight orb tracker for Eclipse (zero CSS var cascades, zero backdrop-filter repaints)
+  const flushEclipseOrb = useCallback(() => {
+    eclipseOrbRafRef.current = null;
+    const orb = eclipseOrbRef.current;
+    const panel = panelRef.current;
+    const pos = eclipseOrbPosRef.current;
+    if (!orb || !panel || !pos) return;
+    if (
+      lowEndMode ||
+      panel.dataset.sizeAnimating === 'true' ||
+      document.documentElement.hasAttribute('data-aether-scrolling') ||
+      document.documentElement.hasAttribute('data-eclipse-scrolling')
+    ) {
+      orb.removeAttribute('data-orb-active');
+      return;
+    }
+    if (!eclipseOrbRectRef.current) {
+      eclipseOrbRectRef.current = panel.getBoundingClientRect();
+    }
+    const rect = eclipseOrbRectRef.current;
+    const x = Math.round(pos.x - rect.left - 270);
+    const y = Math.round(pos.y - rect.top - 270);
+    orb.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    if (orb.getAttribute('data-orb-active') !== 'true') {
+      orb.setAttribute('data-orb-active', 'true');
+    }
+  }, [lowEndMode]);
 
-  // Execute Eclipse Agent size change and Aether-Note orientation resize in separate, non-overlapping phases
+  const handleEclipsePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (lowEndMode || e.pointerType === 'touch') return;
+      eclipseOrbPosRef.current = { x: e.clientX, y: e.clientY };
+      if (eclipseOrbRafRef.current === null) {
+        eclipseOrbRafRef.current = requestAnimationFrame(flushEclipseOrb);
+      }
+    },
+    [lowEndMode, flushEclipseOrb]
+  );
+
+  const handleEclipsePointerLeave = useCallback(() => {
+    eclipseOrbPosRef.current = null;
+    eclipseOrbRectRef.current = null;
+    if (eclipseOrbRafRef.current !== null) {
+      cancelAnimationFrame(eclipseOrbRafRef.current);
+      eclipseOrbRafRef.current = null;
+    }
+    eclipseOrbRef.current?.removeAttribute('data-orb-active');
+  }, []);
+
+  // Couple Eclipse size spring and Aether-Note GPU FLIP glide cleanly in the exact same frame without blur stalls
   const runSeparatedOrientationTransition = useCallback(
     (nextMode: 'default' | 'vertical' | 'horizontal') => {
       clearOrientationPhaseTimers();
       targetViewModeRef.current = nextMode;
       setTargetViewMode(nextMode);
+      eclipseOrbRectRef.current = null;
 
       if (!isOpenInOneNote || !isDesktop) {
         setOneNoteDockedMode('default');
@@ -1872,55 +1921,14 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         return;
       }
 
-      const blurOutCommitMs = Math.max(70, Math.round(blurTimings.outDelayMs * 0.72));
-      const blurInSettledMs =
-        Math.round(Math.max(0.2, +(blurTimings.inSec * 0.56).toFixed(3)) * 1000) + 75;
-      const totalOneNoteSwitchMs = blurOutCommitMs + blurInSettledMs;
-
-      if (nextMode !== 'default') {
-        // Expanding / widening inside Aether-Note:
-        // Phase 1: Resize Aether-Note orientation first (Eclipse remains completely still)
-        if (oneNoteDockedMode !== nextMode) {
-          measureDockedMetrics();
-          emitModeSwitchBlur();
-          const commitTimer = window.setTimeout(() => {
-            setOneNoteDockedMode(nextMode);
-          }, blurOutCommitMs);
-          orientationPhaseTimersRef.current.push(commitTimer);
-
-          // Phase 2: Resize Eclipse Agent only after Aether-Note orientation finishes settling
-          const eclipseTimer = window.setTimeout(() => {
-            captureViewModeAnchorRef.current();
-            beginSizeTransitionFlags();
-            setViewMode(nextMode);
-          }, totalOneNoteSwitchMs);
-          orientationPhaseTimersRef.current.push(eclipseTimer);
-        } else if (viewMode !== nextMode) {
-          captureViewModeAnchorRef.current();
-          beginSizeTransitionFlags();
-          setViewMode(nextMode);
-        }
-      } else {
-        // Collapsing back to Default inside Aether-Note:
-        // Phase 1: Shrink Eclipse Agent first (Aether-Note stays still)
-        const eclipseShrinkWaitMs = viewMode !== 'default' ? 280 : 0;
-        if (viewMode !== 'default') {
-          captureViewModeAnchorRef.current();
-          beginSizeTransitionFlags();
-          setViewMode('default');
-        }
-
-        // Phase 2: Restore Aether-Note orientation only after Eclipse shrinks cleanly
-        if (oneNoteDockedMode !== 'default') {
-          const noteTimer = window.setTimeout(() => {
-            emitModeSwitchBlur();
-            const commitTimer = window.setTimeout(() => {
-              setOneNoteDockedMode('default');
-            }, blurOutCommitMs);
-            orientationPhaseTimersRef.current.push(commitTimer);
-          }, eclipseShrinkWaitMs);
-          orientationPhaseTimersRef.current.push(noteTimer);
-        }
+      if (oneNoteDockedMode !== nextMode) {
+        measureDockedMetrics();
+        setOneNoteDockedMode(nextMode);
+      }
+      if (viewMode !== nextMode) {
+        captureViewModeAnchorRef.current();
+        beginSizeTransitionFlags();
+        setViewMode(nextMode);
       }
     },
     [
@@ -1929,22 +1937,20 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       isDesktop,
       viewMode,
       oneNoteDockedMode,
-      blurTimings.outDelayMs,
-      blurTimings.inSec,
       measureDockedMetrics,
-      emitModeSwitchBlur,
       beginSizeTransitionFlags,
     ]
   );
 
-  // Restore or sync Aether-Note orientation cleanly if Eclipse opens/closes/hides while enlarged
+  // Sync Aether-Note docked mode cleanly whenever Eclipse opens/closes/hides while enlarged
   useEffect(() => {
     if (!isOpenInOneNote) {
       clearOrientationPhaseTimers();
+      eclipseOrbRectRef.current = null;
       if (!isOneNoteVisible || !isDesktop) {
         setOneNoteDockedMode('default');
       } else if (oneNoteDockedMode !== 'default') {
-        const exitWaitMs = Math.round(blurTimings.eclipseOutSec * 1000) + 40;
+        const exitWaitMs = Math.round(blurTimings.eclipseOutSec * 1000) + 20;
         const restoreTimer = window.setTimeout(() => {
           setOneNoteDockedMode('default');
         }, exitWaitMs);
@@ -1954,17 +1960,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       return;
     }
 
-    if (viewMode !== 'default' && oneNoteDockedMode !== viewMode && targetViewMode === viewMode) {
-      const enterWaitMs = Math.round(blurTimings.eclipseInSec * 1000) + 45;
-      const syncTimer = window.setTimeout(() => {
-        emitModeSwitchBlur();
-        const commitTimer = window.setTimeout(() => {
-          setOneNoteDockedMode(viewMode);
-        }, Math.max(70, Math.round(blurTimings.outDelayMs * 0.72)));
-        orientationPhaseTimersRef.current.push(commitTimer);
-      }, enterWaitMs);
-      orientationPhaseTimersRef.current.push(syncTimer);
-      return () => window.clearTimeout(syncTimer);
+    if (oneNoteDockedMode !== viewMode && targetViewMode === viewMode) {
+      setOneNoteDockedMode(viewMode);
     }
   }, [
     isOpenInOneNote,
@@ -1974,10 +1971,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     oneNoteDockedMode,
     targetViewMode,
     blurTimings.eclipseOutSec,
-    blurTimings.eclipseInSec,
-    blurTimings.outDelayMs,
     clearOrientationPhaseTimers,
-    emitModeSwitchBlur,
   ]);
 
   const handleResetResize = useCallback(() => {
@@ -2900,9 +2894,10 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
         if (!viewModeScrollAnchorRef.current || roRaf !== null) return;
+        if (panelRef.current?.dataset.sizeAnimating === 'true') return;
         roRaf = requestAnimationFrame(() => {
           roRaf = null;
-          if (viewModeScrollAnchorRef.current) {
+          if (viewModeScrollAnchorRef.current && panelRef.current?.dataset.sizeAnimating !== 'true') {
             applyViewModeScrollAnchor(false);
           }
         });
@@ -2924,6 +2919,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     return () => {
       if (sizeAnimTimerRef.current !== null) {
         window.clearTimeout(sizeAnimTimerRef.current);
+      }
+      if (eclipseOrbRafRef.current !== null) {
+        cancelAnimationFrame(eclipseOrbRafRef.current);
       }
       clearOrientationPhaseTimers();
     };
@@ -4295,7 +4293,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }`
       } ${isOpen ? 'z-[210] md:z-[60]' : 'z-[60]'} ${
         settingsHiddenOnMobile && !isOpen ? 'hidden md:flex' : 'flex'
-      } flex-col items-end transition-[right,bottom] duration-300 ease-[cubic-bezier(0.22,1.2,0.36,1)] ${
+      } flex-col items-end transition-[right,bottom] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         hidden ? 'select-none' : ''
       }`}
     >
@@ -4967,8 +4965,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       opacity: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
                       scale: { type: 'spring', stiffness: 360, damping: 29, mass: 0.72 },
                       y: { type: 'spring', stiffness: 360, damping: 29, mass: 0.72 },
-                      width: { type: 'spring', stiffness: 430, damping: 32, mass: 0.66 },
-                      height: { type: 'spring', stiffness: 400, damping: 31, mass: 0.68 },
+                      width: { type: 'spring', stiffness: 330, damping: 32, mass: 0.76 },
+                      height: { type: 'spring', stiffness: 330, damping: 32, mass: 0.76 },
                     },
                   }
                 : {
@@ -5002,9 +5000,12 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                   }
             }
             onAnimationStart={() => {
+              eclipseOrbRectRef.current = null;
               if (panelRef.current) panelRef.current.dataset.sizeAnimating = 'true';
+              eclipseOrbRef.current?.removeAttribute('data-orb-active');
             }}
             onAnimationComplete={() => {
+              eclipseOrbRectRef.current = null;
               if (sizeAnimTimerRef.current !== null) {
                 window.clearTimeout(sizeAnimTimerRef.current);
                 sizeAnimTimerRef.current = null;
@@ -5019,6 +5020,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               }
               chatLenisRef.current?.resize();
             }}
+            onPointerMove={handleEclipsePointerMove}
+            onPointerLeave={handleEclipsePointerLeave}
             onDragOver={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -5047,6 +5050,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           >
             {/* Liquid Glass Chromatic Filter Layer */}
             <div className="liquidglass pointer-events-none z-0" aria-hidden="true" />
+            {!lowEndMode && (
+              <div
+                ref={eclipseOrbRef}
+                className="eclipse-spotlight-orb pointer-events-none"
+                aria-hidden="true"
+              />
+            )}
 
             {/* Drag-and-Drop Overlay */}
             <AnimatePresence>

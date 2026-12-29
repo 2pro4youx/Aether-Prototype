@@ -217,14 +217,17 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
     ? 'bg-white/[0.045] border-white/12 text-slate-100 hover:bg-white/[0.08] backdrop-blur-md'
     : 'bg-white/75 border-slate-200/90 text-slate-900 hover:bg-white shadow-sm backdrop-blur-md';
 
-  const dialSize = isWideLayout && viewMode === 'horizontal' ? 196 : isDesktop ? 210 : 196;
+  const isHorizontalWide = isWideLayout && viewMode === 'horizontal';
+  const isVerticalMode = viewMode === 'vertical';
+  const dialSize = isHorizontalWide ? 196 : isDesktop ? 210 : 196;
+  const hubGridWidthPx = isHorizontalWide ? 276 : isVerticalMode ? 248 : isDesktop ? 196 : 154;
 
   return (
     <div
       className={`flex-1 min-h-0 ${
-        subView === 'reminders' ? 'overflow-hidden' : 'overflow-y-auto'
-      } overscroll-contain px-3.5 pt-3 text-xs custom-scrollbar eclipse-scroll-surface relative z-10 flex flex-col`}
-      style={{ paddingBottom: `${dockBottomPadPx + 10}px` }}
+        subView === 'hub' || subView === 'reminders' ? 'overflow-hidden' : 'overflow-y-auto'
+      } overscroll-contain px-3.5 pt-2 text-xs custom-scrollbar eclipse-scroll-surface relative z-10 flex flex-col`}
+      style={{ paddingBottom: `${dockBottomPadPx + (subView === 'hub' ? 4 : 8)}px` }}
     >
       <AnimatePresence mode="wait" initial={false}>
         {subView === 'hub' ? (
@@ -246,10 +249,10 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                 : { opacity: 0, scale: 0.97, filter: 'blur(10px)' }
             }
             transition={subTransition}
-            className="flex-1 flex flex-col justify-center gap-4 py-1"
+            className="flex-1 min-h-0 flex flex-col justify-between gap-2 py-0.5 overflow-hidden"
           >
             {/* Minimal Top Bar */}
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 shrink-0">
               <span
                 className={`text-[10px] font-mono truncate ${
                   darkMode ? 'text-slate-400' : 'text-slate-500'
@@ -261,7 +264,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
               <button
                 type="button"
                 onClick={onBackToChat}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10px] font-semibold shrink-0 transition cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border text-[10px] font-semibold shrink-0 transition cursor-pointer ${
                   darkMode
                     ? 'bg-white/[0.05] border-white/12 text-slate-300 hover:text-white hover:bg-white/10'
                     : 'bg-white/85 border-slate-200 text-slate-700 hover:bg-white'
@@ -274,8 +277,12 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
 
             {/* Centered Glowing 12hr Local Real-Time Code-Type Clock */}
             <div
-              className={`relative rounded-2xl border overflow-hidden ${
-                viewMode === 'vertical' ? 'py-7 px-4' : 'py-5 px-4'
+              className={`relative rounded-2xl border overflow-hidden shrink-0 ${
+                isHorizontalWide || isVerticalMode
+                  ? 'py-4 px-4'
+                  : isDesktop
+                  ? 'py-2.5 px-3'
+                  : 'py-2 px-3'
               } ${
                 darkMode
                   ? 'bg-slate-950/60 border-white/12 backdrop-blur-xl'
@@ -291,13 +298,13 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
               <div className="relative z-10 flex flex-col items-center text-center">
                 <div
                   className={`font-mono font-bold tabular-nums tracking-tight leading-none flex items-baseline gap-1.5 select-none ${
-                    isWideLayout && viewMode === 'horizontal'
+                    isHorizontalWide
                       ? 'text-4xl'
-                      : viewMode === 'vertical'
+                      : isVerticalMode
                       ? 'text-3xl'
                       : isDesktop
-                      ? 'text-[30px]'
-                      : 'text-[26px]'
+                      ? 'text-2xl'
+                      : 'text-xl'
                   } ${darkMode ? 'text-white' : 'text-slate-950'}`}
                   style={{
                     textShadow: darkMode
@@ -307,140 +314,158 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                 >
                   <span>{tzMeta.timeDigits}</span>
                   <span
-                    className="text-xs font-semibold tracking-widest"
+                    className="text-[11px] font-semibold tracking-widest"
                     style={{ color: activePalette.primary }}
                   >
                     {tzMeta.meridiem}
                   </span>
                 </div>
                 <p
-                  className={`mt-2 text-[10.5px] font-mono tracking-wider uppercase ${
-                    darkMode ? 'text-slate-300/80' : 'text-slate-600'
-                  }`}
+                  className={`font-mono tracking-wider uppercase ${
+                    isHorizontalWide || isVerticalMode
+                      ? 'mt-1.5 text-[10.5px]'
+                      : 'mt-1 text-[9.5px]'
+                  } ${darkMode ? 'text-slate-300/80' : 'text-slate-600'}`}
                 >
                   {tzMeta.dateStr}
                 </p>
               </div>
             </div>
 
-            {/* Vertical Top-to-Bottom Subcards (Timer, Stopwatch, Alarm, Reminders) */}
-            <div className="flex flex-col gap-2">
-              {[
-                {
-                  id: 'timer' as const,
-                  title: 'Timer',
-                  icon: Timer,
-                  sub: activeOrPausedTimer
-                    ? activeOrPausedTimer.status === 'running'
-                      ? 'Active countdown'
-                      : activeOrPausedTimer.status === 'completed'
-                      ? 'Completed'
-                      : 'Paused'
-                    : '12hr Radial Dial',
-                  lit: runningTimers.length > 0,
-                  badgeCount: runningTimers.length,
-                },
-                {
-                  id: 'stopwatch' as const,
-                  title: 'Stopwatch',
-                  icon: Watch,
-                  sub: isStopwatchRunning
-                    ? 'Running'
-                    : stopwatchElapsed > 0
-                    ? 'Paused'
-                    : '00:00.00',
-                  lit: isStopwatchRunning || stopwatchElapsed > 0,
-                  badgeCount: 0,
-                },
-                {
-                  id: 'alarm' as const,
-                  title: 'Alarm',
-                  icon: AlarmClock,
-                  sub: nextAlarm
-                    ? `${String(nextAlarm.hour % 12 || 12).padStart(2, '0')}:${String(
-                        nextAlarm.minute
-                      ).padStart(2, '0')} ${nextAlarm.hour >= 12 ? 'PM' : 'AM'}`
-                    : '12hr Dial',
-                  lit: enabledAlarms.length > 0,
-                  badgeCount: enabledAlarms.length,
-                },
-                {
-                  id: 'reminders' as const,
-                  title: 'Reminders',
-                  icon: BellRing,
-                  sub:
-                    dueReminders.length > 0
-                      ? `${dueReminders.length} due now`
-                      : nextScheduledReminder
-                      ? `${nextScheduledReminder.title} · ${formatReminderCountdown(
-                          nextScheduledReminder.triggerAt,
-                          nowMs
-                        )}`
-                      : 'Timed Alerts',
-                  lit: dueReminders.length > 0 || scheduledReminders.length > 0,
-                  badgeCount: dueReminders.length + scheduledReminders.length,
-                },
-              ].map((card) => {
-                const Icon = card.icon;
-                return (
-                  <motion.button
-                    key={card.id}
-                    whileHover={{ x: 2 }}
-                    whileTap={{ scale: 0.985 }}
-                    type="button"
-                    onClick={() => openSubContainer(card.id)}
-                    className={`w-full rounded-2xl border text-left transition cursor-pointer flex items-center justify-between gap-3 ${
-                      isWideLayout && viewMode === 'horizontal' ? 'px-4 py-3' : 'px-3.5 py-2.5'
-                    } ${glassCardClass}`}
-                    style={
-                      card.lit
-                        ? {
-                            borderColor: `${activePalette.primary}70`,
-                            boxShadow: `0 6px 22px -8px ${activePalette.primary}4a`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: `${activePalette.primary}${card.lit ? '24' : '14'}`,
-                          borderColor: `${activePalette.primary}${card.lit ? '60' : '30'}`,
-                          color: activePalette.primary,
-                        }}
-                      >
-                        <Icon className="w-4 h-4" />
+            {/* 2x2 Square Subcards (Timer, Stopwatch, Alarm, Reminders) — Fits Zero Scrollbar */}
+            <div className="flex-1 min-h-0 flex items-center justify-center">
+              <div
+                className={`grid grid-cols-2 w-full mx-auto ${
+                  isHorizontalWide || isVerticalMode ? 'gap-2.5' : 'gap-2'
+                }`}
+                style={{ maxWidth: `${hubGridWidthPx}px` }}
+              >
+                {[
+                  {
+                    id: 'timer' as const,
+                    title: 'Timer',
+                    icon: Timer,
+                    sub: activeOrPausedTimer
+                      ? activeOrPausedTimer.status === 'running'
+                        ? 'Active'
+                        : activeOrPausedTimer.status === 'completed'
+                        ? 'Done'
+                        : 'Paused'
+                      : '12hr Dial',
+                    lit: runningTimers.length > 0,
+                    badgeCount: runningTimers.length,
+                  },
+                  {
+                    id: 'stopwatch' as const,
+                    title: 'Stopwatch',
+                    icon: Watch,
+                    sub: isStopwatchRunning
+                      ? 'Running'
+                      : stopwatchElapsed > 0
+                      ? 'Paused'
+                      : '00:00.00',
+                    lit: isStopwatchRunning || stopwatchElapsed > 0,
+                    badgeCount: 0,
+                  },
+                  {
+                    id: 'alarm' as const,
+                    title: 'Alarm',
+                    icon: AlarmClock,
+                    sub: nextAlarm
+                      ? `${String(nextAlarm.hour % 12 || 12).padStart(2, '0')}:${String(
+                          nextAlarm.minute
+                        ).padStart(2, '0')} ${nextAlarm.hour >= 12 ? 'PM' : 'AM'}`
+                      : '12hr Dial',
+                    lit: enabledAlarms.length > 0,
+                    badgeCount: enabledAlarms.length,
+                  },
+                  {
+                    id: 'reminders' as const,
+                    title: 'Reminders',
+                    icon: BellRing,
+                    sub:
+                      dueReminders.length > 0
+                        ? `${dueReminders.length} due`
+                        : nextScheduledReminder
+                        ? formatReminderCountdown(nextScheduledReminder.triggerAt, nowMs)
+                        : 'Timed Alerts',
+                    lit: dueReminders.length > 0 || scheduledReminders.length > 0,
+                    badgeCount: dueReminders.length + scheduledReminders.length,
+                  },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  const roomySquare = isHorizontalWide || isVerticalMode;
+                  return (
+                    <motion.button
+                      key={card.id}
+                      whileHover={{ y: -1.5, scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                      type="button"
+                      onClick={() => openSubContainer(card.id)}
+                      className={`aspect-square w-full rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between relative overflow-hidden ${
+                        roomySquare ? 'p-3' : isDesktop ? 'p-2.5' : 'p-2'
+                      } ${glassCardClass}`}
+                      style={
+                        card.lit
+                          ? {
+                              borderColor: `${activePalette.primary}75`,
+                              boxShadow: `0 6px 20px -8px ${activePalette.primary}52`,
+                              backgroundImage: `radial-gradient(circle at 86% 16%, ${activePalette.primary}1a 0%, transparent 66%)`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="flex items-start justify-between gap-1.5 w-full">
+                        <div
+                          className={`${
+                            roomySquare ? 'w-8 h-8' : 'w-7 h-7'
+                          } rounded-xl border flex items-center justify-center shrink-0`}
+                          style={{
+                            backgroundColor: `${activePalette.primary}${card.lit ? '24' : '14'}`,
+                            borderColor: `${activePalette.primary}${card.lit ? '60' : '30'}`,
+                            color: activePalette.primary,
+                          }}
+                        >
+                          <Icon className={roomySquare ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
+                        </div>
+
+                        {card.badgeCount > 0 ? (
+                          <span
+                            className="min-w-[18px] h-[18px] px-1 rounded-md font-mono text-[9.5px] font-bold tabular-nums text-slate-950 inline-flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: activePalette.primary }}
+                          >
+                            {card.badgeCount > 9 ? '9+' : card.badgeCount}
+                          </span>
+                        ) : (
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 mt-0.5 shrink-0 opacity-60 ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          />
+                        )}
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold tracking-tight truncate">{card.title}</p>
+
+                      <div className="min-w-0 w-full">
                         <p
-                          className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
+                          className={`${
+                            roomySquare ? 'text-xs' : 'text-[11px]'
+                          } font-bold tracking-tight truncate leading-tight`}
+                        >
+                          {card.title}
+                        </p>
+                        <p
+                          className={`text-[9.5px] font-mono tabular-nums truncate mt-0.5 ${
                             darkMode ? 'text-slate-400' : 'text-slate-500'
                           }`}
                         >
                           {card.sub}
                         </p>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {card.badgeCount > 0 && (
-                        <span
-                          className="min-w-[18px] h-[18px] px-1.5 rounded-md font-mono text-[10px] font-bold tabular-nums text-slate-950 inline-flex items-center justify-center"
-                          style={{ backgroundColor: activePalette.primary }}
-                        >
-                          {card.badgeCount > 9 ? '9+' : card.badgeCount}
-                        </span>
-                      )}
-                      <ChevronRight
-                        className={`w-3.5 h-3.5 ${
-                          darkMode ? 'text-slate-500' : 'text-slate-400'
-                        }`}
-                      />
-                    </div>
-                  </motion.button>
-                );
-              })}
+                    </motion.button>
+                  );
+                })}
+              </div>
             </div>
           </motion.div>
         ) : subView === 'timer' ? (
