@@ -1801,7 +1801,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const root = document.documentElement;
     window.dispatchEvent(new CustomEvent('aether-eclip5e-before-dock'));
     if (isOneNoteOrientationDocked) {
-      const insetPx = Math.round(oneNoteOrientationWidth + DOCKED_EDGE_GAP + 14);
+      const insetPx = Math.round(oneNoteOrientationWidth + DOCKED_EDGE_GAP);
       root.style.setProperty('--aether-eclip5e-inset', `${insetPx}px`);
       root.setAttribute('data-eclip5e-docked', 'true');
     } else {
@@ -1961,6 +1961,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     }
 
     if (oneNoteDockedMode !== viewMode && targetViewMode === viewMode) {
+      measureDockedMetrics();
       setOneNoteDockedMode(viewMode);
     }
   }, [
@@ -1972,6 +1973,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     targetViewMode,
     blurTimings.eclipseOutSec,
     clearOrientationPhaseTimers,
+    measureDockedMetrics,
   ]);
 
   const handleResetResize = useCallback(() => {

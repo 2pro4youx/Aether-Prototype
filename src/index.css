@@ -3974,16 +3974,12 @@ html:not(.lenis) {
 
   html[data-eclip5e-docked="true"] .onenote-eclip5e-reactive {
     --eclip5e-open-half: max(
-      min(var(--onenote-edge-pad, 2.5rem), 2rem),
-      calc((100% - var(--aether-eclip5e-inset, 412px) - var(--onenote-content-width, 68rem)) / 2)
+      min(var(--onenote-edge-pad, 2.5rem), 1rem),
+      calc((100% - var(--aether-eclip5e-inset, 398px) - var(--onenote-content-width, 68rem)) / 2)
     );
     padding-left: var(--eclip5e-open-half);
-    padding-right: calc(var(--aether-eclip5e-inset, 412px) + var(--eclip5e-open-half));
+    padding-right: calc(var(--aether-eclip5e-inset, 398px) + var(--eclip5e-open-half));
   }
-}
-
-html[data-eclip5e-resizing="true"] .onenote-eclip5e-reactive {
-  transition: none !important;
 }
 
 @media (max-width: 767px) {

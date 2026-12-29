@@ -9318,14 +9318,16 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const contentInnerRef = useRef<HTMLDivElement>(null);
   const eclip5eModeBlurActiveRef = useRef(false);
+  const dockShiftX = useMotionValue(0);
+  const dockAnimControlsRef = useRef<ReturnType<typeof animate> | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     let beforeCenterX: number | null = null;
+    let beforeLeft: number | null = null;
+    let beforeWidth: number | null = null;
     let anchorBlockId: string | null = null;
     let anchorBlockTop: number | null = null;
-    let glideTimer: number | null = null;
-    let currentCleanup: (() => void) | null = null;
 
     const getColumnEl = () => {
       const inner = contentInnerRef.current;
@@ -9352,22 +9354,23 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const col = getColumnEl();
       if (!inner || !col) {
         beforeCenterX = null;
+        beforeLeft = null;
+        beforeWidth = null;
         anchorBlockId = null;
         anchorBlockTop = null;
         return;
       }
+      // Measure live visual rect (including any active mid-spring dockShiftX) for seamless interruption
       const rect = col.getBoundingClientRect();
       beforeCenterX = rect.width > 0 ? rect.left + rect.width / 2 : null;
+      beforeLeft = rect.width > 0 ? rect.left : null;
+      beforeWidth = rect.width > 0 ? rect.width : null;
       const anchor = scroller ? findAnchorBlock(scroller) : null;
       anchorBlockId = anchor?.id ?? null;
       anchorBlockTop = anchor?.top ?? null;
-      if (glideTimer !== null) {
-        window.clearTimeout(glideTimer);
-        glideTimer = null;
-      }
-      if (currentCleanup) {
-        currentCleanup();
-        currentCleanup = null;
+      if (dockAnimControlsRef.current) {
+        dockAnimControlsRef.current.stop();
+        dockAnimControlsRef.current = null;
       }
     };
 
@@ -9375,24 +9378,30 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
       const inner = contentInnerRef.current;
       const scroller = contentScrollRef.current;
       const col = getColumnEl();
-      if (beforeCenterX === null || !inner || !col) {
+      if (beforeCenterX === null || beforeLeft === null || beforeWidth === null || !inner || !col) {
         beforeCenterX = null;
+        beforeLeft = null;
+        beforeWidth = null;
         anchorBlockId = null;
         anchorBlockTop = null;
         return;
+      }
+      if (dockAnimControlsRef.current) {
+        dockAnimControlsRef.current.stop();
+        dockAnimControlsRef.current = null;
       }
       if (eclip5eModeBlurActiveRef.current) {
         beforeCenterX = null;
+        beforeLeft = null;
+        beforeWidth = null;
         anchorBlockId = null;
         anchorBlockTop = null;
-        inner.style.transition = '';
-        inner.style.transform = '';
-        inner.style.willChange = '';
+        dockShiftX.jump(0);
         return;
       }
 
-      inner.style.transition = 'none';
-      inner.style.transform = 'none';
+      // Snap offset to resting 0 before measuring target layout coordinates
+      dockShiftX.jump(0);
 
       // Preserve reading scroll position if responsive padding re-wrapped lines above viewport
       if (scroller && anchorBlockId && anchorBlockTop !== null) {
@@ -9414,43 +9423,47 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
 
       const afterRect = col.getBoundingClientRect();
       const afterCenterX = afterRect.left + afterRect.width / 2;
-      const dx = Math.round(beforeCenterX - afterCenterX);
-      beforeCenterX = null;
+      const centerDx = Math.round(beforeCenterX - afterCenterX);
+      const leftDx = Math.round(beforeLeft - afterRect.left);
 
-      if (Math.abs(dx) < 2) {
-        inner.style.transition = '';
-        inner.style.transform = '';
-        inner.style.willChange = '';
+      let dx = centerDx;
+      if (afterRect.width < beforeWidth - 3 && beforeLeft < 64) {
+        dx = leftDx;
+      } else if (afterRect.width > beforeWidth + 3) {
+        const minSafeDx = Math.round(Math.min(beforeLeft, 16) - afterRect.left);
+        if (centerDx < minSafeDx) {
+          dx = minSafeDx;
+        }
+      }
+
+      beforeCenterX = null;
+      beforeLeft = null;
+      beforeWidth = null;
+
+      if (Math.abs(dx) < 1) {
+        dockShiftX.jump(0);
         contentLenisRef.current?.resize();
         return;
       }
 
-      inner.style.willChange = 'transform';
-      inner.style.transform = `translate3d(${dx}px, 0, 0)`;
-      void inner.offsetWidth;
-      inner.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
-      inner.style.transform = 'translate3d(0px, 0, 0)';
-
-      const clearGlide = () => {
-        if (glideTimer !== null) {
-          window.clearTimeout(glideTimer);
-          glideTimer = null;
+      dockShiftX.jump(dx);
+      const isLowEnd =
+        typeof document !== 'undefined' &&
+        document.documentElement.hasAttribute('data-low-end-mode');
+      const controls = animate(
+        dockShiftX,
+        0,
+        isLowEnd
+          ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+          : { type: 'spring', stiffness: 330, damping: 32, mass: 0.76 }
+      );
+      dockAnimControlsRef.current = controls;
+      Promise.resolve(controls).then(() => {
+        if (dockAnimControlsRef.current === controls) {
+          dockAnimControlsRef.current = null;
         }
-        inner.style.transition = '';
-        inner.style.transform = '';
-        inner.style.willChange = '';
-        inner.removeEventListener('transitionend', onTransitionEnd);
         contentLenisRef.current?.resize();
-        if (currentCleanup === clearGlide) currentCleanup = null;
-      };
-      const onTransitionEnd = (ev: TransitionEvent) => {
-        if (ev.target === inner && ev.propertyName === 'transform') {
-          clearGlide();
-        }
-      };
-      currentCleanup = clearGlide;
-      inner.addEventListener('transitionend', onTransitionEnd);
-      glideTimer = window.setTimeout(clearGlide, 390);
+      });
     };
 
     window.addEventListener('aether-eclip5e-before-dock', handleBeforeDock);
@@ -9458,10 +9471,13 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
     return () => {
       window.removeEventListener('aether-eclip5e-before-dock', handleBeforeDock);
       window.removeEventListener('aether-eclip5e-after-dock', handleAfterDock);
-      if (glideTimer !== null) window.clearTimeout(glideTimer);
-      if (currentCleanup) currentCleanup();
+      if (dockAnimControlsRef.current) {
+        dockAnimControlsRef.current.stop();
+        dockAnimControlsRef.current = null;
+      }
+      dockShiftX.jump(0);
     };
-  }, [isOpen]);
+  }, [isOpen, dockShiftX]);
   const pagesScrollRef = useRef<HTMLDivElement>(null);
   const pagesInnerRef = useRef<HTMLDivElement>(null);
   const insertBlockBarRef = useRef<HTMLDivElement>(null);
@@ -17234,8 +17250,12 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                     : ''
                 }`}
               >
-                <div
+                <motion.div
                   key={`${selectedNotebookId}-${selectedSectionId}-${selectedPageId}`}
+                  style={{ x: dockShiftX }}
+                  transformTemplate={(_latest, generated) =>
+                    generated === 'translateX(0px)' || generated === 'none' ? 'none' : generated
+                  }
                   className="space-y-2 md:space-y-4"
                 >
                   {!currentNotebook ? (
@@ -17486,7 +17506,7 @@ const OneNoteWorkspaceBody: React.FC<OneNoteWorkspaceProps> = React.memo(({
                   Select or create a page to begin drafting.
                 </div>
               )}
-                </div>
+                </motion.div>
               </div>
               );
               })()}
