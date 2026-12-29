@@ -47,6 +47,21 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v274-smooth-blocks-library-dnd-linux-fonts',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 29, 2026 · v2.74',
+    tag: 'v2.74 Update',
+    title: 'Per-Block 2D Aether-Note Glides, Library Folder Nesting & Header Drop, and Linux Desktop Typography',
+    summary:
+      'Update (v2.74): upgrades Aether-Note to per-block 2D GPU FLIP spring gliding so every block transitions smoothly instead of snapping when Eclipse changes view modes, brings Workspace Studio card spring physics and drag-into-folder / header-directory dropping to Library, and detects PC Windows vs. Linux systems to map native-installed Linux fonts that preserve Aether aesthetics.',
+    bullets: [
+      'Per-Block 2D Aether-Note Spring Glides — Every note block, heading, metadata bar, and inserter now tracks its exact horizontal and vertical 2D coordinates across Eclipse Default, Vertical, and Horizontal view-mode shifts so blocks glide seamlessly on the compositor instead of snapping.',
+      'Library Workspace-Studio Physics & Folder Drag Nesting — Adopted Workspace Studio card spring physics (stiffness 220, damping 26) across Library folders and cards; drop custom folders into sibling folders via their center zone or onto header directory breadcrumbs/Back button to re-nest or promote them, or reorder along outer edges.',
+      'PC OS Detection & Linux Desktop Aesthetic Fonts — Accurately detects desktop Windows vs. Linux (without misclassifying Android devices) and automatically configures generally installed Linux system font fallbacks (Ubuntu, Cantarell, Noto Sans, Adwaita Sans, Liberation Sans/Serif, Ubuntu Mono, Noto Sans Mono) across UI surfaces, code blocks, and Aether-Note presets.',
+    ],
+  },
+  {
     id: 'rel-v273-mobile-cod-clock-smooth-eclipse',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -671,7 +686,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 29 · v2.73 · Update
+                        Dec 29 · v2.74 · Update
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

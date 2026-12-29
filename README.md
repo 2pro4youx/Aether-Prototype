@@ -5,7 +5,7 @@
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All_Rights_Reserved-dc2626?style=for-the-badge&logo=lock&logoColor=white)](#-license--legal-notice)
 [![Use Case: Educational & Local Only](https://img.shields.io/badge/Purpose-Educational_%26_Local_Only-f59e0b?style=for-the-badge&logo=bookstack&logoColor=white)](#-terms-of-use)
 [![Redistribution: Prohibited](https://img.shields.io/badge/Redistribution_%26_Hosting-Strictly_Prohibited-991b1b?style=for-the-badge&logo=probot&logoColor=white)](#-terms-of-use)
-[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Major_Pre--Beta_(v2.73)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v273)
+[![Milestone: Major Pre-Beta](https://img.shields.io/badge/Milestone-Major_Pre--Beta_(v2.74)-8b5cf6?style=for-the-badge&logo=rocket&logoColor=white)](#-recent-update--v274)
 
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.x-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
@@ -19,26 +19,25 @@
 
 ---
 
-## 🚀 Recent Update — `v2.73`
+## 🚀 Recent Update — `v2.74`
 
-### ✨ December 29, 2026 — **Silky Aether-Note Spring Glides, COD Clock Telemetry, Mobile Vertical Workspace Studio & Scroll Locks** (`v2.73`)
-* **Buttery Aether-Note ⇄ Eclipse Mode Transitions:** Eliminated dock transition snap and 1-frame jitter via synchronous pre-paint `translate3d` anchoring paired with matched spring physics across **Default**, **Vertical**, and **Horizontal** Eclipse view modes.
-* **Pre-Clock Eclipse Open/Close & Bottom-Pinned View-Mode Scroll:** Rolled back Eclipse open/close animations to stutter-free GPU springs, configured chats to always open scrolled to the very bottom, and kept the bottom-most message pinned across every frame of view-mode resizing.
-* **Full-Height COD Clock HUD & Liquid Glass Settings Popup:** Removed the Clock Hub Back button so the tactical COD monospace time readout with live **seconds (`:ss`)** fills the top container cleanly, featuring a top-right **Settings** icon opening a Liquid Glass **12hr / 24hr** & **System / Custom Timezone** switcher.
-* **Mobile +15% Font Scale & Vertical Workspace Studio:** Scaled main container fonts up by **15%** on mobile screens for sharper readability and redesigned mobile **Workspace Studio** into a smooth vertical up/down stack with **hold-to-drag** card reordering.
+### ✨ December 29, 2026 — **Per-Block 2D Aether-Note Glides, Library Folder Nesting & Header Drop, and Linux Desktop Typography** (`v2.74`)
+* **Per-Block 2D Aether-Note Spring Glides:** Upgraded the Aether-Note dock transition engine to per-block 2D GPU FLIP spring choreography (`dx` & `dy`) matched to Eclipse Agent's view-mode springs so note blocks glide smoothly across Default, Vertical, and Horizontal modes without snapping.
+* **Library Workspace-Studio Physics & Folder/Header Drag-and-Drop:** Matched Library folder and workspace card spring physics (`stiffness: 220`, `damping: 26`, hover lift) to Workspace Studio, and added live drag-and-drop nesting directly into other folders or ancestor directory breadcrumbs (plus Back button / Library root) in the header bar.
+* **Desktop OS Detection & Linux Aesthetic Font Mapping:** Added desktop OS identification (`windows` / `linux` / `macos`, excluding mobile Android) and mapped UI, monospace, serif, code editor, and Aether-Note font tokens on Linux desktops to crisp installed equivalents (`Ubuntu`, `Cantarell`, `Adwaita Sans`, `Noto Sans`, `Ubuntu Mono`, `Noto Sans Mono`, `Liberation Serif/Sans`) so the app retains its visual design cleanly.
 
 ### 🧭 Quick Navigation
 
 | Section | Jump To | Summary |
 | :--- | :--- | :--- |
-| 🚀 **Recent Update (`v2.73`)** | [Recent Update](#-recent-update--v273) | Latest Release (Dec 29, 2026) |
+| 🚀 **Recent Update (`v2.74`)** | [Recent Update](#-recent-update--v274) | Latest Release (Dec 29, 2026) |
 | 📖 **Overview** | [Overview](#-overview) | Core mission & architecture summary |
 | ✨ **Key Modules & Features** | [Key Modules & Features](#-key-modules--features) | Dashboard, Aether Studio, Aether-Note, Eclipse & PWA |
 | 🛠️ **Tech Stack** | [Tech Stack](#-tech-stack) | Frontend, Express/Vite proxy & offline/cloud storage |
 | 💻 **Running Locally** | [Running Locally](#-running-locally-educational-use) | Setup instructions & environment variables |
 | 🚫 **Terms of Use** | [Terms of Use](#-terms-of-use) | Permitted educational study vs. prohibited redistribution |
 | 📜 **License & Legal Notice** | [License & Legal Notice](#-license--legal-notice) | Proprietary copyright notice |
-| 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.72` → Pre-Beta) |
+| 🗂️ **Previous Updates** | [Previous Updates & Release Archive](#-previous-updates--release-archive) | Synced historical changelog (`v2.73` → Pre-Beta) |
 
 ---
 
@@ -118,6 +117,12 @@ This software and its accompanying source files are made viewable strictly for *
 ## 🗂️ Previous Updates & Release Archive
 
 > Synchronized with the in-app **What's New in Aether** changelog (`ReleaseChangelogModal`).
+
+### ✨ December 29, 2026 — **Silky Aether-Note Spring Glides, COD Clock Telemetry, Mobile Vertical Workspace Studio & Scroll Locks** (`v2.73`)
+* **Buttery Aether-Note ⇄ Eclipse Mode Transitions (`v2.73`):** Eliminated dock transition snap and 1-frame jitter via synchronous pre-paint `translate3d` anchoring paired with matched spring physics across **Default**, **Vertical**, and **Horizontal** Eclipse view modes.
+* **Pre-Clock Eclipse Open/Close & Bottom-Pinned View-Mode Scroll (`v2.73`):** Rolled back Eclipse open/close animations to stutter-free GPU springs, configured chats to always open scrolled to the very bottom, and kept the bottom-most message pinned across every frame of view-mode resizing.
+* **Full-Height COD Clock HUD & Liquid Glass Settings Popup (`v2.73`):** Removed the Clock Hub Back button so the tactical COD monospace time readout with live **seconds (`:ss`)** fills the top container cleanly, featuring a top-right **Settings** icon opening a Liquid Glass **12hr / 24hr** & **System / Custom Timezone** switcher.
+* **Mobile +15% Font Scale & Vertical Workspace Studio (`v2.73`):** Scaled main container fonts up by **15%** on mobile screens for sharper readability and redesigned mobile **Workspace Studio** into a smooth vertical up/down stack with **hold-to-drag** card reordering.
 
 ### 🔧 December 29, 2026 — **12hr Timer Dial, Percentage & Loop Clocks, Drag-Reorder Board Categories & Launcher Polish** (`v2.72` — Minor Fix)
 * **12hr Timer Dial, Percentage Countdown & Clockwise Stopwatch Loop (`v2.72`):** Extended the Eclipse radial Timer dial to 12 hours, switched circular arcs strictly to remaining percentage while removing extra second dots, looped Stopwatch clockwise fills every minute, and expanded Clock Hub 2×2 options to fill the full container.

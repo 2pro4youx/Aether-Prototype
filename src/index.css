@@ -1,6 +1,27 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  --font-serif: 'Cormorant Garamond', Georgia, Cambria, 'Times New Roman', Times, serif;
+}
+
+/* On Linux desktops where Windows/macOS fonts (Segoe UI, SF Pro, Consolas, Menlo, Georgia)
+   are unavailable, map Aether font tokens to closely matched Linux system fonts
+   so the rounded geometric, monospace, and editorial aesthetic remains intact. */
+html[data-desktop-os="linux"] {
+  --font-sans: 'Plus Jakarta Sans', 'Ubuntu', 'Cantarell', 'Adwaita Sans', 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Ubuntu Mono', 'Noto Sans Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  --font-serif: 'Cormorant Garamond', 'Noto Serif', 'Liberation Serif', 'DejaVu Serif', serif;
+}
+
+html[data-desktop-os="windows"] {
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', -apple-system, system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, 'Cascadia Code', ui-monospace, 'Courier New', monospace;
+  --font-serif: 'Cormorant Garamond', Georgia, Cambria, 'Times New Roman', Times, serif;
+}
+
 :root {
   --palette-primary: #f59e0b;
   --palette-accent: #dc2626;
@@ -77,6 +98,7 @@ body {
   overflow-x: clip;
   background-color: var(--palette-bg);
   color: var(--text-main);
+  font-family: var(--font-sans);
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
@@ -4192,9 +4214,9 @@ html:not(.lenis) {
   contain: layout style;
 }
 
-/* Isolate the Aether-Note scroll canvas and disable browser scroll-anchoring so scrolling never jumps or jitters */
+/* Isolate the Aether-Note scroll canvas and disable browser scroll-anchoring so scrolling & block FLIP glides never clip or jump */
 .onenote-scroll-stage {
-  contain: layout style paint;
+  contain: layout style;
   overflow-anchor: none;
 }
 
@@ -4311,7 +4333,7 @@ html:not(.lenis) {
 
 .onenote-editor-canvas .onenote-md-code,
 .onenote-editor-canvas :not(pre) > code {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;
   font-variant-ligatures: none;
 }
 
@@ -4321,7 +4343,7 @@ html:not(.lenis) {
 .aether-code-editor-surface .aether-code-editor-layer,
 .aether-code-editor-surface .aether-code-editor-code,
 .aether-code-editor-surface .aether-code-editor-code span {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace) !important;
   font-size: 13px !important;
   line-height: 21px !important;
   font-weight: 400 !important;

@@ -107,6 +107,22 @@
           d.dataset.oled = pid === 'oled-gradient' || pid === 'oled-solid' ? 'true' : 'false';
           d.dataset.bgTexture = localStorage.getItem('aether_bg_texture_v1') || 'topographic';
 
+          var uaStr = (navigator.userAgent || '').toLowerCase();
+          var platStr = (navigator.platform || '').toLowerCase();
+          var uadPlat = (navigator.userAgentData && navigator.userAgentData.platform ? navigator.userAgentData.platform : '').toLowerCase();
+          var isMob = Boolean((navigator.userAgentData && navigator.userAgentData.mobile) || /android|iphone|ipad|ipod|blackberry|iemobile|opera mini|mobile/i.test(uaStr) || (navigator.maxTouchPoints > 1 && /macintosh/i.test(uaStr)));
+          var desktopOs = 'other';
+          if (!isMob) {
+            if (uadPlat.indexOf('windows') !== -1 || platStr.indexOf('win') === 0 || uaStr.indexOf('windows nt') !== -1) {
+              desktopOs = 'windows';
+            } else if (uadPlat.indexOf('mac') !== -1 || platStr.indexOf('mac') === 0 || uaStr.indexOf('macintosh') !== -1) {
+              desktopOs = 'macos';
+            } else if (uaStr.indexOf('cros') === -1 && uadPlat.indexOf('chrome') === -1 && (uadPlat.indexOf('linux') !== -1 || platStr.indexOf('linux') !== -1 || uaStr.indexOf('linux') !== -1 || uaStr.indexOf('x11') !== -1)) {
+              desktopOs = 'linux';
+            }
+          }
+          d.dataset.desktopOs = desktopOs;
+
           var gm = parseFloat(localStorage.getItem('aether_glow_multiplier_v3') || '0.95');
           if (!isNaN(gm)) d.style.setProperty('--glow-opacity-multiplier', String(Math.max(0.15, Math.min(2.5, gm))));
 
@@ -195,7 +211,7 @@
         contain: strict;
         background-color: var(--palette-bg, #0a0a0c);
         color: var(--text-main, #f8fafc);
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        font-family: 'Plus Jakarta Sans', 'Ubuntu', 'Cantarell', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Liberation Sans', sans-serif;
         overflow: hidden;
         opacity: 1;
         transform: translate3d(0, 0, 0) scale(1);

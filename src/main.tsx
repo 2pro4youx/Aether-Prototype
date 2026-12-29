@@ -3,6 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import { applyDesktopOsAttribute } from './utils/deviceOs';
+
+if (typeof document !== 'undefined') {
+  applyDesktopOsAttribute();
+}
 
 async function clearDevServiceWorkers(): Promise<void> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -116,7 +121,7 @@ class RootErrorBoundary extends React.Component<
             padding: '24px',
             background: '#090d16',
             color: '#f8fafc',
-            fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+            fontFamily: "var(--font-sans, 'Plus Jakarta Sans', 'Ubuntu', 'Cantarell', 'Noto Sans', system-ui, sans-serif)",
           }}
         >
           <div

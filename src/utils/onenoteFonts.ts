@@ -88,7 +88,7 @@ export const BUILTIN_ONENOTE_FONTS: OneNoteFontOption[] = [
   {
     id: 'sans',
     label: 'Clean Sans',
-    cssFamily: "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    cssFamily: "'Inter', 'Ubuntu', 'Cantarell', 'Noto Sans', 'Adwaita Sans', 'Liberation Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
     category: 'built-in',
     googleFamily: 'Inter',
     googleSpec: 'Inter:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700',
@@ -98,7 +98,7 @@ export const BUILTIN_ONENOTE_FONTS: OneNoteFontOption[] = [
   {
     id: 'serif',
     label: 'Editorial Serif',
-    cssFamily: "Georgia, Cambria, 'Times New Roman', Times, serif",
+    cssFamily: "Georgia, Cambria, 'Noto Serif', 'Liberation Serif', 'DejaVu Serif', 'Times New Roman', Times, serif",
     category: 'built-in',
     hasNativeBold: true,
     hasNativeItalic: true,
@@ -106,7 +106,7 @@ export const BUILTIN_ONENOTE_FONTS: OneNoteFontOption[] = [
   {
     id: 'mono',
     label: 'Code Mono',
-    cssFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    cssFamily: "'JetBrains Mono', 'Ubuntu Mono', 'Noto Sans Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
     category: 'built-in',
     googleFamily: 'JetBrains Mono',
     googleSpec: 'JetBrains+Mono:ital,wght@0,400..700;1,400..700',
@@ -116,7 +116,7 @@ export const BUILTIN_ONENOTE_FONTS: OneNoteFontOption[] = [
   {
     id: 'cursive',
     label: 'Handwritten',
-    cssFamily: "'Caveat', 'Segoe Print', 'Bradley Hand', cursive",
+    cssFamily: "'Caveat', 'Segoe Print', 'Bradley Hand', 'URW Chancery L', 'Z01', cursive",
     category: 'curated-google',
     googleFamily: 'Caveat',
     googleSpec: 'Caveat:wght@400..700',
@@ -129,7 +129,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-inter',
     label: 'Inter',
-    cssFamily: "'Inter', system-ui, sans-serif",
+    cssFamily: "'Inter', 'Ubuntu', 'Cantarell', 'Noto Sans', 'Liberation Sans', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Inter',
     googleSpec: 'Inter:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700',
@@ -139,7 +139,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-plus-jakarta',
     label: 'Plus Jakarta Sans',
-    cssFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
+    cssFamily: "'Plus Jakarta Sans', 'Ubuntu', 'Cantarell', 'Noto Sans', 'Liberation Sans', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Plus Jakarta Sans',
     googleSpec: 'Plus+Jakarta+Sans:ital,wght@0,400..700;1,400..700',
@@ -149,7 +149,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-space-grotesk',
     label: 'Space Grotesk',
-    cssFamily: "'Space Grotesk', system-ui, sans-serif",
+    cssFamily: "'Space Grotesk', 'Ubuntu', 'Cantarell', 'Noto Sans', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Space Grotesk',
     googleSpec: 'Space+Grotesk:wght@400..700',
@@ -159,7 +159,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-merriweather',
     label: 'Merriweather',
-    cssFamily: "'Merriweather', Georgia, serif",
+    cssFamily: "'Merriweather', 'Noto Serif', 'Liberation Serif', Georgia, serif",
     category: 'curated-google',
     googleFamily: 'Merriweather',
     googleSpec: 'Merriweather:ital,wght@0,400;0,700;0,900;1,400;1,700',
@@ -169,7 +169,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-lora',
     label: 'Lora',
-    cssFamily: "'Lora', Georgia, serif",
+    cssFamily: "'Lora', 'Noto Serif', 'Liberation Serif', Georgia, serif",
     category: 'curated-google',
     googleFamily: 'Lora',
     googleSpec: 'Lora:ital,wght@0,400..700;1,400..700',
@@ -179,7 +179,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-playfair',
     label: 'Playfair Display',
-    cssFamily: "'Playfair Display', Georgia, serif",
+    cssFamily: "'Playfair Display', 'Noto Serif', 'Liberation Serif', Georgia, serif",
     category: 'curated-google',
     googleFamily: 'Playfair Display',
     googleSpec: 'Playfair+Display:ital,wght@0,400..700;1,400..700',
@@ -189,7 +189,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-jetbrains-mono',
     label: 'JetBrains Mono',
-    cssFamily: "'JetBrains Mono', ui-monospace, monospace",
+    cssFamily: "'JetBrains Mono', 'Ubuntu Mono', 'Noto Sans Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace",
     category: 'curated-google',
     googleFamily: 'JetBrains Mono',
     googleSpec: 'JetBrains+Mono:ital,wght@0,400..700;1,400..700',
@@ -199,7 +199,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-fira-code',
     label: 'Fira Code',
-    cssFamily: "'Fira Code', ui-monospace, monospace",
+    cssFamily: "'Fira Code', 'Ubuntu Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace",
     category: 'curated-google',
     googleFamily: 'Fira Code',
     googleSpec: 'Fira+Code:wght@400..700',
@@ -209,7 +209,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-patrick-hand',
     label: 'Patrick Hand',
-    cssFamily: "'Patrick Hand', cursive",
+    cssFamily: "'Patrick Hand', 'URW Chancery L', cursive",
     category: 'curated-google',
     googleFamily: 'Patrick Hand',
     googleSpec: 'Patrick+Hand',
@@ -219,7 +219,7 @@ export const CURATED_GOOGLE_FONTS: OneNoteFontOption[] = [
   {
     id: 'g-lexend',
     label: 'Lexend (Reading)',
-    cssFamily: "'Lexend', system-ui, sans-serif",
+    cssFamily: "'Lexend', 'Ubuntu', 'Cantarell', 'Noto Sans', system-ui, sans-serif",
     category: 'curated-google',
     googleFamily: 'Lexend',
     googleSpec: 'Lexend:wght@400..700',

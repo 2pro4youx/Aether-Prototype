@@ -826,7 +826,7 @@ export interface CodeEditorProps {
 }
 
 const CODE_FONT_FAMILY =
-  '\'JetBrains Mono\', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+  'var(--font-mono, \'JetBrains Mono\', \'Ubuntu Mono\', \'Noto Sans Mono\', \'DejaVu Sans Mono\', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace)';
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   value,
