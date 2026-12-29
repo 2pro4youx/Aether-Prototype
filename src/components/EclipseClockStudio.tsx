@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   AlarmClock,
   ArrowLeft,
+  BellRing,
+  ChevronRight,
   Flag,
   Pause,
   Play,
@@ -12,7 +14,7 @@ import {
   Trash2,
   Watch,
 } from 'lucide-react';
-import { ColorPalette } from '../types';
+import { ColorPalette, EclipseReminder } from '../types';
 import {
   EclipseClockAlarm,
   EclipseClockState,
@@ -21,10 +23,12 @@ import {
   getStopwatchElapsedMs,
   getTimerRemainingMs,
 } from '../utils/eclipseClock';
+import { formatReminderCountdown } from '../utils/eclipseReminders';
 import { EclipseCircularClockPopup } from './EclipseCircularClockPopup';
 import { EclipseRadialClockDial } from './EclipseRadialClockDial';
+import { EclipseRemindersPanel } from './EclipseRemindersPanel';
 
-export type EclipseClockSubView = 'hub' | EclipseClockTab;
+export type EclipseClockSubView = 'hub' | EclipseClockTab | 'reminders';
 
 interface EclipseClockStudioProps {
   clockState: EclipseClockState;
@@ -36,6 +40,23 @@ interface EclipseClockStudioProps {
   isDesktop: boolean;
   dockBottomPadPx: number;
   initialSubView?: EclipseClockSubView;
+  subViewNonce?: number;
+  reminders?: EclipseReminder[];
+  workspaceId?: string;
+  workspaceName?: string;
+  onCreateReminder?: (input: {
+    title: string;
+    triggerAt: number;
+    notes?: string;
+    workspaceId?: string;
+    workspaceName?: string;
+    recurrence?: 'none' | 'daily' | 'weekdays';
+  }) => EclipseReminder | void;
+  onUpdateReminder?: (
+    id: string,
+    patch: Partial<EclipseReminder> & { snoozeMinutes?: number }
+  ) => void;
+  onDeleteReminder?: (id: string) => void;
   onSelectTab: (tab: EclipseClockTab) => void;
   onStartTimer: (durationMs: number, label?: string) => void;
   onToggleTimerPause: (timerId: string) => void;
@@ -67,6 +88,13 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
   isDesktop,
   dockBottomPadPx,
   initialSubView = 'hub',
+  subViewNonce = 0,
+  reminders = [],
+  workspaceId,
+  workspaceName,
+  onCreateReminder,
+  onUpdateReminder,
+  onDeleteReminder,
   onSelectTab,
   onStartTimer,
   onToggleTimerPause,
@@ -107,7 +135,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
 
   useEffect(() => {
     setSubView(initialSubView);
-  }, [initialSubView]);
+  }, [initialSubView, subViewNonce]);
 
   const isStopwatchRunning = clockState.stopwatch.status === 'running';
 
@@ -153,8 +181,16 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
   const enabledAlarms = clockState.alarms.filter((a) => a.enabled || a.status === 'triggered');
   const nextAlarm = enabledAlarms[0] || clockState.alarms[0] || null;
 
-  const openSubContainer = (tab: EclipseClockTab) => {
-    onSelectTab(tab);
+  const dueReminders = reminders.filter((r) => r.status === 'triggered');
+  const scheduledReminders = reminders
+    .filter((r) => r.status === 'scheduled')
+    .sort((a, b) => a.triggerAt - b.triggerAt);
+  const nextScheduledReminder = scheduledReminders[0] || null;
+
+  const openSubContainer = (tab: EclipseClockTab | 'reminders') => {
+    if (tab !== 'reminders') {
+      onSelectTab(tab);
+    }
     setShowNewTimerDial(false);
     setSubView(tab);
   };
@@ -185,7 +221,9 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
 
   return (
     <div
-      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3 text-xs custom-scrollbar eclipse-scroll-surface relative z-10 flex flex-col"
+      className={`flex-1 min-h-0 ${
+        subView === 'reminders' ? 'overflow-hidden' : 'overflow-y-auto'
+      } overscroll-contain px-3.5 pt-3 text-xs custom-scrollbar eclipse-scroll-surface relative z-10 flex flex-col`}
       style={{ paddingBottom: `${dockBottomPadPx + 10}px` }}
     >
       <AnimatePresence mode="wait" initial={false}>
@@ -285,8 +323,8 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
               </div>
             </div>
 
-            {/* 3 Horizontal Option Cards (Timer, Stopwatch, Alarm) — clicking blurs into dedicated container */}
-            <div className="grid grid-cols-3 gap-2.5">
+            {/* Vertical Top-to-Bottom Subcards (Timer, Stopwatch, Alarm, Reminders) */}
+            <div className="flex flex-col gap-2">
               {[
                 {
                   id: 'timer' as const,
@@ -294,12 +332,13 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                   icon: Timer,
                   sub: activeOrPausedTimer
                     ? activeOrPausedTimer.status === 'running'
-                      ? 'Active'
+                      ? 'Active countdown'
                       : activeOrPausedTimer.status === 'completed'
-                      ? 'Done'
+                      ? 'Completed'
                       : 'Paused'
-                    : '12hr Dial',
+                    : '12hr Radial Dial',
                   lit: runningTimers.length > 0,
+                  badgeCount: runningTimers.length,
                 },
                 {
                   id: 'stopwatch' as const,
@@ -311,6 +350,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                     ? 'Paused'
                     : '00:00.00',
                   lit: isStopwatchRunning || stopwatchElapsed > 0,
+                  badgeCount: 0,
                 },
                 {
                   id: 'alarm' as const,
@@ -322,43 +362,81 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                       ).padStart(2, '0')} ${nextAlarm.hour >= 12 ? 'PM' : 'AM'}`
                     : '12hr Dial',
                   lit: enabledAlarms.length > 0,
+                  badgeCount: enabledAlarms.length,
+                },
+                {
+                  id: 'reminders' as const,
+                  title: 'Reminders',
+                  icon: BellRing,
+                  sub:
+                    dueReminders.length > 0
+                      ? `${dueReminders.length} due now`
+                      : nextScheduledReminder
+                      ? `${nextScheduledReminder.title} · ${formatReminderCountdown(
+                          nextScheduledReminder.triggerAt,
+                          nowMs
+                        )}`
+                      : 'Timed Alerts',
+                  lit: dueReminders.length > 0 || scheduledReminders.length > 0,
+                  badgeCount: dueReminders.length + scheduledReminders.length,
                 },
               ].map((card) => {
                 const Icon = card.icon;
                 return (
                   <motion.button
                     key={card.id}
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.97 }}
+                    whileHover={{ x: 2 }}
+                    whileTap={{ scale: 0.985 }}
                     type="button"
                     onClick={() => openSubContainer(card.id)}
-                    className={`rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
-                      isWideLayout && viewMode === 'horizontal' ? 'p-4 min-h-[112px]' : viewMode === 'vertical' ? 'p-3.5 min-h-[96px]' : 'p-3 min-h-[82px]'
+                    className={`w-full rounded-2xl border text-left transition cursor-pointer flex items-center justify-between gap-3 ${
+                      isWideLayout && viewMode === 'horizontal' ? 'px-4 py-3' : 'px-3.5 py-2.5'
                     } ${glassCardClass}`}
                     style={
                       card.lit
                         ? {
                             borderColor: `${activePalette.primary}70`,
-                            boxShadow: `0 6px 24px -8px ${activePalette.primary}50`,
+                            boxShadow: `0 6px 22px -8px ${activePalette.primary}4a`,
                           }
                         : undefined
                     }
                   >
-                    <div className="flex items-center justify-between w-full">
-                      <Icon
-                        className={isWideLayout ? 'w-5 h-5' : 'w-4 h-4'}
-                        style={{ color: activePalette.primary }}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold tracking-tight truncate">{card.title}</p>
-                      <p
-                        className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
-                          darkMode ? 'text-slate-400' : 'text-slate-500'
-                        }`}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: `${activePalette.primary}${card.lit ? '24' : '14'}`,
+                          borderColor: `${activePalette.primary}${card.lit ? '60' : '30'}`,
+                          color: activePalette.primary,
+                        }}
                       >
-                        {card.sub}
-                      </p>
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold tracking-tight truncate">{card.title}</p>
+                        <p
+                          className={`text-[10px] font-mono tabular-nums truncate mt-0.5 ${
+                            darkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          {card.sub}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {card.badgeCount > 0 && (
+                        <span
+                          className="min-w-[18px] h-[18px] px-1.5 rounded-md font-mono text-[10px] font-bold tabular-nums text-slate-950 inline-flex items-center justify-center"
+                          style={{ backgroundColor: activePalette.primary }}
+                        >
+                          {card.badgeCount > 9 ? '9+' : card.badgeCount}
+                        </span>
+                      )}
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 ${
+                          darkMode ? 'text-slate-500' : 'text-slate-400'
+                        }`}
+                      />
                     </div>
                   </motion.button>
                 );
@@ -677,7 +755,7 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
               )}
             </div>
           </motion.div>
-        ) : (
+        ) : subView === 'alarm' ? (
           /* Minimal iOS + COD 12hr Alarm Container */
           <motion.div
             key="clock-sub-alarm"
@@ -837,6 +915,60 @@ export const EclipseClockStudio: React.FC<EclipseClockStudioProps> = ({
                 </div>
               )}
             </div>
+          </motion.div>
+        ) : (
+          /* Integrated Reminders Container inside Clock Studio */
+          <motion.div
+            key="clock-sub-reminders"
+            initial={
+              lowEndMode
+                ? { opacity: 0, scale: 0.985 }
+                : { opacity: 0, scale: 0.97, filter: 'blur(10px)' }
+            }
+            animate={{
+              opacity: 1,
+              scale: 1,
+              ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
+            }}
+            exit={
+              lowEndMode
+                ? { opacity: 0, scale: 0.985 }
+                : { opacity: 0, scale: 0.97, filter: 'blur(10px)' }
+            }
+            transition={subTransition}
+            className="flex-1 min-h-0 flex flex-col py-1"
+          >
+            <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSubView('hub')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold transition cursor-pointer ${glassCardClass}`}
+              >
+                <ArrowLeft className="w-3 h-3" />
+                <span>Clock</span>
+              </button>
+              <span
+                className={`text-[10.5px] font-mono uppercase tracking-wider ${
+                  darkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Reminders
+              </span>
+              <span className="w-12" />
+            </div>
+
+            <EclipseRemindersPanel
+              embeddedInClock
+              reminders={reminders}
+              activePalette={activePalette}
+              darkMode={darkMode}
+              workspaceId={workspaceId}
+              workspaceName={workspaceName}
+              onCreateReminder={onCreateReminder}
+              onUpdateReminder={onUpdateReminder}
+              onDeleteReminder={onDeleteReminder}
+              onBackToChat={onBackToChat}
+            />
           </motion.div>
         )}
       </AnimatePresence>

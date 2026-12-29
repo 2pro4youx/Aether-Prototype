@@ -93,11 +93,16 @@ import {
   EclipseProposedAction,
   EclipseReminder,
   BoardState,
+  BoardColumn,
+  BoardTaskItem,
   SyllabusTopic,
 } from './types';
 import {
   BOARD_STORAGE_KEY,
+  BOARD_COLOR_SWATCHES,
   createDefaultBoardState,
+  createBoardColumnsFromPreset,
+  applyBoardPresetToState,
   normalizeBoardState,
   mergeBoardStates,
 } from './utils/boardState';
@@ -11275,6 +11280,94 @@ export default function App() {
                 .filter((e): e is CalendarEventEntry => Boolean(e));
             };
 
+            const parseBoardStateInput = (src: Record<string, any>): BoardState | null => {
+              const rawPreset =
+                typeof (src.boardPreset || src.applyPreset || src.preset) === 'string'
+                  ? String(src.boardPreset || src.applyPreset || src.preset).trim()
+                  : '';
+              const rawCols = src.boardColumns || src.columns;
+              const rawItems = src.boardItems || src.items;
+              if (!rawPreset && !Array.isArray(rawCols) && !Array.isArray(rawItems)) {
+                return null;
+              }
+              const baseCols: BoardColumn[] =
+                Array.isArray(rawCols) && rawCols.length > 0
+                  ? rawCols
+                      .map((col: any, idx: number): BoardColumn | null => {
+                        if (typeof col === 'string' && col.trim()) {
+                          return {
+                            id: `col-eclipse-${nowMs}-${idx}`,
+                            title: col.trim(),
+                            color: BOARD_COLOR_SWATCHES[idx % BOARD_COLOR_SWATCHES.length].hex,
+                            order: idx,
+                          };
+                        }
+                        if (col && typeof col === 'object' && typeof col.title === 'string' && col.title.trim()) {
+                          return {
+                            id:
+                              typeof col.id === 'string' && col.id.trim()
+                                ? col.id.trim()
+                                : `col-eclipse-${nowMs}-${idx}`,
+                            title: col.title.trim(),
+                            color:
+                              typeof col.color === 'string' && col.color.trim()
+                                ? col.color.trim()
+                                : BOARD_COLOR_SWATCHES[idx % BOARD_COLOR_SWATCHES.length].hex,
+                            order: idx,
+                          };
+                        }
+                        return null;
+                      })
+                      .filter((c): c is BoardColumn => Boolean(c))
+                  : rawPreset
+                  ? createBoardColumnsFromPreset(rawPreset)
+                  : createDefaultBoardState().columns;
+
+              const parsedItems: BoardTaskItem[] = Array.isArray(rawItems)
+                ? rawItems
+                    .map((it: any, idx: number): BoardTaskItem | null => {
+                      const t =
+                        typeof it === 'string'
+                          ? it.trim()
+                          : it && typeof it === 'object'
+                          ? String(it.title || '').trim()
+                          : '';
+                      if (!t) return null;
+                      const colLookupTitle =
+                        it && typeof it === 'object' && typeof it.columnTitle === 'string'
+                          ? it.columnTitle.trim().toLowerCase()
+                          : '';
+                      const colLookupId =
+                        it && typeof it === 'object' && typeof it.columnId === 'string'
+                          ? it.columnId.trim()
+                          : '';
+                      const resolvedCol =
+                        baseCols.find((c) => c.id === colLookupId) ||
+                        baseCols.find((c) => c.title.trim().toLowerCase() === colLookupTitle) ||
+                        baseCols[0];
+                      return {
+                        id: `bitem-eclipse-${nowMs}-${idx}`,
+                        columnId: resolvedCol.id,
+                        title: t,
+                        ...(it && typeof it === 'object' && typeof it.notes === 'string' && it.notes.trim()
+                          ? { notes: it.notes.trim() }
+                          : {}),
+                        ...(it && typeof it === 'object' && typeof it.color === 'string' && it.color.trim()
+                          ? { color: it.color.trim() }
+                          : {}),
+                        createdAt: nowMs + idx,
+                        order: idx,
+                      };
+                    })
+                    .filter((x): x is BoardTaskItem => Boolean(x))
+                : [];
+
+              return normalizeBoardState({ columns: baseCols, items: parsedItems });
+            };
+
+            const initialBoardState =
+              validType === 'board' ? parseBoardStateInput(p) : null;
+
             const hasPrimaryCardOfType = dashboardCardsRef.current.some(
               (c) => c.type === validType && !c.isolated
             );
@@ -11330,7 +11423,7 @@ export default function App() {
                       ? { scratchpadNotes: initialScratchpadNotes }
                       : {}),
                     ...(validType === 'board'
-                      ? { boardState: createDefaultBoardState() }
+                      ? { boardState: initialBoardState || createDefaultBoardState() }
                       : {}),
                   }
                 : {}),
@@ -11363,6 +11456,8 @@ export default function App() {
                 handleUpdateTimetableSlotsImmediate(initialSlots);
               } else if (validType === 'calendar' && initialEvents.length > 0) {
                 handleUpdateLocalCalendarEventsImmediate(initialEvents);
+              } else if (validType === 'board' && initialBoardState) {
+                handleUpdateBoardStateImmediate(initialBoardState);
               }
             }
 
@@ -11374,7 +11469,8 @@ export default function App() {
               initialCourses.length +
               initialExams.length +
               initialSlots.length +
-              initialEvents.length;
+              initialEvents.length +
+              (initialBoardState?.items.length || 0);
             logAudit(
               'Dashboard Block Added',
               `Eclipse added ${nextCard.title || validType} block`,
@@ -11603,6 +11699,26 @@ export default function App() {
               }
             }
 
+            let updatedIsolatedBoard: BoardState | null = null;
+            if (match.type === 'board') {
+              const presetArg =
+                typeof (updatesObj.boardPreset || updatesObj.applyPreset || updatesObj.preset) === 'string'
+                  ? String(updatesObj.boardPreset || updatesObj.applyPreset || updatesObj.preset).trim()
+                  : '';
+              if (presetArg) {
+                const baseBoard = normalizeBoardState(
+                  match.isolated ? match.boardState : boardStateRef.current
+                );
+                const nextBoard = applyBoardPresetToState(baseBoard, presetArg);
+                didUpdateContent = true;
+                if (match.isolated) {
+                  updatedIsolatedBoard = nextBoard;
+                } else {
+                  handleUpdateBoardStateImmediate(nextBoard);
+                }
+              }
+            }
+
             const explicitCardTitleUpdate = updatesOnly ? updatesOnly.title : p.title;
             const nextCards = dashboardCardsRef.current.map((c) => {
               if (c.id !== match.id) return c;
@@ -11627,6 +11743,7 @@ export default function App() {
                 height: nextHeight,
                 ...(typeof updatesObj.pinned === 'boolean' ? { pinned: updatesObj.pinned } : {}),
                 ...(updatedIsolatedScratchpad ? { scratchpadNotes: updatedIsolatedScratchpad } : {}),
+                ...(updatedIsolatedBoard ? { boardState: updatedIsolatedBoard } : {}),
               };
             });
             handleUpdateDashboardCardsImmediate(nextCards);
@@ -12465,6 +12582,366 @@ export default function App() {
             return { ok: true, summary: `Removed reminder "${match.title}".` };
           }
 
+          case 'manage_board': {
+            const requestedCardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
+            let targetCard =
+              (requestedCardId
+                ? dashboardCardsRef.current.find((c) => c.id === requestedCardId && c.type === 'board')
+                : undefined) ||
+              dashboardCardsRef.current.find((c) => c.type === 'board' && !c.isolated) ||
+              dashboardCardsRef.current.find((c) => c.type === 'board');
+
+            let currentCards = [...dashboardCardsRef.current];
+            const nowMs = Date.now();
+
+            if (!targetCard) {
+              const dims = CARD_DEFAULT_DIMENSIONS.board;
+              const createdCard: DashboardCardInstance = {
+                id: `card-board-${nowMs}`,
+                type: 'board',
+                title: 'Board',
+                colSpan: dims.colSpan,
+                widthPct: Math.round((dims.colSpan / 12) * 10000) / 100,
+                height: dims.height,
+              };
+              currentCards = [...currentCards, createdCard];
+              handleUpdateDashboardCardsImmediate(currentCards);
+              targetCard = createdCard;
+            }
+
+            let nextBoard: BoardState = normalizeBoardState(
+              targetCard.isolated ? targetCard.boardState : boardStateRef.current
+            );
+            const changeNotes: string[] = [];
+
+            const presetToApply =
+              typeof (p.applyPreset || p.boardPreset || p.preset) === 'string'
+                ? String(p.applyPreset || p.boardPreset || p.preset).trim()
+                : '';
+            if (presetToApply) {
+              nextBoard = applyBoardPresetToState(nextBoard, presetToApply);
+              changeNotes.push(`Preset ${presetToApply}`);
+            }
+
+            if (Array.isArray(p.addColumns)) {
+              let addedCols = 0;
+              for (const rawCol of p.addColumns) {
+                const title =
+                  typeof rawCol === 'string'
+                    ? rawCol.trim()
+                    : rawCol && typeof rawCol === 'object'
+                    ? String(rawCol.title || '').trim()
+                    : '';
+                if (!title) continue;
+                const colIdx = nextBoard.columns.length;
+                nextBoard = {
+                  ...nextBoard,
+                  columns: [
+                    ...nextBoard.columns,
+                    {
+                      id: `col-eclipse-${nowMs}-${colIdx}`,
+                      title,
+                      color:
+                        rawCol && typeof rawCol === 'object' && typeof rawCol.color === 'string' && rawCol.color.trim()
+                          ? rawCol.color.trim()
+                          : BOARD_COLOR_SWATCHES[colIdx % BOARD_COLOR_SWATCHES.length].hex,
+                      order: colIdx,
+                    },
+                  ],
+                };
+                addedCols++;
+              }
+              if (addedCols > 0) changeNotes.push(`Added ${addedCols} categories`);
+            }
+
+            if (p.renameColumn && typeof p.renameColumn === 'object') {
+              const rc = p.renameColumn as Record<string, any>;
+              const targetColId = typeof rc.columnId === 'string' ? rc.columnId.trim() : '';
+              const targetColTitle = typeof rc.columnTitle === 'string' ? rc.columnTitle.trim().toLowerCase() : '';
+              const newTitle = typeof rc.newTitle === 'string' ? rc.newTitle.trim() : '';
+              if (newTitle || (typeof rc.color === 'string' && rc.color.trim())) {
+                nextBoard = {
+                  ...nextBoard,
+                  columns: nextBoard.columns.map((c) => {
+                    const hit =
+                      (targetColId && c.id === targetColId) ||
+                      (targetColTitle && c.title.trim().toLowerCase() === targetColTitle);
+                    if (!hit) return c;
+                    return {
+                      ...c,
+                      ...(newTitle ? { title: newTitle } : {}),
+                      ...(typeof rc.color === 'string' && rc.color.trim() ? { color: rc.color.trim() } : {}),
+                    };
+                  }),
+                };
+                changeNotes.push('Updated category');
+              }
+            }
+
+            if (p.deleteColumn && typeof p.deleteColumn === 'object' && nextBoard.columns.length > 1) {
+              const dc = p.deleteColumn as Record<string, any>;
+              const delId = typeof dc.columnId === 'string' ? dc.columnId.trim() : '';
+              const delTitle = typeof dc.columnTitle === 'string' ? dc.columnTitle.trim().toLowerCase() : '';
+              const colMatch = nextBoard.columns.find(
+                (c) => (delId && c.id === delId) || (delTitle && c.title.trim().toLowerCase() === delTitle)
+              );
+              if (colMatch) {
+                const remainingCols = nextBoard.columns.filter((c) => c.id !== colMatch.id);
+                const fallbackColId = remainingCols[0].id;
+                nextBoard = {
+                  columns: remainingCols.map((c, idx) => ({ ...c, order: idx })),
+                  items: nextBoard.items.map((it) =>
+                    it.columnId === colMatch.id ? { ...it, columnId: fallbackColId } : it
+                  ),
+                };
+                changeNotes.push(`Removed category "${colMatch.title}"`);
+              }
+            }
+
+            if (Array.isArray(p.addItems)) {
+              let addedItems = 0;
+              for (const rawItem of p.addItems) {
+                const title =
+                  typeof rawItem === 'string'
+                    ? rawItem.trim()
+                    : rawItem && typeof rawItem === 'object'
+                    ? String(rawItem.title || '').trim()
+                    : '';
+                if (!title) continue;
+                const colIdArg =
+                  rawItem && typeof rawItem === 'object' && typeof rawItem.columnId === 'string'
+                    ? rawItem.columnId.trim()
+                    : '';
+                const colTitleArg =
+                  rawItem && typeof rawItem === 'object' && typeof rawItem.columnTitle === 'string'
+                    ? rawItem.columnTitle.trim().toLowerCase()
+                    : '';
+                const targetCol =
+                  nextBoard.columns.find((c) => c.id === colIdArg) ||
+                  nextBoard.columns.find((c) => c.title.trim().toLowerCase() === colTitleArg) ||
+                  nextBoard.columns[0];
+                const newItem: BoardTaskItem = {
+                  id: `bitem-eclipse-${nowMs}-${addedItems}`,
+                  columnId: targetCol.id,
+                  title,
+                  ...(rawItem && typeof rawItem === 'object' && typeof rawItem.notes === 'string' && rawItem.notes.trim()
+                    ? { notes: rawItem.notes.trim() }
+                    : {}),
+                  ...(rawItem && typeof rawItem === 'object' && typeof rawItem.color === 'string' && rawItem.color.trim()
+                    ? { color: rawItem.color.trim() }
+                    : {}),
+                  createdAt: nowMs + addedItems,
+                  order: nextBoard.items.length,
+                };
+                nextBoard = { ...nextBoard, items: [...nextBoard.items, newItem] };
+                addedItems++;
+              }
+              if (addedItems > 0) changeNotes.push(`Added ${addedItems} item${addedItems === 1 ? '' : 's'}`);
+            }
+
+            if (p.moveItem && typeof p.moveItem === 'object') {
+              const mv = p.moveItem as Record<string, any>;
+              const itemId = typeof mv.itemId === 'string' ? mv.itemId.trim() : '';
+              const itemTitle = typeof mv.title === 'string' ? mv.title.trim().toLowerCase() : '';
+              const matchedItem = nextBoard.items.find(
+                (it) =>
+                  (itemId && it.id === itemId) ||
+                  (itemTitle && it.title.trim().toLowerCase().includes(itemTitle))
+              );
+              if (matchedItem) {
+                let targetColId = '';
+                if (mv.advance === true) {
+                  const curIdx = nextBoard.columns.findIndex((c) => c.id === matchedItem.columnId);
+                  if (curIdx >= 0 && curIdx < nextBoard.columns.length - 1) {
+                    targetColId = nextBoard.columns[curIdx + 1].id;
+                  }
+                } else {
+                  const tId = typeof mv.targetColumnId === 'string' ? mv.targetColumnId.trim() : '';
+                  const tTitle =
+                    typeof mv.targetColumnTitle === 'string' ? mv.targetColumnTitle.trim().toLowerCase() : '';
+                  const col =
+                    nextBoard.columns.find((c) => c.id === tId) ||
+                    nextBoard.columns.find((c) => c.title.trim().toLowerCase() === tTitle);
+                  if (col) targetColId = col.id;
+                }
+                if (targetColId) {
+                  nextBoard = {
+                    ...nextBoard,
+                    items: nextBoard.items.map((it) =>
+                      it.id === matchedItem.id ? { ...it, columnId: targetColId } : it
+                    ),
+                  };
+                  const colName =
+                    nextBoard.columns.find((c) => c.id === targetColId)?.title || 'next stage';
+                  changeNotes.push(`Moved "${matchedItem.title}" → ${colName}`);
+                }
+              }
+            }
+
+            if (p.deleteItem && typeof p.deleteItem === 'object') {
+              const di = p.deleteItem as Record<string, any>;
+              const itemId = typeof di.itemId === 'string' ? di.itemId.trim() : '';
+              const itemTitle = typeof di.title === 'string' ? di.title.trim().toLowerCase() : '';
+              const prevLen = nextBoard.items.length;
+              nextBoard = {
+                ...nextBoard,
+                items: nextBoard.items.filter(
+                  (it) =>
+                    !(
+                      (itemId && it.id === itemId) ||
+                      (itemTitle && it.title.trim().toLowerCase() === itemTitle)
+                    )
+                ),
+              };
+              if (nextBoard.items.length !== prevLen) {
+                changeNotes.push('Removed board item');
+              }
+            }
+
+            const normalizedBoard = normalizeBoardState(nextBoard);
+            if (targetCard.isolated) {
+              handleUpdateDashboardCardsImmediate(
+                currentCards.map((c) =>
+                  c.id === targetCard!.id ? { ...c, boardState: normalizedBoard } : c
+                )
+              );
+            } else {
+              handleUpdateBoardStateImmediate(normalizedBoard);
+            }
+            logAudit(
+              'Board Updated',
+              `Eclipse updated Board (${changeNotes.join(', ') || 'layout synced'})`,
+              'task'
+            );
+            return {
+              ok: true,
+              summary:
+                changeNotes.length > 0
+                  ? `Updated Board (${changeNotes.join(' · ')}).`
+                  : 'Updated Kanban Board.',
+            };
+          }
+
+          case 'move_tasks_to_board': {
+            const sourceTasks = tasksRef.current;
+            if (sourceTasks.length === 0) {
+              return { ok: false, summary: 'No tasks are currently in your Tasks card.' };
+            }
+
+            const rawTaskIds = Array.isArray(p.taskIds)
+              ? p.taskIds.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+              : [];
+            const rawTaskTitles = Array.isArray(p.taskTitles)
+              ? p.taskTitles
+                  .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+                  .map((s) => s.trim().toLowerCase())
+              : [];
+            const filterCategory =
+              typeof p.category === 'string' && p.category.trim() ? p.category.trim().toLowerCase() : '';
+            const moveAll = Boolean(p.moveAll) || (rawTaskIds.length === 0 && rawTaskTitles.length === 0 && !filterCategory);
+
+            const matchedTasks = sourceTasks.filter((t) => {
+              if (moveAll) return true;
+              if (rawTaskIds.includes(t.id)) return true;
+              if (rawTaskTitles.some((tt) => t.title.trim().toLowerCase().includes(tt))) return true;
+              if (filterCategory && t.category.trim().toLowerCase() === filterCategory) return true;
+              return false;
+            });
+
+            if (matchedTasks.length === 0) {
+              return { ok: false, summary: 'No matching tasks found to move to Board.' };
+            }
+
+            const requestedCardId = typeof p.cardId === 'string' ? p.cardId.trim() : '';
+            let targetCard =
+              (requestedCardId
+                ? dashboardCardsRef.current.find((c) => c.id === requestedCardId && c.type === 'board')
+                : undefined) ||
+              dashboardCardsRef.current.find((c) => c.type === 'board' && !c.isolated) ||
+              dashboardCardsRef.current.find((c) => c.type === 'board');
+
+            let currentCards = [...dashboardCardsRef.current];
+            const nowMs = Date.now();
+            if (!targetCard) {
+              const dims = CARD_DEFAULT_DIMENSIONS.board;
+              const createdCard: DashboardCardInstance = {
+                id: `card-board-${nowMs}`,
+                type: 'board',
+                title: 'Board',
+                colSpan: dims.colSpan,
+                widthPct: Math.round((dims.colSpan / 12) * 10000) / 100,
+                height: dims.height,
+              };
+              currentCards = [...currentCards, createdCard];
+              handleUpdateDashboardCardsImmediate(currentCards);
+              targetCard = createdCard;
+            }
+
+            const baseBoard = normalizeBoardState(
+              targetCard.isolated ? targetCard.boardState : boardStateRef.current
+            );
+            const cols = baseBoard.columns;
+            const targetColIdRaw = typeof p.targetColumnId === 'string' ? p.targetColumnId.trim() : '';
+            const targetColTitleRaw =
+              typeof p.targetColumnTitle === 'string' ? p.targetColumnTitle.trim().toLowerCase() : '';
+            const explicitCol =
+              cols.find((c) => c.id === targetColIdRaw) ||
+              cols.find((c) => c.title.trim().toLowerCase() === targetColTitleRaw);
+            const firstCol = cols[0];
+            const doneCol = cols[cols.length - 1];
+
+            const newBoardItems: BoardTaskItem[] = matchedTasks.map((t, idx) => {
+              const destCol = explicitCol || (t.completed ? doneCol : firstCol);
+              const metaParts = [
+                t.category && t.category !== 'General' ? `Category: ${t.category}` : '',
+                t.priority ? `Priority: ${t.priority}` : '',
+                t.dueAt ? `Due: ${new Date(t.dueAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : '',
+              ].filter(Boolean);
+              const priorityColor =
+                t.priority === 'high' ? '#f43f5e' : t.priority === 'low' ? '#38bdf8' : undefined;
+              return {
+                id: `bitem-moved-${nowMs}-${idx}`,
+                columnId: destCol.id,
+                title: t.title,
+                ...(metaParts.length > 0 ? { notes: metaParts.join(' · ') } : {}),
+                ...(priorityColor ? { color: priorityColor } : {}),
+                createdAt: nowMs + idx,
+                order: baseBoard.items.length + idx,
+              };
+            });
+
+            const nextBoard = normalizeBoardState({
+              columns: cols,
+              items: [...baseBoard.items, ...newBoardItems],
+            });
+
+            if (targetCard.isolated) {
+              handleUpdateDashboardCardsImmediate(
+                currentCards.map((c) =>
+                  c.id === targetCard!.id ? { ...c, boardState: nextBoard } : c
+                )
+              );
+            } else {
+              handleUpdateBoardStateImmediate(nextBoard);
+            }
+
+            const shouldRemoveFromTasks = p.removeFromTasks !== false;
+            if (shouldRemoveFromTasks) {
+              const movedIdSet = new Set(matchedTasks.map((t) => t.id));
+              handleReorderTasks(sourceTasks.filter((t) => !movedIdSet.has(t.id)));
+            }
+
+            logAudit(
+              'Tasks Moved to Board',
+              `Eclipse ${shouldRemoveFromTasks ? 'moved' : 'copied'} ${matchedTasks.length} task${matchedTasks.length === 1 ? '' : 's'} to Board`,
+              'task'
+            );
+            return {
+              ok: true,
+              summary: `${shouldRemoveFromTasks ? 'Moved' : 'Copied'} ${matchedTasks.length} task${matchedTasks.length === 1 ? '' : 's'} from Tasks into your Board.`,
+            };
+          }
+
           default:
             return { ok: false, summary: `Unsupported action type "${proposal.type}".` };
         }
@@ -12496,6 +12973,7 @@ export default function App() {
       handleToggleDarkMode,
       handleToggleThinkingGlobal,
       handleToggleWorkspaceSelector,
+      handleUpdateBoardStateImmediate,
       handleUpdateDashboardCardsImmediate,
       handleUpdateEclipseReminder,
       handleUpdatePersonalization,

@@ -107,6 +107,8 @@ const KNOWN_ECLIPSE_ACTION_TYPES = new Set<string>([
   'create_reminder',
   'update_reminder',
   'delete_reminder',
+  'manage_board',
+  'move_tasks_to_board',
 ]);
 
 function formatSecondsCompact(totalSecs: number): string {
@@ -304,9 +306,28 @@ export function buildLiveAppControlContextPrompt(
             }
           } else if (c.type === 'board') {
             const b = c.isolated ? c.boardState : ctx.board;
-            const colCount = b?.columns?.length || 3;
-            const itemCount = b?.items?.length || 0;
-            extra = ` | categories: ${colCount}, tasks: ${itemCount}`;
+            const cols = b?.columns || [];
+            const items = b?.items || [];
+            const colsSummary =
+              cols.length > 0
+                ? cols
+                    .map((col) => {
+                      const count = items.filter((it) => it.columnId === col.id).length;
+                      return `{id:"${col.id}", title:"${col.title}", color:"${col.color}", items:${count}}`;
+                    })
+                    .join(', ')
+                : '(default columns)';
+            const itemsPreview =
+              items.length > 0
+                ? items
+                    .slice(0, 18)
+                    .map((it) => {
+                      const colName = cols.find((col) => col.id === it.columnId)?.title || it.columnId;
+                      return `{id:"${it.id}", title:"${it.title}", col:"${colName}"}`;
+                    })
+                    .join(', ')
+                : '(empty)';
+            extra = ` | categories(${cols.length}): [${colsSummary}] | items(${items.length}): [${itemsPreview}]`;
           } else if (c.type === 'tasks') {
             const list = c.isolated ? c.tasks || [] : ctx.tasks;
             extra = ` | items: ${list.length}`;
@@ -555,6 +576,12 @@ Supported \`type\` values and exact JSON schemas:
    { "type": "update_reminder", "title": "Update Reminder: ...", "summary": "...", "details": ["..."], "payload": { "reminderId": string, "updates": { "title"?: string, "notes"?: string, "status"?: "scheduled"|"completed"|"dismissed", "snoozeMinutes"?: number, "delayMinutes"?: number, "timeExpression"?: string, "recurrence"?: "none"|"daily"|"weekdays" } } }
 24. \`delete_reminder\`:
    { "type": "delete_reminder", "title": "Delete Reminder: ...", "summary": "...", "details": ["..."], "payload": { "reminderId": string } }
+25. \`manage_board\`:
+   { "type": "manage_board", "title": "Update Board: ...", "summary": "...", "details": ["..."], "payload": { "cardId"?: string, "applyPreset"?: "kanban-classic"|"agile-sprint"|"priority-horizon", "addColumns"?: [{ "title": string, "color"?: string }], "renameColumn"?: { "columnId"?: string, "columnTitle"?: string, "newTitle": string, "color"?: string }, "deleteColumn"?: { "columnId"?: string, "columnTitle"?: string }, "addItems"?: [{ "title": string, "notes"?: string, "columnId"?: string, "columnTitle"?: string, "color"?: string }], "moveItem"?: { "itemId"?: string, "title"?: string, "targetColumnId"?: string, "targetColumnTitle"?: string, "advance"?: boolean }, "deleteItem"?: { "itemId"?: string, "title"?: string } } }
+   Note: Manages Dashboard Kanban Board categories (columns), presets (\`kanban-classic\`, \`agile-sprint\`, \`priority-horizon\`), and Board items. Automatically creates a Board card if none exists yet!
+26. \`move_tasks_to_board\`:
+   { "type": "move_tasks_to_board", "title": "Move Tasks to Board", "summary": "...", "details": ["..."], "payload": { "taskIds"?: string[], "taskTitles"?: string[], "category"?: string, "moveAll"?: boolean, "targetColumnId"?: string, "targetColumnTitle"?: string, "removeFromTasks"?: boolean (default true), "cardId"?: string } }
+   Note: Moves matching tasks (or all tasks when \`moveAll: true\`) from the Tasks card into the Board card (routing completed tasks to the final column like Done, and active tasks to the target/first column). Use this whenever the user asks to move/transfer/send tasks from Tasks to Board!
 
 Never emit fake or placeholder IDs for updates/deletes; only propose actions you intend the user to confirm. Keep JSON strictly valid inside each \`[[ECLIPSE_ACTION]] ... [[/ECLIPSE_ACTION]]\` block.
 `;
@@ -1074,6 +1101,45 @@ export function synthesizeFallbackEclipseProposals(
         }
       }
     }
+  }
+
+  // 6. Move Tasks from Tasks card -> Board card deterministic fallback
+  if (
+    (/\b(move|transfer|send|migrate|shift|import|push|put)\b.*\b(task|tasks|todo|to-do|items?)\b.*\b(?:to|onto|into)\b.*\b(?:board|kanban)\b/i.test(
+      qLower
+    ) ||
+      /\bfrom\b.*\btasks?\b.*\b(?:to|into|onto)\b.*\b(?:board|kanban)\b/i.test(qLower)) &&
+    ctx.tasks.length > 0
+  ) {
+    const keepCopy = /\b(copy|duplicate|keep\s+in\s+tasks)\b/i.test(qLower);
+    const matchedIds = ctx.tasks
+      .filter((t) => t.title.trim().length >= 2 && qLower.includes(t.title.trim().toLowerCase()))
+      .map((t) => t.id);
+    const wantsAll =
+      matchedIds.length === 0 || /\b(all|every|my\s+tasks|everything)\b/i.test(qLower);
+    return [
+      {
+        id: makeId(),
+        type: 'move_tasks_to_board',
+        title: wantsAll
+          ? `Move ${ctx.tasks.length} Task${ctx.tasks.length === 1 ? '' : 's'} to Board`
+          : `Move ${matchedIds.length} Task${matchedIds.length === 1 ? '' : 's'} to Board`,
+        summary: keepCopy
+          ? 'Copy tasks from Tasks card onto your Board.'
+          : 'Move tasks from Tasks card onto your Board.',
+        details: [
+          wantsAll
+            ? `Tasks: All ${ctx.tasks.length} items`
+            : `Selected tasks: ${matchedIds.length}`,
+          keepCopy ? 'Original Tasks kept' : 'Removes moved tasks from Tasks card',
+        ],
+        status: 'pending',
+        payload: {
+          ...(wantsAll ? { moveAll: true } : { taskIds: matchedIds }),
+          removeFromTasks: !keepCopy,
+        },
+      },
+    ];
   }
 
   return [];

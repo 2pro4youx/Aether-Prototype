@@ -36,17 +36,16 @@ import {
   MousePointerClick,
   UserCheck,
   Camera,
-  Bell,
   BellRing,
   ChevronDown,
   ChevronUp,
   Clock,
+  Columns3,
   Pause,
   Play,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { EclipseMoonIcon } from './EclipseMoonIcon';
-import { EclipseRemindersPanel } from './EclipseRemindersPanel';
 import { EclipseClockStudio, EclipseClockSubView } from './EclipseClockStudio';
 import { EclipseCircularClockPopup } from './EclipseCircularClockPopup';
 import { useEclipseCycle } from '../utils/eclipseCycles';
@@ -615,6 +614,8 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               )}
             {m.actionProposals.map((proposal) => {
               const isTask = proposal.type.endsWith('_task');
+              const isBoard =
+                proposal.type === 'manage_board' || proposal.type === 'move_tasks_to_board';
               const isSlot = proposal.type.includes('timetable_slot');
               const isDashboard = proposal.type.includes('dashboard_card');
               const isFolder = proposal.type.includes('_folder');
@@ -626,6 +627,8 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
               const isReminder = proposal.type.includes('reminder');
               const categoryLabel = isReminder
                 ? 'Reminder'
+                : isBoard
+                ? 'Board'
                 : isTask
                 ? 'Task'
                 : isSlot
@@ -647,6 +650,8 @@ const EclipseMessageItem: React.FC<EclipseMessageItemProps> = React.memo(({
                 : 'Workspace';
               const ActionIcon = isReminder
                 ? BellRing
+                : isBoard
+                ? Columns3
                 : isTask
                 ? CheckCircle2
                 : isSlot
@@ -923,9 +928,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       ? workspaceId
       : undefined;
   const [isOpen, setIsOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState<'chat' | 'reminders'>('chat');
   const [isClockViewOpen, setIsClockViewOpen] = useState(false);
   const [clockInitialSubView, setClockInitialSubView] = useState<EclipseClockSubView>('hub');
+  const [clockSubViewNonce, setClockSubViewNonce] = useState(0);
   const [dismissedGlimpseTokens, setDismissedGlimpseTokens] = useState<Record<string, true>>({});
   const [isGlimpsePeekForced, setIsGlimpsePeekForced] = useState(false);
   const [isGlimpseHovered, setIsGlimpseHovered] = useState(false);
@@ -2059,8 +2064,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     const handleOpenWithPrompt = (ev: Event) => {
       const prompt = (ev as CustomEvent<{ prompt?: string }>)?.detail?.prompt;
       setIsTucked(false);
+      setClockInitialSubView('hub');
       setIsClockViewOpen(false);
-      setPanelTab('chat');
       setIsOpen(true);
       if (typeof prompt === 'string' && prompt.trim()) {
         setInput(prompt.trim());
@@ -2072,7 +2077,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     };
     const handleOpenReminders = () => {
       setIsTucked(false);
-      setPanelTab('reminders');
+      setClockInitialSubView('reminders');
+      setClockSubViewNonce((n) => n + 1);
+      setIsClockViewOpen(true);
       setIsOpen(true);
     };
     window.addEventListener(OPEN_ECLIPSE_WITH_PROMPT_EVENT, handleOpenWithPrompt);
@@ -2993,7 +3000,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
       setInput('');
       setReplyingTo(null);
       setShowAttachMenu(false);
-      setPanelTab('chat');
       setIsClockViewOpen(false);
 
       if (
@@ -3094,7 +3100,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     setAttachments([]);
     setReplyingTo(null);
     setShowAttachMenu(false);
-    setPanelTab('chat');
     setIsClockViewOpen(false);
     setLoadingByWorkspace((prev) => ({ ...prev, [originWsKey]: true }));
 
@@ -4182,6 +4187,77 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
     ? { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const }
     : ({ type: 'spring', stiffness: 390, damping: 32, mass: 0.68 } as const);
 
+  // Hold outer container width/stack steady until popup retract exit animation completes (prevents layout stretch warp)
+  const [isGlimpseRetracting, setIsGlimpseRetracting] = useState(false);
+  const prevGlimpseVisibleRef = useRef(showMinimizedGlimpse);
+  const lastGlimpseWidthModeRef = useRef<'clock' | 'text'>(
+    activeMinimizedClockPopup ? 'clock' : 'text'
+  );
+  if (showMinimizedGlimpse) {
+    lastGlimpseWidthModeRef.current = activeMinimizedClockPopup ? 'clock' : 'text';
+  }
+  useLayoutEffect(() => {
+    if (isOpen || isTucked) {
+      prevGlimpseVisibleRef.current = false;
+      setIsGlimpseRetracting(false);
+      return;
+    }
+    if (prevGlimpseVisibleRef.current && !showMinimizedGlimpse) {
+      setIsGlimpseRetracting(true);
+      const safetyId = window.setTimeout(() => setIsGlimpseRetracting(false), 320);
+      prevGlimpseVisibleRef.current = false;
+      return () => window.clearTimeout(safetyId);
+    }
+    if (showMinimizedGlimpse) {
+      setIsGlimpseRetracting(false);
+    }
+    prevGlimpseVisibleRef.current = showMinimizedGlimpse;
+  }, [showMinimizedGlimpse, isOpen, isTucked]);
+
+  const isGlimpseShellExpanded = showMinimizedGlimpse || isGlimpseRetracting;
+  const effectiveGlimpseIsClock = showMinimizedGlimpse
+    ? Boolean(activeMinimizedClockPopup)
+    : lastGlimpseWidthModeRef.current === 'clock';
+  const showQuickActionBar = Boolean(
+    showMinimizedGlimpse && (activeMinimizedClockPopup || primaryDueReminder)
+  );
+
+  const glimpseOuterVariants = {
+    collapsed: {
+      height: 0,
+      opacity: 0,
+      transition: {
+        height: { duration: lowEndMode ? 0.16 : 0.22, ease: [0.32, 0, 0.24, 1] as const },
+        opacity: { duration: lowEndMode ? 0.12 : 0.16, ease: [0.32, 0, 0.24, 1] as const },
+      },
+    },
+    open: {
+      height: 'auto',
+      opacity: 1,
+      transition: {
+        height: minimizedSurfaceSpring,
+        opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const },
+      },
+    },
+  };
+
+  const glimpseContentVariants = {
+    collapsed: {
+      opacity: 0,
+      y: isDesktop ? 8 : -8,
+      scale: 0.96,
+      ...(lowEndMode ? {} : { filter: 'blur(6px)' }),
+      transition: { duration: lowEndMode ? 0.12 : 0.18, ease: [0.32, 0, 0.24, 1] as const },
+    },
+    open: {
+      opacity: 1,
+      y: 0,
+      scale: 1,
+      ...(lowEndMode ? {} : { filter: 'blur(0px)', transitionEnd: { filter: 'none' } }),
+      transition: { duration: lowEndMode ? 0.16 : 0.22, ease: [0.22, 1, 0.36, 1] as const },
+    },
+  };
+
   const widget = (
     <motion.aside
       aria-label={`Floating ${eclipseName} Assistant`}
@@ -4269,10 +4345,9 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             />
           </motion.button>
         ) : !isOpen ? (
-          /* Floating Minimized Container: expands seamlessly in-place to display chat glimpse & due reminder bubble */
+          /* Floating Minimized Container: expands smoothly without layout-scale stretching */
           <motion.div
             key="gemini-trigger-btn"
-            layout
             initial={
               lowEndMode
                 ? { scale: 0.92, opacity: 0, y: isDesktop ? 8 : -8 }
@@ -4313,8 +4388,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
             }}
             onMouseLeave={() => setIsGlimpseHovered(false)}
             className={`eclipse-motion-surface acrylic-glass-panel-minimized liquid-glass liquid-glass-tile no-lift floating-gemini-tile border group relative overflow-hidden rounded-2xl shadow-2xl origin-top-right md:origin-bottom-right transition-[box-shadow,border-color,background-color] duration-300 ${
-              showMinimizedGlimpse
-                ? activeMinimizedClockPopup
+              isGlimpseShellExpanded
+                ? effectiveGlimpseIsClock
                   ? 'flex flex-col w-[min(264px,calc(100vw-5.25rem))] md:w-[264px]'
                   : 'flex flex-col w-[min(324px,calc(100vw-5.25rem))] md:w-[324px]'
                 : 'inline-flex items-stretch'
@@ -4335,44 +4410,37 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                       ? 'stopwatch'
                       : 'timer'
                   );
-                  setPanelTab('chat');
+                  setClockSubViewNonce((n) => n + 1);
                   setIsClockViewOpen(true);
                 } else if (primaryDueReminder) {
-                  setIsClockViewOpen(false);
-                  setPanelTab('reminders');
+                  setClockInitialSubView('reminders');
+                  setClockSubViewNonce((n) => n + 1);
+                  setIsClockViewOpen(true);
                 }
                 setIsOpen(true);
               }}
               className={`relative z-10 text-left cursor-pointer hover:brightness-110 active:scale-[0.99] transition ${
-                showMinimizedGlimpse
+                isGlimpseShellExpanded
                   ? 'w-full flex flex-col-reverse md:flex-col'
                   : 'flex items-center gap-2.5 w-11 h-11 justify-center md:w-auto md:h-auto md:pl-3.5 md:pr-2.5 md:py-3 md:justify-start'
               }`}
               title={`Open ${eclipseName}`}
               aria-label={`Open ${eclipseName} Assistant`}
             >
-              {/* Inline Expandable Glimpse Popup Body (renders smoothly inside the SAME container) */}
-              <AnimatePresence initial={false}>
+              {/* Inline Expandable Glimpse Popup Body (content & wrapper retract cleanly together) */}
+              <AnimatePresence
+                initial={false}
+                onExitComplete={() => {
+                  setIsGlimpseRetracting(false);
+                }}
+              >
                 {showMinimizedGlimpse && (
                   <motion.div
                     key={`eclipse-glimpse:${currentGlimpseToken}`}
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{
-                      height: 'auto',
-                      opacity: 1,
-                      transition: {
-                        height: minimizedSurfaceSpring,
-                        opacity: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
-                      },
-                    }}
-                    exit={{
-                      height: 0,
-                      opacity: 0,
-                      transition: {
-                        height: { duration: 0.18, ease: [0.32, 0, 0.24, 1] },
-                        opacity: { duration: 0.12 },
-                      },
-                    }}
+                    variants={glimpseOuterVariants}
+                    initial="collapsed"
+                    animate="open"
+                    exit="collapsed"
                     className={`w-full overflow-hidden ${
                       isDesktop
                         ? darkMode
@@ -4383,83 +4451,85 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         : 'border-t border-slate-200/75'
                     }`}
                   >
-                    {activeMinimizedClockPopup ? (
-                      <EclipseCircularClockPopup
-                        activePalette={activePalette}
-                        darkMode={darkMode}
-                        label={activeMinimizedClockPopup.label}
-                        remainingMs={activeMinimizedClockPopup.remainingMs}
-                        totalMs={activeMinimizedClockPopup.totalMs}
-                        nowMs={minimizedClockTick}
-                        checkpointNote={activeMinimizedClockPopup.checkpointNote}
-                        isCompleted={activeMinimizedClockPopup.kind === 'completed-timer'}
-                        isAlarm={activeMinimizedClockPopup.kind === 'alarm'}
-                        alarmTime12h={activeMinimizedClockPopup.alarmTime12h}
-                        isStopwatch={activeMinimizedClockPopup.kind === 'stopwatch'}
-                        stopwatchMs={activeMinimizedClockPopup.stopwatchMs}
-                        isStopwatchPaused={activeMinimizedClockPopup.isStopwatchPaused}
-                        compact={!isDesktop}
-                      />
-                    ) : (
-                      <div className="px-3.5 pt-2.5 pb-2 space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                          <span
-                            className="font-bold uppercase tracking-wider flex items-center gap-1 truncate"
-                            style={{ color: activePalette.primary }}
-                          >
-                            {primaryDueReminder ? (
-                              <>
-                                <BellRing className="w-3 h-3 shrink-0" />
-                                <span>Reminder Due</span>
-                              </>
-                            ) : isLoading ? (
-                              <>
-                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-                                <span>Generating</span>
-                              </>
-                            ) : (
-                              <span>Latest Reply</span>
-                            )}
-                          </span>
-                          <span
-                            className={`tabular-nums shrink-0 ${
-                              darkMode ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            {primaryDueReminder
-                              ? formatReminderCountdown(primaryDueReminder.triggerAt, minimizedClockTick)
-                              : latestGeneratedMsg?.timestamp || 'Just now'}
-                          </span>
-                        </div>
-
-                        {primaryDueReminder ? (
-                          <div className="space-y-0.5">
-                            <p
-                              className={`text-xs font-bold leading-snug line-clamp-2 ${
-                                darkMode ? 'text-white' : 'text-slate-900'
+                    <motion.div variants={glimpseContentVariants}>
+                      {activeMinimizedClockPopup ? (
+                        <EclipseCircularClockPopup
+                          activePalette={activePalette}
+                          darkMode={darkMode}
+                          label={activeMinimizedClockPopup.label}
+                          remainingMs={activeMinimizedClockPopup.remainingMs}
+                          totalMs={activeMinimizedClockPopup.totalMs}
+                          nowMs={minimizedClockTick}
+                          checkpointNote={activeMinimizedClockPopup.checkpointNote}
+                          isCompleted={activeMinimizedClockPopup.kind === 'completed-timer'}
+                          isAlarm={activeMinimizedClockPopup.kind === 'alarm'}
+                          alarmTime12h={activeMinimizedClockPopup.alarmTime12h}
+                          isStopwatch={activeMinimizedClockPopup.kind === 'stopwatch'}
+                          stopwatchMs={activeMinimizedClockPopup.stopwatchMs}
+                          isStopwatchPaused={activeMinimizedClockPopup.isStopwatchPaused}
+                          compact={!isDesktop}
+                        />
+                      ) : (
+                        <div className="px-3.5 pt-2.5 pb-2 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                            <span
+                              className="font-bold uppercase tracking-wider flex items-center gap-1 truncate"
+                              style={{ color: activePalette.primary }}
+                            >
+                              {primaryDueReminder ? (
+                                <>
+                                  <BellRing className="w-3 h-3 shrink-0" />
+                                  <span>Reminder Due</span>
+                                </>
+                              ) : isLoading ? (
+                                <>
+                                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                  <span>Generating</span>
+                                </>
+                              ) : (
+                                <span>Latest Reply</span>
+                              )}
+                            </span>
+                            <span
+                              className={`tabular-nums shrink-0 ${
+                                darkMode ? 'text-slate-400' : 'text-slate-500'
                               }`}
                             >
-                              {primaryDueReminder.title}
-                            </p>
+                              {primaryDueReminder
+                                ? formatReminderCountdown(primaryDueReminder.triggerAt, minimizedClockTick)
+                                : latestGeneratedMsg?.timestamp || 'Just now'}
+                            </span>
+                          </div>
+
+                          {primaryDueReminder ? (
+                            <div className="space-y-0.5">
+                              <p
+                                className={`text-xs font-bold leading-snug line-clamp-2 ${
+                                  darkMode ? 'text-white' : 'text-slate-900'
+                                }`}
+                              >
+                                {primaryDueReminder.title}
+                              </p>
+                              <p
+                                className={`text-[11px] leading-snug line-clamp-2 ${
+                                  darkMode ? 'text-slate-300' : 'text-slate-600'
+                                }`}
+                              >
+                                {glimpseSnippetText}
+                              </p>
+                            </div>
+                          ) : (
                             <p
-                              className={`text-[11px] leading-snug line-clamp-2 ${
-                                darkMode ? 'text-slate-300' : 'text-slate-600'
+                              className={`text-[11.5px] leading-snug line-clamp-3 ${
+                                darkMode ? 'text-slate-200' : 'text-slate-700'
                               }`}
                             >
                               {glimpseSnippetText}
                             </p>
-                          </div>
-                        ) : (
-                          <p
-                            className={`text-[11.5px] leading-snug line-clamp-3 ${
-                              darkMode ? 'text-slate-200' : 'text-slate-700'
-                            }`}
-                          >
-                            {glimpseSnippetText}
-                          </p>
-                        )}
-                      </div>
-                    )}
+                          )}
+                        </div>
+                      )}
+                    </motion.div>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -4467,7 +4537,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               {/* Launcher Identity Row (anchored smoothly inside the same button) */}
               <div
                 className={
-                  showMinimizedGlimpse
+                  isGlimpseShellExpanded
                     ? 'w-full flex items-center gap-2.5 px-3 py-2.5 pr-16'
                     : 'flex items-center gap-2.5'
                 }
@@ -4498,7 +4568,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
 
                 <div
                   className={`text-left pr-1 min-w-0 ${
-                    showMinimizedGlimpse ? 'block' : 'hidden md:block'
+                    isGlimpseShellExpanded ? 'block' : 'hidden md:block'
                   }`}
                 >
                   <p
@@ -4546,228 +4616,243 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
             </button>
 
-            {/* Quick Action Bar for Active Clock Item OR Due Reminder (sibling — never nested inside button:nth-of-type(1)) */}
-            {showMinimizedGlimpse && activeMinimizedClockPopup ? (
-              <div
-                className={`relative z-10 px-3 py-1.5 flex items-center gap-1.5 ${
-                  darkMode
-                    ? 'bg-white/[0.04] border-t border-white/10'
-                    : 'bg-slate-900/[0.03] border-t border-slate-200/75'
-                }`}
-              >
-                {activeMinimizedClockPopup.alarm ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDismissClockAlarm(activeMinimizedClockPopup.alarm!.id);
-                    }}
-                    className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
-                    style={{
-                      background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                    }}
-                  >
-                    <Check className="w-2.5 h-2.5" />
-                    <span>Stop Alarm</span>
-                  </button>
-                ) : activeMinimizedClockPopup.timer ? (
-                  <>
-                    {activeMinimizedClockPopup.timer.status !== 'completed' ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleClockTimerPause(activeMinimizedClockPopup.timer!.id);
-                        }}
-                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
-                        style={{
-                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                        }}
+            {/* Quick Action Bar for Active Clock Item OR Due Reminder (animates out cleanly with popup retraction) */}
+            <AnimatePresence initial={false}>
+              {showQuickActionBar && (
+                <motion.div
+                  key="eclipse-glimpse-quick-actions"
+                  variants={glimpseOuterVariants}
+                  initial="collapsed"
+                  animate="open"
+                  exit="collapsed"
+                  className="relative z-10 overflow-hidden"
+                >
+                  <motion.div variants={glimpseContentVariants}>
+                    {activeMinimizedClockPopup ? (
+                      <div
+                        className={`px-3 py-1.5 flex items-center gap-1.5 ${
+                          darkMode
+                            ? 'bg-white/[0.04] border-t border-white/10'
+                            : 'bg-slate-900/[0.03] border-t border-slate-200/75'
+                        }`}
                       >
-                        {activeMinimizedClockPopup.timer.status === 'running' ? (
+                        {activeMinimizedClockPopup.alarm ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDismissClockAlarm(activeMinimizedClockPopup.alarm!.id);
+                            }}
+                            className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                            style={{
+                              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                            }}
+                          >
+                            <Check className="w-2.5 h-2.5" />
+                            <span>Stop Alarm</span>
+                          </button>
+                        ) : activeMinimizedClockPopup.timer ? (
                           <>
-                            <Pause className="w-2.5 h-2.5" />
-                            <span>Pause</span>
+                            {activeMinimizedClockPopup.timer.status !== 'completed' ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleClockTimerPause(activeMinimizedClockPopup.timer!.id);
+                                }}
+                                className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                                style={{
+                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                }}
+                              >
+                                {activeMinimizedClockPopup.timer.status === 'running' ? (
+                                  <>
+                                    <Pause className="w-2.5 h-2.5" />
+                                    <span>Pause</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="w-2.5 h-2.5 fill-current" />
+                                    <span>Resume</span>
+                                  </>
+                                )}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteClockTimer(activeMinimizedClockPopup.timer!.id);
+                                }}
+                                className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                                style={{
+                                  background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                                }}
+                              >
+                                <Check className="w-2.5 h-2.5" />
+                                <span>Done</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleExtendClockTimer(activeMinimizedClockPopup.timer!.id, 60_000);
+                              }}
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border cursor-pointer transition ${
+                                darkMode
+                                  ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              +1m
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (activeMinimizedClockPopup.timer!.status === 'completed') {
+                                  handleDeleteClockTimer(activeMinimizedClockPopup.timer!.id);
+                                } else {
+                                  setIsGlimpsePeekForced(false);
+                                  setDismissedGlimpseTokens((prev) => ({
+                                    ...prev,
+                                    [currentGlimpseToken]: true,
+                                  }));
+                                }
+                              }}
+                              className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
+                                darkMode
+                                  ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                              }`}
+                            >
+                              Dismiss
+                            </button>
                           </>
-                        ) : (
+                        ) : activeMinimizedClockPopup.kind === 'stopwatch' ? (
                           <>
-                            <Play className="w-2.5 h-2.5 fill-current" />
-                            <span>Resume</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleStopwatchStartPause();
+                              }}
+                              className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                              style={{
+                                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                              }}
+                            >
+                              {activeMinimizedClockPopup.isStopwatchPaused ? (
+                                <>
+                                  <Play className="w-2.5 h-2.5 fill-current" />
+                                  <span>Resume</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Pause className="w-2.5 h-2.5" />
+                                  <span>Pause</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleStopwatchReset();
+                              }}
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border cursor-pointer transition ${
+                                darkMode
+                                  ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              Reset
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setIsGlimpsePeekForced(false);
+                                setDismissedGlimpseTokens((prev) => ({
+                                  ...prev,
+                                  [currentGlimpseToken]: true,
+                                }));
+                              }}
+                              className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
+                                darkMode
+                                  ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                              }`}
+                            >
+                              Dismiss
+                            </button>
                           </>
-                        )}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteClockTimer(activeMinimizedClockPopup.timer!.id);
-                        }}
-                        className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
-                        style={{
-                          background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                        }}
+                        ) : null}
+                      </div>
+                    ) : primaryDueReminder ? (
+                      <div
+                        className={`px-3 py-1.5 flex items-center gap-1.5 ${
+                          darkMode
+                            ? 'bg-white/[0.04] border-t border-white/10'
+                            : 'bg-slate-900/[0.03] border-t border-slate-200/75'
+                        }`}
                       >
-                        <Check className="w-2.5 h-2.5" />
-                        <span>Done</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleExtendClockTimer(activeMinimizedClockPopup.timer!.id, 60_000);
-                      }}
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border cursor-pointer transition ${
-                        darkMode
-                          ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      +1m
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (activeMinimizedClockPopup.timer!.status === 'completed') {
-                          handleDeleteClockTimer(activeMinimizedClockPopup.timer!.id);
-                        } else {
-                          setIsGlimpsePeekForced(false);
-                          setDismissedGlimpseTokens((prev) => ({
-                            ...prev,
-                            [currentGlimpseToken]: true,
-                          }));
-                        }
-                      }}
-                      className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
-                        darkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      Dismiss
-                    </button>
-                  </>
-                ) : activeMinimizedClockPopup.kind === 'stopwatch' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleStopwatchStartPause();
-                      }}
-                      className="px-2.5 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
-                      style={{
-                        background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                      }}
-                    >
-                      {activeMinimizedClockPopup.isStopwatchPaused ? (
-                        <>
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                          <span>Resume</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="w-2.5 h-2.5" />
-                          <span>Pause</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleStopwatchReset();
-                      }}
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-mono font-semibold border cursor-pointer transition ${
-                        darkMode
-                          ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      Reset
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsGlimpsePeekForced(false);
-                        setDismissedGlimpseTokens((prev) => ({
-                          ...prev,
-                          [currentGlimpseToken]: true,
-                        }));
-                      }}
-                      className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
-                        darkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      Dismiss
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            ) : showMinimizedGlimpse && primaryDueReminder ? (
-              <div
-                className={`relative z-10 px-3 py-1.5 flex items-center gap-1.5 ${
-                  darkMode
-                    ? 'bg-white/[0.04] border-t border-white/10'
-                    : 'bg-slate-900/[0.03] border-t border-slate-200/75'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateReminder?.(primaryDueReminder.id, { status: 'completed' });
-                  }}
-                  className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
-                  style={{
-                    background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-                  }}
-                >
-                  <Check className="w-2.5 h-2.5" />
-                  <span>Done</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateReminder?.(primaryDueReminder.id, { snoozeMinutes: 10 });
-                  }}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer transition ${
-                    darkMode
-                      ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
-                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  +10m
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateReminder?.(primaryDueReminder.id, { status: 'dismissed' });
-                  }}
-                  className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
-                    darkMode
-                      ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                  }`}
-                >
-                  Dismiss
-                </button>
-              </div>
-            ) : null}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateReminder?.(primaryDueReminder.id, { status: 'completed' });
+                          }}
+                          className="px-2 py-0.5 rounded-lg text-[10px] font-bold text-slate-950 inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition"
+                          style={{
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }}
+                        >
+                          <Check className="w-2.5 h-2.5" />
+                          <span>Done</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateReminder?.(primaryDueReminder.id, { snoozeMinutes: 10 });
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border cursor-pointer transition ${
+                            darkMode
+                              ? 'bg-white/[0.06] border-white/15 text-slate-200 hover:bg-white/12'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          +10m
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateReminder?.(primaryDueReminder.id, { status: 'dismissed' });
+                          }}
+                          className={`ml-auto px-2 py-0.5 rounded-lg text-[10px] font-medium cursor-pointer transition ${
+                            darkMode
+                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                          }`}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : null}
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Trailing Utility Controls (Glimpse Peek/Collapse + Hide-to-Edge Arrow) */}
             <div
               className={
-                showMinimizedGlimpse
+                isGlimpseShellExpanded
                   ? `absolute right-1.5 top-2.5 md:top-auto z-20 flex items-center gap-0.5 ${
-                      activeMinimizedClockPopup || primaryDueReminder ? 'md:bottom-[44px]' : 'md:bottom-2.5'
+                      showQuickActionBar ? 'md:bottom-[44px]' : 'md:bottom-2.5'
                     }`
                   : 'relative z-10 flex items-stretch'
               }
@@ -5095,54 +5180,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     </motion.button>
                   )}
                   <motion.button
-                    whileHover={{ scale: 1.08 }}
-                    whileTap={{ scale: 0.9 }}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsClockViewOpen(false);
-                      setPanelTab((prev) => (prev === 'reminders' ? 'chat' : 'reminders'));
-                    }}
-                    className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
-                      panelTab === 'reminders'
-                        ? ''
-                        : dueReminders.length > 0
-                        ? 'text-white'
-                        : darkMode
-                        ? 'hover:bg-white/10 hover:text-white text-slate-300'
-                        : 'hover:bg-slate-200/80 hover:text-slate-900 text-slate-600'
-                    }`}
-                    style={
-                      panelTab === 'reminders' || dueReminders.length > 0
-                        ? {
-                            backgroundColor: `${activePalette.primary}22`,
-                            color: activePalette.primary,
-                          }
-                        : undefined
-                    }
-                    title={
-                      panelTab === 'reminders'
-                        ? `Back to ${eclipseName} chat`
-                        : `Timed Reminders (${activeReminderBadgeCount} active)`
-                    }
-                    aria-label="Toggle Timed Reminders"
-                    aria-pressed={panelTab === 'reminders'}
-                  >
-                    {dueReminders.length > 0 ? (
-                      <BellRing className="w-3.5 h-3.5" />
-                    ) : (
-                      <Bell className="w-3.5 h-3.5" />
-                    )}
-                    {activeReminderBadgeCount > 0 && (
-                      <span
-                        className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-mono font-bold tabular-nums text-slate-950 flex items-center justify-center leading-none"
-                        style={{ backgroundColor: activePalette.primary }}
-                      >
-                        {activeReminderBadgeCount > 9 ? '9+' : activeReminderBadgeCount}
-                      </span>
-                    )}
-                  </motion.button>
-                  <motion.button
                     whileHover={messages.length > 1 || isLoading ? { scale: 1.08 } : undefined}
                     whileTap={messages.length > 1 || isLoading ? { scale: 0.9 } : undefined}
                     type="button"
@@ -5410,20 +5447,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
               </div>
             </div>
 
-            {/* Chat Body OR Full Reminders View (smooth switch, fitted inside the whole popup) */}
-            {panelTab === 'reminders' ? (
-              <EclipseRemindersPanel
-                reminders={reminders}
-                activePalette={activePalette}
-                darkMode={darkMode}
-                workspaceId={effectiveContextWsId}
-                workspaceName={workspaceName}
-                onCreateReminder={onCreateReminder}
-                onUpdateReminder={onUpdateReminder}
-                onDeleteReminder={onDeleteReminder}
-                onBackToChat={() => setPanelTab('chat')}
-              />
-            ) : (
+            {/* Chat Body & Clock Studio Container */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
               {/* Inline Due Reminder Alert Banner inside Chat View */}
               <AnimatePresence initial={false}>
@@ -5448,7 +5472,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                     >
                       <button
                         type="button"
-                        onClick={() => setPanelTab('reminders')}
+                        onClick={() => {
+                          setClockInitialSubView('reminders');
+                          setClockSubViewNonce((n) => n + 1);
+                          setIsClockViewOpen(true);
+                        }}
                         className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-85 transition"
                       >
                         <BellRing
@@ -5634,6 +5662,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                         isDesktop={isDesktop}
                         dockBottomPadPx={dockHeightRef.current}
                         initialSubView={clockInitialSubView}
+                        subViewNonce={clockSubViewNonce}
+                        reminders={reminders}
+                        workspaceId={effectiveContextWsId}
+                        workspaceName={workspaceName}
+                        onCreateReminder={onCreateReminder}
+                        onUpdateReminder={onUpdateReminder}
+                        onDeleteReminder={onDeleteReminder}
                         onSelectTab={(tab) =>
                           updateClockState((prev) => ({ ...prev, activeTool: tab }))
                         }
@@ -6231,7 +6266,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             type="button"
                             onClick={() => {
                               setClockInitialSubView('hub');
-                              setPanelTab('chat');
+                              setClockSubViewNonce((n) => n + 1);
                               setIsClockViewOpen((v) => !v);
                             }}
                             className={`relative w-7 h-7 rounded-full border transition-colors flex items-center justify-center cursor-pointer shrink-0 ${
@@ -6242,7 +6277,7 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                                 : 'bg-slate-100/85 border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-200/80'
                             }`}
                             style={
-                              isClockViewOpen || hasAnyClockActivity
+                              isClockViewOpen || hasAnyClockActivity || activeReminderBadgeCount > 0
                                 ? {
                                     borderColor: `${activePalette.primary}${isClockViewOpen ? 'aa' : '60'}`,
                                     ...(isClockViewOpen
@@ -6258,13 +6293,13 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                             title={
                               isClockViewOpen
                                 ? `Return to ${eclipseName} chat`
-                                : 'Clock Studio · Real-Time, Timer, Stopwatch & Alarm'
+                                : 'Clock Studio · Time, Timer, Stopwatch, Alarm & Reminders'
                             }
                             aria-label={isClockViewOpen ? 'Return to chat' : 'Open Eclipse Clock Studio'}
                             aria-pressed={isClockViewOpen}
                           >
                             <Clock className="w-3.5 h-3.5" />
-                            {hasAnyClockActivity && !isClockViewOpen && (
+                            {(hasAnyClockActivity || activeReminderBadgeCount > 0) && !isClockViewOpen && (
                               <span
                                 className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-950"
                                 style={{
@@ -6330,7 +6365,6 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
                 </form>
               </div>
             </div>
-            )}
 
           </motion.div>
         )}

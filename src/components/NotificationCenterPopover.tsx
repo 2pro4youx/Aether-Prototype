@@ -114,6 +114,20 @@ interface ChangelogEntry {
 
 const APP_CHANGELOGS: ChangelogEntry[] = [
   {
+    id: 'chg-dec28-v271-board-clock-reminders-popup-fix',
+    tag: 'v2.71 Update',
+    title: 'Board & Dashboard Presets, Clock-Integrated Reminders & Popup Animation Fixes',
+    summary:
+      'Bug Fixes & Content Addition Enhancement (v2.71): adds Board Dashboard & category presets, Eclipse Task-to-Board controls, Clock-integrated vertical Reminders (removing the header Bell), and fixes minimized popup stretching with smooth inner retract animations.',
+    changes: [
+      'Dashboard & Board Presets: Added Kanban Command & Sprint Flow Board Dashboard presets, plus Agile Sprint and Priority Horizon category presets inside the Board header with smart item preservation',
+      'Eclipse Board & Task Moving: Eclipse can now manage Board categories/cards and transfer tasks cleanly from the Tasks card into your Board columns',
+      'Vertical Clock Reminders: Removed the standalone Bell button from the Eclipse header and integrated a Reminders card into Clock Studio alongside Timer, Stopwatch & Alarm stacked vertically top-to-bottom',
+      'Fixed Minimized Popup Stretch & Retract Animations: Eliminated the minimized Eclipse launcher stretching bug on popup close and animated all inner popup contents smoothly as the bubble retracts (preserving timed visibility rules)',
+    ],
+    dateLabel: 'Dec 28, 2026',
+  },
+  {
     id: 'chg-dec28-v269-eclipse-clock-studio-reminders',
     tag: 'v2.69 Update',
     title: 'Eclipse Clock Studio, Circular Moon Timer Dial & Concise App-Side Reminders',

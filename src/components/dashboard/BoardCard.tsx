@@ -14,6 +14,7 @@ import {
   ListChecks,
   Palette,
   GripVertical,
+  Sparkles,
 } from 'lucide-react';
 import {
   BoardChecklistItem,
@@ -23,7 +24,9 @@ import {
   ColorPalette,
 } from '../../types';
 import {
+  BOARD_CATEGORY_PRESETS,
   BOARD_COLOR_SWATCHES,
+  applyBoardPresetToState,
   createDefaultBoardState,
   formatBoardItemTimestamp,
   normalizeBoardState,
@@ -70,8 +73,9 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
     const [taskModalChecklist, setTaskModalChecklist] = useState<BoardChecklistItem[]>([]);
     const [newChecklistLine, setNewChecklistLine] = useState('');
 
-    // Inline color swatch popover per column
+    // Inline color swatch popover per column + board category presets popover
     const [colorMenuColId, setColorMenuColId] = useState<string | null>(null);
+    const [showPresetMenu, setShowPresetMenu] = useState(false);
 
     useEffect(() => {
       if (quickAddColumnId) {
@@ -81,11 +85,14 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
     }, [quickAddColumnId]);
 
     useEffect(() => {
-      if (!colorMenuColId) return;
-      const handleClose = () => setColorMenuColId(null);
+      if (!colorMenuColId && !showPresetMenu) return;
+      const handleClose = () => {
+        setColorMenuColId(null);
+        setShowPresetMenu(false);
+      };
       window.addEventListener('pointerdown', handleClose);
       return () => window.removeEventListener('pointerdown', handleClose);
-    }, [colorMenuColId]);
+    }, [colorMenuColId, showPresetMenu]);
 
     const itemsByColumn = useMemo(() => {
       const map = new Map<string, BoardTaskItem[]>();
@@ -346,18 +353,121 @@ export const BoardCard: React.FC<BoardCardProps> = React.memo(
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={openAddCategory}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-950 transition hover:opacity-90 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-            style={{
-              background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
-              boxShadow: lowEndMode ? undefined : `0 4px 16px ${activePalette.primary}40`,
-            }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Category</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative" onPointerDown={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setShowPresetMenu((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'bg-white/[0.05] border-white/15 text-slate-200 hover:bg-white/10'
+                    : 'bg-white/85 border-slate-300 text-slate-700 hover:bg-white'
+                }`}
+                style={
+                  showPresetMenu
+                    ? {
+                        borderColor: `${activePalette.primary}80`,
+                        color: activePalette.primary,
+                      }
+                    : undefined
+                }
+                title="Switch Board category preset"
+              >
+                <Sparkles className="w-3 h-3" style={{ color: activePalette.primary }} />
+                <span>Presets</span>
+              </button>
+
+              <AnimatePresence>
+                {showPresetMenu && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                    className={`absolute right-0 top-full mt-1.5 w-64 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-xl z-40 space-y-1 ${
+                      darkMode
+                        ? 'bg-slate-950/95 border-white/15 text-slate-100'
+                        : 'bg-white/95 border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    <p
+                      className={`px-2.5 pt-1 pb-0.5 text-[10px] font-mono uppercase tracking-wider ${
+                        darkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      Category Presets
+                    </p>
+                    {BOARD_CATEGORY_PRESETS.map((preset) => {
+                      const isActivePreset =
+                        columns.length === preset.columns.length &&
+                        preset.columns.every(
+                          (pc, idx) =>
+                            columns[idx]?.title.trim().toLowerCase() ===
+                            pc.title.trim().toLowerCase()
+                        );
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            onChangeBoardState(applyBoardPresetToState(normalized, preset.id));
+                            setShowPresetMenu(false);
+                          }}
+                          className={`w-full text-left px-2.5 py-2 rounded-xl border transition cursor-pointer space-y-1 ${
+                            isActivePreset
+                              ? darkMode
+                                ? 'bg-white/[0.08]'
+                                : 'bg-slate-100/90'
+                              : darkMode
+                              ? 'border-transparent hover:bg-white/[0.06]'
+                              : 'border-transparent hover:bg-slate-100'
+                          }`}
+                          style={
+                            isActivePreset
+                              ? { borderColor: `${activePalette.primary}70` }
+                              : undefined
+                          }
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">{preset.name}</span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {preset.columns.map((pc) => (
+                                <span
+                                  key={pc.idSuffix}
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: pc.color }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          <p
+                            className={`text-[10px] font-mono truncate ${
+                              darkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            {preset.tagline}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <button
+              type="button"
+              onClick={openAddCategory}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-950 transition hover:opacity-90 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
+              style={{
+                background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                boxShadow: lowEndMode ? undefined : `0 4px 16px ${activePalette.primary}40`,
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Category</span>
+            </button>
+          </div>
         </div>
 
         {/* Kanban Board Columns Canvas */}

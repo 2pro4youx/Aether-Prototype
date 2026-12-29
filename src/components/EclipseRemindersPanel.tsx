@@ -40,6 +40,7 @@ interface EclipseRemindersPanelProps {
   ) => void;
   onDeleteReminder?: (id: string) => void;
   onBackToChat?: () => void;
+  embeddedInClock?: boolean;
 }
 
 const QUICK_MINUTE_PRESETS = [
@@ -59,6 +60,7 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
   onUpdateReminder,
   onDeleteReminder,
   onBackToChat,
+  embeddedInClock = false,
 }) => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [title, setTitle] = useState('');
@@ -170,31 +172,35 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
     <div className="flex-1 min-h-0 flex flex-col relative z-10 overflow-hidden">
       {/* Sub-header inside Reminders View */}
       <div
-        className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0 ${
+        className={`${embeddedInClock ? 'px-1 py-2 border-b' : 'px-3.5 py-2.5 border-b'} flex items-center justify-between gap-2 shrink-0 ${
           darkMode
-            ? 'border-white/10 bg-white/[0.025]'
-            : 'border-slate-200/75 bg-white/40'
+            ? 'border-white/10 bg-transparent'
+            : 'border-slate-200/75 bg-transparent'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <div
-            className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border"
-            style={{
-              backgroundColor: `${activePalette.primary}1c`,
-              borderColor: `${activePalette.primary}45`,
-              color: activePalette.primary,
-            }}
-          >
-            <AlarmClock className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0">
-            <h5
-              className={`text-xs font-bold leading-tight truncate ${
-                darkMode ? 'text-slate-100' : 'text-slate-900'
-              }`}
+          {!embeddedInClock && (
+            <div
+              className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 border"
+              style={{
+                backgroundColor: `${activePalette.primary}1c`,
+                borderColor: `${activePalette.primary}45`,
+                color: activePalette.primary,
+              }}
             >
-              Timed Reminders
-            </h5>
+              <AlarmClock className="w-3.5 h-3.5" />
+            </div>
+          )}
+          <div className="min-w-0">
+            {!embeddedInClock && (
+              <h5
+                className={`text-xs font-bold leading-tight truncate ${
+                  darkMode ? 'text-slate-100' : 'text-slate-900'
+                }`}
+              >
+                Timed Reminders
+              </h5>
+            )}
             <p
               className={`text-[10px] font-mono tabular-nums truncate ${
                 darkMode ? 'text-slate-400' : 'text-slate-500'
@@ -240,7 +246,11 @@ export const EclipseRemindersPanel: React.FC<EclipseRemindersPanelProps> = ({
       </div>
 
       {/* Scrollable Reminders Content Area — fits the whole Eclipse popup cleanly */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3 space-y-3 custom-scrollbar eclipse-scroll-surface">
+      <div
+        className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${
+          embeddedInClock ? 'px-0.5 py-2.5' : 'px-3.5 py-3'
+        } space-y-3 custom-scrollbar eclipse-scroll-surface`}
+      >
         {/* Inline Quick-Add Composer */}
         <AnimatePresence initial={false}>
           {isComposerOpen && (

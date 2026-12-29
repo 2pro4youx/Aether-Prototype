@@ -47,6 +47,22 @@ interface ReleaseSection {
 
 export const RELEASE_CHANGELOG_SECTIONS: ReleaseSection[] = [
   {
+    id: 'rel-v271-board-presets-clock-reminders-fix',
+    category: 'workspace',
+    releaseGroup: 'dec25-late',
+    dateLabel: 'Dec 28, 2026 · v2.71',
+    tag: 'v2.71 Update',
+    title: 'Board & Dashboard Presets, Clock-Integrated Reminders & Popup Retract Fixes',
+    summary:
+      'Bug Fixes & Content Addition Enhancement (v2.71): adds Board-equipped Dashboard layouts, two extra category presets inside Board, Eclipse Board & Tasks-to-Board controls, Clock-integrated vertical Reminders (removing the header Bell), and smooth popup retraction that fixes minimized launcher stretching.',
+    bullets: [
+      'Board & Dashboard Presets — Added Kanban Command and Sprint Flow Board Dashboard presets, plus Agile Sprint (Backlog · To-Do · In Progress · Review · Done) and Priority Horizon (Now · Next · Later · Done) category presets inside the Board header with smart item mapping.',
+      'Eclipse Board Controls & Task Moving — Ask Eclipse to organize Board columns, add/move items, or move tasks directly from your Tasks card onto the Board card while keeping stages synced.',
+      'Clock-Integrated Vertical Reminders — Removed the Eclipse header Bell icon and integrated Reminders into Clock Studio alongside Timer, Stopwatch, and Alarm in a clean top-to-bottom vertical card stack.',
+      'Popup Stretch Fix & Smooth Content Retraction — Fixed the minimized Eclipse launcher container stretching bug on bubble close and added synchronized blur/fade/slide exit animations for all inner popup content while respecting timer stay-visible rules.',
+    ],
+  },
+  {
     id: 'rel-v269-eclipse-clock-studio',
     category: 'workspace',
     releaseGroup: 'dec25-late',
@@ -623,7 +639,7 @@ export const ReleaseChangelogModal: React.FC<ReleaseChangelogModalProps> = React
                           color: accentText,
                         }}
                       >
-                        Dec 28 · v2.69 · Feature Update
+                        Dec 28 · v2.71 · Bug Fixes &amp; Enhancements
                       </span>
                     </div>
                     <p className={`text-xs mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>

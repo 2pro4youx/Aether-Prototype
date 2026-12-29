@@ -62,7 +62,9 @@ export type EclipseActionType =
   | 'update_nightcore_mouse'
   | 'create_reminder'
   | 'update_reminder'
-  | 'delete_reminder';
+  | 'delete_reminder'
+  | 'manage_board'
+  | 'move_tasks_to_board';
 
 export interface EclipseReminder {
   id: string;

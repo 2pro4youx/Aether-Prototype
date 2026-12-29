@@ -131,6 +131,28 @@ export const DASHBOARD_PRESETS: DashboardPreset[] = [
     ],
   },
   {
+    id: 'kanban-command',
+    name: 'Kanban Command',
+    tagline: 'Matrix + Board + Tasks',
+    summary: 'Execution-first workspace pairing your 365-day heatmap, Kanban Board, and priority checklist.',
+    cards: [
+      { type: 'study_matrix', colSpan: 12, widthPct: 100, height: 280, pinned: true },
+      { type: 'board', colSpan: 8, widthPct: 66.66, height: 480 },
+      { type: 'tasks', colSpan: 4, widthPct: 33.34, height: 480 },
+    ],
+  },
+  {
+    id: 'sprint-flow-board',
+    name: 'Sprint & Flow Studio',
+    tagline: 'Board + Scratchpad + Timetable',
+    summary: 'Dedicated visual board paired with rapid Scratchpad notes and weekly schedule blocks.',
+    cards: [
+      { type: 'board', colSpan: 12, widthPct: 100, height: 500 },
+      { type: 'scratchpad', colSpan: 6, widthPct: 50, height: 410 },
+      { type: 'timetable', colSpan: 6, widthPct: 50, height: 410 },
+    ],
+  },
+  {
     id: 'minimal-sanctuary',
     name: 'Minimal Sanctuary',
     tagline: 'Tasks + Quick Scratchpad',

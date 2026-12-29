@@ -14,6 +14,53 @@ export const BOARD_COLOR_SWATCHES: Array<{ label: string; hex: string }> = [
   { label: 'Slate', hex: '#64748b' },
 ];
 
+export interface BoardCategoryPreset {
+  id: 'kanban-classic' | 'agile-sprint' | 'priority-horizon';
+  name: string;
+  tagline: string;
+  description: string;
+  columns: Array<{ idSuffix: string; title: string; color: string }>;
+}
+
+export const BOARD_CATEGORY_PRESETS: BoardCategoryPreset[] = [
+  {
+    id: 'kanban-classic',
+    name: 'Classic Flow',
+    tagline: 'To-Do · In Progress · Done',
+    description: 'Clean three-stage everyday workflow for steady task completion.',
+    columns: [
+      { idSuffix: 'todo', title: 'To-Do', color: '#f43f5e' },
+      { idSuffix: 'in-progress', title: 'In Progress', color: '#38bdf8' },
+      { idSuffix: 'done', title: 'Done', color: '#10b981' },
+    ],
+  },
+  {
+    id: 'agile-sprint',
+    name: 'Sprint Pipeline',
+    tagline: 'Backlog · To-Do · In Progress · Review · Done',
+    description: 'Structured software & project delivery flow with backlog triage and review gates.',
+    columns: [
+      { idSuffix: 'backlog', title: 'Backlog', color: '#64748b' },
+      { idSuffix: 'todo', title: 'To-Do', color: '#f43f5e' },
+      { idSuffix: 'in-progress', title: 'In Progress', color: '#38bdf8' },
+      { idSuffix: 'review', title: 'Review', color: '#f59e0b' },
+      { idSuffix: 'done', title: 'Done', color: '#10b981' },
+    ],
+  },
+  {
+    id: 'priority-horizon',
+    name: 'Now · Next · Later',
+    tagline: 'Now · Next · Later · Done',
+    description: 'Popular Notion-style horizon prioritization separating immediate focus from upcoming queue.',
+    columns: [
+      { idSuffix: 'now', title: 'Now', color: '#f43f5e' },
+      { idSuffix: 'next', title: 'Next', color: '#8b5cf6' },
+      { idSuffix: 'later', title: 'Later', color: '#38bdf8' },
+      { idSuffix: 'done', title: 'Done', color: '#10b981' },
+    ],
+  },
+];
+
 export function createDefaultBoardColumns(): BoardColumn[] {
   return [
     { id: 'col-todo', title: 'To-Do', color: '#f43f5e', order: 0 },
@@ -27,6 +74,57 @@ export function createDefaultBoardState(): BoardState {
     columns: createDefaultBoardColumns(),
     items: [],
   };
+}
+
+export function createBoardColumnsFromPreset(
+  presetId: BoardCategoryPreset['id'] | string
+): BoardColumn[] {
+  const preset =
+    BOARD_CATEGORY_PRESETS.find((p) => p.id === presetId) || BOARD_CATEGORY_PRESETS[0];
+  return preset.columns.map((c, idx) => ({
+    id: `col-${preset.id === 'kanban-classic' ? c.idSuffix : `${preset.id}-${c.idSuffix}`}`,
+    title: c.title,
+    color: c.color,
+    order: idx,
+  }));
+}
+
+export function applyBoardPresetToState(
+  current: BoardState,
+  presetId: BoardCategoryPreset['id'] | string
+): BoardState {
+  const oldCols = current.columns.length > 0 ? current.columns : createDefaultBoardColumns();
+  const nextCols = createBoardColumnsFromPreset(presetId);
+
+  const oldIndexByColId = new Map<string, number>();
+  oldCols.forEach((c, idx) => oldIndexByColId.set(c.id, idx));
+
+  const titleMatchByLower = new Map<string, string>();
+  nextCols.forEach((c) => titleMatchByLower.set(c.title.trim().toLowerCase(), c.id));
+
+  const nextItems = current.items.map((it) => {
+    const oldCol = oldCols.find((c) => c.id === it.columnId);
+    const oldTitleLower = oldCol?.title.trim().toLowerCase() || '';
+    const sameTitleTarget = oldTitleLower ? titleMatchByLower.get(oldTitleLower) : undefined;
+    if (sameTitleTarget) {
+      return { ...it, columnId: sameTitleTarget };
+    }
+    const oldIdx = oldIndexByColId.get(it.columnId) ?? 0;
+    if (oldCols.length > 1 && oldIdx === oldCols.length - 1) {
+      return { ...it, columnId: nextCols[nextCols.length - 1].id };
+    }
+    const ratio = oldCols.length > 1 ? oldIdx / (oldCols.length - 1) : 0;
+    const mappedIdx = Math.min(
+      nextCols.length - 1,
+      Math.max(0, Math.round(ratio * (nextCols.length - 1)))
+    );
+    return { ...it, columnId: nextCols[mappedIdx].id };
+  });
+
+  return normalizeBoardState({
+    columns: nextCols,
+    items: nextItems,
+  });
 }
 
 function sanitizeHexColor(raw: unknown, fallback: string): string {
