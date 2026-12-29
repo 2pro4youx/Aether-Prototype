@@ -42,6 +42,7 @@ import {
   Reply,
   Globe,
   Camera,
+  Layers,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -104,7 +105,14 @@ import {
   DocumentFullscreenToggleButton,
   useRetainedModalItem,
 } from './DocumentViewerModal';
-import { getSourceBinary } from '../utils/localFileStore';
+import { getMultipleSourceBinaries, getSourceBinary } from '../utils/localFileStore';
+import {
+  detectModuleSynthesisIntent,
+  packSourcesFairly,
+  collectMultimodalSourceAttachments,
+  buildModuleSynthesisContext,
+  buildSectionAndPagesFromMarkdownSynthesis,
+} from '../utils/moduleSynthesis';
 import {
   getWorkspaceViewMemory,
   patchNotebookLMViewMemory,
@@ -1928,43 +1936,33 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         onTouchSources?.(selectedSources.map((s) => s.id));
       }
 
-      // Forward binary PDF & Image files checked in the Sources Deck ONLY when needed:
-      // - Images (up to 4.5MB base64 each)
-      // - PDFs that do NOT already have extracted text in fullContent (avoids re-uploading 15-30MB of raw PDFs on every turn!)
-      const attachedNames = new Set(currentAttachments.map((a) => a.name.toLowerCase()));
-      const MAX_SOURCE_BINARY_CHARS = 8_000_000;
-      let usedBinaryChars = currentAttachments.reduce((sum, a) => sum + (a.dataUrl?.length || 0), 0);
-      const sourceMultimodalAttachments: ChatAttachment[] = [];
+      // Hydrate any compacted source binaries in IndexedDB before multimodal forwarding
+      const missingSrcIds = selectedSources.filter((s) => !s.dataUrl && s.id).map((s) => s.id);
+      const hydratedSrcBinaries =
+        missingSrcIds.length > 0 ? await getMultipleSourceBinaries(missingSrcIds) : new Map<string, string>();
+      const hydratedSelectedSources: NotebookSource[] = selectedSources.map((s) =>
+        s.dataUrl ? s : { ...s, dataUrl: hydratedSrcBinaries.get(s.id) }
+      );
 
-      for (const s of selectedSources) {
-        if (sourceMultimodalAttachments.length >= 2) break;
-        if (!s.dataUrl || attachedNames.has(s.title.toLowerCase())) continue;
-        const isImg = Boolean(s.isImage || s.mimeType?.startsWith('image/'));
-        const isPdf = s.type === 'pdf' || s.mimeType === 'application/pdf';
-        if (!isImg && !isPdf) continue;
+      const moduleSynthesis = detectModuleSynthesisIntent(
+        textToSend || queryWithContext,
+        hydratedSelectedSources.length > 0 || currentAttachments.length > 0,
+        liveNotebooks
+      );
+      const promptMentionsVisualOrSource =
+        /\b(image|images|picture|photo|figure|diagram|visual|slide|page|source|sources|pdf|chart|graph|document|module)\b/i.test(
+          textToSend || queryWithContext
+        );
 
-        // If a PDF already has substantial extracted text, ground via text instead of re-sending raw base64 every turn
-        if (isPdf) {
-          const textBody = (s.fullContent || '').trim();
-          const hasExtractedText = textBody.length >= 220 && !textBody.startsWith('[Document Attached:');
-          if (hasExtractedText) continue;
+      const sourceMultimodalAttachments = collectMultimodalSourceAttachments(
+        hydratedSelectedSources,
+        currentAttachments,
+        {
+          maxAdditionalFiles: 6,
+          maxTotalBinaryChars: 14_000_000,
+          promptMentionsVisualOrSource: promptMentionsVisualOrSource || moduleSynthesis.isModuleSynthesis,
         }
-
-        const singleLimit = isImg ? 4_500_000 : 6_000_000;
-        if (s.dataUrl.length > singleLimit) continue;
-        if (usedBinaryChars + s.dataUrl.length > MAX_SOURCE_BINARY_CHARS) continue;
-
-        usedBinaryChars += s.dataUrl.length;
-        sourceMultimodalAttachments.push({
-          id: `src-mm-${s.id}`,
-          name: s.title,
-          type: s.mimeType || (isImg ? 'image/png' : 'application/pdf'),
-          size: Math.round((s.dataUrl.length * 3) / 4),
-          sizeFormatted: 'Source',
-          isImage: isImg,
-          dataUrl: s.dataUrl,
-        });
-      }
+      );
 
       let effectiveCurrentAttachments = currentAttachments;
       if (isAnnoteAction && effectiveCurrentAttachments.length === 0) {
@@ -1990,33 +1988,38 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
               scope: includeOneNoteNotes ? oneNoteScope : 'current_page',
               workspaceId,
               userQuery: textToSend || queryWithContext,
-              maxTotalChars: 280_000,
+              maxTotalChars: 240_000,
             })
           : null;
 
-      const sendGroundingSources: Array<{ title: string; content: string }> = [
-        ...selectedSources.map((s) => ({ title: s.title, content: s.fullContent })),
-        ...(liveSendOneNoteBundle ? liveSendOneNoteBundle.packedSources : []),
-      ];
-
-      // Generous total grounding budget (340k chars) so ALL scoped pages & uploaded docs fit without silent drops
-      const MAX_GROUNDING_CHARS = 340_000;
-      let usedGroundingChars = 0;
-      const boundedGroundingSources: Array<{ title: string; content: string }> = [];
-      for (let i = 0; i < sendGroundingSources.length; i++) {
-        const src = sendGroundingSources[i];
-        const remaining = Math.max(0, MAX_GROUNDING_CHARS - usedGroundingChars);
-        if (remaining === 0) break;
-        const leftCount = Math.max(1, sendGroundingSources.length - i);
-        const fairSlice = Math.max(8_000, Math.floor(remaining / leftCount));
-        const rawContent = String(src.content || '');
-        const takeLen = rawContent.length <= remaining && sendGroundingSources.length <= 40
-          ? rawContent.length
-          : Math.min(rawContent.length, Math.max(fairSlice, Math.min(rawContent.length, remaining)));
-        const clippedContent = rawContent.slice(0, Math.min(takeLen, remaining));
-        usedGroundingChars += clippedContent.length;
-        boundedGroundingSources.push({ title: src.title, content: clippedContent });
-      }
+      // Water-filling fair packing guarantees EVERY selected source & enabled note page is scanned proportionally
+      const packedSourcesPkg = packSourcesFairly(
+        [
+          ...hydratedSelectedSources.map((s) => {
+            const isVisOnly = Boolean(
+              s.dataUrl &&
+                (s.isImage || s.mimeType?.startsWith('image/') || s.type === 'pdf' || s.mimeType === 'application/pdf') &&
+                (!(s.fullContent || '').trim() || (s.fullContent || '').trim().startsWith('[Document Attached:'))
+            );
+            return {
+              title: s.title,
+              content: s.fullContent,
+              type: s.type,
+              words: s.words,
+              isVisualOnly: isVisOnly,
+            };
+          }),
+          ...(liveSendOneNoteBundle
+            ? liveSendOneNoteBundle.packedSources.map((n) => ({
+                title: n.title,
+                content: n.content,
+                type: 'aether-note',
+              }))
+            : []),
+        ],
+        340_000
+      );
+      const boundedGroundingSources = packedSourcesPkg.packedSources;
 
       const hasOneNoteContext = Boolean(liveSendOneNoteBundle && liveSendOneNoteBundle.packedSources.length > 0);
       const sourceKindLabel = hasOneNoteContext
@@ -2043,7 +2046,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
 
       const availableVisualsPrompt =
         onUpdateOneNoteNotebooks && !isAnnoteAction
-          ? buildAvailableSourceImagesPrompt(effectiveCurrentAttachments, sources)
+          ? buildAvailableSourceImagesPrompt(effectiveCurrentAttachments, hydratedSelectedSources)
           : '';
 
       const oneNoteGuidance = onUpdateOneNoteNotebooks
@@ -2071,6 +2074,21 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         : isMakeNotesRequest
         ? `[Aether Studio Note Generation Mode: Generate deeply detailed, comprehensive, Google NotebookLM-grade multi-section structured notes for the user's Aether-Note Canvas covering the requested topic thoroughly (definitions, underlying mechanisms, structured ##/###/#### hierarchy, key terms, comparisons, formulas, and concrete examples — never a brief 5-block stub). Stay focused on the requested topic without unrelated tangents or unrequested quizzes, and ask in your brief chat reply if they want any follow-up additions.]`
         : '';
+
+      const moduleProtocol =
+        moduleSynthesis.isModuleSynthesis &&
+        (hydratedSelectedSources.length > 0 || combinedAttachments.length > 0)
+          ? buildModuleSynthesisContext({
+              surface: 'notebooklm',
+              workspaceSources: hydratedSelectedSources,
+              attachments: combinedAttachments,
+              sourceManifestLines: packedSourcesPkg.manifestLines.filter(
+                (l) => !l.includes('(aether-note')
+              ),
+              wantsNoteWrite: isMakeNotesRequest,
+              hasOneNoteAccess: Boolean(onUpdateOneNoteNotebooks),
+            })
+          : '';
 
       const replyContextPrefix = activeReplyContext
         ? `[User is specifically replying to this earlier ${
@@ -2106,9 +2124,10 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
         enableWebSearch,
         unhingedMode,
         responseLength,
-        skipResponseLengthCap: isMakeNotesRequest,
+        skipResponseLengthCap: isMakeNotesRequest || moduleSynthesis.isModuleSynthesis,
         sources: boundedGroundingSources,
         attachments: combinedAttachments,
+        systemInstructionExtra: moduleProtocol || undefined,
         agentContext: {
           agentName: 'Aether Studio',
           surface: 'notebooklm',
@@ -2250,6 +2269,24 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
           if (!displayReply.trim()) {
             displayReply = pendingOneNoteSpecs[0].markdown;
           }
+        } else if (
+          moduleSynthesis.isModuleSynthesis &&
+          !displayReply.trim().startsWith('⚠️') &&
+          displayReply.trim().length > 160
+        ) {
+          const proposedSpecs = buildSectionAndPagesFromMarkdownSynthesis({
+            markdown: displayReply,
+            docTitle:
+              hydratedSelectedSources[0]?.title ||
+              currentAttachments[0]?.name ||
+              'Synthesized Module Notes',
+            notebooks: oneNoteNotebooksRef.current,
+            workspaceId,
+            sourceHint,
+          });
+          if (proposedSpecs.length > 0) {
+            pendingOneNoteSpecs = proposedSpecs;
+          }
         }
       }
 
@@ -2290,7 +2327,9 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
   };
 
-  const handleStudioAction = async (type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered') => {
+  const handleStudioAction = async (
+    type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered' | 'module_notes'
+  ) => {
     setSavedStudioToSources(false);
     setSavedStudioToOneNote(null);
     if (!isOnline) {
@@ -2303,7 +2342,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     if (!effectiveHasApiKey) {
       setStudioOutput({
         title: 'AI Studio Disabled · No API Key',
-        content: 'Add your Gemini API key in **Settings** to generate Study Guides, Briefing Docs, FAQs, Topic Breakdowns, and Audio Overviews.',
+        content: 'Add your Gemini API key in **Settings** to generate Study Guides, Briefing Docs, FAQs, Topic Breakdowns, Module Notes, and Audio Overviews.',
       });
       return;
     }
@@ -2320,9 +2359,13 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
     }
     setIsSynthesizing(true);
     try {
+      const packedStudioSources = packSourcesFairly(
+        effectiveGroundingSources.map((s) => ({ title: s.title, content: s.content })),
+        340_000
+      ).packedSources;
       const data = await synthesizeStudyDocument({
         type,
-        sources: effectiveGroundingSources,
+        sources: packedStudioSources,
         title: effectiveGroundingSources[0]?.title || 'Research Synthesis',
         model: selectedModel,
       });
@@ -4190,7 +4233,7 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                     : 'Generate Topics Covered breakdown from active sources'
                 }
                 onClick={() => handleStudioAction('topics_covered')}
-                className="col-span-2 md:col-span-1 w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-emerald-400/50 flex flex-row items-center gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-emerald-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-emerald-500/15 text-emerald-500 group-hover:scale-105 transition-transform shrink-0">
                   <ListChecks className="w-4 h-4" />
@@ -4201,10 +4244,39 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                       darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-emerald-300' : 'text-slate-900 group-hover:text-emerald-600'
                     } transition-colors`}
                   >
-                    Topics Covered in Sources
+                    Topics Covered
                   </p>
                   <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                    Full breakdown of all source themes &amp; concepts
+                    All source themes &amp; map
+                  </p>
+                </div>
+              </button>
+
+              <button
+                disabled={isSynthesizing || !canUseAi}
+                title={
+                  !isOnline
+                    ? 'Offline — Studio Generators require an internet connection'
+                    : !effectiveHasApiKey
+                    ? 'Add a Gemini API key in Settings to generate Essential Notes'
+                    : 'Scan all selected sources, expand abstracted concepts, remove duplicates, and synthesize Essential Notes in Markdown'
+                }
+                onClick={() => handleStudioAction('module_notes')}
+                className="w-full p-3.5 md:p-3 rounded-2xl md:rounded-xl border transition-[translate,box-shadow,border-color,background-color] duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:border-cyan-400/50 flex flex-col md:flex-row items-start md:items-center gap-2.5 md:gap-3 text-left text-xs font-medium group liquid-glass-tile no-tilt cursor-pointer active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <div className="relative z-20 p-2.5 md:p-2 rounded-xl md:rounded-lg bg-cyan-500/15 text-cyan-400 group-hover:scale-105 transition-transform shrink-0">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div className="relative z-20 min-w-0">
+                  <p
+                    className={`font-bold md:font-semibold leading-snug ${
+                      darkMode ? 'text-slate-100 md:text-slate-200 group-hover:text-cyan-300' : 'text-slate-900 group-hover:text-cyan-600'
+                    } transition-colors`}
+                  >
+                    Essential Notes
+                  </p>
+                  <p className={`text-[10.5px] md:text-[10px] mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                    Deduplicated topic-by-topic synthesis
                   </p>
                 </div>
               </button>
@@ -4439,51 +4511,73 @@ export const NotebookLMView: React.FC<NotebookLMViewProps> = React.memo(({
                   darkMode ? 'border-white/10' : 'border-slate-200'
                 }`}
               >
-                {!studioOutput.title.startsWith('⚠️') && onUpdateOneNoteNotebooks && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (savedStudioToOneNote) {
-                        setStudioOutput(null);
-                        handleOpenSavedOneNotePage(savedStudioToOneNote);
-                        return;
+                {!studioOutput.title.startsWith('⚠️') && onUpdateOneNoteNotebooks && (() => {
+                  const sourceHintStr =
+                    selectedSources.map((s) => s.title).slice(0, 6).join(', ') || 'Aether Studio';
+                  const splitSpecs = buildSectionAndPagesFromMarkdownSynthesis({
+                    markdown: studioOutput.content,
+                    docTitle: studioOutput.title,
+                    notebooks: oneNoteNotebooksRef.current,
+                    workspaceId,
+                    sourceHint: sourceHintStr,
+                  });
+                  const isMultiPage = splitSpecs.length > 1;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (savedStudioToOneNote) {
+                          setStudioOutput(null);
+                          handleOpenSavedOneNotePage(savedStudioToOneNote);
+                          return;
+                        }
+                        const targetSpecs =
+                          splitSpecs.length > 0
+                            ? splitSpecs
+                            : [
+                                {
+                                  title: studioOutput.title,
+                                  markdown: studioOutput.content,
+                                  sourceHint: sourceHintStr,
+                                },
+                              ];
+                        const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+                          oneNoteNotebooksRef.current,
+                          targetSpecs,
+                          { workspaceId }
+                        );
+                        if (savedPages.length > 0) {
+                          onUpdateOneNoteNotebooks(updatedNotebooks);
+                          focusOneNotePage(workspaceId, savedPages[0]);
+                          setSavedStudioToOneNote(savedPages[0]);
+                        }
+                      }}
+                      className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                        savedStudioToOneNote
+                          ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/30'
+                          : darkMode
+                          ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
+                          : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
+                      }`}
+                      title={
+                        savedStudioToOneNote
+                          ? 'Open in Aether-Note'
+                          : isMultiPage
+                          ? `Create a dedicated Aether-Note Section with ${splitSpecs.length} topic pages`
+                          : 'Convert and send this Studio document directly into Aether-Note'
                       }
-                      const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
-                        oneNoteNotebooksRef.current,
-                        [
-                          {
-                            title: studioOutput.title,
-                            markdown: studioOutput.content,
-                            sourceHint:
-                              selectedSources.map((s) => s.title).slice(0, 6).join(', ') ||
-                              'Aether Studio',
-                          },
-                        ],
-                        { workspaceId }
-                      );
-                      if (savedPages.length > 0) {
-                        onUpdateOneNoteNotebooks(updatedNotebooks);
-                        focusOneNotePage(workspaceId, savedPages[0]);
-                        setSavedStudioToOneNote(savedPages[0]);
-                      }
-                    }}
-                    className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                      savedStudioToOneNote
-                        ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/30'
-                        : darkMode
-                        ? 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10 hover:text-white'
-                        : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200'
-                    }`}
-                    title={
-                      savedStudioToOneNote
-                        ? 'Open this note page in Aether-Note'
-                        : 'Convert and send this Studio document directly into Aether-Note'
-                    }
-                  >
-                    <NotebookPen className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{savedStudioToOneNote ? 'Open in Aether-Note →' : 'Send to Aether-Note'}</span>
-                  </button>
-                )}
+                    >
+                      <NotebookPen className="w-3.5 h-3.5 text-amber-400" />
+                      <span>
+                        {savedStudioToOneNote
+                          ? 'Open in Aether-Note →'
+                          : isMultiPage
+                          ? `Send Section & ${splitSpecs.length} Pages to Aether-Note`
+                          : 'Send to Aether-Note'}
+                      </span>
+                    </button>
+                  );
+                })()}
 
                 {!studioOutput.title.startsWith('⚠️') && (
                   <button

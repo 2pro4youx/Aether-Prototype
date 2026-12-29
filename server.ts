@@ -1000,18 +1000,25 @@ app.post('/api/gemini/chat', async (req, res) => {
       (a: any) => a.isImage || a.type?.startsWith('image/') || (a.dataUrl && a.dataUrl.startsWith('data:image/'))
     );
 
-    // Build generous grounding context from ALL active sources & Aether-Note pages (never silently dropping pages)
+    // Build fair, proportional grounding context from ALL active sources & Aether-Note pages (never starving later documents)
     let sourcesContext = '';
     if (Array.isArray(sources) && sources.length > 0) {
       let totalChars = 0;
       const maxSourceChars = 360_000;
+      const limited = sources.slice(0, 120);
       const chunks: string[] = [];
-      for (let idx = 0; idx < Math.min(sources.length, 120); idx++) {
-        const s = sources[idx] as { title?: unknown; content?: unknown };
+      for (let idx = 0; idx < limited.length; idx++) {
+        const s = limited[idx] as { title?: unknown; content?: unknown };
         const remaining = Math.max(0, maxSourceChars - totalChars);
         if (remaining === 0) break;
+        const leftCount = Math.max(1, limited.length - idx);
+        const fairSlice = Math.max(4000, Math.floor(remaining / leftCount));
         const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
-        const sContent = String(s?.content || '').slice(0, remaining);
+        const rawStr = String(s?.content || '');
+        const sContent =
+          rawStr.length <= remaining && limited.length <= 25
+            ? rawStr
+            : rawStr.slice(0, Math.min(remaining, Math.max(fairSlice, rawStr.length <= remaining ? rawStr.length : fairSlice)));
         totalChars += sContent.length;
         chunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}\n`);
       }
@@ -1855,13 +1862,20 @@ app.post('/api/gemini/stream', async (req, res) => {
     if (Array.isArray(sources) && sources.length > 0) {
       let totalChars = 0;
       const maxSourceChars = 360_000;
+      const limited = sources.slice(0, 120);
       const chunks: string[] = [];
-      for (let idx = 0; idx < Math.min(sources.length, 120); idx++) {
-        const s = sources[idx] as { title?: unknown; content?: unknown };
+      for (let idx = 0; idx < limited.length; idx++) {
+        const s = limited[idx] as { title?: unknown; content?: unknown };
         const remaining = Math.max(0, maxSourceChars - totalChars);
         if (remaining === 0) break;
+        const leftCount = Math.max(1, limited.length - idx);
+        const fairSlice = Math.max(4000, Math.floor(remaining / leftCount));
         const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
-        const sContent = String(s?.content || '').slice(0, remaining);
+        const rawStr = String(s?.content || '');
+        const sContent =
+          rawStr.length <= remaining && limited.length <= 25
+            ? rawStr
+            : rawStr.slice(0, Math.min(remaining, Math.max(fairSlice, rawStr.length <= remaining ? rawStr.length : fairSlice)));
         totalChars += sContent.length;
         chunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}\n`);
       }
@@ -2127,7 +2141,7 @@ async function generateWithModelFallback(
 app.post('/api/gemini/synthesize', async (req, res) => {
   try {
     const { type: rawType, sources = [], title: rawTitle = 'Research Synthesis', model: requestedModel } = req.body;
-    const ALLOWED_SYNTHESIS_TYPES = new Set(['study_guide', 'briefing_doc', 'faq', 'audio_overview', 'topics_covered']);
+    const ALLOWED_SYNTHESIS_TYPES = new Set(['study_guide', 'briefing_doc', 'faq', 'audio_overview', 'topics_covered', 'module_notes']);
     const type = typeof rawType === 'string' && ALLOWED_SYNTHESIS_TYPES.has(rawType) ? rawType : 'study_guide';
     const title = typeof rawTitle === 'string' ? rawTitle.trim().slice(0, 120) || 'Research Synthesis' : 'Research Synthesis';
 
@@ -2143,7 +2157,13 @@ app.post('/api/gemini/synthesize', async (req, res) => {
       const sTitle = String(s?.title || `Source ${idx + 1}`).slice(0, 200);
       const remaining = Math.max(0, 360_000 - totalChars);
       if (remaining === 0) break;
-      const sContent = String(s?.content || '').slice(0, remaining);
+      const leftCount = Math.max(1, boundedSources.length - idx);
+      const fairSlice = Math.max(4000, Math.floor(remaining / leftCount));
+      const rawStr = String(s?.content || '');
+      const sContent =
+        rawStr.length <= remaining && boundedSources.length <= 25
+          ? rawStr
+          : rawStr.slice(0, Math.min(remaining, Math.max(fairSlice, rawStr.length <= remaining ? rawStr.length : fairSlice)));
       totalChars += sContent.length;
       sourceChunks.push(`[Source ${idx + 1}: ${sTitle}]\n${sContent}`);
     }
@@ -2151,8 +2171,15 @@ app.post('/api/gemini/synthesize', async (req, res) => {
 
     let synthesisPrompt = '';
     switch (type) {
+      case 'module_notes':
+        synthesisPrompt = `Execute the Multi-Source Module Synthesis & Deduplication Algorithm across ALL ${boundedSources.length} provided sources:\n` +
+          `1. **SCAN EVERY SOURCE COMPLETELY**: Process every source provided below—do not skip any document.\n` +
+          `2. **BOOKISH FIDELITY VS. ABSTRACTED EXPANSION**: Where source wording already gives thorough, formal textbook/bookish precision, preserve that rigorous bookish language and definitions cleanly. Where concepts are overly abstracted, compressed, or bullet-terse, generate deep, detailed pedagogical explanations in crisp note style.\n` +
+          `3. **CROSS-SOURCE DEDUPLICATION & MERGE**: Compare topics, definitions, formulas, and facts across all documents; remove repeated/duplicate material and merge complementary insights into ONE authoritative explanation per topic.\n` +
+          `4. **TOPIC-BY-TOPIC MARKDOWN OUTPUT**: Sequence the output logically using top-level module headings (## Topic 1: ..., ## Topic 2: ..., ### Subtopics, comparison tables, KaTeX formulas $...$/$$...$$) so the user can study each topic sequentially in Aether Studio OR send directly into ordered Aether-Note Section & Pages:`;
+        break;
       case 'study_guide':
-        synthesisPrompt = `Generate an exhaustive, Google NotebookLM-grade Comprehensive Study Guide grounded deeply in ALL provided sources. Structure it cleanly with multi-level Markdown headings (##, ###, ####), detailed explanations of every core concept and underlying mechanism, exact terminology/glossary definitions, comparison tables where useful, LaTeX formulas ($...$/$$...$$) for any quantitative relationships, concrete examples directly from the sources, and a short-answer & essay review section with detailed model answers. Do NOT produce a brief high-level outline—be thorough and exam-ready:`;
+        synthesisPrompt = `Generate an exhaustive, Google NotebookLM-grade Comprehensive Study Guide grounded deeply in ALL provided sources (deduplicating overlapping points and merging insights across documents). Structure it cleanly with multi-level Markdown headings (##, ###, ####), detailed explanations of every core concept and underlying mechanism, exact terminology/glossary definitions, comparison tables where useful, LaTeX formulas ($...$/$$...$$) for any quantitative relationships, concrete examples directly from the sources, and a short-answer & essay review section with detailed model answers. Do NOT produce a brief high-level outline—be thorough and exam-ready:`;
         break;
       case 'briefing_doc':
         synthesisPrompt = `Generate a deeply detailed, Google NotebookLM-grade Executive Briefing Document synthesizing EVERY major finding, argument, methodology, key evidence/quotes, nuances, trade-offs, and actionable takeaways across these sources using structured ##/###/#### headings, bulleted breakdowns, and comparison tables where helpful:`;
@@ -2164,7 +2191,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
         synthesisPrompt = `Generate an engaging, deeply insightful dual-host podcast discussion script ('Host Alex' and 'Host Morgan') dissecting ALL major concepts, mechanisms, surprising connections, and concrete examples across these sources in authentic Google NotebookLM Audio Overview style:`;
         break;
       case 'topics_covered':
-        synthesisPrompt = `Perform an exhaustive content audit of all provided sources and generate a richly detailed, hierarchically organized breakdown (##, ###, ####) of ALL domains, chapters, subtopics, technical mechanisms, formulas, and key themes covered across the sources, with thorough explanatory notes under each topic:`;
+        synthesisPrompt = `Perform an exhaustive content audit of all provided sources and generate a richly detailed, hierarchically organized breakdown (##, ###, ####) of ALL domains, chapters, subtopics, technical mechanisms, formulas, and key themes covered across the sources (removing duplicate headings across documents and merging complementary details):`;
         break;
       default:
         synthesisPrompt = `Produce a thorough, multi-section, NotebookLM-grade synthesis organizing every key concept, mechanism, definition, and insight from these sources:`;
@@ -2178,6 +2205,9 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     const synthesisSystemInstruction =
       'You are an elite Google NotebookLM-caliber academic research synthesizer. Produce exhaustive, deeply informative, publication-grade Markdown study documents grounded faithfully in the provided sources. Never return thin 5-bullet summaries—extract exact mechanisms, terminology, structured hierarchy (##, ###, ####), tables, formulas, and concrete source details.';
 
+    const outputTypeLabel =
+      type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase();
+
     if (vertexKeyCache.get(apiKey) === 'aiplatform') {
       const vertexResult = await callVertexExpressRest(
         apiKey,
@@ -2186,7 +2216,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
         { systemInstruction: synthesisSystemInstruction }
       );
       return res.json({
-        title: `${title} - ${type.replace('_', ' ').toUpperCase()}`,
+        title: `${title} - ${outputTypeLabel}`,
         content: vertexResult.text,
         modelUsed: vertexResult.modelUsed,
       });
@@ -2209,7 +2239,7 @@ app.post('/api/gemini/synthesize', async (req, res) => {
     );
 
     return res.json({
-      title: `${title} - ${type.replace('_', ' ').toUpperCase()}`,
+      title: `${title} - ${outputTypeLabel}`,
       content: response.text || 'Synthesis could not be generated.',
       modelUsed,
     });

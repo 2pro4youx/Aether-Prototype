@@ -1378,12 +1378,17 @@ export async function callGeminiChat(options: GeminiRequestOptions): Promise<Gem
     let sourcesContext = '';
     if (formattedSources.length > 0) {
       let usedChars = 0;
+      const maxTotalChars = 360000;
+      const limited = formattedSources.slice(0, 120);
       const chunks: string[] = [];
-      for (let idx = 0; idx < Math.min(formattedSources.length, 120); idx++) {
-        const s = formattedSources[idx];
-        const remaining = Math.max(0, 360000 - usedChars);
+      for (let idx = 0; idx < limited.length; idx++) {
+        const s = limited[idx];
+        const remaining = Math.max(0, maxTotalChars - usedChars);
         if (remaining === 0) break;
-        const body = String(s.content || '').slice(0, remaining);
+        const leftCount = Math.max(1, limited.length - idx);
+        const fairSlice = Math.max(4000, Math.floor(remaining / leftCount));
+        const rawBody = String(s.content || '');
+        const body = rawBody.slice(0, Math.min(remaining, Math.max(fairSlice, rawBody.length <= remaining ? rawBody.length : fairSlice)));
         usedChars += body.length;
         chunks.push(`[Source ${idx + 1}: ${s.title}]\n${body}\n`);
       }
@@ -2013,7 +2018,7 @@ export async function streamGeminiChat(
  * Study Guide / Briefing / FAQ / Audio Overview synthesis (Express + Firebase Hosting compatible).
  */
 export async function synthesizeStudyDocument(options: {
-  type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered';
+  type: 'study_guide' | 'briefing_doc' | 'faq' | 'audio_overview' | 'topics_covered' | 'module_notes';
   sources: Array<{ title: string; content: string }>;
   title?: string;
   model?: string;
@@ -2028,7 +2033,7 @@ export async function synthesizeStudyDocument(options: {
     '/api/gemini/synthesize',
     { type, sources, title, model },
     apiKey,
-    45000
+    type === 'module_notes' ? 95000 : 60000
   );
 
   if (backendRes.status === 'ok') {
@@ -2047,7 +2052,14 @@ export async function synthesizeStudyDocument(options: {
     .join('\n\n');
 
   let synthesisPrompt = 'Summarize and organize key insights from these sources:';
-  if (type === 'study_guide') {
+  if (type === 'module_notes') {
+    synthesisPrompt =
+      'Execute the Multi-Source Module Synthesis Algorithm across ALL provided sources:\n' +
+      '1. Scan every single source completely.\n' +
+      '2. Where textbook/bookish wording is already thorough and accurate, preserve that rigorous bookish language and definitions; where material is overly abstracted or terse, expand it with clear, detailed pedagogical explanations.\n' +
+      '3. Cross-check all sources for repeated/overlapping content, REMOVE duplicates, and MERGE complementary details cleanly.\n' +
+      '4. Deliver the unified result as structured topic-by-topic Markdown (## Topic 1: ..., ## Topic 2: ..., ### Subtopics, tables, LaTeX math $...$/$$...$$) ready to learn topic by topic in Aether Studio or save straight into Aether-Note Sections & Pages:';
+  } else if (type === 'study_guide') {
     synthesisPrompt = 'Generate a comprehensive, structured Study Guide based on these sources. Include key concepts, core principles, vocabulary terms, and 3 review quiz questions with answers:';
   } else if (type === 'briefing_doc') {
     synthesisPrompt = 'Generate an Executive Briefing Document synthesizing the primary findings, key quotes, and critical takeaways from these sources:';
@@ -2063,11 +2075,11 @@ export async function synthesizeStudyDocument(options: {
     apiKey,
     model: model || 'gemini-3.5-flash-lite',
     contents: [{ role: 'user', parts: [{ text: `${synthesisPrompt}\n\n${combinedSources}` }] }],
-    systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, insightful markdown documents.',
+    systemInstruction: 'You are an elite academic synthesizer. Produce beautifully formatted, deduplicated, deeply insightful markdown documents.',
   });
 
   return {
-    title: `${title} - ${type.replace('_', ' ').toUpperCase()}`,
+    title: `${title} - ${type === 'module_notes' ? 'ESSENTIAL NOTES' : type.replace('_', ' ').toUpperCase()}`,
     content: restResult.text,
     modelUsed: restResult.modelUsed,
   };

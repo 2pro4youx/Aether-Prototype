@@ -98,7 +98,7 @@ import {
   DocumentFullscreenToggleButton,
   useRetainedModalItem,
 } from './DocumentViewerModal';
-import { callGeminiChat } from '../utils/geminiClient';
+import { callGeminiChat, deriveImmediateChatTitle } from '../utils/geminiClient';
 import { processAiMediaDirectives } from '../utils/aiMediaOutput';
 import { sanitizeSafeDownloadUrl } from '../utils/iframePreview';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
@@ -130,6 +130,14 @@ import {
   extractUploadedDocumentText,
 } from '../utils/documentParser';
 import { getMultipleSourceBinaries, getSourceBinary } from '../utils/localFileStore';
+import {
+  detectModuleSynthesisIntent,
+  packSourcesFairly,
+  selectActiveWorkspaceSourcesForAi,
+  collectMultimodalSourceAttachments,
+  buildModuleSynthesisContext,
+  buildSectionAndPagesFromMarkdownSynthesis,
+} from '../utils/moduleSynthesis';
 import {
   ONENOTE_AUTO_GENERATION_PROTOCOL,
   ONENOTE_PROPOSAL_PROTOCOL,
@@ -3298,15 +3306,11 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }
       }
 
-      // Gather active workspace sources (Aether Studio sources: images, PDFs, Office docs, text)
-      // and hydrate any compacted binaries from IndexedDB so Eclipse AI always sees real source visuals!
-      const rawActiveWorkspaceSources: NotebookSource[] =
-        !effectiveWsId
-          ? []
-          : [
-              ...(workspaceSourcesRef.current || []).filter((s) => !s.isExpired && s.selected !== false),
-              ...(workspaceSourcesRef.current || []).filter((s) => !s.isExpired && s.selected === false),
-            ];
+      // Gather SELECTED active workspace sources (or non-expired sources if none were checked/unchecked)
+      // and hydrate compacted binaries from IndexedDB so Eclipse scans all selected sources & images.
+      const rawActiveWorkspaceSources: NotebookSource[] = !effectiveWsId
+        ? []
+        : selectActiveWorkspaceSourcesForAi(workspaceSourcesRef.current, { preferSelectedOnly: false });
       const missingWsBinaryIds = rawActiveWorkspaceSources
         .filter((s) => !s.dataUrl && s.id)
         .map((s) => s.id);
@@ -3318,44 +3322,25 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         s.dataUrl ? s : { ...s, dataUrl: hydratedWsBinaries.get(s.id) }
       );
 
-      const attachedNames = new Set(effectiveAttachments.map((a) => a.name.toLowerCase()));
-      const sourceMultimodalAttachments: ChatAttachment[] = [];
-      const MAX_SOURCE_BINARY_CHARS = 8_000_000;
-      let usedBinaryChars = effectiveAttachments.reduce((sum, a) => sum + (a.dataUrl?.length || 0), 0);
       const promptMentionsVisualOrSource =
-        /\b(image|images|picture|photo|figure|diagram|visual|slide|page|source|sources|pdf|chart|graph)\b/i.test(
+        /\b(image|images|picture|photo|figure|diagram|visual|slide|page|source|sources|pdf|chart|graph|document|module)\b/i.test(
           userText
         );
+      const moduleSynthesis = detectModuleSynthesisIntent(
+        userText,
+        allActiveWorkspaceSources.length > 0 || effectiveAttachments.length > 0,
+        currentNotebooks
+      );
 
-      for (const s of allActiveWorkspaceSources) {
-        if (sourceMultimodalAttachments.length >= 3) break;
-        if (!s.dataUrl || attachedNames.has(s.title.toLowerCase())) continue;
-        const isImg = Boolean(s.isImage || s.mimeType?.startsWith('image/') || s.dataUrl.startsWith('data:image/'));
-        const isPdf = s.type === 'pdf' || s.mimeType === 'application/pdf';
-        if (!isImg && !isPdf) continue;
-
-        if (isPdf) {
-          const textBody = (s.fullContent || '').trim();
-          const hasExtractedText = textBody.length >= 220 && !textBody.startsWith('[Document Attached:');
-          // Forward raw PDF only if it lacks extracted text OR the user is explicitly asking about PDF visuals/images
-          if (hasExtractedText && !promptMentionsVisualOrSource) continue;
+      const sourceMultimodalAttachments = collectMultimodalSourceAttachments(
+        allActiveWorkspaceSources,
+        effectiveAttachments,
+        {
+          maxAdditionalFiles: 6,
+          maxTotalBinaryChars: 14_000_000,
+          promptMentionsVisualOrSource: promptMentionsVisualOrSource || moduleSynthesis.isModuleSynthesis,
         }
-
-        const singleLimit = isImg ? 4_500_000 : 6_000_000;
-        if (s.dataUrl.length > singleLimit) continue;
-        if (usedBinaryChars + s.dataUrl.length > MAX_SOURCE_BINARY_CHARS) continue;
-
-        usedBinaryChars += s.dataUrl.length;
-        sourceMultimodalAttachments.push({
-          id: `ws-src-mm-${s.id}`,
-          name: s.title,
-          type: s.mimeType || (isImg ? 'image/png' : 'application/pdf'),
-          size: Math.round((s.dataUrl.length * 3) / 4),
-          sizeFormatted: 'Workspace Source',
-          isImage: isImg,
-          dataUrl: s.dataUrl,
-        });
-      }
+      );
 
       const modelAttachments = [...effectiveAttachments, ...sourceMultimodalAttachments];
 
@@ -3392,26 +3377,31 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
           scope: oneNoteScope,
           workspaceId: effectiveWsId,
           userQuery: userText,
-          maxTotalChars: 240_000,
+          maxTotalChars: 200_000,
         });
         noteSources = bundle.packedSources;
         scopeContextHeader = buildOneNoteScopeContextHeader(bundle);
       }
 
-      // Ground Eclipse with workspace text sources too (capped cleanly so notes + sources fit comfortably)
-      const workspaceTextSources: Array<{ title: string; content: string }> = [];
-      let wsSourceBudget = 90_000;
-      for (const s of allActiveWorkspaceSources) {
-        if (wsSourceBudget <= 1000) break;
-        const body = (s.fullContent || s.excerpt || '').trim();
-        if (!body) continue;
-        const slice = body.slice(0, Math.min(24_000, wsSourceBudget));
-        wsSourceBudget -= slice.length;
-        workspaceTextSources.push({
-          title: `Workspace Source: ${s.title}`,
-          content: slice,
-        });
-      }
+      // Fairly pack ALL active selected workspace sources so later PDFs/docs are never starved
+      const packedWorkspace = packSourcesFairly(
+        allActiveWorkspaceSources.map((s) => {
+          const isVisOnly = Boolean(
+            s.dataUrl &&
+              (s.isImage || s.mimeType?.startsWith('image/') || s.type === 'pdf' || s.mimeType === 'application/pdf') &&
+              (!(s.fullContent || '').trim() || (s.fullContent || '').trim().startsWith('[Document Attached:'))
+          );
+          return {
+            title: `Workspace Source: ${s.title}`,
+            content: (s.fullContent || s.excerpt || '').trim(),
+            type: s.type,
+            words: s.words,
+            isVisualOnly: isVisOnly,
+          };
+        }),
+        240_000
+      );
+      const workspaceTextSources = packedWorkspace.packedSources;
       const combinedGroundingSources = [...workspaceTextSources, ...noteSources];
 
       const availableVisualsPrompt =
@@ -3447,6 +3437,23 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         }
       }
 
+      if (
+        moduleSynthesis.isModuleSynthesis &&
+        (allActiveWorkspaceSources.length > 0 || modelAttachments.length > 0)
+      ) {
+        const moduleProtocol = buildModuleSynthesisContext({
+          surface: 'eclipse',
+          workspaceSources: allActiveWorkspaceSources,
+          attachments: modelAttachments,
+          sourceManifestLines: packedWorkspace.manifestLines,
+          wantsNoteWrite: wantsNoteAction,
+          hasOneNoteAccess: hasNoteWriter,
+        });
+        if (moduleProtocol) {
+          systemProtocolParts.push(moduleProtocol);
+        }
+      }
+
       if (hasNoteWriter) {
         const directoryHint = buildLiveOneNoteDirectoryPrompt(currentNotebooks, effectiveWsId);
         const activeNoteProtocol = wantsNoteAction
@@ -3469,7 +3476,8 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         enableThinking,
         enableWebSearch,
         responseLength,
-        skipResponseLengthCap: wantsNoteAction || wantsWorkspaceAction,
+        skipResponseLengthCap:
+          wantsNoteAction || wantsWorkspaceAction || moduleSynthesis.isModuleSynthesis,
         sources: combinedGroundingSources.length > 0 ? combinedGroundingSources : undefined,
         attachments: modelAttachments.length > 0 ? modelAttachments : undefined,
         history: recentHistory,
@@ -3675,6 +3683,24 @@ export const FloatingGeminiChat: React.FC<FloatingGeminiChatProps> = React.memo(
         } else if (extractedSpecs.length > 0) {
           pendingOneNoteSpecs = extractedSpecs;
           workingReply = workingReply.trim() || extractedSpecs[0].markdown;
+        } else if (
+          moduleSynthesis.isModuleSynthesis &&
+          !workingReply.trim().startsWith('⚠️') &&
+          workingReply.trim().length > 160
+        ) {
+          const proposedSpecs = buildSectionAndPagesFromMarkdownSynthesis({
+            markdown: workingReply,
+            docTitle:
+              allActiveWorkspaceSources[0]?.title ||
+              effectiveAttachments[0]?.name ||
+              deriveImmediateChatTitle(userText, currentAttachments),
+            notebooks: readLatestNotebooks(),
+            workspaceId: effectiveWsId || originWorkspaceId,
+            sourceHint: allActiveWorkspaceSources.map((s) => s.title).slice(0, 6).join(', '),
+          });
+          if (proposedSpecs.length > 0) {
+            pendingOneNoteSpecs = proposedSpecs;
+          }
         }
       }
 

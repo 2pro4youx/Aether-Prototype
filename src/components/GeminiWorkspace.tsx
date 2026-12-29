@@ -128,6 +128,14 @@ import {
   SavedOneNotePageRef,
 } from '../utils/onenoteNoteWriter';
 import { getMultipleSourceBinaries, getSourceBinary } from '../utils/localFileStore';
+import {
+  detectModuleSynthesisIntent,
+  packSourcesFairly,
+  selectActiveWorkspaceSourcesForAi,
+  collectMultimodalSourceAttachments,
+  buildModuleSynthesisContext,
+  buildSectionAndPagesFromMarkdownSynthesis,
+} from '../utils/moduleSynthesis';
 
 interface GeminiWorkspaceProps {
   workspaceId?: string;
@@ -1189,6 +1197,76 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
     );
   };
 
+  const handleApprovePendingNotes = useCallback(
+    async (convId: string, msgId: string, specs: ParsedOneNoteSpec[]) => {
+      if (!onUpdateOneNoteNotebooks || specs.length === 0) return;
+      const latestConvs = conversationsRef.current;
+      const conv = latestConvs.find((c) => c.id === convId);
+      const msgIdx = conv ? conv.messages.findIndex((m) => m.id === msgId) : -1;
+      const targetMsg = conv && msgIdx >= 0 ? conv.messages[msgIdx] : undefined;
+      const priorUserMsg =
+        conv && msgIdx > 0
+          ? [...conv.messages.slice(0, msgIdx)].reverse().find((m) => m.role === 'user')
+          : undefined;
+      const activeWsSources = selectActiveWorkspaceSourcesForAi(workspaceSources, {
+        preferSelectedOnly: false,
+      });
+      const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
+        referenceAttachments: priorUserMsg?.attachments,
+        generatedAttachments: targetMsg?.attachments,
+        workspaceSources: activeWsSources,
+        userPrompt: priorUserMsg?.content,
+      });
+      const { updatedNotebooks, savedPages } = createOneNotePagesFromSpecs(
+        readLatestNotebooks(),
+        resolvedSpecs,
+        {
+          workspaceId,
+          activeContext: getActiveOneNoteContext(workspaceId),
+          userPrompt: priorUserMsg?.content,
+          scope: oneNoteScope,
+        }
+      );
+      if (savedPages.length === 0) return;
+      onUpdateOneNoteNotebooks(updatedNotebooks);
+      focusOneNotePage(workspaceId, savedPages[0]);
+      onUpdateConversationsRef.current(
+        conversationsRef.current.map((c) =>
+          c.id === convId
+            ? {
+                ...c,
+                messages: c.messages.map((m) =>
+                  m.id === msgId
+                    ? {
+                        ...m,
+                        pendingOneNoteSpecs: undefined,
+                        savedOneNotePages: [...(m.savedOneNotePages || []), ...savedPages],
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    },
+    [onUpdateOneNoteNotebooks, workspaceSources, readLatestNotebooks, workspaceId, oneNoteScope]
+  );
+
+  const handleDismissPendingNotes = useCallback((convId: string, msgId: string) => {
+    onUpdateConversationsRef.current(
+      conversationsRef.current.map((c) =>
+        c.id === convId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === msgId ? { ...m, pendingOneNoteSpecs: undefined } : m
+              ),
+            }
+          : c
+      )
+    );
+  }, []);
+
   // Send message (supports text query, attachments, or both, auto-creating conversation if needed)
   const handleSendMessage = async (textToSend?: string) => {
     if (!canUseAi) return;
@@ -1331,15 +1409,54 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         }
       }
 
-      const rawWsSources = [
-        ...(workspaceSources || []).filter((s) => !s.isExpired && s.selected !== false),
-        ...(workspaceSources || []).filter((s) => !s.isExpired && s.selected === false),
-      ];
+      const rawWsSources = selectActiveWorkspaceSourcesForAi(workspaceSources, {
+        preferSelectedOnly: false,
+      });
       const missingWsIds = rawWsSources.filter((s) => !s.dataUrl && s.id).map((s) => s.id);
       const hydratedWsMap =
         missingWsIds.length > 0 ? await getMultipleSourceBinaries(missingWsIds) : new Map<string, string>();
       const activeWorkspaceSources = rawWsSources.map((s) =>
         s.dataUrl ? s : { ...s, dataUrl: hydratedWsMap.get(s.id) }
+      );
+
+      const promptMentionsVisualOrSource =
+        /\b(image|images|picture|photo|figure|diagram|visual|slide|page|source|sources|pdf|chart|graph|document|module)\b/i.test(
+          query
+        );
+      const moduleSynthesis = detectModuleSynthesisIntent(
+        query,
+        activeWorkspaceSources.length > 0 || effectiveAttachments.length > 0,
+        liveNotebooks
+      );
+
+      const sourceMultimodalAttachments = collectMultimodalSourceAttachments(
+        activeWorkspaceSources,
+        effectiveAttachments,
+        {
+          maxAdditionalFiles: 6,
+          maxTotalBinaryChars: 14_000_000,
+          promptMentionsVisualOrSource: promptMentionsVisualOrSource || moduleSynthesis.isModuleSynthesis,
+        }
+      );
+      const modelAttachments = [...effectiveAttachments, ...sourceMultimodalAttachments];
+
+      // Fairly pack ALL active selected workspace sources so later PDFs/docs are always scanned in full proportion
+      const packedWorkspace = packSourcesFairly(
+        activeWorkspaceSources.map((s) => {
+          const isVisOnly = Boolean(
+            s.dataUrl &&
+              (s.isImage || s.mimeType?.startsWith('image/') || s.type === 'pdf' || s.mimeType === 'application/pdf') &&
+              (!(s.fullContent || '').trim() || (s.fullContent || '').trim().startsWith('[Document Attached:'))
+          );
+          return {
+            title: `Workspace Source: ${s.title}`,
+            content: (s.fullContent || s.excerpt || '').trim(),
+            type: s.type,
+            words: s.words,
+            isVisualOnly: isVisOnly,
+          };
+        }),
+        220_000
       );
 
       let noteSources: Array<{ title: string; content: string }> = [];
@@ -1352,12 +1469,11 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
       const annoteProtocol =
         hasNoteWriter && isAnnoteAction
           ? buildAnnoteProtocolPrompt(liveNotebooks, workspaceId, {
-              hasImages:
-                effectiveAttachments.some((a) => a.isImage) ||
-                activeWorkspaceSources.some((s) => Boolean(s.isImage || s.dataUrl?.startsWith('data:image/'))),
-              hasFiles: effectiveAttachments.some((a) => !a.isImage),
+              hasImages: modelAttachments.some((a) => a.isImage),
+              hasFiles: modelAttachments.some((a) => !a.isImage),
               hasReplyContext: Boolean(replyMeta),
-              hasGroundedSources: includeOneNoteNotes || activeWorkspaceSources.length > 0,
+              hasGroundedSources:
+                includeOneNoteNotes || packedWorkspace.packedSources.length > 0,
             })
           : '';
 
@@ -1366,7 +1482,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
           scope: oneNoteScope,
           workspaceId,
           userQuery: query,
-          maxTotalChars: 300_000,
+          maxTotalChars: 220_000,
         });
         noteSources = bundle.packedSources;
         const scopeHeader = buildOneNoteScopeContextHeader(bundle);
@@ -1381,6 +1497,20 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         const liveDir = buildLiveOneNoteDirectoryPrompt(liveNotebooks, workspaceId);
         oneNotePrefix = `${ONENOTE_PROPOSAL_PROTOCOL}${availableVisualsPrompt}${liveDir}\n\n`;
       }
+
+      const combinedSources = [...packedWorkspace.packedSources, ...noteSources];
+      const moduleProtocol =
+        moduleSynthesis.isModuleSynthesis &&
+        (activeWorkspaceSources.length > 0 || modelAttachments.length > 0)
+          ? buildModuleSynthesisContext({
+              surface: 'gemini-workspace',
+              workspaceSources: activeWorkspaceSources,
+              attachments: modelAttachments,
+              sourceManifestLines: packedWorkspace.manifestLines,
+              wantsNoteWrite: wantsNoteAction,
+              hasOneNoteAccess: hasNoteWriter,
+            })
+          : '';
 
       const finalMessageToSend = oneNotePrefix
         ? `${oneNotePrefix}User Message:\n${promptWithContext}`
@@ -1408,15 +1538,16 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         enableThinking,
         enableWebSearch,
         responseLength,
-        skipResponseLengthCap: wantsNoteAction,
-        sources: noteSources.length > 0 ? noteSources : undefined,
-        attachments: effectiveAttachments,
+        skipResponseLengthCap: wantsNoteAction || moduleSynthesis.isModuleSynthesis,
+        sources: combinedSources.length > 0 ? combinedSources : undefined,
+        attachments: modelAttachments,
         history: isolatedHistory,
+        systemInstructionExtra: moduleProtocol || undefined,
         agentContext: {
           agentName: geminiName,
           surface: 'gemini-workspace',
           activeModel: selectedModel,
-          hasSources: noteSources.length > 0,
+          hasSources: combinedSources.length > 0,
           hasOneNote: hasNoteWriter,
         },
       });
@@ -1455,6 +1586,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
       let cleanedReply = mediaResult.cleanedText;
       let savedOneNotePages: SavedOneNotePageRef[] | undefined;
+      let pendingOneNoteSpecs: ParsedOneNoteSpec[] | undefined;
 
       if (hasNoteWriter && onUpdateOneNoteNotebooks) {
         let specs: ParsedOneNoteSpec[] = directiveSpecs.map((s) => ({
@@ -1495,7 +1627,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
 
           if (specs.length > 0) {
             const resolvedSpecs = await resolveOneNoteVisualDirectives(specs, {
-              referenceAttachments: effectiveAttachments,
+              referenceAttachments: modelAttachments,
               generatedAttachments: mediaResult.attachments,
               workspaceSources: activeWorkspaceSources,
               userPrompt: query,
@@ -1527,6 +1659,27 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   : `I've updated **${savedPages.length} pages** in **Aether-Note**.`;
             }
           }
+        } else if (specs.length > 0) {
+          pendingOneNoteSpecs = specs;
+          cleanedReply = cleanedReply.trim() || specs[0].markdown;
+        } else if (
+          moduleSynthesis.isModuleSynthesis &&
+          !cleanedReply.trim().startsWith('⚠️') &&
+          cleanedReply.trim().length > 160
+        ) {
+          const proposedSpecs = buildSectionAndPagesFromMarkdownSynthesis({
+            markdown: cleanedReply,
+            docTitle:
+              activeWorkspaceSources[0]?.title ||
+              effectiveAttachments[0]?.name ||
+              deriveImmediateChatTitle(query, currentAttachments),
+            notebooks: readLatestNotebooks(),
+            workspaceId,
+            sourceHint: activeWorkspaceSources.map((s) => s.title).slice(0, 6).join(', '),
+          });
+          if (proposedSpecs.length > 0) {
+            pendingOneNoteSpecs = proposedSpecs;
+          }
         }
       }
 
@@ -1538,6 +1691,7 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
         model: result.modelUsed || (enableThinking ? 'gemini-4-argon' : selectedModel),
         attachments: mediaResult.attachments.length > 0 ? mediaResult.attachments : undefined,
         savedOneNotePages: savedOneNotePages && savedOneNotePages.length > 0 ? savedOneNotePages : undefined,
+        pendingOneNoteSpecs: pendingOneNoteSpecs && pendingOneNoteSpecs.length > 0 ? pendingOneNoteSpecs : undefined,
       };
 
       const finalConversation: GeminiConversation = {
@@ -1628,6 +1782,10 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
   handleDeleteMessageRef.current = handleDeleteMessage;
   const onOpenOneNoteNotesRef = useRef(onOpenOneNoteNotes);
   onOpenOneNoteNotesRef.current = onOpenOneNoteNotes;
+  const handleApprovePendingNotesRef = useRef(handleApprovePendingNotes);
+  handleApprovePendingNotesRef.current = handleApprovePendingNotes;
+  const handleDismissPendingNotesRef = useRef(handleDismissPendingNotes);
+  handleDismissPendingNotesRef.current = handleDismissPendingNotes;
 
   const activeModelObj = SUPPORTED_MODELS.find((m) => m.id === selectedModel) || SUPPORTED_MODELS[0];
 
@@ -1846,6 +2004,84 @@ const GeminiWorkspaceBody: React.FC<GeminiWorkspaceProps> = React.memo(({
                   darkMode={darkMode}
                   isUser={isUser}
                 />
+
+                {/* Proposed Aether-Note Section & Pages 1-click Confirmation Card */}
+                {!isUser &&
+                  msg.pendingOneNoteSpecs &&
+                  msg.pendingOneNoteSpecs.length > 0 &&
+                  onUpdateOneNoteNotebooks &&
+                  currentConversation && (
+                    <div
+                      className={`mt-3 p-3 rounded-xl border space-y-2.5 ${
+                        darkMode
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-100'
+                          : 'bg-amber-50 border-amber-300 text-amber-950'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <div
+                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                          style={{
+                            backgroundColor: `${activePalette.primary}22`,
+                            color: activePalette.primary,
+                          }}
+                        >
+                          <NotebookPen className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold leading-snug">
+                            Add structured{' '}
+                            {msg.pendingOneNoteSpecs.length === 1
+                              ? 'note'
+                              : `${msg.pendingOneNoteSpecs.length} notes`}{' '}
+                            to Aether-Note?
+                          </p>
+                          <p className="text-[11px] opacity-80 truncate">
+                            {msg.pendingOneNoteSpecs
+                              .map(
+                                (s) =>
+                                  `${s.mode === 'append' ? 'Append to ' : ''}${s.title}${
+                                    s.sectionName ? ` (${s.sectionName})` : ''
+                                  }`
+                              )
+                              .join(' · ')}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleApprovePendingNotesRef.current(
+                              currentConversation.id,
+                              msg.id,
+                              msg.pendingOneNoteSpecs!
+                            )
+                          }
+                          style={{
+                            background: `linear-gradient(135deg, ${activePalette.primary}, ${activePalette.accent})`,
+                          }}
+                          className="adaptive-icon-btn px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 hover:opacity-90 transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                        >
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          <span className="mobile-hide-icon-text">Add to Aether-Note</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDismissPendingNotesRef.current(currentConversation.id, msg.id)
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                            darkMode
+                              ? 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                 {/* Saved / Appended Aether-Note Page Confirmation Chips */}
                 {msg.savedOneNotePages && msg.savedOneNotePages.length > 0 && (

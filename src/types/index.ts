@@ -35,6 +35,18 @@ export interface GeminiChatMessage {
     blockCount: number;
     action?: 'created' | 'appended' | 'updated';
   }>;
+  pendingOneNoteSpecs?: Array<{
+    title: string;
+    notebookName?: string;
+    sectionName?: string;
+    targetNotebookId?: string;
+    targetSectionId?: string;
+    targetPageId?: string;
+    mode?: 'create' | 'append' | 'update';
+    markdown: string;
+    sourceHint?: string;
+    includeSourceBanner?: boolean;
+  }>;
   actionProposals?: EclipseProposedAction[];
 }
 

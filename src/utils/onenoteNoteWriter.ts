@@ -46,10 +46,11 @@ You are directly connected to the user's Aether-Note Canvas (Notebooks > Section
 The user explicitly asked you to create, write, append, draw, edit, rewrite, or update content in their Aether-Note notes.
 - STRICT LIVE DIRECTORY RULE: ONLY the notebooks, sections, and pages listed in the [AUTHORITATIVE LIVE AETHER-NOTE DIRECTORY] below currently exist. Match exact page/section/notebook titles from that directory. NEVER invent or reference deleted pages/sections from earlier chat turns.
 - CHOOSE THE EXACT RIGHT OPERATION TAG FOR THE USER'S REQUEST:
-  1. **CREATE A NEW PAGE** (whenever the user asks to create/make/add/start a new page, even while another page is open, OR asks for notes on a new topic with no existing page):
-     [[SAVE_ONENOTE: Concise New Page Title | Exact Existing or New Section Name | Exact Existing Notebook Name]]
-     ...pure structured Markdown and/or visual blocks for the new page (NO greetings or follow-up questions)...
+  1. **CREATE A NEW PAGE (AND NEW SECTION WHEN NEEDED)** (whenever the user asks to create/make/add/start notes or a new page, even while another page is open, OR when synthesizing multiple modules/documents/topics into clean organized sections & pages):
+     [[SAVE_ONENOTE: Concise Page Title | Exact Existing or New Section Name | Exact Existing Notebook Name]]
+     ...pure structured Markdown and/or visual blocks for the page (NO greetings or follow-up questions)...
      [[/SAVE_ONENOTE]]
+     - **MULTI-SECTION / MULTI-PAGE RULE**: If creating a new Section is helpful (e.g. a new Module, Unit, or Document Topic), simply write the new Section Name in the middle slot—Aether-Note will automatically create that Section and place the Pages inside it. You may emit MULTIPLE [[SAVE_ONENOTE:...]] tags in forward order (Topic 1 -> Topic 2 -> Topic 3) to populate one or more Sections and Pages cleanly in one turn.
   2. **EDIT / UPDATE / REWRITE AN EXISTING PAGE** (whenever the user asks to edit, rewrite, fix, reorganize, polish, expand, shorten, or replace content on an existing page or the [CURRENTLY OPEN PAGE]):
      Write the complete, updated page content inside [[UPDATE_ONENOTE: ...]], preserving existing sections/details the user did not ask to delete while seamlessly applying all requested edits:
      [[UPDATE_ONENOTE: Exact Existing Page Title | Exact Existing Section Name | Exact Existing Notebook Name]]
@@ -1193,7 +1194,7 @@ export function detectExplicitMakeNotesIntent(
   if (detectAnnoteKeywordIntent(q)) return true;
 
   const hasWriteVerb =
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|edit|rewrite|modify|fix|replace|reorganize|revise|reformat|polish|expand|shorten|restructure|rename|place|paste|drop|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|copy|move|record|log|update|edit|rewrite|modify|fix|replace|reorganize|revise|reformat|polish|expand|shorten|restructure|rename|place|paste|drop|draw|sketch|diagram|illustrate|attach|embed|convert|turn|organize)\b/i.test(
       q
     );
 
@@ -1202,7 +1203,7 @@ export function detectExplicitMakeNotesIntent(
     /^(?:what|where|when|why|how|can you explain|explain|check|read|find|search|look up|tell me|show me|quote|summarize)\b[^.!?\n]{0,100}\b(?:in|from|of)\s+(?:my\s+)?(?:notes?|aether[\s-]?note|onenote)\b/i.test(
       q
     ) &&
-    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|edit|rewrite|modify|fix|replace|revise|polish|reorganize|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b/i.test(
+    !/\b(add|append|save|put|insert|write|create|make|export|send|sync|update|edit|rewrite|modify|fix|replace|revise|polish|reorganize|place|paste|draw|sketch|diagram|illustrate|attach|embed|convert|turn|organize)\b/i.test(
       q
     )
   ) {
@@ -1220,9 +1221,12 @@ export function detectExplicitMakeNotesIntent(
     return true;
   }
 
-  // 0b. Explicit create new note page or edit/rewrite existing note commands
+  // 0b. Explicit create new note page / section or convert/edit existing note commands
   if (
-    /\b(?:create|make|add|start|open|build|generate|write)\s+(?:a\s+|an\s+)?(?:new|fresh|separate|blank|another)?\s*(?:note\s+)?page\b/i.test(
+    /\b(?:create|make|add|start|open|build|generate|write|organize)\s+(?:a\s+|an\s+|multiple\s+|new\s+)?(?:new|fresh|separate|blank|another)?\s*(?:sections?\s+and\s+(?:note\s+)?pages?|(?:note\s+)?pages?\s+and\s+sections?|(?:note\s+)?pages?|sections?)\b/i.test(
+      q
+    ) ||
+    /\b(?:convert|turn|transform|synthesize|organize)\b[\s\S]{0,140}\b(?:into|to|as)\s+(?:structured\s+|detailed\s+)?(?:study\s+|module\s+)?notes?\b/i.test(
       q
     ) ||
     /\b(?:edit|rewrite|modify|revise|reorganize|restructure|reformat|polish|fix|replace|update)\b[\s\S]{0,120}\b(?:notes?|note\s*page|aether[\s-]?note|onenote|page|section)\b/i.test(
@@ -1234,7 +1238,7 @@ export function detectExplicitMakeNotesIntent(
 
   // 1. Direct write verbs targeting notes / Aether-Note / OneNote / page / section
   if (
-    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|edit|rewrite|modify|revise|polish|fix|replace|place|paste|draw|sketch|diagram|illustrate|attach|embed)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?)\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|compile|take|save|put|add|append|insert|export|send|sync|push|update|edit|rewrite|modify|revise|polish|fix|replace|place|paste|draw|sketch|diagram|illustrate|attach|embed|convert|turn|organize)\b[\s\S]{0,160}\b(?:study\s*notes?|revision\s*notes?|lecture\s*notes?|module\s*notes?|summary\s*notes?|cheat\s*sheet|note\s*page|aether[\s-]?note|onenote|my\s+notes?|into\s+notes?|to\s+notes?)\b/i.test(
       q
     )
   ) {
@@ -1243,7 +1247,7 @@ export function detectExplicitMakeNotesIntent(
 
   // 2. Explicit "make/create/write/generate/take ... notes"
   if (
-    /\b(make|create|write|generate|prepare|draft|take)\s+(?:me\s+)?(?:detailed\s+|short\s+|concise\s+|structured\s+|comprehensive\s+|complete\s+|some\s+|new\s+)?notes?\b/i.test(
+    /\b(make|create|write|generate|prepare|draft|take|add|build)\s+(?:me\s+)?(?:detailed\s+|short\s+|concise\s+|structured\s+|comprehensive\s+|complete\s+|some\s+|new\s+)?notes?\b/i.test(
       q
     )
   ) {
@@ -1835,6 +1839,7 @@ export function createOneNotePagesFromSpecs(
         ];
 
   const savedPages: SavedOneNotePageRef[] = [];
+  const createdInsertOffsetBySection = new Map<string, number>();
 
   const appendToTarget = (
     nbIdx: number,
@@ -2210,7 +2215,9 @@ export function createOneNotePagesFromSpecs(
 
     const targetNb = nextNotebooks[targetNbIdx];
     const targetSec = targetNb.sections[targetSecIdx];
-    targetSec.pages = [newPage, ...targetSec.pages];
+    const insertAt = createdInsertOffsetBySection.get(targetSec.id) || 0;
+    targetSec.pages.splice(insertAt, 0, newPage);
+    createdInsertOffsetBySection.set(targetSec.id, insertAt + 1);
 
     savedPages.push({
       notebookId: targetNb.id,
